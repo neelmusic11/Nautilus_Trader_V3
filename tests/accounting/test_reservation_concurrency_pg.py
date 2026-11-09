@@ -703,6 +703,25 @@ def test_live_reused_reservation_persists_claim_and_recovers_only_reused_hold(
             "%s,'association-origin-client')", (origin["reservation_id"],),
         )
         origin_activation = cursor.fetchone()[0]
+        cursor.execute("RESET ROLE")
+        exposure_at = (datetime.now(timezone.utc) + timedelta(milliseconds=200)).isoformat()
+        exposure_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "claim-association-exposure", wallet="500",
+            fetched_at=exposure_at,
+            raw_payload={
+                "open_orders": [],
+                "positions": [{
+                    "symbol": "BTCUSDT", "positionSide": "LONG",
+                    "positionAmt": "1", "leverage": "10",
+                    "marginType": "isolated",
+                }],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, exposure_snapshot, expected="500", observed="500",
+            source_fresh_at=exposure_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
         _entry_intent(
             cursor, pool_key, "association-reuse", "association-reuse-client",
             instrument, position_side="LONG", notional="100", leverage="10",
@@ -886,8 +905,405 @@ def test_live_reused_reservation_persists_claim_and_recovers_only_reused_hold(
         )
         origin_state, lifecycle, active, claim_origin = cursor.fetchone()
         assert (origin_state, lifecycle, active, str(claim_origin)) == (
-            "SUBMITTING", "ACTIVE", True, origin["reservation_id"],
+            "SUBMITTING", "RECOVERY_REQUIRED", True, origin["reservation_id"],
         )
+
+
+@pytest.mark.parametrize("recovery_order", (("origin", "reuse"), ("reuse", "origin")))
+def test_live_claim_recovery_is_closed_over_every_linked_reservation(
+    accounting_journal_pg, recovery_order,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        pool_key = f"claim-recovery-{uuid.uuid4().hex[:8]}"
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, "claim-recovery", wallet="500",
+            fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+
+        instrument = "BTCUSDT-PERP.BINANCE"
+        cursor.execute("SET ROLE strategy_user")
+        reservations = {}
+        for label in ("origin", "reuse"):
+            _entry_intent(
+                cursor, pool_key, f"closed-{label}", f"closed-{label}-client",
+                instrument, position_side="LONG", notional="10", leverage="10",
+            )
+            cursor.execute(
+                "SELECT public.reserve_strategy_capital("
+                "%s,'S3',%s,%s,'LONG','ENTRY_INCREASE','BUY',"
+                "clock_timestamp()+interval '5 minutes')",
+                (pool_key, f"closed-{label}", instrument),
+            )
+            reservations[label] = cursor.fetchone()[0]
+            cursor.execute(
+                "SELECT public.mark_strategy_reservation_submitting(%s,%s)",
+                (reservations[label]["reservation_id"], f"closed-{label}-client"),
+            )
+            cursor.fetchone()
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "UPDATE capital_reservations SET expires_at=clock_timestamp()-interval '1 second' "
+            "WHERE reservation_id IN(%s,%s)",
+            (
+                reservations["origin"]["reservation_id"],
+                reservations["reuse"]["reservation_id"],
+            ),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute("SELECT public.expire_strategy_reservations(%s)", (pool_key,))
+        assert cursor.fetchone() == (2,)
+        cursor.execute("RESET ROLE")
+        for index, label in enumerate(("origin", "reuse"), start=1):
+            cursor.execute(
+                "INSERT INTO order_events("
+                "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+                "ts_event,ts_init,pool_id,epoch_id,position_side) VALUES("
+                "'DENIED','TRADER','S3',%s,%s,%s,%s,%s,%s,'LONG')",
+                (
+                    instrument, f"closed-{label}-client",
+                    1700000000000000200 + index * 2,
+                    1700000000000000201 + index * 2,
+                    pool_id, epoch_id,
+                ),
+            )
+
+        first, second = recovery_order
+        cursor.execute("SET ROLE accounting_manager")
+        cursor.execute(
+            "SELECT public.recover_orphaned_capital_reservation(%s,%s)",
+            (reservations[first]["reservation_id"], f"recover {first}"),
+        )
+        assert cursor.fetchone()[0]["state"] == "RELEASED"
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT lifecycle_state,active FROM strategy_instrument_claims "
+            "WHERE claim_id=%s", (reservations["origin"]["claim_id"],),
+        )
+        assert cursor.fetchone() == ("RECOVERY_REQUIRED", True)
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "closed-third", "closed-third-client", instrument,
+            position_side="LONG", notional="1", leverage="10",
+        )
+        denied = _evaluate_reservation(
+            cursor, pool_key, "closed-third", instrument, position_side="LONG",
+        )
+        assert denied["eligible"] is False
+        assert denied["block_reason"] == (
+            "strategy instrument claim conflicts with immutable entry intent"
+        )
+        cursor.execute("RESET ROLE")
+        cursor.execute("SET ROLE accounting_manager")
+        cursor.execute(
+            "SELECT public.recover_orphaned_capital_reservation(%s,%s)",
+            (reservations[second]["reservation_id"], f"recover {second}"),
+        )
+        assert cursor.fetchone()[0]["state"] == "RELEASED"
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT lifecycle_state,active FROM strategy_instrument_claims "
+            "WHERE claim_id=%s", (reservations["origin"]["claim_id"],),
+        )
+        assert cursor.fetchone() == ("RELEASED", False)
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT count(*) FROM public.read_strategy_reservation_bootstrap(%s,'S3')",
+            (pool_key,),
+        )
+        assert cursor.fetchone() == (0,)
+        cursor.execute("RESET ROLE")
+
+        surviving_instrument = "ETHUSDT-PERP.BINANCE"
+        cursor.execute("SET ROLE strategy_user")
+        surviving = {}
+        for label in ("origin", "reuse"):
+            _entry_intent(
+                cursor, pool_key, f"surviving-{label}",
+                f"surviving-{label}-client", surviving_instrument,
+                position_side="LONG", notional="10", leverage="10",
+            )
+            cursor.execute(
+                "SELECT public.reserve_strategy_capital("
+                "%s,'S3',%s,%s,'LONG','ENTRY_INCREASE','BUY',"
+                "clock_timestamp()+interval '5 minutes')",
+                (pool_key, f"surviving-{label}", surviving_instrument),
+            )
+            surviving[label] = cursor.fetchone()[0]
+            cursor.execute(
+                "SELECT public.mark_strategy_reservation_submitting(%s,%s)",
+                (
+                    surviving[label]["reservation_id"],
+                    f"surviving-{label}-client",
+                ),
+            )
+            cursor.fetchone()
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitted("
+            "%s,'surviving-reuse-client','surviving-reuse-venue')",
+            (surviving["reuse"]["reservation_id"],),
+        )
+        cursor.fetchone()
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,last_qty,ts_event,ts_init,pool_id,epoch_id,"
+            "position_side,venue_fill_id) VALUES("
+            "'FILLED','TRADER','S3',%s,'surviving-reuse-client',"
+            "'surviving-reuse-venue',1,1700000000000000290,"
+            "1700000000000000291,%s,%s,'LONG','surviving-reuse-fill')",
+            (surviving_instrument, pool_id, epoch_id),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.consume_strategy_reservation("
+            "%s,'surviving-reuse-venue','surviving-reuse-fill',0.001,NULL)",
+            (surviving["reuse"]["reservation_id"],),
+        )
+        assert cursor.fetchone()[0]["state"] == "FILLED"
+        cursor.execute("RESET ROLE")
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "UPDATE capital_reservations SET expires_at=clock_timestamp()-interval '1 second' "
+            "WHERE reservation_id=%s", (surviving["origin"]["reservation_id"],),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute("SELECT public.expire_strategy_reservations(%s)", (pool_key,))
+        assert cursor.fetchone() == (1,)
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "ts_event,ts_init,pool_id,epoch_id,position_side) VALUES("
+            "'DENIED','TRADER','S3',%s,'surviving-origin-client',"
+            "1700000000000000300,1700000000000000301,%s,%s,'LONG')",
+            (surviving_instrument, pool_id, epoch_id),
+        )
+        cursor.execute("SET ROLE accounting_manager")
+        cursor.execute(
+            "SELECT public.recover_orphaned_capital_reservation(%s,'origin no-submit')",
+            (surviving["origin"]["reservation_id"],),
+        )
+        assert cursor.fetchone()[0]["state"] == "RELEASED"
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT lifecycle_state,active,reservation_id FROM strategy_instrument_claims "
+            "WHERE claim_id=%s", (surviving["origin"]["claim_id"],),
+        )
+        lifecycle, active, origin_id = cursor.fetchone()
+        assert (lifecycle, active, str(origin_id)) == (
+            "ACTIVE", True, surviving["origin"]["reservation_id"],
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT reservation_id,claim_lifecycle_state,reservation_state "
+            "FROM public.read_strategy_reservation_bootstrap(%s,'S3')",
+            (pool_key,),
+        )
+        assert cursor.fetchall() == [
+            (surviving["reuse"]["reservation_id"], "ACTIVE", "FILLED")
+        ]
+        cursor.execute("RESET ROLE")
+
+        pending_instrument = "SOLUSDT-PERP.BINANCE"
+        cursor.execute("SET ROLE strategy_user")
+        pending = {}
+        for label in ("origin", "reuse"):
+            _entry_intent(
+                cursor, pool_key, f"pending-{label}", f"pending-{label}-client",
+                pending_instrument, position_side="LONG", notional="10",
+                leverage="10",
+            )
+            cursor.execute(
+                "SELECT public.reserve_strategy_capital("
+                "%s,'S3',%s,%s,'LONG','ENTRY_INCREASE','BUY',"
+                "clock_timestamp()+interval '5 minutes')",
+                (pool_key, f"pending-{label}", pending_instrument),
+            )
+            pending[label] = cursor.fetchone()[0]
+            cursor.execute(
+                "SELECT public.mark_strategy_reservation_submitting(%s,%s)",
+                (pending[label]["reservation_id"], f"pending-{label}-client"),
+            )
+            cursor.fetchone()
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "UPDATE capital_reservations SET expires_at=clock_timestamp()-interval '1 second' "
+            "WHERE reservation_id=%s", (pending["origin"]["reservation_id"],),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute("SELECT public.expire_strategy_reservations(%s)", (pool_key,))
+        assert cursor.fetchone() == (1,)
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "ts_event,ts_init,pool_id,epoch_id,position_side) VALUES("
+            "'DENIED','TRADER','S3',%s,'pending-origin-client',"
+            "1700000000000000310,1700000000000000311,%s,%s,'LONG')",
+            (pending_instrument, pool_id, epoch_id),
+        )
+        cursor.execute("SET ROLE accounting_manager")
+        cursor.execute(
+            "SELECT public.recover_orphaned_capital_reservation(%s,'origin no-submit')",
+            (pending["origin"]["reservation_id"],),
+        )
+        assert cursor.fetchone()[0]["state"] == "RELEASED"
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT lifecycle_state,active FROM strategy_instrument_claims "
+            "WHERE claim_id=%s", (pending["origin"]["claim_id"],),
+        )
+        assert cursor.fetchone() == ("RECOVERY_REQUIRED", True)
+
+
+def test_live_claim_release_rechecks_linked_reservations_and_pending_orders(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        pool_key = f"claim-release-{uuid.uuid4().hex[:8]}"
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, "claim-release", wallet="500",
+            fetched_at=fresh_at, raw_payload={"open_orders": [], "positions": []},
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        instrument = "SOLUSDT-PERP.BINANCE"
+        cursor.execute("SET ROLE strategy_user")
+        reservations = {}
+        for label in ("origin", "reuse"):
+            _entry_intent(
+                cursor, pool_key, f"release-{label}", f"release-{label}-client",
+                instrument, position_side="LONG", notional="10", leverage="10",
+            )
+            cursor.execute(
+                "SELECT public.reserve_strategy_capital("
+                "%s,'S3',%s,%s,'LONG','ENTRY_INCREASE','BUY',"
+                "clock_timestamp()+interval '5 minutes')",
+                (pool_key, f"release-{label}", instrument),
+            )
+            reservations[label] = cursor.fetchone()[0]
+            assert reservations[label]["eligible"] is True
+            if label == "origin":
+                cursor.execute(
+                    "SELECT public.mark_strategy_reservation_submitting("
+                    "%s,'release-origin-client')",
+                    (reservations[label]["reservation_id"],),
+                )
+                cursor.fetchone()
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "UPDATE capital_reservations SET state='FILLED',held_quantity=0,"
+            "committed_quantity=0 WHERE reservation_id=%s",
+            (reservations["origin"]["reservation_id"],),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(Exception, match="claim release is not proven safe"):
+            cursor.execute(
+                "SELECT public.begin_strategy_instrument_claim_release(%s)",
+                (reservations["origin"]["reservation_id"],),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT public.release_strategy_reservation("
+            "%s,clock_timestamp(),'reuse never submitted')",
+            (reservations["reuse"]["reservation_id"],),
+        )
+        assert cursor.fetchone()[0]["state"] == "RELEASED"
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,quantity,ts_event,ts_init,pool_id,epoch_id,position_side) "
+            "VALUES('UPDATED','TRADER','S3',%s,'release-origin-client',"
+            "'release-origin-venue',1,1700000000000000400,1700000000000000401,"
+            "%s,%s,'LONG')",
+            (instrument, pool_id, epoch_id),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(Exception, match="claim release is not proven safe"):
+            cursor.execute(
+                "SELECT public.begin_strategy_instrument_claim_release(%s)",
+                (reservations["origin"]["reservation_id"],),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,ts_event,ts_init,pool_id,epoch_id,position_side) "
+            "VALUES('CANCELED','TRADER','S3',%s,'release-origin-client',"
+            "'release-origin-venue',1700000000000000402,1700000000000000403,"
+            "%s,%s,'LONG')",
+            (instrument, pool_id, epoch_id),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.begin_strategy_instrument_claim_release(%s)",
+            (reservations["origin"]["reservation_id"],),
+        )
+        assert cursor.fetchone()[0]["claim_state"] == "RELEASING"
+        _entry_intent(
+            cursor, pool_key, "release-third", "release-third-client", instrument,
+            position_side="LONG", notional="1", leverage="10",
+        )
+        denied = _evaluate_reservation(
+            cursor, pool_key, "release-third", instrument, position_side="LONG",
+        )
+        assert denied["eligible"] is False
+        cursor.execute("RESET ROLE")
+
+        injected_id = str(uuid.uuid4())
+        cursor.execute(
+            "INSERT INTO capital_reservations("
+            "reservation_id,claim_id,pool_id,epoch_id,pool_key,strategy_id,request_id,"
+            "instrument_id,position_side,order_class,side,reservation_asset,"
+            "requested_quantity,approved_quantity,held_quantity,committed_quantity,"
+            "risk_valuation_usdt,risk_valuation_at,state,expires_at) "
+            "SELECT %s,claim_id,pool_id,epoch_id,pool_key,strategy_id,'release-injected',"
+            "instrument_id,position_side,order_class,side,reservation_asset,1,1,1,0,1,"
+            "risk_valuation_at,'HELD',clock_timestamp()+interval '5 minutes' "
+            "FROM capital_reservations WHERE reservation_id=%s",
+            (injected_id, reservations["origin"]["reservation_id"]),
+        )
+        with pytest.raises(Exception, match="claim finalization is stale"):
+            cursor.execute(
+                "SELECT public.finalize_strategy_instrument_claim_release("
+                "%s,clock_timestamp(),'flat and terminal')",
+                (reservations["origin"]["reservation_id"],),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT public.release_strategy_reservation("
+            "%s,clock_timestamp(),'injected never submitted')",
+            (injected_id,),
+        )
+        assert cursor.fetchone()[0]["state"] == "RELEASED"
+        cursor.execute(
+            "SELECT public.finalize_strategy_instrument_claim_release("
+            "%s,clock_timestamp(),'flat and terminal')",
+            (reservations["origin"]["reservation_id"],),
+        )
+        assert cursor.fetchone()[0]["claim_state"] == "RELEASED"
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT count(*) FROM public.read_strategy_reservation_bootstrap(%s,'S3')",
+            (pool_key,),
+        )
+        assert cursor.fetchone() == (0,)
+        cursor.execute("RESET ROLE")
 
 
 def test_live_acquire_whitespace_alias_contends_on_canonical_decision_key(
@@ -967,6 +1383,105 @@ def test_live_acquire_whitespace_alias_contends_on_canonical_decision_key(
             (pool_id,),
         )
         assert cursor.fetchone() == (0,)
+
+
+def test_live_symbol_lease_acquire_denies_distinct_claim_order_and_exposure(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    pool_key = f"symbol-scope-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        initial = _snapshot(
+            cursor, pool_id, epoch_id, "symbol-scope-initial", wallet="500",
+            fetched_at=fresh_at, raw_payload={"open_orders": [], "positions": []},
+        )
+        _reconcile(
+            cursor, epoch_id, initial, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+
+        cursor.execute("SET ROLE strategy_user")
+        reservations = {}
+        for request_id, client_id, instrument, side in (
+            ("same-long", "same-long-client", "BTCUSDT-PERP.BINANCE", "LONG"),
+            ("same-short", "same-short-client", "BTCUSDT-PERP.BINANCE", "SHORT"),
+            ("cross-target", "cross-target-client", "ETHUSDT-PERP.BINANCE", "LONG"),
+            ("exposure-target", "exposure-client", "AVAXUSDT-PERP.BINANCE", "LONG"),
+            ("order-target", "order-client", "LINKUSDT-PERP.BINANCE", "LONG"),
+            ("db-order-target", "db-order-client", "DOTUSDT-PERP.BINANCE", "LONG"),
+        ):
+            _entry_intent(
+                cursor, pool_key, request_id, client_id, instrument,
+                position_side=side, notional="10", leverage="10",
+            )
+            cursor.execute(
+                "SELECT public.reserve_strategy_capital("
+                "%s,'S3',%s,%s,%s,'ENTRY_INCREASE','BUY',"
+                "clock_timestamp()+interval '5 minutes')",
+                (pool_key, request_id, instrument, side),
+            )
+            reservation = cursor.fetchone()[0]
+            assert reservation["eligible"] is True
+            reservations[request_id] = reservation["reservation_id"]
+        cursor.execute("RESET ROLE")
+        _insert_claim(
+            cursor, pool_key, epoch_id, "cross-owner",
+            "ETHUSDT-PERP.BINANCE", "SHORT", strategy_id="S4",
+        )
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,quantity,ts_event,ts_init,pool_id,epoch_id,position_side) "
+            "VALUES('UPDATED','TRADER','S3','DOTUSDT-PERP.BINANCE',"
+            "'db-order-client','db-order-venue',1,1700000000000000500,"
+            "1700000000000000501,%s,%s,'LONG')",
+            (pool_id, epoch_id),
+        )
+
+        signed_at = datetime.now(timezone.utc) + timedelta(milliseconds=200)
+        signed_text = signed_at.isoformat()
+        scoped = _snapshot(
+            cursor, pool_id, epoch_id, "symbol-scope-conflicts", wallet="500",
+            fetched_at=signed_text,
+            raw_payload={
+                "open_orders": [{
+                    "symbol": "LINKUSDT", "clientOrderId": "foreign-open-order",
+                    "positionSide": "LONG", "side": "BUY",
+                }],
+                "positions": [{
+                    "symbol": "AVAXUSDT", "positionSide": "SHORT",
+                    "positionAmt": "1", "leverage": "10",
+                    "marginType": "isolated",
+                }],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, scoped, expected="500", observed="500",
+            source_fresh_at=signed_text,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        for request_id, instrument, padded in (
+            ("same-long", "BTCUSDT-PERP.BINANCE", True),
+            ("cross-target", "ETHUSDT-PERP.BINANCE", False),
+            ("exposure-target", "AVAXUSDT-PERP.BINANCE", False),
+            ("order-target", "LINKUSDT-PERP.BINANCE", False),
+            ("db-order-target", "DOTUSDT-PERP.BINANCE", False),
+        ):
+            with pytest.raises(Exception, match="symbol-wide risk mutation is unsafe"):
+                cursor.execute(
+                    "SELECT public.authorize_symbol_risk_configuration("
+                    "%s,%s,%s,'S3','symbol-scope-runner',"
+                    "clock_timestamp()+interval '5 minutes')",
+                    (
+                        reservations[request_id],
+                        f" {pool_key} " if padded else pool_key,
+                        f" {instrument} " if padded else instrument,
+                    ),
+                )
+        cursor.execute("RESET ROLE")
 
 
 def test_live_lease_after_reservation_race_denies_opposite_side_request(
@@ -3613,11 +4128,11 @@ def test_live_reservation_oversubscription_and_lease_fencing_fail_closed(
         )
         amended = cursor.fetchone()[0]
         assert Decimal(amended["held_quantity"]) == Decimal("30")
-        cursor.execute(
-            "SELECT public.begin_strategy_instrument_claim_release(%s)",
-            (first["reservation_id"],),
-        )
-        assert cursor.fetchone()[0]["claim_state"] == "RELEASING"
+        with pytest.raises(Exception, match="claim release is not proven safe"):
+            cursor.execute(
+                "SELECT public.begin_strategy_instrument_claim_release(%s)",
+                (first["reservation_id"],),
+            )
         with pytest.raises(Exception, match="permission denied"):
             cursor.execute(
                 "SELECT public.finalize_strategy_instrument_claim_release("
@@ -3687,7 +4202,7 @@ def test_live_reservation_oversubscription_and_lease_fencing_fail_closed(
         )
         bootstrap = cursor.fetchall()
         assert bootstrap == [
-            ("S3", first["reservation_id"], "RELEASING", "RELEASE_PENDING"),
+            ("S3", first["reservation_id"], "ACTIVE", "PARTIALLY_FILLED"),
             ("S3", unknown["reservation_id"], "RECOVERY_REQUIRED", "EXPIRED_BLOCKED"),
         ]
         cursor.execute("RESET ROLE")
@@ -3893,7 +4408,7 @@ def test_live_reservation_oversubscription_and_lease_fencing_fail_closed(
             "strategy_instrument_claims WHERE reservation_id=%s",
             (first["reservation_id"],),
         )
-        assert cursor.fetchone() == (first["reservation_id"], "RELEASING", "LONG")
+        assert cursor.fetchone() == (first["reservation_id"], "ACTIVE", "LONG")
 
 
 @pytest.mark.parametrize(

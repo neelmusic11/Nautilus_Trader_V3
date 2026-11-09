@@ -339,6 +339,47 @@ def test_decision_denies_every_other_request_symbol_lease_on_canonical_intent():
     assert "symbol risk configuration lease is held by another request" in decision
 
 
+def test_symbol_mutation_and_claim_release_are_closed_over_full_scope():
+    compact = _compact()
+    acquire = compact.split(
+        "create or replace function public.acquire_symbol_risk_configuration_lease", 1
+    )[1].split(
+        "alter function public.acquire_symbol_risk_configuration_lease", 1
+    )[0]
+    for marker in (
+        "order by symbol_claim.claim_id for update",
+        "order by symbol_reservation.reservation_id for update",
+        "order by symbol_order.id for update",
+        "symbol-wide risk mutation is unsafe",
+        "symbol_reservation.claim_id<>r.claim_id",
+        "symbol_claim.claim_id<>r.claim_id",
+        "open_orders",
+        "positions",
+    ):
+        assert marker in acquire
+    assert "function public._strategy_claim_release_projection" in compact
+    projection = compact.split(
+        "create or replace function public._strategy_claim_release_projection", 1
+    )[1].split("alter function public._strategy_claim_release_projection", 1)[0]
+    assert "linked.claim_id=p_claim_id" in projection
+    assert "linked.reservation_id<>p_target_reservation_id" in projection
+    assert "linked.state<>'released'" in projection
+    assert "pending increasing order" in projection
+    for function_name in (
+        "begin_strategy_instrument_claim_release",
+        "finalize_strategy_instrument_claim_release",
+    ):
+        function = compact.split(
+            f"create or replace function public.{function_name}", 1
+        )[1].split(f"alter function public.{function_name}", 1)[0]
+        assert "_strategy_claim_release_projection" in function
+    recovery = compact.split(
+        "create or replace function public.recover_orphaned_capital_reservation", 1
+    )[1].split("alter function public.recover_orphaned_capital_reservation", 1)[0]
+    assert "order by linked.reservation_id for update" in recovery
+    assert "surviving linked ownership" in recovery
+
+
 def test_symbol_lease_owner_instance_is_canonical_and_byte_exact():
     compact = _compact()
     acquire = compact.split(

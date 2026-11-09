@@ -1896,7 +1896,10 @@ AS $function$
 DECLARE r public.capital_reservations%ROWTYPE;
         c public.strategy_instrument_claims%ROWTYPE;
         existing public.symbol_risk_configuration_leases%ROWTYPE;
+        fresh public.account_reconciliation_runs%ROWTYPE;
+        snapshot public.venue_account_snapshots%ROWTYPE;
         v_generation bigint; v_lease_id uuid; shared_owner_claim boolean:=false;
+        symbol_unsafe boolean:=false;
 BEGIN
  SELECT * INTO r FROM public.capital_reservations
   WHERE reservation_id=p_reservation_id;
@@ -1906,6 +1909,20 @@ BEGIN
  PERFORM public.lock_accounting_pool_epoch(r.pool_id,r.epoch_id);
  PERFORM pg_advisory_xact_lock(hashtextextended(
   lower(r.pool_key)||E'\x1f'||upper(r.instrument_id),0));
+ PERFORM 1 FROM public.strategy_instrument_claims symbol_claim
+  WHERE lower(symbol_claim.pool_key)=lower(r.pool_key)
+    AND symbol_claim.epoch_id=r.epoch_id
+    AND upper(symbol_claim.instrument_id)=upper(r.instrument_id)
+  ORDER BY symbol_claim.claim_id FOR UPDATE;
+ PERFORM 1 FROM public.capital_reservations symbol_reservation
+  WHERE symbol_reservation.pool_id=r.pool_id
+    AND symbol_reservation.epoch_id=r.epoch_id
+    AND upper(symbol_reservation.instrument_id)=upper(r.instrument_id)
+  ORDER BY symbol_reservation.reservation_id FOR UPDATE;
+ PERFORM 1 FROM public.order_events symbol_order
+  WHERE symbol_order.pool_id=r.pool_id AND symbol_order.epoch_id=r.epoch_id
+    AND upper(symbol_order.instrument_id)=upper(r.instrument_id)
+  ORDER BY symbol_order.id FOR UPDATE;
  SELECT * INTO r FROM public.capital_reservations
   WHERE reservation_id=p_reservation_id FOR UPDATE;
  SELECT * INTO c FROM public.strategy_instrument_claims
@@ -1947,6 +1964,68 @@ BEGIN
    RAISE EXCEPTION 'symbol risk lease recovery is required'
     USING ERRCODE='40001';
   END IF;
+ END IF;
+ SELECT * INTO fresh FROM public.account_reconciliation_runs
+  WHERE pool_id=r.pool_id AND epoch_id=r.epoch_id
+    AND operation_kind='RECONCILIATION'
+  ORDER BY created_at DESC LIMIT 1;
+ SELECT * INTO snapshot FROM public.venue_account_snapshots
+  WHERE id=fresh.source_snapshot_id AND pool_id=r.pool_id AND epoch_id=r.epoch_id;
+ symbol_unsafe:=
+  EXISTS(SELECT 1 FROM public.strategy_instrument_claims symbol_claim
+   WHERE lower(symbol_claim.pool_key)=lower(r.pool_key)
+     AND symbol_claim.epoch_id=r.epoch_id
+     AND upper(symbol_claim.instrument_id)=upper(r.instrument_id)
+     AND symbol_claim.active AND symbol_claim.lifecycle_state<>'RELEASED'
+     AND symbol_claim.claim_id<>r.claim_id)
+  OR EXISTS(SELECT 1 FROM public.capital_reservations symbol_reservation
+   WHERE symbol_reservation.pool_id=r.pool_id
+     AND symbol_reservation.epoch_id=r.epoch_id
+     AND upper(symbol_reservation.instrument_id)=upper(r.instrument_id)
+     AND symbol_reservation.state<>'RELEASED'
+     AND symbol_reservation.claim_id<>r.claim_id)
+  OR EXISTS(
+   SELECT 1 FROM public.order_events symbol_order
+    WHERE symbol_order.pool_id=r.pool_id AND symbol_order.epoch_id=r.epoch_id
+      AND upper(symbol_order.instrument_id)=upper(r.instrument_id)
+      AND symbol_order.event_type NOT IN(
+       'ENTRY_INTENT','FILLED','CANCELED','CANCELLED','REJECTED','DENIED',
+       'EXPIRED','CLOSED')
+      AND NOT EXISTS(
+       SELECT 1 FROM public.order_events terminal
+        WHERE terminal.pool_id=symbol_order.pool_id
+          AND terminal.epoch_id=symbol_order.epoch_id
+          AND terminal.strategy_id=symbol_order.strategy_id
+          AND terminal.instrument_id=symbol_order.instrument_id
+          AND terminal.client_order_id=symbol_order.client_order_id
+          AND terminal.id>symbol_order.id
+          AND terminal.event_type IN(
+           'FILLED','CANCELED','CANCELLED','REJECTED','DENIED','EXPIRED','CLOSED')))
+  OR EXISTS(
+   SELECT 1 FROM jsonb_array_elements(CASE
+     WHEN jsonb_typeof(snapshot.raw_payload->'open_orders')='array'
+     THEN snapshot.raw_payload->'open_orders' ELSE '[]'::jsonb END) open_order
+    WHERE COALESCE(open_order->>'instrument_id',open_order->>'symbol') IN(
+      r.instrument_id,split_part(r.instrument_id,'-',1),
+      split_part(r.instrument_id,'.',1)))
+  OR EXISTS(
+   SELECT 1 FROM jsonb_array_elements(CASE
+     WHEN jsonb_typeof(snapshot.raw_payload->'positions')='array'
+     THEN snapshot.raw_payload->'positions' ELSE '[]'::jsonb END) position
+    WHERE COALESCE(position->>'instrument_id',position->>'symbol') IN(
+      r.instrument_id,split_part(r.instrument_id,'-',1),
+      split_part(r.instrument_id,'.',1))
+      AND CASE
+       WHEN COALESCE(position->>'quantity',position->>'positionAmt','')
+              ~ '^-?(0|[1-9][0-9]*)(\.[0-9]+)?$'
+       THEN (COALESCE(position->>'quantity',position->>'positionAmt'))::numeric<>0
+      ELSE true END
+      AND NOT (shared_owner_claim
+       AND upper(COALESCE(
+        position->>'position_side',position->>'positionSide',''))
+          =r.position_side));
+ IF symbol_unsafe THEN
+  RAISE EXCEPTION 'symbol-wide risk mutation is unsafe' USING ERRCODE='23514';
  END IF;
  IF EXISTS(SELECT 1 FROM public.symbol_risk_configuration_leases l WHERE l.pool_id=r.pool_id
    AND upper(instrument_id)=upper(r.instrument_id) AND state<>'RELEASED') THEN
@@ -2683,28 +2762,96 @@ $function$;
 ALTER FUNCTION public.expire_strategy_reservations(text) OWNER TO accounting_owner;
 REVOKE ALL ON FUNCTION public.expire_strategy_reservations(text) FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION public._strategy_claim_release_projection(
+ p_claim_id uuid,p_target_reservation_id uuid
+) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE target public.capital_reservations%ROWTYPE;
+        linked_nonreleased boolean:=false;
+        pending_increasing_order boolean:=false;
+BEGIN
+ SELECT * INTO target FROM public.capital_reservations
+  WHERE reservation_id=p_target_reservation_id AND claim_id=p_claim_id;
+ PERFORM 1 FROM public.capital_reservations linked
+  WHERE linked.claim_id=p_claim_id
+  ORDER BY linked.reservation_id FOR UPDATE;
+ PERFORM 1 FROM public.order_events linked_order
+  WHERE EXISTS(
+   SELECT 1 FROM public.capital_reservations linked
+    WHERE linked.claim_id=p_claim_id
+      AND linked.client_order_id=linked_order.client_order_id
+      AND linked.pool_id=linked_order.pool_id
+      AND linked.epoch_id=linked_order.epoch_id)
+  ORDER BY linked_order.id FOR UPDATE;
+ SELECT EXISTS(
+  SELECT 1 FROM public.capital_reservations linked
+   WHERE linked.claim_id=p_claim_id
+     AND linked.reservation_id<>p_target_reservation_id
+     AND linked.state<>'RELEASED')
+ INTO linked_nonreleased;
+ SELECT EXISTS(
+  SELECT 1 FROM public.order_events pending
+   WHERE pending.event_type NOT IN(
+      'ENTRY_INTENT','FILLED','CANCELED','CANCELLED','REJECTED','DENIED',
+      'EXPIRED','CLOSED')
+     AND EXISTS(
+      SELECT 1 FROM public.capital_reservations linked
+       WHERE linked.claim_id=p_claim_id
+         AND linked.pool_id=pending.pool_id AND linked.epoch_id=pending.epoch_id
+         AND linked.client_order_id=pending.client_order_id)
+     AND NOT EXISTS(
+      SELECT 1 FROM public.order_events terminal
+       WHERE terminal.pool_id=pending.pool_id AND terminal.epoch_id=pending.epoch_id
+         AND terminal.strategy_id=pending.strategy_id
+         AND terminal.instrument_id=pending.instrument_id
+         AND terminal.client_order_id=pending.client_order_id
+         AND terminal.id>pending.id
+         AND terminal.event_type IN(
+          'FILLED','CANCELED','CANCELLED','REJECTED','DENIED','EXPIRED','CLOSED')))
+ INTO pending_increasing_order;
+ RETURN jsonb_build_object(
+  'safe',target.reservation_id IS NOT NULL
+    AND target.held_quantity=0
+    AND NOT linked_nonreleased AND NOT pending_increasing_order,
+  'block_reason',CASE
+    WHEN target.reservation_id IS NULL THEN 'claim target association is missing'
+    WHEN target.held_quantity<>0 THEN 'target increasing order remains held'
+    WHEN linked_nonreleased THEN 'linked nonreleased reservation remains'
+    WHEN pending_increasing_order THEN 'pending increasing order remains'
+    ELSE NULL END);
+END
+$function$;
+ALTER FUNCTION public._strategy_claim_release_projection(uuid,uuid)
+ OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public._strategy_claim_release_projection(uuid,uuid) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION public.begin_strategy_instrument_claim_release(p_reservation_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE r public.capital_reservations%ROWTYPE; c public.strategy_instrument_claims%ROWTYPE;
+        projection jsonb;
 BEGIN
  SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_reservation_id;
  IF NOT FOUND THEN RAISE EXCEPTION 'reservation is missing' USING ERRCODE='23503'; END IF;
  PERFORM public.lock_accounting_pool_epoch(r.pool_id,r.epoch_id);
  SELECT * INTO c FROM public.strategy_instrument_claims WHERE claim_id=r.claim_id FOR UPDATE;
  SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_reservation_id FOR UPDATE;
- IF c.lifecycle_state='RELEASING' THEN
-  RETURN jsonb_build_object('claim_id',c.claim_id,'claim_state',c.lifecycle_state,'replayed',true);
- END IF;
+ projection:=public._strategy_claim_release_projection(c.claim_id,r.reservation_id);
  IF c.claim_id IS NULL OR c.reservation_id IS DISTINCT FROM r.reservation_id
     OR c.epoch_id IS DISTINCT FROM r.epoch_id
     OR lower(c.pool_key) IS DISTINCT FROM lower(r.pool_key)
     OR c.strategy_id IS DISTINCT FROM r.strategy_id
     OR upper(c.instrument_id) IS DISTINCT FROM upper(r.instrument_id)
     OR c.position_side IS DISTINCT FROM r.position_side
-    OR c.lifecycle_state NOT IN ('PROVISIONAL','ACTIVE') OR r.state='EXPIRED_BLOCKED' THEN
+    OR c.lifecycle_state NOT IN ('PROVISIONAL','ACTIVE','RELEASING')
+    OR r.state='EXPIRED_BLOCKED'
+    OR NOT COALESCE((projection->>'safe')::boolean,false) THEN
   RAISE EXCEPTION 'claim release is not proven safe' USING ERRCODE='23514'; END IF;
+ IF c.lifecycle_state='RELEASING' THEN
+  RETURN jsonb_build_object('claim_id',c.claim_id,'claim_state',c.lifecycle_state,'replayed',true);
+ END IF;
  UPDATE public.strategy_instrument_claims SET lifecycle_state='RELEASING',active=true,
   updated_at=clock_timestamp() WHERE claim_id=c.claim_id;
  UPDATE public.capital_reservations SET state='RELEASE_PENDING',updated_at=clock_timestamp()
@@ -2721,6 +2868,7 @@ CREATE OR REPLACE FUNCTION public.finalize_strategy_instrument_claim_release(
 SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE r public.capital_reservations%ROWTYPE; c public.strategy_instrument_claims%ROWTYPE;
+        projection jsonb;
 BEGIN
  SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_reservation_id;
  IF NOT FOUND THEN RAISE EXCEPTION 'reservation is missing' USING ERRCODE='23503'; END IF;
@@ -2729,21 +2877,25 @@ BEGIN
   WHERE claim_id=r.claim_id FOR UPDATE;
  SELECT * INTO r FROM public.capital_reservations
   WHERE reservation_id=p_reservation_id FOR UPDATE;
- IF c.lifecycle_state='RELEASED' THEN
-  RETURN jsonb_build_object('reservation_id',r.reservation_id,'state',r.state,
-    'claim_id',c.claim_id,'claim_state','RELEASED','replayed',true);
- END IF;
+ projection:=public._strategy_claim_release_projection(c.claim_id,r.reservation_id);
  IF c.claim_id IS NULL OR c.reservation_id IS DISTINCT FROM r.reservation_id
     OR c.epoch_id IS DISTINCT FROM r.epoch_id
     OR lower(c.pool_key) IS DISTINCT FROM lower(r.pool_key)
     OR c.strategy_id IS DISTINCT FROM r.strategy_id
     OR upper(c.instrument_id) IS DISTINCT FROM upper(r.instrument_id)
     OR c.position_side IS DISTINCT FROM r.position_side
-    OR c.lifecycle_state<>'RELEASING' OR r.state<>'RELEASE_PENDING'
+    OR c.lifecycle_state NOT IN('RELEASING','RELEASED')
+    OR r.state NOT IN('RELEASE_PENDING','RELEASED')
+    OR r.held_quantity<>0 OR r.committed_quantity<>0
+    OR NOT COALESCE((projection->>'safe')::boolean,false)
     OR p_terminal_venue_proof_at IS NULL
     OR p_terminal_venue_proof_at>clock_timestamp()
     OR p_reason IS NULL OR btrim(p_reason)='' THEN
   RAISE EXCEPTION 'claim finalization is stale' USING ERRCODE='40001'; END IF;
+ IF c.lifecycle_state='RELEASED' THEN
+  RETURN jsonb_build_object('reservation_id',r.reservation_id,'state',r.state,
+    'claim_id',c.claim_id,'claim_state','RELEASED','replayed',true);
+ END IF;
  UPDATE public.capital_reservations SET state='RELEASED',held_quantity=0,
   committed_quantity=0,binance_reflected_at=p_terminal_venue_proof_at,
   block_reason=p_reason,updated_at=clock_timestamp()
@@ -2844,6 +2996,21 @@ BEGIN
   RAISE EXCEPTION 'exact Spot reduction quantity conflicts with immutable fill'
    USING ERRCODE='23505';
  END IF;
+ UPDATE public.capital_reservations sell_reservation SET state='RELEASED',
+  held_quantity=0,committed_quantity=0,binance_reflected_at=clock_timestamp(),
+  block_reason='exact Spot sell fill and inventory reduction are proven',
+  updated_at=clock_timestamp()
+ WHERE sell_reservation.pool_id=p_pool_id
+   AND sell_reservation.epoch_id=p_epoch_id
+   AND sell_reservation.strategy_id=sell_fill.strategy_id
+   AND sell_reservation.instrument_id=sell_fill.instrument_id
+   AND sell_reservation.position_side='BOTH'
+   AND sell_reservation.order_class='SPOT_SELL'
+   AND sell_reservation.side='SELL'
+   AND sell_reservation.client_order_id=sell_fill.client_order_id
+   AND sell_reservation.venue_order_id=sell_fill.venue_order_id
+   AND sell_reservation.consumed_fill_evidence @> jsonb_build_array(
+        jsonb_build_object('order_event_id',sell_fill.id));
  FOR root IN
   WITH RECURSIVE lineage AS (
    SELECT sold.lot_id AS sold_lot_id,predecessor.lot_id AS node_lot_id,
@@ -3489,13 +3656,24 @@ SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE r public.capital_reservations%ROWTYPE;
         c public.strategy_instrument_claims%ROWTYPE;
-        shared_claim boolean:=false;
+        linked_remaining bigint:=0;
+        proven_surviving bigint:=0;
 BEGIN SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_reservation_id;
  IF NOT FOUND THEN RAISE EXCEPTION 'reservation is missing' USING ERRCODE='23503'; END IF;
  PERFORM public.lock_accounting_pool_epoch(r.pool_id,r.epoch_id);
- SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_reservation_id FOR UPDATE;
  SELECT * INTO c FROM public.strategy_instrument_claims WHERE claim_id=r.claim_id FOR UPDATE;
- shared_claim:=c.reservation_id IS DISTINCT FROM r.reservation_id;
+ PERFORM 1 FROM public.capital_reservations linked
+  WHERE linked.claim_id=r.claim_id
+  ORDER BY linked.reservation_id FOR UPDATE;
+ PERFORM 1 FROM public.order_events linked_order
+  WHERE EXISTS(
+   SELECT 1 FROM public.capital_reservations linked
+    WHERE linked.claim_id=r.claim_id
+      AND linked.pool_id=linked_order.pool_id
+      AND linked.epoch_id=linked_order.epoch_id
+      AND linked.client_order_id=linked_order.client_order_id)
+  ORDER BY linked_order.id FOR UPDATE;
+ SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_reservation_id FOR UPDATE;
  IF r.state NOT IN ('EXPIRED_BLOCKED','RELEASE_PENDING') OR r.committed_quantity<>0
     OR c.claim_id IS NULL
     OR c.epoch_id IS DISTINCT FROM r.epoch_id
@@ -3523,23 +3701,56 @@ BEGIN SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_re
    USING ERRCODE='23514'; END IF;
  UPDATE public.capital_reservations SET state='RELEASED',held_quantity=0,committed_quantity=0,
   block_reason=p_reason,updated_at=clock_timestamp() WHERE reservation_id=p_reservation_id RETURNING * INTO r;
- IF shared_claim THEN
+ SELECT count(*),count(*) FILTER (WHERE
+    linked.state IN('PARTIALLY_FILLED','FILLED')
+    AND linked.order_class='ENTRY_INCREASE'
+    AND linked.committed_quantity>0
+    AND NOT EXISTS(
+     SELECT 1 FROM public.order_events pending
+      WHERE pending.pool_id=linked.pool_id AND pending.epoch_id=linked.epoch_id
+        AND pending.strategy_id=linked.strategy_id
+        AND pending.instrument_id=linked.instrument_id
+        AND pending.client_order_id=linked.client_order_id
+        AND pending.event_type NOT IN(
+         'ENTRY_INTENT','FILLED','CANCELED','CANCELLED','REJECTED','DENIED',
+         'EXPIRED','CLOSED')
+        AND NOT EXISTS(
+         SELECT 1 FROM public.order_events terminal
+          WHERE terminal.pool_id=pending.pool_id
+            AND terminal.epoch_id=pending.epoch_id
+            AND terminal.strategy_id=pending.strategy_id
+            AND terminal.instrument_id=pending.instrument_id
+            AND terminal.client_order_id=pending.client_order_id
+            AND terminal.id>pending.id
+            AND terminal.event_type IN(
+             'FILLED','CANCELED','CANCELLED','REJECTED','DENIED','EXPIRED','CLOSED')))
+    AND EXISTS(
+     SELECT 1 FROM jsonb_array_elements(linked.consumed_fill_evidence) evidence(value)
+      JOIN public.order_events fill
+        ON fill.id=CASE
+          WHEN evidence.value->>'order_event_id' ~ '^[1-9][0-9]*$'
+          THEN (evidence.value->>'order_event_id')::bigint END
+       AND fill.pool_id=linked.pool_id AND fill.epoch_id=linked.epoch_id
+       AND fill.strategy_id=linked.strategy_id
+       AND fill.instrument_id=linked.instrument_id
+       AND fill.client_order_id=linked.client_order_id
+       AND fill.event_type='FILLED'
+      WHERE evidence.value->>'evidence_kind' IS NULL))
+  INTO linked_remaining,proven_surviving
+  FROM public.capital_reservations linked
+  WHERE linked.claim_id=c.claim_id AND linked.state<>'RELEASED';
+ IF linked_remaining=0 THEN
+  UPDATE public.strategy_instrument_claims SET lifecycle_state='RELEASED',active=false,
+   released_at=clock_timestamp(),note='no linked nonreleased reservation remains',
+   updated_at=clock_timestamp() WHERE claim_id=r.claim_id;
+ ELSIF proven_surviving=linked_remaining THEN
   UPDATE public.strategy_instrument_claims SET lifecycle_state='ACTIVE',active=true,
-   released_at=NULL,note='reused reservation proven no-submit; origin preserved',
-   updated_at=clock_timestamp()
-   WHERE claim_id=r.claim_id AND lifecycle_state='RECOVERY_REQUIRED'
-    AND EXISTS(SELECT 1 FROM public.capital_reservations origin
-     WHERE origin.reservation_id=c.reservation_id AND origin.claim_id=c.claim_id
-      AND origin.state NOT IN ('EXPIRED_BLOCKED','RELEASED'));
-  UPDATE public.strategy_instrument_claims SET lifecycle_state='RELEASED',active=false,
-   released_at=clock_timestamp(),updated_at=clock_timestamp()
-   WHERE claim_id=r.claim_id AND lifecycle_state='RECOVERY_REQUIRED'
-    AND NOT EXISTS(SELECT 1 FROM public.capital_reservations linked
-     WHERE linked.claim_id=c.claim_id AND linked.state<>'RELEASED');
+   released_at=NULL,note='surviving linked ownership is proven by exact fill evidence',
+   updated_at=clock_timestamp() WHERE claim_id=r.claim_id;
  ELSE
-  UPDATE public.strategy_instrument_claims SET lifecycle_state='RELEASED',active=false,
-   released_at=clock_timestamp(),updated_at=clock_timestamp()
-   WHERE claim_id=r.claim_id AND lifecycle_state='RECOVERY_REQUIRED';
+  UPDATE public.strategy_instrument_claims SET lifecycle_state='RECOVERY_REQUIRED',active=true,
+   released_at=NULL,note='surviving linked ownership is unproven or mixed',
+   updated_at=clock_timestamp() WHERE claim_id=r.claim_id;
  END IF;
  RETURN jsonb_build_object('reservation_id',r.reservation_id,'state',r.state);
 END
@@ -3850,6 +4061,7 @@ DROP FUNCTION public.recover_strategy_instrument_claim(uuid,text,timestamptz,tex
 DROP FUNCTION public.release_spot_buy_commitments_from_reduction(uuid,uuid,bigint);
 DROP FUNCTION public.finalize_strategy_instrument_claim_release(uuid,timestamptz,text);
 DROP FUNCTION public.begin_strategy_instrument_claim_release(uuid);
+DROP FUNCTION public._strategy_claim_release_projection(uuid,uuid);
 DROP FUNCTION public.expire_strategy_reservations(text);
 DROP FUNCTION public.release_strategy_reservation(uuid,timestamptz,text);
 DROP FUNCTION public.amend_strategy_reservation(uuid,numeric,numeric,timestamptz);

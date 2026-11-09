@@ -277,6 +277,9 @@ REVOKE EXECUTE ON FUNCTION public.release_strategy_reservation(uuid,timestamptz,
   public.finalize_strategy_instrument_claim_release(uuid,timestamptz,text),
   public.recover_strategy_instrument_claim(uuid,text,timestamptz,text)
 FROM strategy_user;
+REVOKE ALL ON FUNCTION public._strategy_claim_release_projection(uuid,uuid)
+FROM PUBLIC, strategy_user, accounting_manager, accounting_coordinator,
+  accounting_ingest, accounting_reader;
 GRANT EXECUTE ON FUNCTION public.read_strategy_reservation_bootstrap(text,text)
 TO strategy_user;
 GRANT EXECUTE ON FUNCTION public.create_capital_adjustment_preview(
