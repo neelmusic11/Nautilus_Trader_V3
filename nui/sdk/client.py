@@ -312,6 +312,8 @@ class NautilusUIClient:
             raise TypeError(f"{name} must be Decimal, got {type(value).__name__}")
         if not value.is_finite():
             raise ValueError(f"{name} must be finite")
+        if value == 0:
+            return Decimal(0)
         sign, digits, exponent = value.as_tuple()
         digits = list(digits)
         while exponent < 0 and digits and digits[-1] == 0:
@@ -615,12 +617,57 @@ class NautilusUIClient:
             str(side).strip().upper(),
         )
 
-    @staticmethod
-    def _validate_reservation_observation(decision: dict[str, Any]) -> None:
-        if not isinstance(decision.get("eligible"), bool):
+    @classmethod
+    def _validate_reservation_observation(cls, decision: dict[str, Any]) -> None:
+        comparison_fields = (
+            "eligible",
+            "block_reason",
+            "approved_order_quantity",
+            "approved_reservation_requirement",
+            "capital_policy_hash",
+            "epoch_id",
+        )
+        missing = [field_name for field_name in comparison_fields if field_name not in decision]
+        if missing:
+            raise RuntimeError(
+                "reservation evaluation omitted comparison fields: " + ", ".join(missing)
+            )
+        eligible = decision["eligible"]
+        if not isinstance(eligible, bool):
             raise RuntimeError("reservation evaluation omitted exact eligibility")
-        if "block_reason" not in decision:
-            raise RuntimeError("reservation evaluation omitted its block reason")
+        block_reason = decision["block_reason"]
+        if eligible:
+            if block_reason is not None:
+                raise RuntimeError("eligible reservation evaluation contains a block reason")
+        elif not isinstance(block_reason, str) or not block_reason.strip():
+            raise RuntimeError("ineligible reservation evaluation omitted its block reason")
+        for field_name in (
+            "approved_order_quantity",
+            "approved_reservation_requirement",
+        ):
+            value = decision[field_name]
+            if value is None:
+                if eligible:
+                    raise RuntimeError(
+                        f"eligible reservation evaluation omitted exact {field_name}"
+                    )
+                continue
+            try:
+                cls._require_decimal(field_name, value, positive=True)
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError(str(exc)) from exc
+        for field_name in ("capital_policy_hash", "epoch_id"):
+            value = decision[field_name]
+            if value is None:
+                if eligible:
+                    raise RuntimeError(
+                        f"eligible reservation evaluation omitted exact {field_name}"
+                    )
+                continue
+            if not isinstance(value, str) or not value.strip():
+                raise RuntimeError(
+                    f"reservation evaluation returned invalid {field_name} evidence"
+                )
 
     @classmethod
     def _validate_reservation_authorization(

@@ -55,8 +55,23 @@ class _BootstrapConnection(_Connection):
         return _MultiResult(rows)
 
 
+def _exact_json(value) -> str:
+    """Render psycopg-style JSON text without introducing binary floats."""
+    if isinstance(value, Decimal):
+        return format(value, "f")
+    if isinstance(value, dict):
+        fields = (
+            f"{json.dumps(str(key))}:{_exact_json(child)}"
+            for key, child in value.items()
+        )
+        return "{" + ",".join(fields) + "}"
+    if isinstance(value, (list, tuple)):
+        return "[" + ",".join(_exact_json(child) for child in value) + "]"
+    return json.dumps(value, separators=(",", ":"))
+
+
 def _jsonb_row(payload: dict) -> tuple[str]:
-    return (json.dumps(payload, separators=(",", ":")),)
+    return (_exact_json(payload),)
 
 
 def _reservation_kwargs() -> dict:
@@ -76,8 +91,8 @@ def _eligible_decision(**overrides) -> dict:
     decision = {
         "eligible": True,
         "block_reason": None,
-        "approved_order_quantity": 0.001234567890123456,
-        "approved_reservation_requirement": 4.234567890123456789,
+        "approved_order_quantity": Decimal("0.001234567890123456"),
+        "approved_reservation_requirement": Decimal("4.234567890123456789"),
         "reservation_asset": "USDT",
         "capital_policy_hash": "a" * 64,
         "epoch_id": "00000000-0000-0000-0000-000000000001",
@@ -187,6 +202,24 @@ def test_shadow_entry_intent_normalizes_exact_trailing_zero_evidence(monkeypatch
 
     assert client.record_strategy_entry_intent(**kwargs) is True
     assert connection.calls[0][1][8] == Decimal("1")
+
+
+@pytest.mark.parametrize("value", [Decimal("0E-20"), Decimal("-0E-40")])
+def test_numeric_zero_with_any_finite_exponent_normalizes_safely(value):
+    normalized = NautilusUIClient._normalize_decimal("value", value)
+
+    assert normalized == Decimal("0")
+    assert normalized.as_tuple().exponent >= -18
+    assert normalized.is_signed() is False
+
+
+@pytest.mark.parametrize(
+    "value",
+    [Decimal("0.0000000000000000001"), Decimal("100000000000000000000")],
+)
+def test_numeric_nonzero_still_rejects_unrepresentable_precision_or_width(value):
+    with pytest.raises(ValueError, match=r"NUMERIC\(38,18\)"):
+        NautilusUIClient._normalize_decimal("value", value)
 
 
 def test_shadow_entry_intent_records_paired_unknown_leverage_evidence(monkeypatch):
@@ -445,7 +478,9 @@ def test_prepare_reservation_observe_evaluates_once_and_returns_original_quantit
     assert prepared.observation["eligible"] is True
     assert prepared.observation["approved_order_quantity"] == desired_quantity
     assert isinstance(prepared.observation["approved_order_quantity"], Decimal)
-    assert isinstance(prepared.observation["approved_reservation_requirement"], Decimal)
+    assert prepared.observation["approved_reservation_requirement"] == Decimal(
+        "4.234567890123456789"
+    )
     assert all(not isinstance(value, float) for value in prepared.observation.values())
     assert len(connection.calls) == 1
     sql, params = connection.calls[0]
@@ -495,6 +530,89 @@ def test_prepare_reservation_observe_preserves_ineligible_diagnostic_without_aut
     assert connection.rollbacks == 1
 
 
+def test_prepare_reservation_observe_preserves_early_ineligible_null_comparison_fields(
+    monkeypatch,
+):
+    client = NautilusUIClient("S3", "S3")
+    decision = _eligible_decision(
+        eligible=False,
+        block_reason="active epoch missing",
+        approved_order_quantity=None,
+        approved_reservation_requirement=None,
+        capital_policy_hash=None,
+        epoch_id=None,
+        reservation_id=None,
+        claim_id=None,
+        state=None,
+    )
+    connection = _Connection(rows=[_jsonb_row(decision)])
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "observe")
+    monkeypatch.setattr(client, "_conn", lambda: connection)
+
+    prepared = client.prepare_strategy_capital_reservation(**_reservation_kwargs())
+
+    assert prepared.observation is not None
+    assert prepared.observation["eligible"] is False
+    assert prepared.observation["block_reason"] == "active epoch missing"
+    assert prepared.observation["approved_order_quantity"] is None
+    assert prepared.observation["approved_reservation_requirement"] is None
+    assert prepared.observation["capital_policy_hash"] is None
+    assert prepared.observation["epoch_id"] is None
+    assert connection.commits == 0
+    assert connection.rollbacks == 1
+
+
+@pytest.mark.parametrize(
+    "decision",
+    [
+        {
+            key: value
+            for key, value in _eligible_decision().items()
+            if key != "approved_reservation_requirement"
+        },
+        _eligible_decision(block_reason="unexpected denial"),
+        _eligible_decision(approved_order_quantity=None),
+        _eligible_decision(capital_policy_hash=None),
+        _eligible_decision(epoch_id=None),
+        _eligible_decision(
+            eligible=False,
+            block_reason=None,
+            approved_order_quantity=None,
+            approved_reservation_requirement=None,
+            capital_policy_hash=None,
+            epoch_id=None,
+        ),
+        _eligible_decision(
+            eligible=False,
+            block_reason="immutable intent is missing",
+            approved_order_quantity="0.001234567890123456",
+            approved_reservation_requirement=None,
+            capital_policy_hash=None,
+            epoch_id="00000000-0000-0000-0000-000000000001",
+        ),
+    ],
+)
+def test_prepare_reservation_observe_malformed_comparison_shape_fails_diagnostic_safely(
+    monkeypatch,
+    caplog,
+    decision,
+):
+    client = NautilusUIClient("S3", "S3")
+    connection = _Connection(rows=[_jsonb_row(decision)])
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "observe")
+    monkeypatch.setattr(client, "_conn", lambda: connection)
+    kwargs = _reservation_kwargs()
+
+    prepared = client.prepare_strategy_capital_reservation(**kwargs)
+
+    assert prepared.submitted_quantity is kwargs["desired_quantity"]
+    assert prepared.observation is None
+    assert prepared.authorization is None
+    assert connection.commits == 0
+    assert connection.rollbacks == 1
+    assert "observe reservation evaluation unavailable" in caplog.text.lower()
+
+
 def test_prepare_reservation_observe_database_failure_is_fail_open_and_rolls_back(
     monkeypatch,
     caplog,
@@ -533,7 +651,7 @@ def test_prepare_reservation_enforce_returns_only_exact_durable_authorization(mo
     assert prepared.mode == "enforce"
     assert prepared.submitted_quantity == kwargs["desired_quantity"]
     assert isinstance(prepared.submitted_quantity, Decimal)
-    assert prepared.approved_reservation_requirement == Decimal("4.234567890123457")
+    assert prepared.approved_reservation_requirement == Decimal("4.234567890123456789")
     assert prepared.reservation_id == "00000000-0000-0000-0000-000000000002"
     assert prepared.claim_id == "00000000-0000-0000-0000-000000000003"
     assert prepared.observation is None
@@ -567,7 +685,7 @@ def test_prepare_reservation_enforce_accepts_exact_held_replay_contract(monkeypa
 
     assert prepared.authorization["replayed"] is True
     assert prepared.authorization["state"] == "HELD"
-    assert prepared.approved_reservation_requirement == Decimal("4.234567890123457")
+    assert prepared.approved_reservation_requirement == Decimal("4.234567890123456789")
     assert connection.commits == 1
     assert connection.rollbacks == 0
 
@@ -576,7 +694,7 @@ def test_prepare_reservation_enforce_accepts_exact_held_replay_contract(monkeypa
     "decision",
     [
         _eligible_decision(eligible=False, block_reason="insufficient headroom"),
-        _eligible_decision(approved_order_quantity=0.002),
+        _eligible_decision(approved_order_quantity=Decimal("0.002")),
         _eligible_decision(reservation_id=None),
         _eligible_decision(claim_id=None),
         _eligible_decision(approved_reservation_requirement=None),
@@ -617,7 +735,7 @@ def test_prepare_reservation_enforce_rejects_float_before_database_access(monkey
 def test_prepare_reservation_enforce_rejects_unrepresentable_replay_and_rolls_back(monkeypatch):
     client = NautilusUIClient("S3", "S3")
     decision = _eligible_decision(
-        approved_order_quantity=0.0012345678901234567,
+        approved_order_quantity=Decimal("0.0012345678901234567"),
     )
     connection = _Connection(rows=[_jsonb_row(decision)])
     monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
@@ -704,7 +822,7 @@ def test_mutating_lifecycle_methods_are_exact_noops_outside_enforce(monkeypatch,
             {
                 "reservation_id": "reservation-1",
                 "state": "PARTIALLY_FILLED",
-                "held_quantity": 3.25,
+                "held_quantity": Decimal("3.250000000000000000"),
                 "committed_quantity": 1,
                 "replayed": False,
             },
@@ -721,7 +839,7 @@ def test_mutating_lifecycle_methods_are_exact_noops_outside_enforce(monkeypatch,
             {
                 "reservation_id": "reservation-1",
                 "state": "PARTIALLY_FILLED",
-                "held_quantity": 2.5,
+                "held_quantity": Decimal("2.500000000000000000"),
                 "committed_quantity": 1,
             },
         ),
