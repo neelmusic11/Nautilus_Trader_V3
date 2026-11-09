@@ -983,6 +983,21 @@ class AccountingRepository:
                 released += 1
         return {"candidates": len(candidates), "released": released}
 
+    def sweep_expired_symbol_risk_configuration_leases(
+        self, *, pool_key: str,
+    ) -> int:
+        """Fence every expired HELD or MUTATING lease before release handling."""
+        with self.connection:
+            with self.connection.cursor() as cur:
+                cur.execute(
+                    "SELECT public.expire_symbol_risk_configuration_leases(%s)",
+                    (pool_key,),
+                )
+                row = cur.fetchone()
+        if row is None or not isinstance(row[0], int) or row[0] < 0:
+            raise RuntimeError("protected symbol lease expiry result is malformed")
+        return row[0]
+
     def source_event_ids(
         self, *, pool_id: str, epoch_id: str, identities: Iterable[str]
     ) -> dict[str, int]:

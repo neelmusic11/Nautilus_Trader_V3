@@ -684,6 +684,9 @@ class ObservationCoordinator:
                 ),
                 projection_verified=projection_verified,
             )
+            self.repository.sweep_expired_symbol_risk_configuration_leases(
+                pool_key=self.pool_key,
+            )
             self.repository.reconcile_symbol_risk_configuration_leases(
                 pool_id=pool_id, epoch_id=epoch_id,
                 signed_readback_at=signed_readback_at,
@@ -1193,6 +1196,9 @@ class SpotObservationCoordinator:
                 self.ledger_mode == "active" and not authorization_blocked
                 and epoch.state == "ACTIVE"
             ), projection_verified=projection_verified,
+        )
+        self.repository.sweep_expired_symbol_risk_configuration_leases(
+            pool_key=self.pool_key,
         )
         self.repository.reconcile_symbol_risk_configuration_leases(
             pool_id=pool_id, epoch_id=epoch_id,

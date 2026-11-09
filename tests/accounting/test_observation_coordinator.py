@@ -530,6 +530,19 @@ def test_repository_releases_symbol_leases_only_through_protected_functions():
     assert "UPDATE public.symbol_risk_configuration_leases" not in sql
 
 
+def test_repository_sweeps_expired_symbol_leases_only_through_protected_function():
+    conn = Connection(rows=[(2,)])
+    repo = repository.AccountingRepository(conn, revision="revision-evidence")
+
+    assert repo.sweep_expired_symbol_risk_configuration_leases(
+        pool_key="binance-futures-main",
+    ) == 2
+    sql = " ".join(call[0] for call in conn.calls)
+    assert "expire_symbol_risk_configuration_leases" in sql
+    assert "FROM public.symbol_risk_configuration_leases" not in sql
+    assert "UPDATE public.symbol_risk_configuration_leases" not in sql
+
+
 def test_ensure_pool_is_provisional_until_observation_cycle_commits():
     conn = Connection(rows=[("pool-id",)])
     repo = repository.AccountingRepository(conn, revision="revision-7")
@@ -985,6 +998,10 @@ class LedgerFakeRepository(FakeRepository):
         ))
         return {"candidates": 0, "released": 0}
 
+    def sweep_expired_symbol_risk_configuration_leases(self, *, pool_key):
+        self.calls.append(("expired_symbol_leases", pool_key))
+        return 0
+
     def reconcile_capital_reservations(self, *, pool_id, epoch_id):
         self.calls.append(("capital_reservations", pool_id, epoch_id))
         return {"candidates": 0, "reflected": 0, "finalized": 0}
@@ -1148,7 +1165,14 @@ def test_shadow_ledger_cycle_is_reachable_replay_safe_and_records_snapshot_recon
         index for index, call in enumerate(repo.calls)
         if call[0] == "capital_reservations"
     )
-    assert first_reconciliation < first_lease_release < first_reservation_reconciliation
+    first_expiry_sweep = next(
+        index for index, call in enumerate(repo.calls)
+        if call[0] == "expired_symbol_leases"
+    )
+    assert (
+        first_reconciliation < first_expiry_sweep
+        < first_lease_release < first_reservation_reconciliation
+    )
     assert len([call for call in repo.calls if call[0] == "rebuild"]) == 4
     assert not any(call[0] == "ensure_epoch" for call in repo.calls)
     assert ("state", "ELIGIBLE", None) in repo.calls

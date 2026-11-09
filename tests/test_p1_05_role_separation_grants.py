@@ -110,6 +110,10 @@ def test_phase4_reservation_grants_are_named_capabilities_without_direct_dml():
         in NSQL
     )
     assert (
+        "revoke execute on function public.expire_symbol_risk_configuration_leases(text) "
+        "from strategy_user, accounting_manager, accounting_ingest" in NSQL
+    )
+    assert (
         "public.release_spot_buy_commitments_from_reduction(uuid,uuid,bigint) "
         "from strategy_user, accounting_manager" in NSQL
     )

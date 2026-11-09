@@ -249,6 +249,8 @@ GRANT EXECUTE ON FUNCTION public.read_capital_reservation_reconciliation_candida
 TO accounting_coordinator;
 GRANT EXECUTE ON FUNCTION public.expire_symbol_risk_configuration_leases(text)
 TO accounting_coordinator;
+REVOKE EXECUTE ON FUNCTION public.expire_symbol_risk_configuration_leases(text)
+FROM strategy_user, accounting_manager, accounting_ingest;
 GRANT EXECUTE ON FUNCTION public.release_symbol_risk_configuration(uuid,bigint,timestamptz)
 TO accounting_coordinator;
 GRANT EXECUTE ON FUNCTION public.read_symbol_risk_configuration_release_candidates(

@@ -1790,7 +1790,7 @@ BEGIN
  PERFORM public.lock_accounting_pool_epoch(p.id,e.id);
  UPDATE public.symbol_risk_configuration_leases
   SET state='RECOVERY_REQUIRED',updated_at=clock_timestamp()
-  WHERE pool_id=p.id AND epoch_id=e.id AND state='HELD'
+  WHERE pool_id=p.id AND epoch_id=e.id AND state IN('HELD','MUTATING')
    AND expires_at<=clock_timestamp();
  GET DIAGNOSTICS affected=ROW_COUNT;
  RETURN affected;
@@ -2869,7 +2869,8 @@ BEGIN
  SELECT * INTO snapshot FROM public.venue_account_snapshots
   WHERE id=fresh.source_snapshot_id AND pool_id=l.pool_id AND epoch_id=l.epoch_id;
  durable_readback:=p_signed_readback_at IS NOT NULL
-   AND l.state IN('HELD','MUTATING') AND l.expires_at>clock_timestamp()
+   AND l.state IN('HELD','MUTATING','RECOVERY_REQUIRED')
+   AND (l.state='RECOVERY_REQUIRED' OR l.expires_at>clock_timestamp())
    AND fresh.id IS NOT NULL AND snapshot.id IS NOT NULL
    AND fresh.status IS NOT DISTINCT FROM 'HEALTHY'
    AND snapshot.freshness_state IS NOT DISTINCT FROM 'FRESH'
@@ -2879,7 +2880,7 @@ BEGIN
    AND snapshot.source_event_time>=clock_timestamp()-interval '30 seconds'
    AND snapshot.fetched_at<=clock_timestamp()+interval '1 second'
    AND snapshot.source_event_time<=clock_timestamp()+interval '1 second'
-   AND snapshot.fetched_at>CASE WHEN l.state='MUTATING'
+   AND snapshot.fetched_at>CASE WHEN l.state IN('MUTATING','RECOVERY_REQUIRED')
      THEN l.updated_at ELSE l.created_at END;
  IF pool.pool_kind='FUTURES' AND r.reservation_id IS NOT NULL
     AND intent.id IS NOT NULL AND intent.requested_leverage IS NOT NULL
@@ -3059,15 +3060,28 @@ CREATE OR REPLACE FUNCTION public.recover_symbol_risk_configuration(
 SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE l public.symbol_risk_configuration_leases%ROWTYPE;
+        proof jsonb;
 BEGIN
  SELECT * INTO l FROM public.symbol_risk_configuration_leases WHERE lease_id=p_lease_id;
  IF NOT FOUND THEN RAISE EXCEPTION 'symbol lease is missing' USING ERRCODE='23503'; END IF;
  PERFORM public.lock_accounting_pool_epoch(l.pool_id,l.epoch_id);
  SELECT * INTO l FROM public.symbol_risk_configuration_leases WHERE lease_id=p_lease_id FOR UPDATE;
- IF l.fencing_generation<>p_generation OR l.state<>'RECOVERY_REQUIRED'
-    OR p_signed_readback_at IS NULL OR p_signed_readback_at>clock_timestamp()
-    OR p_signed_readback_at<l.updated_at
-    OR p_signed_readback_at<clock_timestamp()-interval '30 seconds'
+ IF l.fencing_generation<>p_generation THEN
+  RAISE EXCEPTION 'symbol lease recovery fencing conflict' USING ERRCODE='40001';
+ END IF;
+ IF l.state='RELEASED' THEN
+  IF p_signed_readback_at IS DISTINCT FROM l.confirmed_at THEN
+   RAISE EXCEPTION 'symbol lease recovery replay conflicts with durable signed readback'
+    USING ERRCODE='40001';
+  END IF;
+  RETURN jsonb_build_object('lease_id',p_lease_id,
+   'fencing_generation',p_generation,'state','RELEASED',
+   'confirmed_at',l.confirmed_at,'replayed',true);
+ END IF;
+ proof:=public._symbol_risk_configuration_release_proof(
+   p_lease_id,p_signed_readback_at);
+ IF l.state<>'RECOVERY_REQUIRED'
+    OR NOT COALESCE((proof->>'release_ready')::boolean,false)
     OR NOT EXISTS(SELECT 1 FROM public.capital_reservations r
       JOIN public.strategy_instrument_claims c
         ON c.reservation_id=r.reservation_id
@@ -3077,18 +3091,20 @@ BEGIN
        AND r.strategy_id=l.owner_strategy_id
        AND upper(r.instrument_id)=upper(l.instrument_id)
        AND r.state='HELD' AND r.held_quantity>0 AND r.committed_quantity=0
-       AND r.client_order_id IS NULL AND r.venue_order_id IS NULL
+       AND r.client_order_id IS NOT NULL AND r.venue_order_id IS NULL
        AND c.active AND c.lifecycle_state='PROVISIONAL'
        AND c.pool_key=r.pool_key AND c.epoch_id=r.epoch_id
        AND c.strategy_id=r.strategy_id
        AND upper(c.instrument_id)=upper(r.instrument_id))
     OR p_reason IS NULL OR btrim(p_reason)='' THEN
-  RAISE EXCEPTION 'symbol lease recovery lacks fenced signed readback' USING ERRCODE='23514';
+  RAISE EXCEPTION 'symbol lease recovery lacks fenced signed readback or durable signed readback'
+   USING ERRCODE='23514';
  END IF;
  UPDATE public.symbol_risk_configuration_leases SET state='RELEASED',
   confirmed_at=p_signed_readback_at,mutation_kind=COALESCE(mutation_kind,p_reason),
   updated_at=clock_timestamp() WHERE lease_id=p_lease_id;
- RETURN jsonb_build_object('lease_id',p_lease_id,'fencing_generation',p_generation,'state','RELEASED');
+ RETURN jsonb_build_object('lease_id',p_lease_id,'fencing_generation',p_generation,
+  'state','RELEASED','confirmed_at',p_signed_readback_at,'replayed',false);
 END
 $function$;
 ALTER FUNCTION public.recover_symbol_risk_configuration(uuid,bigint,timestamptz,text)
@@ -3357,6 +3373,8 @@ GRANT EXECUTE ON FUNCTION public.read_capital_reservation_reconciliation_candida
  TO accounting_coordinator;
 GRANT EXECUTE ON FUNCTION public.expire_symbol_risk_configuration_leases(text)
  TO accounting_coordinator;
+REVOKE EXECUTE ON FUNCTION public.expire_symbol_risk_configuration_leases(text)
+ FROM strategy_user,accounting_manager,accounting_ingest;
 GRANT EXECUTE ON FUNCTION public.release_symbol_risk_configuration(uuid,bigint,timestamptz)
  TO accounting_coordinator;
 GRANT EXECUTE ON FUNCTION public.read_symbol_risk_configuration_release_candidates(

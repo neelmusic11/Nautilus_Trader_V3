@@ -2362,16 +2362,48 @@ def test_live_reservation_oversubscription_and_lease_fencing_fail_closed(
             )
         cursor.execute("RESET ROLE")
         cursor.execute(
-            "UPDATE capital_reservations SET state='HELD',client_order_id=NULL "
-            "WHERE reservation_id=%s", (lease_reservation["reservation_id"],),
+            "UPDATE capital_reservations SET state='HELD',"
+            "client_order_id='lease-client' WHERE reservation_id=%s",
+            (lease_reservation["reservation_id"],),
+        )
+        recovery_at = datetime.now(timezone.utc)
+        recovery_text = recovery_at.isoformat()
+        recovery_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "lease-recovery", wallet="500",
+            fetched_at=recovery_text,
+            raw_payload={
+                "open_orders": [],
+                "positions": [{
+                    "symbol": "ADAUSDT", "position_side": "LONG", "quantity": "0",
+                    "leverage": "10", "margin_mode": "ISOLATED",
+                }],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, recovery_snapshot, expected="500", observed="500",
+            source_fresh_at=recovery_text,
         )
         cursor.execute("SET ROLE accounting_manager")
         cursor.execute(
             "SELECT public.recover_symbol_risk_configuration("
-            "%s,1,clock_timestamp(),'signed leverage readback')",
-            (lease["lease_id"],),
+            "%s,1,%s,'signed leverage readback')",
+            (lease["lease_id"], recovery_at),
         )
-        assert cursor.fetchone()[0]["state"] == "RELEASED"
+        recovered = cursor.fetchone()[0]
+        assert recovered["state"] == "RELEASED"
+        assert recovered["replayed"] is False
+        cursor.execute(
+            "SELECT public.recover_symbol_risk_configuration("
+            "%s,1,%s,'signed leverage readback')",
+            (lease["lease_id"], recovery_at),
+        )
+        assert cursor.fetchone()[0]["replayed"] is True
+        with pytest.raises(Exception, match="replay conflicts"):
+            cursor.execute(
+                "SELECT public.recover_symbol_risk_configuration("
+                "%s,1,%s,'conflicting readback')",
+                (lease["lease_id"], recovery_at + timedelta(milliseconds=1)),
+            )
         cursor.execute("RESET ROLE")
         cursor.execute("SET ROLE strategy_user")
         cursor.execute(
@@ -2877,3 +2909,175 @@ def test_live_signed_reconciliation_releases_lease_through_repository_after_rest
         state, confirmed_at = cursor.fetchone()
         assert state == "RELEASED"
         assert confirmed_at == signed_readback_at
+
+
+def test_live_coordinator_sweeps_held_and_mutating_expiry_before_durable_recovery(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    pool_key = f"lease-expiry-sweep-{uuid.uuid4().hex[:8]}"
+    leases = {}
+    reservations = {}
+    instruments = {
+        "held": "AVAXUSDT-PERP.BINANCE",
+        "mutating": "LINKUSDT-PERP.BINANCE",
+    }
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        initial_at = datetime.now(timezone.utc)
+        initial_text = initial_at.isoformat()
+        initial = _snapshot(
+            cursor, pool_id, epoch_id, "lease-expiry-initial", wallet="500",
+            fetched_at=initial_text,
+        )
+        _reconcile(
+            cursor, epoch_id, initial, expected="500", observed="500",
+            source_fresh_at=initial_text,
+        )
+        for label, instrument in instruments.items():
+            cursor.execute("SET ROLE strategy_user")
+            _entry_intent(
+                cursor, pool_key, f"lease-expiry-{label}",
+                f"lease-expiry-{label}-client", instrument,
+                notional="100", leverage="10",
+            )
+            cursor.execute(
+                "SELECT public.reserve_strategy_capital("
+                "%s,'S3',%s,%s,'LONG','ENTRY_INCREASE','BUY',"
+                "clock_timestamp()+interval '5 minutes')",
+                (pool_key, f"lease-expiry-{label}", instrument),
+            )
+            reservations[label] = cursor.fetchone()[0]
+            cursor.execute(
+                "SELECT public.authorize_symbol_risk_configuration("
+                "%s,%s,%s,'S3',%s,clock_timestamp()+interval '5 minutes')",
+                (
+                    reservations[label]["reservation_id"], pool_key, instrument,
+                    f"runner-expiry-{label}",
+                ),
+            )
+            leases[label] = cursor.fetchone()[0]
+            if label == "mutating":
+                cursor.execute(
+                    "SELECT public.commit_symbol_risk_configuration(%s,1,'LEVERAGE')",
+                    (leases[label]["lease_id"],),
+                )
+                assert cursor.fetchone()[0]["state"] == "MUTATING"
+            cursor.execute("RESET ROLE")
+        cursor.execute(
+            "UPDATE symbol_risk_configuration_leases SET expires_at="
+            "clock_timestamp()-interval '1 second' WHERE lease_id IN(%s,%s)",
+            (leases["held"]["lease_id"], leases["mutating"]["lease_id"]),
+        )
+        cursor.execute("SET ROLE accounting_coordinator")
+
+    restarted = coordinator_repository.AccountingRepository(
+        connection, revision="lease-expiry-restart",
+    )
+    assert restarted.sweep_expired_symbol_risk_configuration_leases(
+        pool_key=pool_key,
+    ) == 2
+    assert restarted.sweep_expired_symbol_risk_configuration_leases(
+        pool_key=pool_key,
+    ) == 0
+    with connection.cursor() as cursor:
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT state,count(*) FROM symbol_risk_configuration_leases "
+            "WHERE lease_id IN(%s,%s) GROUP BY state",
+            (leases["held"]["lease_id"], leases["mutating"]["lease_id"]),
+        )
+        assert cursor.fetchall() == [("RECOVERY_REQUIRED", 2)]
+        fabricated_at = datetime.now(timezone.utc)
+        cursor.execute("SET ROLE accounting_manager")
+        for label, lease in leases.items():
+            with pytest.raises(Exception, match="durable signed readback"):
+                cursor.execute(
+                    "SELECT public.recover_symbol_risk_configuration("
+                    "%s,1,%s,'restart recovery')",
+                    (lease["lease_id"], fabricated_at),
+                )
+        cursor.execute("RESET ROLE")
+
+        signed_at = datetime.now(timezone.utc) + timedelta(milliseconds=500)
+        signed_text = signed_at.isoformat()
+        snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "lease-expiry-recovery", wallet="500",
+            fetched_at=signed_text,
+            raw_payload={
+                "open_orders": [],
+                "positions": [
+                    {
+                        "symbol": "AVAXUSDT", "position_side": "LONG",
+                        "quantity": "0", "leverage": "10",
+                        "margin_mode": "ISOLATED",
+                    },
+                    {
+                        "symbol": "LINKUSDT", "position_side": "LONG",
+                        "quantity": "0", "leverage": "10",
+                        "margin_mode": "ISOLATED",
+                    },
+                ],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot, expected="500", observed="500",
+            source_fresh_at=signed_text,
+        )
+        for label, lease in leases.items():
+            cursor.execute(
+                "SELECT public._symbol_risk_configuration_release_proof(%s,%s)",
+                (lease["lease_id"], signed_at),
+            )
+            proof = cursor.fetchone()[0]
+            assert proof["release_ready"] is True, proof
+            cursor.execute(
+                "SELECT r.state,r.held_quantity,r.committed_quantity,"
+                "r.client_order_id,r.venue_order_id,c.active,c.lifecycle_state,"
+                "c.pool_key=r.pool_key,c.epoch_id=r.epoch_id,"
+                "c.strategy_id=r.strategy_id,upper(c.instrument_id)=upper(r.instrument_id) "
+                "FROM capital_reservations r JOIN strategy_instrument_claims c "
+                "ON c.reservation_id=r.reservation_id WHERE r.lease_id=%s",
+                (lease["lease_id"],),
+            )
+            recovery_evidence = cursor.fetchone()
+            assert recovery_evidence == (
+                "HELD", Decimal("10"), Decimal("0"),
+                f"lease-expiry-{label}-client", None,
+                True, "PROVISIONAL", True, True, True, True,
+            ), recovery_evidence
+        cursor.execute("SET ROLE accounting_manager")
+        for label, lease in leases.items():
+            cursor.execute(
+                "SELECT public.recover_symbol_risk_configuration("
+                "%s,1,%s,'restart recovery')",
+                (lease["lease_id"], signed_at),
+            )
+            recovered = cursor.fetchone()[0]
+            assert recovered["state"] == "RELEASED"
+            assert recovered["replayed"] is False
+            cursor.execute(
+                "SELECT public.recover_symbol_risk_configuration("
+                "%s,1,%s,'restart recovery')",
+                (lease["lease_id"], signed_at),
+            )
+            replay = cursor.fetchone()[0]
+            assert replay["state"] == "RELEASED"
+            assert replay["replayed"] is True
+            cursor.execute("RESET ROLE")
+            cursor.execute("SET ROLE strategy_user")
+            cursor.execute(
+                "SELECT public.authorize_symbol_risk_configuration("
+                "%s,%s,%s,'S3',%s,clock_timestamp()+interval '5 minutes')",
+                (
+                    reservations[label]["reservation_id"], pool_key,
+                    instruments[label], f"runner-next-{label}",
+                ),
+            )
+            next_generation = cursor.fetchone()[0]
+            assert next_generation["fencing_generation"] == 2
+            assert next_generation["state"] == "HELD"
+            cursor.execute("RESET ROLE")
+            cursor.execute("SET ROLE accounting_manager")
+        cursor.execute("RESET ROLE")
