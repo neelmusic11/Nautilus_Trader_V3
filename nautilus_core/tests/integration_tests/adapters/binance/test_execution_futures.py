@@ -86,6 +86,7 @@ from nautilus_trader.trading.strategy import Strategy
 
 
 ETHUSDT_PERP_BINANCE = TestInstrumentProvider.ethusdt_perp_binance()
+BTCUSDT_PERP_BINANCE = TestInstrumentProvider.btcusdt_perp_binance()
 
 
 class TestBinanceFuturesExecutionClient:
@@ -670,6 +671,26 @@ class TestBinanceFuturesExecutionClient:
         )
         self.cache.add_position(Position(instrument, fill), OmsType.HEDGING)
 
+    def _add_cached_short_position(
+        self,
+        quantity="2",
+        instrument=ETHUSDT_PERP_BINANCE,
+        strategy=None,
+    ):
+        strategy = strategy or self.strategy
+        entry = strategy.order_factory.market(
+            instrument_id=instrument.id,
+            order_side=OrderSide.SELL,
+            quantity=Quantity.from_str(quantity),
+        )
+        fill = TestEventStubs.order_filled(
+            entry,
+            instrument=instrument,
+            strategy_id=strategy.id,
+            position_id=PositionId(f"{instrument.id}-SHORT"),
+        )
+        self.cache.add_position(Position(instrument, fill), OmsType.HEDGING)
+
     def _add_submitted_futures_exit(self, quantity, *, position_id):
         order = self.strategy.order_factory.market(
             instrument_id=ETHUSDT_PERP_BINANCE.id,
@@ -785,6 +806,159 @@ class TestBinanceFuturesExecutionClient:
         assert routes_before_release == 1
         assert final_order_method.await_count == 1
         denied.assert_called_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("independent_group", ["instrument", "strategy", "native_side"])
+    async def test_review_blocked_futures_exit_does_not_stall_independent_group(
+        self,
+        independent_group,
+    ):
+        self._prime_enforce_symbol_config()
+        self.exec_client._is_dual_side_position = True
+        self.exec_client._use_reduce_only = False
+        self._add_cached_long_position(quantity="1")
+
+        other_strategy = self.strategy
+        other_instrument = ETHUSDT_PERP_BINANCE
+        other_side = OrderSide.SELL
+        other_position_side = BinanceFuturesPositionSide.LONG
+        if independent_group == "instrument":
+            other_instrument = BTCUSDT_PERP_BINANCE
+            self._add_cached_long_position(quantity="1", instrument=other_instrument)
+        elif independent_group == "strategy":
+            other_strategy = Strategy(
+                config=StrategyConfig(strategy_id="other", order_id_tag="other"),
+            )
+            other_strategy.register(
+                trader_id=self.trader_id,
+                portfolio=self.portfolio,
+                msgbus=self.msgbus,
+                cache=self.cache,
+                clock=self.clock,
+            )
+            self._add_cached_long_position(quantity="1", strategy=other_strategy)
+        else:
+            other_side = OrderSide.BUY
+            other_position_side = BinanceFuturesPositionSide.SHORT
+            self._add_cached_short_position(quantity="1")
+
+        blocked = self.strategy.order_factory.market(
+            instrument_id=ETHUSDT_PERP_BINANCE.id,
+            order_side=OrderSide.SELL,
+            quantity=Quantity.from_str("0.4"),
+            tags=["safety"],
+        )
+        independent = other_strategy.order_factory.market(
+            instrument_id=other_instrument.id,
+            order_side=other_side,
+            quantity=Quantity.from_str("0.4"),
+            tags=["safety"],
+        )
+        blocked_position_id = TestIdStubs.position_id_long()
+        independent_position_id = PositionId(
+            f"{other_instrument.id}-{other_position_side.value}",
+        )
+        self.cache.add_order(blocked, blocked_position_id)
+        self.cache.add_order(independent, independent_position_id)
+        blocked_post_started = asyncio.Event()
+        independent_post_started = asyncio.Event()
+        release_blocked_post = asyncio.Event()
+
+        async def route(order, *_args):
+            if order is blocked:
+                blocked_post_started.set()
+                await release_blocked_post.wait()
+            else:
+                independent_post_started.set()
+
+        self.exec_client._submit_order_method[blocked.order_type] = AsyncMock(side_effect=route)
+        blocked_command = SubmitOrder(
+            trader_id=self.trader_id,
+            strategy_id=self.strategy.id,
+            position_id=blocked_position_id,
+            order=blocked,
+            command_id=UUID4(),
+            ts_init=0,
+            params={"accounting": {"classification": "EXIT_REDUCE"}},
+        )
+        independent_command = SubmitOrder(
+            trader_id=self.trader_id,
+            strategy_id=other_strategy.id,
+            position_id=independent_position_id,
+            order=independent,
+            command_id=UUID4(),
+            ts_init=0,
+            params={"accounting": {"classification": "EXIT_REDUCE"}},
+        )
+
+        blocked_task = asyncio.create_task(self.exec_client._submit_order(blocked_command))
+        await asyncio.wait_for(blocked_post_started.wait(), timeout=1)
+        independent_task = asyncio.create_task(
+            self.exec_client._submit_order(independent_command),
+        )
+        try:
+            await asyncio.wait_for(independent_post_started.wait(), timeout=0.5)
+            independent_reached_post = True
+        except TimeoutError:
+            independent_reached_post = False
+        release_blocked_post.set()
+        await asyncio.gather(blocked_task, independent_task)
+
+        assert independent_reached_post
+
+    @pytest.mark.asyncio
+    async def test_review_futures_group_lock_registry_cleans_cancelled_waiter_and_exception(self):
+        self._prime_enforce_symbol_config()
+        self.exec_client._is_dual_side_position = True
+        self.exec_client._use_reduce_only = False
+        self._add_cached_long_position(quantity="2")
+        orders = [
+            self.strategy.order_factory.market(
+                instrument_id=ETHUSDT_PERP_BINANCE.id,
+                order_side=OrderSide.SELL,
+                quantity=Quantity.from_str("0.4"),
+                tags=["safety"],
+            )
+            for _ in range(3)
+        ]
+        for order in orders:
+            self.cache.add_order(order, TestIdStubs.position_id_long())
+        first_post_started = asyncio.Event()
+        release_first_post = asyncio.Event()
+
+        async def route(order, *_args):
+            if order is orders[0]:
+                first_post_started.set()
+                await release_first_post.wait()
+            elif order is orders[2]:
+                raise RuntimeError("synthetic route failure")
+
+        self.exec_client._submit_order_method[orders[0].order_type] = AsyncMock(side_effect=route)
+
+        def command(order):
+            return self._entry_command(
+                order,
+                params={"accounting": {"classification": "EXIT_REDUCE"}},
+            )
+
+        first_task = asyncio.create_task(self.exec_client._submit_order(command(orders[0])))
+        await asyncio.wait_for(first_post_started.wait(), timeout=1)
+        cancelled_waiter = asyncio.create_task(
+            self.exec_client._submit_order(command(orders[1])),
+        )
+        await eventually(
+            lambda: next(iter(self.exec_client._capital_reduction_group_locks.values())).references
+            == 2,
+        )
+        cancelled_waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled_waiter
+        release_first_post.set()
+        await first_task
+        with pytest.raises(RuntimeError, match="synthetic route failure"):
+            await self.exec_client._submit_order(command(orders[2]))
+
+        assert self.exec_client._capital_reduction_group_locks == {}
 
     def test_enforce_allows_safety_tagged_hedge_exit_only_with_cached_native_proof(self):
         self._prime_enforce_symbol_config()
@@ -966,6 +1140,15 @@ class TestBinanceFuturesExecutionClient:
         final_order_method = AsyncMock()
         self.exec_client._submit_order_method[orders[0].order_type] = final_order_method
         mocker.patch.object(self.exec_client, "generate_order_submitted")
+
+        def unexpected_group_lock(*_args, **_kwargs):
+            raise AssertionError("venue-enforced reductions must not acquire adapter group locks")
+
+        mocker.patch.object(
+            self.exec_client,
+            "_hold_capital_reduction_group_locks",
+            new=unexpected_group_lock,
+        )
         command = SubmitOrderList(
             trader_id=self.trader_id,
             strategy_id=self.strategy.id,

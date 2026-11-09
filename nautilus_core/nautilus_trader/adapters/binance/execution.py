@@ -17,6 +17,7 @@ import asyncio
 import re
 from collections.abc import Awaitable
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from decimal import Decimal
 from decimal import InvalidOperation
 from uuid import UUID
@@ -146,6 +147,14 @@ class _CapitalReservationFenceChanged(RuntimeError):
         super().__init__(reason)
         self.reason = reason
         self.attempted = attempted
+
+
+class _CapitalReductionGroupLock:
+    __slots__ = ("lock", "references")
+
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self.references = 0
 
 
 def _normalize_reconciliation_symbols(symbols: object) -> list[str]:
@@ -436,7 +445,10 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
         self._active_symbols_cache: tuple[str | None, set[str], list[BinanceOrder]] | None = None
         self._generate_order_status_retries: dict[ClientOrderId, int] = {}
         self._triggered_algo_order_ids: set[ClientOrderId] = set()
-        self._capital_reduction_lock = asyncio.Lock()
+        self._capital_reduction_group_locks: dict[
+            tuple[str, str, PositionSide],
+            _CapitalReductionGroupLock,
+        ] = {}
 
         self._retry_manager_pool = RetryManagerPool[None](
             pool_size=100,
@@ -1000,15 +1012,17 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
             and not reduction_guarded
             and self._is_capital_reduction_candidate(order, position_side, params)
         ):
-            async with self._capital_reduction_lock:
-                await self._submit_order_inner(
-                    order,
-                    position_side,
-                    params,
-                    reduction_guarded=True,
-                    reduction_prevalidated=reduction_prevalidated,
-                )
-            return
+            reduction_key = self._capital_reduction_lock_key(order, position_side, params)
+            if reduction_key is not None:
+                async with self._hold_capital_reduction_group_locks((reduction_key,)):
+                    await self._submit_order_inner(
+                        order,
+                        position_side,
+                        params,
+                        reduction_guarded=True,
+                        reduction_prevalidated=reduction_prevalidated,
+                    )
+                return
 
         guarded_entry = False
         if self._capital_reservation_mode == "enforce" and not reduction_prevalidated:
@@ -1335,6 +1349,63 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
             and accounting.get("classification") == "EXIT_REDUCE"
         ) or (isinstance(order.tags, list) and "safety" in order.tags)
 
+    def _capital_reduction_lock_key(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+        params: dict[str, object] | None,
+    ) -> tuple[str, str, PositionSide] | None:
+        del position_side
+        if not self._binance_account_type.is_spot_or_margin:
+            return None
+        accounting = params.get("accounting") if isinstance(params, dict) else None
+        if not isinstance(accounting, dict) or accounting.get("classification") != "EXIT_REDUCE":
+            return None
+        if order.side == OrderSide.SELL:
+            native_side = PositionSide.LONG
+        elif order.side == OrderSide.BUY:
+            native_side = PositionSide.SHORT
+        else:  # pragma: no cover - OrderSide is exhaustive at this boundary
+            return None
+        return str(order.strategy_id), str(order.instrument_id), native_side
+
+    @asynccontextmanager
+    async def _hold_capital_reduction_group_locks(
+        self,
+        keys: tuple[tuple[str, str, PositionSide], ...],
+    ):
+        ordered_keys = sorted(
+            set(keys),
+            key=lambda key: (key[0], key[1], key[2].value),
+        )
+        entries: list[tuple[tuple[str, str, PositionSide], _CapitalReductionGroupLock]] = []
+        acquired: list[_CapitalReductionGroupLock] = []
+
+        # The execution client and its asyncio locks are confined to one event loop. Registry
+        # mutations therefore remain atomic because no await occurs while references change.
+        for key in ordered_keys:
+            entry = self._capital_reduction_group_locks.get(key)
+            if entry is None:
+                entry = _CapitalReductionGroupLock()
+                self._capital_reduction_group_locks[key] = entry
+            entry.references += 1
+            entries.append((key, entry))
+
+        try:
+            for _, entry in entries:
+                await entry.lock.acquire()
+                acquired.append(entry)
+            yield
+        finally:
+            for entry in reversed(acquired):
+                entry.lock.release()
+            for key, entry in entries:
+                entry.references -= 1
+                if entry.references == 0:
+                    current = self._capital_reduction_group_locks.get(key)
+                    if current is entry:
+                        self._capital_reduction_group_locks.pop(key)
+
     def _is_venue_enforced_capital_reduction(
         self,
         order: Order,
@@ -1597,9 +1668,25 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
         )
 
         if self._capital_reservation_mode == "enforce":
-            async with self._capital_reduction_lock:
+            reduction_keys: list[tuple[str, str, PositionSide]] = []
+            for order in command.order_list.orders:
+                if self._is_venue_enforced_capital_reduction(order, position_side):
+                    continue
+                reduction_key = self._capital_reduction_lock_key(
+                    order,
+                    position_side,
+                    command.params,
+                )
+                if reduction_key is None:
+                    await self._submit_order_list_inner(command, position_side)
+                    return
+                reduction_keys.append(reduction_key)
+            if not reduction_keys:
                 await self._submit_order_list_inner(command, position_side)
-            return
+                return
+            async with self._hold_capital_reduction_group_locks(tuple(reduction_keys)):
+                await self._submit_order_list_inner(command, position_side)
+                return
 
         await self._submit_order_list_inner(command, position_side)
 

@@ -534,6 +534,30 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         key = (str(order.strategy_id), str(order.instrument_id), native_side)
         return key, max(open_quantity - outstanding, Decimal(0))
 
+    def _capital_reduction_lock_key(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+        params: dict[str, object] | None,
+    ) -> tuple[str, str, PositionSide] | None:
+        if self._is_venue_enforced_capital_reduction(order, position_side):
+            return None
+        accounting = params.get("accounting") if isinstance(params, dict) else None
+        classified_exit = (
+            isinstance(accounting, dict)
+            and accounting.get("classification") == "EXIT_REDUCE"
+        )
+        safety_exit = isinstance(order.tags, list) and "safety" in order.tags
+        if not classified_exit and not safety_exit:
+            return None
+        if position_side == BinanceFuturesPositionSide.LONG and order.side == OrderSide.SELL:
+            native_side = PositionSide.LONG
+        elif position_side == BinanceFuturesPositionSide.SHORT and order.side == OrderSide.BUY:
+            native_side = PositionSide.SHORT
+        else:
+            return None
+        return str(order.strategy_id), str(order.instrument_id), native_side
+
     def _cached_order_native_side(self, order: Order) -> PositionSide | None:
         position_id = self._cache.position_id(order.client_order_id)
         if position_id is None:

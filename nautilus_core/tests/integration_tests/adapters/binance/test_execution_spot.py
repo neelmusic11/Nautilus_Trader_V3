@@ -439,6 +439,89 @@ class TestBinanceSpotExecutionClient:
         assert final_order_method.await_count == expected_routes
         assert denied.call_count == (0 if expected_routes else 2)
 
+    @pytest.mark.asyncio
+    async def test_review_blocked_spot_exit_does_not_stall_independent_list_group(self):
+        self.exec_client._capital_reservation_mode = "enforce"
+        for instrument in (ETHUSDT_BINANCE, ADAUSDT_BINANCE):
+            entry = self.strategy.order_factory.market(
+                instrument_id=instrument.id,
+                order_side=OrderSide.BUY,
+                quantity=Quantity.from_str("1"),
+            )
+            fill = TestEventStubs.order_filled(
+                entry,
+                instrument=instrument,
+                strategy_id=self.strategy.id,
+                position_id=PositionId(f"{instrument.id}-BOTH"),
+            )
+            self.cache.add_position(Position(instrument, fill), OmsType.NETTING)
+
+        blocked = self._spot_market_order(side=OrderSide.SELL, quantity="0.4")
+        independent_orders = [
+            self.strategy.order_factory.market(
+                instrument_id=ADAUSDT_BINANCE.id,
+                order_side=OrderSide.SELL,
+                quantity=Quantity.from_str("0.25"),
+            )
+            for _ in range(2)
+        ]
+        self.cache.add_order(blocked, None)
+        for order in independent_orders:
+            self.cache.add_order(order, None)
+        blocked_post_started = asyncio.Event()
+        independent_list_completed = asyncio.Event()
+        release_blocked_post = asyncio.Event()
+        independent_routes = 0
+
+        async def route(order, *_args):
+            nonlocal independent_routes
+            if order is blocked:
+                blocked_post_started.set()
+                await release_blocked_post.wait()
+            else:
+                independent_routes += 1
+                if independent_routes == len(independent_orders):
+                    independent_list_completed.set()
+
+        self.exec_client._submit_order_method[blocked.order_type] = AsyncMock(side_effect=route)
+        blocked_command = SubmitOrder(
+            trader_id=self.trader_id,
+            strategy_id=self.strategy.id,
+            position_id=None,
+            order=blocked,
+            command_id=UUID4(),
+            ts_init=0,
+            params={"accounting": {"classification": "EXIT_REDUCE"}},
+        )
+        independent_command = SubmitOrderList(
+            trader_id=self.trader_id,
+            strategy_id=self.strategy.id,
+            order_list=OrderList(
+                OrderListId("OL-TASK43-SPOT-INDEPENDENT"),
+                independent_orders,
+            ),
+            position_id=None,
+            command_id=UUID4(),
+            ts_init=0,
+            params={"accounting": {"classification": "EXIT_REDUCE"}},
+        )
+
+        blocked_task = asyncio.create_task(self.exec_client._submit_order(blocked_command))
+        await asyncio.wait_for(blocked_post_started.wait(), timeout=1)
+        independent_task = asyncio.create_task(
+            self.exec_client._submit_order_list(independent_command),
+        )
+        try:
+            await asyncio.wait_for(independent_list_completed.wait(), timeout=0.5)
+            independent_completed_before_release = True
+        except TimeoutError:
+            independent_completed_before_release = False
+        release_blocked_post.set()
+        await asyncio.gather(blocked_task, independent_task)
+
+        assert independent_completed_before_release
+        assert independent_routes == 2
+
     @staticmethod
     def _spot_account_info(*balances: tuple[str, str, str]) -> BinanceSpotAccountInfo:
         return BinanceSpotAccountInfo(
