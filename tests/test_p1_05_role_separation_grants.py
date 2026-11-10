@@ -80,6 +80,16 @@ def test_phase4_reservation_grants_are_named_capabilities_without_direct_dml():
     )
     assert "commit_symbol_risk_configuration(uuid,bigint,text)" not in NSQL
     assert (
+        "grant execute on function public."
+        "release_proven_unsubmitted_strategy_reservation(uuid) to strategy_user"
+        in NSQL
+    )
+    assert (
+        "revoke execute on function public.release_strategy_reservation"
+        "(uuid,timestamptz,text) from strategy_user"
+        in NSQL
+    )
+    assert (
         "revoke all on function public._strategy_claim_release_projection(uuid,uuid) "
         "from public, strategy_user, accounting_manager, accounting_coordinator, "
         "accounting_ingest, accounting_reader" in NSQL

@@ -5689,6 +5689,203 @@ def test_live_reservation_expiry_must_be_finite_future_and_bounded(
         assert cursor.fetchone()[0] == 0
 
 
+def test_live_proven_unsubmitted_local_denial_releases_only_exact_no_route(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        pool_key = f"local-denial-{uuid.uuid4().hex[:8]}"
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor,
+            pool_id,
+            epoch_id,
+            "local-denial",
+            wallet="500",
+            fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor,
+            epoch_id,
+            snapshot_id,
+            expected="500",
+            observed="500",
+            source_fresh_at=fresh_at,
+        )
+
+        cursor.execute("SET ROLE strategy_user")
+        reservations = {}
+        for label, instrument in (
+            ("exact", "SOLUSDT-PERP.BINANCE"),
+            ("routed", "ADAUSDT-PERP.BINANCE"),
+            ("shared-origin", "XRPUSDT-PERP.BINANCE"),
+            ("shared-reuse", "XRPUSDT-PERP.BINANCE"),
+        ):
+            client_order_id = f"local-denial-{label}-client"
+            _entry_intent(
+                cursor,
+                pool_key,
+                f"local-denial-{label}",
+                client_order_id,
+                instrument,
+                position_side="LONG",
+                notional="10",
+                leverage="10",
+            )
+            cursor.execute(
+                "SELECT public.reserve_strategy_capital("
+                "%s,'S3',%s,%s,'LONG','ENTRY_INCREASE','BUY',"
+                "clock_timestamp()+interval '5 minutes')",
+                (pool_key, f"local-denial-{label}", instrument),
+            )
+            reservations[label] = cursor.fetchone()[0] | {
+                "client_order_id": client_order_id,
+                "instrument_id": instrument,
+            }
+            cursor.execute(
+                "SELECT public.activate_strategy_instrument_claim(%s,%s)",
+                (reservations[label]["reservation_id"], client_order_id),
+            )
+            assert cursor.fetchone()[0]["state"] == "SUBMITTING"
+        cursor.execute("RESET ROLE")
+
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,reconciliation,ts_event,ts_init,pool_id,epoch_id,"
+            "position_side) VALUES("
+            "'DENIED','TRADER','S3',%s,%s,NULL,false,"
+            "1700000000000000900,1700000000000000901,%s,%s,'LONG') RETURNING id",
+            (
+                reservations["exact"]["instrument_id"],
+                reservations["exact"]["client_order_id"],
+                pool_id,
+                epoch_id,
+            ),
+        )
+        proof_id = cursor.fetchone()[0]
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.release_proven_unsubmitted_strategy_reservation(%s)",
+            (reservations["exact"]["reservation_id"],),
+        )
+        released = cursor.fetchone()[0]
+        assert released == {
+            "reservation_id": reservations["exact"]["reservation_id"],
+            "state": "RELEASED",
+            "claim_id": reservations["exact"]["claim_id"],
+            "claim_state": "RELEASED",
+            "proof_order_event_id": proof_id,
+            "replayed": False,
+        }
+        cursor.execute(
+            "SELECT public.release_proven_unsubmitted_strategy_reservation(%s)",
+            (reservations["exact"]["reservation_id"],),
+        )
+        replayed = cursor.fetchone()[0]
+        assert replayed["proof_order_event_id"] == proof_id
+        assert replayed["replayed"] is True
+
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,reconciliation,ts_event,ts_init,pool_id,epoch_id,"
+            "position_side) VALUES("
+            "'SUBMITTED','TRADER','S3',%s,%s,'late-impossible-route',false,"
+            "1700000000000000904,1700000000000000905,%s,%s,'LONG')",
+            (
+                reservations["exact"]["instrument_id"],
+                reservations["exact"]["client_order_id"],
+                pool_id,
+                epoch_id,
+            ),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(Exception, match="exact no-route proof"):
+            cursor.execute(
+                "SELECT public.release_proven_unsubmitted_strategy_reservation(%s)",
+                (reservations["exact"]["reservation_id"],),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,reconciliation,ts_event,ts_init,pool_id,epoch_id,"
+            "position_side) VALUES("
+            "'DENIED','TRADER','S3',%s,%s,NULL,false,"
+            "1700000000000000902,1700000000000000903,%s,%s,'LONG') RETURNING id",
+            (
+                reservations["shared-reuse"]["instrument_id"],
+                reservations["shared-reuse"]["client_order_id"],
+                pool_id,
+                epoch_id,
+            ),
+        )
+        shared_proof_id = cursor.fetchone()[0]
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.release_proven_unsubmitted_strategy_reservation(%s)",
+            (reservations["shared-reuse"]["reservation_id"],),
+        )
+        shared_released = cursor.fetchone()[0]
+        assert shared_released["state"] == "RELEASED"
+        assert shared_released["claim_id"] == reservations["shared-origin"]["claim_id"]
+        assert shared_released["claim_state"] == "ACTIVE"
+        assert shared_released["proof_order_event_id"] == shared_proof_id
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT lifecycle_state,active FROM strategy_instrument_claims "
+            "WHERE claim_id=%s",
+            (reservations["shared-origin"]["claim_id"],),
+        )
+        assert cursor.fetchone() == ("ACTIVE", True)
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(Exception, match="permission denied"):
+            cursor.execute(
+                "SELECT public.release_strategy_reservation("
+                "%s,clock_timestamp(),'forbidden generic release')",
+                (reservations["routed"]["reservation_id"],),
+            )
+        cursor.execute("RESET ROLE")
+
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,reconciliation,ts_event,ts_init,pool_id,epoch_id,"
+            "position_side) VALUES("
+            "'SUBMITTED','TRADER','S3',%s,%s,'venue-routed',false,"
+            "1700000000000000910,1700000000000000911,%s,%s,'LONG'),("
+            "'DENIED','TRADER','S3',%s,%s,NULL,false,"
+            "1700000000000000912,1700000000000000913,%s,%s,'LONG')",
+            (
+                reservations["routed"]["instrument_id"],
+                reservations["routed"]["client_order_id"],
+                pool_id,
+                epoch_id,
+                reservations["routed"]["instrument_id"],
+                reservations["routed"]["client_order_id"],
+                pool_id,
+                epoch_id,
+            ),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(Exception, match="exact no-route proof"):
+            cursor.execute(
+                "SELECT public.release_proven_unsubmitted_strategy_reservation(%s)",
+                (reservations["routed"]["reservation_id"],),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT state,held_quantity,committed_quantity FROM capital_reservations "
+            "WHERE reservation_id=%s",
+            (reservations["routed"]["reservation_id"],),
+        )
+        assert cursor.fetchone() == ("SUBMITTING", Decimal("1"), Decimal("0"))
+
+
 def test_live_symbol_lease_release_requires_durable_post_mutation_readback(
     accounting_journal_pg,  # noqa: F811
 ):

@@ -2929,6 +2929,126 @@ ALTER FUNCTION public._strategy_claim_release_projection(uuid,uuid)
  OWNER TO accounting_owner;
 REVOKE ALL ON FUNCTION public._strategy_claim_release_projection(uuid,uuid) FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION public.release_proven_unsubmitted_strategy_reservation(
+ p_reservation_id uuid
+) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE r public.capital_reservations%ROWTYPE;
+        c public.strategy_instrument_claims%ROWTYPE;
+        denial public.order_events%ROWTYPE;
+        projection jsonb;
+        route_attempted boolean:=false;
+        proof_event_id bigint;
+BEGIN
+ SELECT * INTO r FROM public.capital_reservations
+  WHERE reservation_id=p_reservation_id;
+ IF NOT FOUND THEN
+  RAISE EXCEPTION 'reservation is missing' USING ERRCODE='23503';
+ END IF;
+ PERFORM public.lock_accounting_pool_epoch(r.pool_id,r.epoch_id);
+ SELECT * INTO c FROM public.strategy_instrument_claims
+  WHERE claim_id=r.claim_id FOR UPDATE;
+ SELECT * INTO r FROM public.capital_reservations
+  WHERE reservation_id=p_reservation_id FOR UPDATE;
+
+ -- Serialize every durable event for this exact process-owned order.  Route
+ -- evidence may predate Phase-4 pool enrichment, so the no-route proof is
+ -- deliberately stricter than the scoped DENIED-row proof below.
+ PERFORM 1 FROM public.order_events route_event
+  WHERE route_event.strategy_id=r.strategy_id
+    AND route_event.instrument_id=r.instrument_id
+    AND route_event.client_order_id=r.client_order_id
+  ORDER BY route_event.id FOR UPDATE;
+ SELECT EXISTS(
+  SELECT 1 FROM public.order_events route_event
+   WHERE route_event.strategy_id=r.strategy_id
+     AND route_event.instrument_id=r.instrument_id
+     AND route_event.client_order_id=r.client_order_id
+     AND (route_event.venue_order_id IS NOT NULL
+       OR route_event.venue_fill_id IS NOT NULL
+       OR route_event.venue_trade_id IS NOT NULL
+       OR route_event.event_type NOT IN('ENTRY_INTENT','INITIALIZED','DENIED'))
+ ) INTO route_attempted;
+
+ IF r.state='RELEASED' THEN
+  SELECT (e.value->>'order_event_id')::bigint INTO proof_event_id
+   FROM jsonb_array_elements(r.consumed_fill_evidence) e(value)
+   WHERE e.value->>'evidence_kind'='LOCAL_DENIAL'
+     AND COALESCE(e.value->>'order_event_id','')~'^[1-9][0-9]*$'
+   ORDER BY (e.value->>'order_event_id')::bigint LIMIT 1;
+  SELECT * INTO denial FROM public.order_events denied
+   WHERE denied.id=proof_event_id AND denied.event_type='DENIED'
+    AND NOT COALESCE(denied.reconciliation,false)
+    AND denied.venue_order_id IS NULL
+    AND denied.pool_id=r.pool_id AND denied.epoch_id=r.epoch_id
+    AND denied.strategy_id=r.strategy_id
+    AND denied.instrument_id=r.instrument_id
+    AND denied.client_order_id=r.client_order_id;
+  IF denial.id IS NULL OR route_attempted
+     OR r.block_reason IS DISTINCT FROM 'proven local OrderDenied without venue route' THEN
+   RAISE EXCEPTION 'local order denial lacks exact no-route proof'
+    USING ERRCODE='23514';
+  END IF;
+  RETURN jsonb_build_object('reservation_id',r.reservation_id,'state',r.state,
+   'claim_id',c.claim_id,'claim_state',c.lifecycle_state,
+   'proof_order_event_id',denial.id,'replayed',true);
+ END IF;
+
+ SELECT * INTO denial FROM public.order_events denied
+  WHERE denied.event_type='DENIED'
+    AND NOT COALESCE(denied.reconciliation,false)
+    AND denied.venue_order_id IS NULL
+    AND denied.pool_id=r.pool_id AND denied.epoch_id=r.epoch_id
+    AND denied.strategy_id=r.strategy_id
+    AND denied.instrument_id=r.instrument_id
+    AND denied.client_order_id=r.client_order_id
+    AND denied.position_side IS NOT DISTINCT FROM r.position_side
+  ORDER BY denied.id DESC LIMIT 1 FOR UPDATE;
+ IF c.claim_id IS NULL
+    OR c.epoch_id IS DISTINCT FROM r.epoch_id
+    OR lower(c.pool_key) IS DISTINCT FROM lower(r.pool_key)
+    OR c.strategy_id IS DISTINCT FROM r.strategy_id
+    OR upper(c.instrument_id) IS DISTINCT FROM upper(r.instrument_id)
+    OR c.position_side IS DISTINCT FROM r.position_side
+    OR c.lifecycle_state NOT IN('PROVISIONAL','ACTIVE')
+    OR NOT c.active
+    OR r.state<>'SUBMITTING'
+    OR r.client_order_id IS NULL
+    OR r.venue_order_id IS NOT NULL
+    OR r.committed_quantity<>0
+    OR jsonb_array_length(r.consumed_fill_evidence)<>0
+    OR denial.id IS NULL
+    OR route_attempted THEN
+  RAISE EXCEPTION 'local order denial lacks exact no-route proof'
+   USING ERRCODE='23514';
+ END IF;
+
+ UPDATE public.capital_reservations
+  SET state='RELEASED',held_quantity=0,committed_quantity=0,
+      block_reason='proven local OrderDenied without venue route',
+      consumed_fill_evidence=consumed_fill_evidence||jsonb_build_array(
+       jsonb_build_object('evidence_kind','LOCAL_DENIAL',
+                          'order_event_id',denial.id)),
+      updated_at=clock_timestamp()
+  WHERE reservation_id=r.reservation_id RETURNING * INTO r;
+ projection:=public._strategy_claim_release_projection(c.claim_id,r.reservation_id);
+ IF COALESCE((projection->>'safe')::boolean,false) THEN
+  UPDATE public.strategy_instrument_claims
+   SET lifecycle_state='RELEASED',active=false,released_at=clock_timestamp(),
+       note='proven local OrderDenied without venue route',updated_at=clock_timestamp()
+   WHERE claim_id=c.claim_id RETURNING * INTO c;
+ END IF;
+ RETURN jsonb_build_object('reservation_id',r.reservation_id,'state',r.state,
+  'claim_id',c.claim_id,'claim_state',c.lifecycle_state,
+  'proof_order_event_id',denial.id,'replayed',false);
+END
+$function$;
+ALTER FUNCTION public.release_proven_unsubmitted_strategy_reservation(uuid)
+ OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.release_proven_unsubmitted_strategy_reservation(uuid)
+ FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION public.begin_strategy_instrument_claim_release(p_reservation_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
@@ -4114,6 +4234,8 @@ GRANT EXECUTE ON FUNCTION public.mark_strategy_reservation_submitting(uuid,text)
  public.begin_strategy_instrument_claim_release(uuid),
  public.authorize_symbol_risk_configuration(uuid,text,text,text,text,timestamptz)
  TO strategy_user;
+GRANT EXECUTE ON FUNCTION public.release_proven_unsubmitted_strategy_reservation(uuid)
+ TO strategy_user;
 GRANT EXECUTE ON FUNCTION public.validate_symbol_risk_configuration_mutation(
  uuid,bigint,text,text,text,jsonb,bigint) TO strategy_user;
 GRANT EXECUTE ON FUNCTION public.reflect_strategy_reservation_from_reconciliation(uuid)
@@ -4213,6 +4335,7 @@ DROP FUNCTION public.recover_strategy_instrument_claim(uuid,text,timestamptz,tex
 DROP FUNCTION public.release_spot_buy_commitments_from_reduction(uuid,uuid,bigint);
 DROP FUNCTION public.finalize_strategy_instrument_claim_release(uuid,timestamptz,text);
 DROP FUNCTION public.begin_strategy_instrument_claim_release(uuid);
+DROP FUNCTION public.release_proven_unsubmitted_strategy_reservation(uuid);
 DROP FUNCTION public._strategy_claim_release_projection(uuid,uuid);
 DROP FUNCTION public.expire_strategy_reservations(text);
 DROP FUNCTION public.release_strategy_reservation(uuid,timestamptz,text);

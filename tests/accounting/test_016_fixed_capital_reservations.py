@@ -176,11 +176,52 @@ def test_authoritative_lifecycle_functions_are_named_and_narrow():
         "validate_symbol_risk_configuration_mutation",
         "release_symbol_risk_configuration",
         "recover_symbol_risk_configuration",
+        "release_proven_unsubmitted_strategy_reservation",
     ):
         assert f"function public.{function}" in compact
     assert "unknown submission outcome requires venue recovery" in compact
     assert "partial fill" in compact
     assert "function public.read_strategy_reservation_bootstrap" in compact
+
+
+def test_proven_unsubmitted_release_is_narrow_fixed_path_and_replay_safe():
+    compact = _compact()
+    function = compact.split(
+        "create or replace function public.release_proven_unsubmitted_strategy_reservation",
+        1,
+    )[1].split(
+        "alter function public.release_proven_unsubmitted_strategy_reservation", 1
+    )[0]
+    for marker in (
+        "p_reservation_id uuid",
+        "security definer",
+        "set search_path = pg_catalog, public, pg_temp",
+        "r.state<>'submitting'",
+        "r.venue_order_id is not null",
+        "r.committed_quantity<>0",
+        "denied.event_type='denied'",
+        "not coalesce(denied.reconciliation,false)",
+        "denied.venue_order_id is null",
+        "denied.pool_id=r.pool_id",
+        "denied.epoch_id=r.epoch_id",
+        "denied.strategy_id=r.strategy_id",
+        "denied.instrument_id=r.instrument_id",
+        "denied.client_order_id=r.client_order_id",
+        "local order denial lacks exact no-route proof",
+        "_strategy_claim_release_projection",
+        "'proof_order_event_id'",
+        "'replayed'",
+    ):
+        assert marker in function
+    assert "release_strategy_reservation(" not in function
+    assert (
+        "grant execute on function public."
+        "release_proven_unsubmitted_strategy_reservation(uuid) to strategy_user"
+    ) in compact
+    assert (
+        "revoke execute on function public.release_strategy_reservation"
+        "(uuid,timestamptz,text)"
+    ) in compact
 
 
 def test_reservation_decision_is_identity_complete_shared_and_unit_explicit():

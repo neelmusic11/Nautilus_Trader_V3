@@ -1845,3 +1845,92 @@ def test_sdk_exposes_no_strategy_release_or_orphan_recovery_helpers():
     assert not hasattr(NautilusUIClient, "finalize_strategy_instrument_claim_release")
     assert not hasattr(NautilusUIClient, "recover_orphaned_capital_reservation")
     assert not hasattr(NautilusUIClient, "recover_symbol_risk_configuration")
+
+
+@pytest.mark.parametrize("mode", ["off", "observe"])
+def test_proven_unsubmitted_release_is_exact_noop_outside_enforce(monkeypatch, mode):
+    client = NautilusUIClient("S3", "S3")
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: mode)
+    monkeypatch.setattr(
+        client,
+        "_conn",
+        lambda: (_ for _ in ()).throw(AssertionError("non-enforce touched PostgreSQL")),
+    )
+
+    assert (
+        client.release_proven_unsubmitted_strategy_reservation(
+            "00000000-0000-0000-0000-000000000002"
+        )
+        is None
+    )
+
+
+def test_proven_unsubmitted_release_binds_response_and_commits(monkeypatch):
+    reservation_id = "00000000-0000-0000-0000-000000000002"
+    payload = {
+        "reservation_id": reservation_id,
+        "state": "RELEASED",
+        "claim_id": "00000000-0000-0000-0000-000000000003",
+        "claim_state": "RELEASED",
+        "proof_order_event_id": 91,
+        "replayed": False,
+    }
+    client = NautilusUIClient("S3", "S3")
+    connection = _Connection(rows=[_jsonb_row(payload)])
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(client, "_conn", lambda: connection)
+
+    result = client.release_proven_unsubmitted_strategy_reservation(reservation_id)
+
+    assert result == payload
+    assert "release_proven_unsubmitted_strategy_reservation" in connection.calls[0][0]
+    assert connection.calls[0][1] == (reservation_id,)
+    assert connection.commits == 1
+    assert connection.rollbacks == 0
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {
+            "reservation_id": "wrong",
+            "state": "RELEASED",
+            "claim_id": "claim",
+            "claim_state": "RELEASED",
+            "proof_order_event_id": 91,
+            "replayed": False,
+        },
+        {
+            "reservation_id": "00000000-0000-0000-0000-000000000002",
+            "state": "SUBMITTING",
+            "claim_id": "claim",
+            "claim_state": "ACTIVE",
+            "proof_order_event_id": 91,
+            "replayed": False,
+        },
+        {
+            "reservation_id": "00000000-0000-0000-0000-000000000002",
+            "state": "RELEASED",
+            "claim_id": "claim",
+            "claim_state": "RELEASED",
+            "proof_order_event_id": 0,
+            "replayed": False,
+        },
+    ],
+)
+def test_proven_unsubmitted_release_rejects_malformed_or_cross_identity_response(
+    monkeypatch,
+    payload,
+):
+    client = NautilusUIClient("S3", "S3")
+    connection = _Connection(rows=[_jsonb_row(payload)])
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(client, "_conn", lambda: connection)
+
+    with pytest.raises(RuntimeError):
+        client.release_proven_unsubmitted_strategy_reservation(
+            "00000000-0000-0000-0000-000000000002"
+        )
+
+    assert connection.commits == 0
+    assert connection.rollbacks == 1

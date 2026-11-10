@@ -92,6 +92,7 @@ _RESERVATION_JSONB_FUNCTION_ARITIES = {
     "consume_strategy_reservation": 5,
     "amend_strategy_reservation": 4,
     "begin_strategy_instrument_claim_release": 1,
+    "release_proven_unsubmitted_strategy_reservation": 1,
     "authorize_symbol_risk_configuration": 6,
     "validate_symbol_risk_configuration_mutation": 7,
 }
@@ -1455,6 +1456,44 @@ class NautilusUIClient:
 
         return self._enforce_lifecycle_call(
             "begin_strategy_instrument_claim_release",
+            (expected_reservation_id,),
+            validate,
+        )
+
+    def release_proven_unsubmitted_strategy_reservation(
+        self,
+        reservation_id: str,
+    ) -> Optional[dict[str, Any]]:
+        """Release one locally denied entry only through durable no-route proof."""
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        expected_reservation_id = self._normalize_identity(
+            "reservation_id",
+            reservation_id,
+        )
+
+        def validate(result: dict[str, Any]) -> None:
+            self._require_response_identity(
+                result,
+                "reservation_id",
+                expected=expected_reservation_id,
+            )
+            self._require_response_identity(result, "claim_id")
+            self._require_replayed(result)
+            proof_event_id = result.get("proof_order_event_id")
+            if (
+                result.get("state") != "RELEASED"
+                or result.get("claim_state") not in {"ACTIVE", "RELEASED"}
+                or isinstance(proof_event_id, bool)
+                or not isinstance(proof_event_id, int)
+                or proof_event_id <= 0
+            ):
+                raise RuntimeError(
+                    "proven local denial release returned incomplete evidence"
+                )
+
+        return self._enforce_lifecycle_call(
+            "release_proven_unsubmitted_strategy_reservation",
             (expected_reservation_id,),
             validate,
         )

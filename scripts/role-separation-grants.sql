@@ -243,6 +243,8 @@ TO strategy_user;
 GRANT EXECUTE ON FUNCTION public.validate_symbol_risk_configuration_mutation(
   uuid,bigint,text,text,text,jsonb,bigint
 ) TO strategy_user;
+GRANT EXECUTE ON FUNCTION public.release_proven_unsubmitted_strategy_reservation(uuid)
+TO strategy_user;
 GRANT EXECUTE ON FUNCTION public.reflect_strategy_reservation_from_reconciliation(uuid)
 TO accounting_ingest, accounting_coordinator;
 GRANT EXECUTE ON FUNCTION public.finalize_strategy_reservation_terminal(uuid)
@@ -273,7 +275,9 @@ FROM strategy_user, accounting_manager;
 REVOKE EXECUTE ON FUNCTION public.read_symbol_risk_configuration_release_candidates(
   uuid,uuid,timestamptz)
 FROM strategy_user, accounting_manager, accounting_ingest;
-REVOKE EXECUTE ON FUNCTION public.release_strategy_reservation(uuid,timestamptz,text),
+REVOKE EXECUTE ON FUNCTION public.release_strategy_reservation(uuid,timestamptz,text)
+FROM strategy_user;
+REVOKE EXECUTE ON FUNCTION
   public.finalize_strategy_instrument_claim_release(uuid,timestamptz,text),
   public.recover_strategy_instrument_claim(uuid,text,timestamptz,text)
 FROM strategy_user;
