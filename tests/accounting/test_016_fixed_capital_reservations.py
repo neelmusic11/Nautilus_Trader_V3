@@ -298,10 +298,10 @@ def test_direct_strategy_lifecycle_inserts_are_forced_through_protected_writer()
         "security definer",
         "new.instrument_id=r.instrument_id",
         "new.client_order_id=r.client_order_id",
-        "r.state<>'released'",
         "protected reservation lifecycle writer is required",
     ):
         assert marker in function
+    assert "r.state" not in function
     trigger = compact.split(
         "create trigger trg_reject_direct_strategy_reservation_lifecycle_event", 1
     )[1].split("execute function", 1)[0]

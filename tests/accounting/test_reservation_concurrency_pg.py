@@ -6104,6 +6104,95 @@ def test_live_direct_strategy_lifecycle_insert_requires_protected_writer(
         cursor.execute("RESET ROLE")
 
 
+def test_live_released_reservation_rejects_late_direct_route_evidence(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    pool_key = f"released-direct-route-{uuid.uuid4().hex[:8]}"
+    instrument = "ATOMUSDT-PERP.BINANCE"
+    native_strategy_id = "MacheteV8b_NT-S3"
+    client_order_id = "released-direct-route-client"
+    unrelated_instrument = "UNIUSDT-PERP.BINANCE"
+    unrelated_client_order_id = "unrelated-direct-route-client"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, "released-direct-route", wallet="500",
+            fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        reservation = _submitting_reservation(
+            cursor, pool_key, "released-direct-route", client_order_id, instrument,
+            trader_id=native_strategy_id,
+        )
+        denial_id = _record_reservation_lifecycle_event(
+            cursor, reservation["reservation_id"], {
+                "event_type": "DENIED", "trader_id": "TRADER",
+                "strategy_id": native_strategy_id, "instrument_id": instrument,
+                "client_order_id": client_order_id, "reconciliation": False,
+                "ts_event": 1700000000000010030,
+                "ts_init": 1700000000000010031,
+            },
+        )
+        assert denial_id > 0
+        cursor.execute(
+            "SELECT public.release_proven_unsubmitted_strategy_reservation(%s)",
+            (reservation["reservation_id"],),
+        )
+        released = cursor.fetchone()[0]
+        assert released["state"] == "RELEASED"
+        assert released["reservation_id"] == reservation["reservation_id"]
+        assert released["proof_order_event_id"] == denial_id
+        with pytest.raises(
+            Exception,
+            match="protected reservation lifecycle writer is required",
+        ):
+            cursor.execute(
+                "INSERT INTO order_events("
+                "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+                "venue_order_id,reconciliation,ts_event,ts_init) VALUES("
+                "'SUBMITTED','TRADER',%s,%s,%s,'late-direct-route',false,"
+                "1700000000000010032,1700000000000010033)",
+                (native_strategy_id, instrument, client_order_id),
+            )
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,reconciliation,ts_event,ts_init) VALUES("
+            "'SUBMITTED','TRADER',%s,%s,%s,'unrelated-direct-route',false,"
+            "1700000000000010034,1700000000000010035)",
+            (
+                native_strategy_id, unrelated_instrument,
+                unrelated_client_order_id,
+            ),
+        )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT state,held_quantity,committed_quantity "
+            "FROM capital_reservations WHERE reservation_id=%s",
+            (reservation["reservation_id"],),
+        )
+        assert cursor.fetchone() == ("RELEASED", Decimal("0"), Decimal("0"))
+        cursor.execute(
+            "SELECT count(*) FROM order_events WHERE instrument_id=%s "
+            "AND client_order_id=%s AND venue_order_id='late-direct-route'",
+            (instrument, client_order_id),
+        )
+        assert cursor.fetchone() == (0,)
+        cursor.execute(
+            "SELECT count(*) FROM order_events WHERE instrument_id=%s "
+            "AND client_order_id=%s AND venue_order_id='unrelated-direct-route'",
+            (unrelated_instrument, unrelated_client_order_id),
+        )
+        assert cursor.fetchone() == (1,)
+
+
 def test_live_local_denial_cleanup_rejects_mismatched_intent_client(
     accounting_journal_pg,  # noqa: F811
 ):

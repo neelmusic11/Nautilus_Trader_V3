@@ -2982,7 +2982,6 @@ BEGIN
   SELECT 1 FROM public.capital_reservations r
   WHERE NEW.instrument_id=r.instrument_id
     AND NEW.client_order_id=r.client_order_id
-    AND r.state<>'RELEASED'
  ) THEN
   RAISE EXCEPTION 'protected reservation lifecycle writer is required'
    USING ERRCODE='42501';
