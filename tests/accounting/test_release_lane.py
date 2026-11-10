@@ -522,6 +522,19 @@ def test_task43_release_build_is_pinned_and_release_stage_is_rust_free(
         assert requirement_lines
         assert all("==" in line and "--hash=sha256:" in line for line in requirement_lines)
 
+    # The wheel builder supports both release architectures. Keep every
+    # architecture-specific build wheel available under --require-hashes.
+    assert (
+        "numpy==1.26.4 "
+        "--hash=sha256:675d61ffbfa78604709862923189bad94014bef562cc35cf61d3a07bba02a7ed "
+        "--hash=sha256:9fad7dcb1aac3c7f0584a5a8133e3a43eeb2fe127f47e3632d43d677c66c102b"
+    ) in build_lock
+    assert (
+        "cython==3.2.4 "
+        "--hash=sha256:55b6c44cd30821f0b25220ceba6fe636ede48981d2a41b9bbfe3c7902ce44ea7 "
+        "--hash=sha256:869487ea41d004f8b92171f42271fbfadb1ec03bede3158705d16cd570d6b891"
+    ) in build_lock
+
 
 def test_phase4_release_uses_clean_archive_and_labels_complete_tree(
     repo_root: Path,
