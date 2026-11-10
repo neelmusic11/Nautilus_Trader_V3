@@ -3370,7 +3370,7 @@ BEGIN
     OR r.strategy_id IS DISTINCT FROM l.owner_strategy_id
     OR upper(r.instrument_id) IS DISTINCT FROM upper(l.instrument_id)
     OR c.claim_id IS NULL OR NOT c.active
-    OR c.pool_key IS DISTINCT FROM r.pool_key
+    OR lower(c.pool_key) IS DISTINCT FROM lower(r.pool_key)
     OR c.epoch_id IS DISTINCT FROM r.epoch_id
     OR c.strategy_id IS DISTINCT FROM r.strategy_id
     OR upper(c.instrument_id) IS DISTINCT FROM upper(r.instrument_id)

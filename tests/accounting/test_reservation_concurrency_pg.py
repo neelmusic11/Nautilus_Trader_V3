@@ -6211,6 +6211,85 @@ def test_live_repository_cross_alias_release_recovery_and_replay(
         cursor.execute("RESET ROLE")
 
 
+def test_live_reused_active_claim_accepts_case_varied_pool_alias_through_mutation(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    pool_key = f"claim-case-alias-{uuid.uuid4().hex[:8]}"
+    pool_alias = pool_key.upper()
+    instrument = "BTCUSDT-PERP.BINANCE"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, "claim-case-alias", wallet="500",
+            fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, "case-alias-origin", "case-alias-origin-client",
+            instrument, position_side="LONG", notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','case-alias-origin',%s,'LONG','ENTRY_INCREASE','BUY',"
+            "clock_timestamp()+interval '5 minutes')",
+            (pool_key, instrument),
+        )
+        origin = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitting(%s,%s)",
+            (origin["reservation_id"], "case-alias-origin-client"),
+        )
+        assert cursor.fetchone()[0]["claim_state"] == "ACTIVE"
+
+        _entry_intent(
+            cursor, pool_alias, "case-alias-reuse", "case-alias-reuse-client",
+            instrument, position_side="LONG", notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3','case-alias-reuse',%s,'LONG','ENTRY_INCREASE','BUY',"
+            "clock_timestamp()+interval '5 minutes')",
+            (pool_alias, instrument),
+        )
+        reused = cursor.fetchone()[0]
+        assert reused["claim_id"] == origin["claim_id"]
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT c.pool_key,r.pool_key,c.lifecycle_state "
+            "FROM strategy_instrument_claims c "
+            "JOIN capital_reservations r ON r.claim_id=c.claim_id "
+            "WHERE r.reservation_id=%s",
+            (reused["reservation_id"],),
+        )
+        assert cursor.fetchone() == (pool_key, pool_alias, "ACTIVE")
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.authorize_symbol_risk_configuration("
+            "%s,%s,%s,'S3','case-alias-runner',"
+            "clock_timestamp()+interval '4 minutes')",
+            (reused["reservation_id"], pool_alias.swapcase(), instrument),
+        )
+        lease = cursor.fetchone()[0]
+        validated = _validate_symbol_mutation(
+            cursor, lease["lease_id"], 1, "case-alias-runner", instrument,
+        )
+        assert validated["authorized"] is True
+        assert validated["state"] == "MUTATING"
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT state,recovery_reason FROM symbol_risk_configuration_leases "
+            "WHERE lease_id=%s", (lease["lease_id"],),
+        )
+        assert cursor.fetchone() == ("MUTATING", None)
+
+
 def test_live_signed_reconciliation_releases_lease_through_repository_after_restart(
     accounting_journal_pg, monkeypatch,  # noqa: F811
 ):
