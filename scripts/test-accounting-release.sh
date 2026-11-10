@@ -202,7 +202,8 @@ PHASE4_TASK43_SOURCE_SHA256=(
   "nautilus_core/tests/integration_tests/adapters/binance/test_execution_spot.py=b342fee55af2ef102cee8dd808cd248da7c435bcda3abcc5b5b8ecc429de1587"
   "scripts/build-nautilus-wheel.sh=52fbd6aa3f6fed1c36ac682f900c16b754f97bed8ba12d6b4148543a88a1a15f"
   "runner/Dockerfile=b23551af733257779769c4ce1e13ea8131fcebab38c140a92f3c3e917be48563"
-  "runner/Dockerfile.ntcore-wheel=199696d5e6df62e7765cf76336176870002ebaa5ffa26af285585c0fd63cab64"
+  "runner/Dockerfile.ntcore-wheel=227929117bea01df740ccdefa071c21e1bcac322b67bd10727ae0172cbf7a90d"
+  "nautilus_core/rust-toolchain.toml=b1de581368035db80c693eda64567b0e59252e3584d3749361d837c757b809e7"
   "runner/release-build-materials.env=d927d1db429bffd2c4678ee202af02c1b85b9c21dcfac66ad1931bed8a0d70ad"
   "runner/requirements-ntcore-build.lock=7665be65696c360377b97df8299cd50102ee749ecefb573a054436c84f4877ab"
   "runner/requirements-runtime.lock=d5d172c3c015505b33303b3514c531f6aa4ff62b4bf18d819915142fb911f2bb"
@@ -905,6 +906,14 @@ if [[ "$PHASE" == "phase4" ]]; then
   BUILD_MATERIALS_FILE="$RELEASE_OUTPUT_DIR/ntcore-build-materials.txt"
   if [[ ! -f "$BUILD_MATERIALS_FILE" ]]; then
     echo "Expected NT-core build materials report: $BUILD_MATERIALS_FILE" >&2
+    exit 6
+  fi
+  # shellcheck disable=SC1091
+  source "$RELEASE_CONTEXT/runner/release-build-materials.env"
+  if ! grep -Fq "rustc $RUST_TOOLCHAIN_VERSION (" "$BUILD_MATERIALS_FILE" \
+     || ! grep -Fqx "release: $RUST_TOOLCHAIN_VERSION" "$BUILD_MATERIALS_FILE" \
+     || ! grep -Fq "cargo $RUST_TOOLCHAIN_VERSION (" "$BUILD_MATERIALS_FILE"; then
+    echo "NT-core build materials do not prove Rust/Cargo $RUST_TOOLCHAIN_VERSION" >&2
     exit 6
   fi
   BUILD_MATERIALS_DIGEST_OUTPUT="$(sha256sum -- "$BUILD_MATERIALS_FILE")"

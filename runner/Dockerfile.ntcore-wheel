@@ -56,7 +56,9 @@ COPY runner/requirements-ntcore-build.lock /tmp/requirements-ntcore-build.lock
 COPY runner/release-build-materials.env /tmp/release-build-materials.env
 COPY nautilus_core/ /build/nautilus_core/
 
-RUN python -m pip install --no-cache-dir --require-hashes \
+RUN test "$(rustc --version | awk '{print $2}')" = "${RUST_TOOLCHAIN_VERSION}" \
+    && test "$(cargo --version | awk '{print $2}')" = "${RUST_TOOLCHAIN_VERSION}" \
+    && python -m pip install --no-cache-dir --require-hashes \
         -r /tmp/requirements-ntcore-build.lock \
     && mkdir -p /dist \
     && python -m pip wheel --no-cache-dir --no-deps --no-build-isolation \

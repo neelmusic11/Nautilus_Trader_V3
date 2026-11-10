@@ -541,6 +541,40 @@ def test_task43_release_build_is_pinned_and_release_stage_is_rust_free(
     ) in build_lock
 
 
+def test_task43_release_build_uses_the_exact_project_rust_toolchain(
+    repo_root: Path,
+) -> None:
+    materials = (repo_root / "runner/release-build-materials.env").read_text()
+    toolchain = (repo_root / "nautilus_core/rust-toolchain.toml").read_text()
+    wheel_dockerfile = (repo_root / "runner/Dockerfile.ntcore-wheel").read_text()
+    release_script = (repo_root / "scripts/test-accounting-release.sh").read_text()
+
+    assert "RUST_TOOLCHAIN_VERSION=1.93.1" in materials
+    assert 'channel = "1.93.1"' in toolchain
+    assert 'channel = "stable"' not in toolchain
+    assert "version =" not in toolchain
+
+    project_build = wheel_dockerfile.split(
+        "WORKDIR /build/nautilus_core", 1
+    )[1]
+    assert (
+        'test "$(rustc --version | awk \'{print $2}\')" = '
+        '"${RUST_TOOLCHAIN_VERSION}"'
+    ) in project_build
+    assert (
+        'test "$(cargo --version | awk \'{print $2}\')" = '
+        '"${RUST_TOOLCHAIN_VERSION}"'
+    ) in project_build
+    assert project_build.index("rustc --version") < project_build.index(
+        "python -m pip wheel"
+    )
+
+    assert "nautilus_core/rust-toolchain.toml=" in release_script
+    assert 'grep -Fq "rustc $RUST_TOOLCHAIN_VERSION ("' in release_script
+    assert 'grep -Fqx "release: $RUST_TOOLCHAIN_VERSION"' in release_script
+    assert 'grep -Fq "cargo $RUST_TOOLCHAIN_VERSION ("' in release_script
+
+
 def test_phase4_release_uses_clean_archive_and_labels_complete_tree(
     repo_root: Path,
 ) -> None:
