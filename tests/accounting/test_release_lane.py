@@ -353,9 +353,187 @@ def test_phase4_task43_manifest_records_current_source_hashes(repo_root: Path) -
         "nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures.py",
         "nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures_margin_type.py",
         "nautilus_core/tests/integration_tests/adapters/binance/test_execution_spot.py",
+        "scripts/build-nautilus-wheel.sh",
+        "runner/Dockerfile",
+        "runner/Dockerfile.ntcore-wheel",
+        "runner/release-build-materials.env",
+        "runner/requirements-ntcore-build.lock",
+        "runner/requirements-runtime.lock",
     ):
         digest = hashlib.sha256((repo_root / relative).read_bytes()).hexdigest()
         assert f"sha256: {relative}={digest}" in result.stdout
+
+
+def test_phase4_nt_build_gate_rejects_dirty_and_untracked_inputs(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    lane_source = (repo_root / "scripts/test-accounting-release.sh").read_text()
+    cases = (
+        ("runner/Dockerfile", False),
+        ("scripts/build-nautilus-wheel.sh", True),
+        ("nautilus_core/nautilus_trader/core.py", False),
+        ("nautilus_core/untracked_build_input.py", None),
+    )
+
+    for index, (relative, stage_change) in enumerate(cases):
+        fixture = tmp_path / f"nt-release-{index}"
+        fixture.mkdir()
+        for tracked in (
+            "scripts/test-accounting-release.sh",
+            "scripts/build-nautilus-wheel.sh",
+            "runner/Dockerfile",
+            "runner/Dockerfile.ntcore-wheel",
+            "runner/release-build-materials.env",
+            "runner/requirements-ntcore-build.lock",
+            "runner/requirements-runtime.lock",
+            "nautilus_core/nautilus_trader/core.py",
+        ):
+            target = fixture / tracked
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(
+                lane_source if tracked == "scripts/test-accounting-release.sh" else "fixture\n"
+            )
+        subprocess.run(["git", "init", "-q"], cwd=fixture, check=True)
+        subprocess.run(
+            ["git", "config", "user.email", "release-gate@example.invalid"],
+            cwd=fixture,
+            check=True,
+        )
+        subprocess.run(
+            ["git", "config", "user.name", "Release Gate"],
+            cwd=fixture,
+            check=True,
+        )
+        subprocess.run(["git", "add", "."], cwd=fixture, check=True)
+        subprocess.run(["git", "commit", "-qm", "fixture"], cwd=fixture, check=True)
+
+        changed = fixture / relative
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("changed build input\n")
+        if stage_change:
+            subprocess.run(["git", "add", relative], cwd=fixture, check=True)
+
+        result = subprocess.run(
+            [
+                "bash",
+                "scripts/test-accounting-release.sh",
+                "--verify-build-inputs",
+                "phase4",
+            ],
+            cwd=fixture,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        assert result.returncode != 0, relative
+        assert "NT-V3 release source must be clean" in result.stderr
+        assert relative in result.stderr
+        assert "build input tree sha256:" not in result.stdout
+
+
+def test_phase4_nt_build_gate_allows_only_forensics_and_reports_tree(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    fixture = tmp_path / "nt-release-clean"
+    fixture.mkdir()
+    lane = fixture / "scripts/test-accounting-release.sh"
+    lane.parent.mkdir()
+    lane.write_text((repo_root / "scripts/test-accounting-release.sh").read_text())
+    (fixture / "tracked.txt").write_text("tracked\n")
+    subprocess.run(["git", "init", "-q"], cwd=fixture, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "release-gate@example.invalid"],
+        cwd=fixture,
+        check=True,
+    )
+    subprocess.run(
+        ["git", "config", "user.name", "Release Gate"], cwd=fixture, check=True
+    )
+    subprocess.run(["git", "add", "."], cwd=fixture, check=True)
+    subprocess.run(["git", "commit", "-qm", "fixture"], cwd=fixture, check=True)
+    forensic = fixture / "docs/sys_docs/_forensics/accounting/phase4/run.md"
+    forensic.parent.mkdir(parents=True)
+    forensic.write_text("preserved\n")
+    test_result = fixture / "test-results/.last-run.json"
+    test_result.parent.mkdir()
+    test_result.write_text("{}\n")
+
+    expected = subprocess.run(
+        ["git", "ls-tree", "-r", "-z", "--full-tree", "HEAD"],
+        cwd=fixture,
+        capture_output=True,
+        check=True,
+    ).stdout
+    expected_digest = hashlib.sha256(expected).hexdigest()
+    result = subprocess.run(
+        [
+            "bash",
+            "scripts/test-accounting-release.sh",
+            "--verify-build-inputs",
+            "phase4",
+        ],
+        cwd=fixture,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert f"build input tree sha256: {expected_digest}" in result.stdout
+
+
+def test_task43_release_build_is_pinned_and_release_stage_is_rust_free(
+    repo_root: Path,
+) -> None:
+    wheel_script = (repo_root / "scripts/build-nautilus-wheel.sh").read_text()
+    wheel_dockerfile = (repo_root / "runner/Dockerfile.ntcore-wheel").read_text()
+    runtime_dockerfile = (repo_root / "runner/Dockerfile").read_text()
+    materials = (repo_root / "runner/release-build-materials.env").read_text()
+    build_lock = (repo_root / "runner/requirements-ntcore-build.lock").read_text()
+    runtime_lock = (repo_root / "runner/requirements-runtime.lock").read_text()
+
+    assert "RUST_TOOLCHAIN_VERSION=1.93.1" in materials
+    assert "RUSTUP_INIT_SHA256_AMD64=" in materials
+    assert "RUSTUP_INIT_SHA256_ARM64=" in materials
+    assert "RUSTUP_INIT_SHA256_URL" not in wheel_script
+    assert "rustup-init.sha256" not in wheel_script
+    assert 'source "$REPO_ROOT/runner/release-build-materials.env"' in wheel_script
+    assert "--no-deps" in wheel_dockerfile
+    assert "--require-hashes" in wheel_dockerfile
+    assert " stable" not in wheel_dockerfile
+
+    release_stage = runtime_dockerfile.split(
+        " AS nt-core-release-wheel", 1
+    )[1].split("\nFROM ", 1)[0]
+    for forbidden in ("apt-get", "rustup", "build-essential", "clang", "gcc"):
+        assert forbidden not in release_stage
+    assert "--require-hashes" in release_stage
+    assert "--no-deps" in release_stage
+    assert 'if [ -f "${wheel_dir}/ntcore-build-materials.txt" ]; then' in release_stage
+    assert 'printf \'%s\\n\' "uncollected"' in release_stage
+
+    for lock_text in (build_lock, runtime_lock):
+        requirement_lines = [
+            line for line in lock_text.splitlines() if line and not line.startswith("#")
+        ]
+        assert requirement_lines
+        assert all("==" in line and "--hash=sha256:" in line for line in requirement_lines)
+
+
+def test_phase4_release_uses_clean_archive_and_labels_complete_tree(
+    repo_root: Path,
+) -> None:
+    lane = (repo_root / "scripts/test-accounting-release.sh").read_text()
+
+    assert 'git archive --format=tar "$NT_COMMIT"' in lane
+    assert "verify_nt_release_source" in lane
+    assert lane.count("verify_nt_release_source") >= 3
+    assert "NTV3_BUILD_INPUT_TREE_SHA256" in lane
+    assert "ntv3.build.input_tree_sha256" in lane
+    assert "Build input tree SHA-256" in lane
 
 
 def test_phase4_checkpoint_requires_explicit_strategies_checkout(
