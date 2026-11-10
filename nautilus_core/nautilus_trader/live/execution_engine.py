@@ -3806,7 +3806,15 @@ class LiveExecutionEngine(ExecutionEngine):
         venue_position_id = report.venue_position_id
         canonical_long = f"{report.instrument_id}-LONG"
         canonical_short = f"{report.instrument_id}-SHORT"
-        if venue_position_id is None or venue_position_id.value not in (
+        if venue_position_id is None:
+            if self.get_external_order_claim(report.instrument_id) is not None:
+                return
+            raise _ExternalOrderClaimRecoveryRequired(
+                f"Cannot reconcile external order {report.client_order_id} for "
+                f"{report.instrument_id}: exact claims exist but venue position side "
+                f"{venue_position_id!r} is missing or contradictory; recovery is required",
+            )
+        if venue_position_id.value not in (
             canonical_long,
             canonical_short,
         ):

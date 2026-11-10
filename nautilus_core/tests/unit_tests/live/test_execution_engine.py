@@ -1301,6 +1301,21 @@ class TestLiveExecutionEngine:
         assert order is not None
         assert order.strategy_id == strategy_id
 
+    def test_external_reconciliation_uses_exact_netting_position_claim(self):
+        strategy_id = StrategyId("EXACT-001")
+        self.exec_engine.register_external_order_claim(
+            strategy_id,
+            AUDUSD_SIM.id,
+            PositionId(f"{AUDUSD_SIM.id}-BOTH"),
+        )
+
+        order = self.exec_engine._generate_order(
+            self._external_order_report(None),
+        )
+
+        assert order is not None
+        assert order.strategy_id == strategy_id
+
     def test_external_reconciliation_missing_side_marks_reconciliation_failed(self):
         self.exec_engine.register_external_order_claim(
             StrategyId("EXACT-001"),

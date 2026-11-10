@@ -346,6 +346,9 @@ cdef class ExecutionEngine(Component):
         """
         Condition.not_none(instrument_id, "instrument_id")
 
+        if venue_position_id is None:
+            venue_position_id = PositionId(f"{instrument_id.value}-BOTH")
+
         if venue_position_id is not None:
             exact = self._external_order_claims_exact.get((instrument_id, venue_position_id))
             if exact is not None:
@@ -625,9 +628,10 @@ cdef class ExecutionEngine(Component):
         if venue_position_id.value not in (
             f"{instrument_id.value}-LONG",
             f"{instrument_id.value}-SHORT",
+            f"{instrument_id.value}-BOTH",
         ):
             raise InvalidConfiguration(
-                f"Exact external order claim requires canonical instrument LONG or SHORT position ID, "
+                f"Exact external order claim requires canonical instrument LONG, SHORT or BOTH position ID, "
                 f"was {venue_position_id}",
             )
         wildcard = self._external_order_claims.get(instrument_id)
@@ -636,6 +640,17 @@ cdef class ExecutionEngine(Component):
                 f"Exact external order claim for {instrument_id} conflicts with wildcard {wildcard}",
             )
         key = (instrument_id, venue_position_id)
+        both_key = (instrument_id, PositionId(f"{instrument_id.value}-BOTH"))
+        if key == both_key:
+            for exact_key in self._external_order_claims_exact:
+                if exact_key[0] == instrument_id and exact_key != key:
+                    raise InvalidConfiguration(
+                        f"Exact BOTH claim for {instrument_id} conflicts with directional claims",
+                    )
+        elif both_key in self._external_order_claims_exact:
+            raise InvalidConfiguration(
+                f"Exact directional claim for {instrument_id} conflicts with BOTH claim",
+            )
         existing = self._external_order_claims_exact.get(key)
         if existing is not None and existing != strategy_id:
             raise InvalidConfiguration(

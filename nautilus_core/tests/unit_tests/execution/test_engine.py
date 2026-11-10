@@ -357,6 +357,46 @@ class TestExecutionEngine:
         assert self.exec_engine.get_external_order_claim(instrument_id, long_position_id) == long_strategy
         assert self.exec_engine.get_external_order_claim(instrument_id, short_position_id) == short_strategy
 
+    def test_exact_both_claim_resolves_missing_native_position_without_wildcard(self) -> None:
+        instrument_id = InstrumentId.from_str("ETHUSDT-PERP.DYDX")
+        both_position_id = PositionId("ETHUSDT-PERP.DYDX-BOTH")
+        strategy_id = StrategyId("S3-001")
+
+        self.exec_engine.register_external_order_claim(
+            strategy_id,
+            instrument_id,
+            both_position_id,
+        )
+
+        assert self.exec_engine.get_external_order_claim(instrument_id) == strategy_id
+        assert self.exec_engine.get_external_order_claim(instrument_id, both_position_id) == strategy_id
+        assert self.exec_engine.get_external_order_claims_instruments() == {instrument_id}
+
+        self.exec_engine.unregister_external_order_claim(
+            strategy_id,
+            instrument_id,
+            both_position_id,
+        )
+        assert self.exec_engine.get_external_order_claim(instrument_id) is None
+
+    @pytest.mark.parametrize("direction", ["LONG", "SHORT"])
+    def test_exact_both_claim_conflicts_with_directional_claims(self, direction: str) -> None:
+        instrument_id = InstrumentId.from_str("ETHUSDT-PERP.DYDX")
+        both_position_id = PositionId("ETHUSDT-PERP.DYDX-BOTH")
+        direction_position_id = PositionId(f"ETHUSDT-PERP.DYDX-{direction}")
+
+        self.exec_engine.register_external_order_claim(
+            StrategyId("S3-001"),
+            instrument_id,
+            direction_position_id,
+        )
+        with pytest.raises(InvalidConfiguration):
+            self.exec_engine.register_external_order_claim(
+                StrategyId("S3-001"),
+                instrument_id,
+                both_position_id,
+            )
+
     def test_exact_duplicate_side_and_wildcard_conflicts_fail_closed(self) -> None:
         instrument_id = InstrumentId.from_str("ETHUSDT-PERP.DYDX")
         long_position_id = PositionId("ETHUSDT-PERP.DYDX-LONG")
@@ -394,7 +434,7 @@ class TestExecutionEngine:
         [
             PositionId("OTHER-PERP.DYDX-LONG"),
             PositionId("ETHUSDT-PERP.DYDX-long"),
-            PositionId("ETHUSDT-PERP.DYDX-BOTH"),
+            PositionId("ETHUSDT-PERP.DYDX-NET"),
         ],
     )
     def test_exact_external_order_claim_requires_canonical_instrument_side_identity(
