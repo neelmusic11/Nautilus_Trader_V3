@@ -200,8 +200,8 @@ PHASE4_TASK43_SOURCE_SHA256=(
   "nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures.py=5b34b090a9ff396ecd63c2904a69a720d13a7bf6441f3ae792779506fd46be6b"
   "nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures_margin_type.py=0ba7a914f3092fdbcd4f65b88c84bcdd2baa2496cad3a969e698e1e2526740a9"
   "nautilus_core/tests/integration_tests/adapters/binance/test_execution_spot.py=b342fee55af2ef102cee8dd808cd248da7c435bcda3abcc5b5b8ecc429de1587"
-  "scripts/build-nautilus-wheel.sh=eba0609714bab0d1b4dd6353eb28b73e20c39d3a8cdabb5620bae040476d069c"
-  "runner/Dockerfile=54ee2e4f857c0e0360207cc59a43e1377e441952985f1d3eb099dafacf635221"
+  "scripts/build-nautilus-wheel.sh=52fbd6aa3f6fed1c36ac682f900c16b754f97bed8ba12d6b4148543a88a1a15f"
+  "runner/Dockerfile=b23551af733257779769c4ce1e13ea8131fcebab38c140a92f3c3e917be48563"
   "runner/Dockerfile.ntcore-wheel=199696d5e6df62e7765cf76336176870002ebaa5ffa26af285585c0fd63cab64"
   "runner/release-build-materials.env=d927d1db429bffd2c4678ee202af02c1b85b9c21dcfac66ad1931bed8a0d70ad"
   "runner/requirements-ntcore-build.lock=4ff3b3d73c176e04a1f2e497720597a4a2a97c7b70ee64975ac2188fe1e43827"
@@ -462,6 +462,7 @@ list_phase4() {
     --build-arg NTV3_BUILD_COMMIT=current-NT-HEAD \
     --build-arg NTV3_BUILD_INPUT_TREE_SHA256=current-clean-HEAD-tree-sha256 \
     --build-arg NTV3_BUILD_MATERIALS_SHA256=current-materials-sha256 \
+    --build-arg NTV3_BUILD_WHEEL_SHA256=current-wheel-sha256 \
     --build-arg NTV3_BUILD_SOURCE=accounting-phase4-task43 \
     --tag nt-v3-accounting-task43:current-NT-short-head \
     --file runner/Dockerfile .
@@ -889,17 +890,16 @@ if [[ "$PHASE" == "phase4" ]]; then
       exit 6
       ;;
   esac
-  RELEASE_OUTPUT_DIR="$ROOT_DIR/runner/wheelhouse/$RELEASE_ARCH"
+  RELEASE_OUTPUT_DIR="$RELEASE_CONTEXT/runner/wheelhouse/$RELEASE_ARCH"
   run_child phase4-task43-core-wheel \
-    env NTCORE_WHEEL_OUTPUT_DIR="$RELEASE_OUTPUT_DIR" \
-      "$RELEASE_CONTEXT/scripts/build-nautilus-wheel.sh"
+    "$RELEASE_CONTEXT/scripts/build-nautilus-wheel.sh"
 
-  WHEEL_FILES=("$ROOT_DIR/runner/wheelhouse/$RELEASE_ARCH"/nautilus_trader-*.whl)
+  WHEEL_FILES=("$RELEASE_OUTPUT_DIR"/nautilus_trader-*.whl)
   if [[ ${#WHEEL_FILES[@]} -ne 1 || ! -f "${WHEEL_FILES[0]}" ]]; then
     echo "Expected exactly one final release wheel for $RELEASE_ARCH; found ${#WHEEL_FILES[@]}" >&2
     exit 6
   fi
-  WHEEL_ARTIFACT="${WHEEL_FILES[0]#"$ROOT_DIR/"}"
+  WHEEL_ARTIFACT="release-context/runner/wheelhouse/$RELEASE_ARCH/$(basename -- "${WHEEL_FILES[0]}")"
   WHEEL_DIGEST_OUTPUT="$(sha256sum -- "${WHEEL_FILES[0]}")"
   WHEEL_SHA256="${WHEEL_DIGEST_OUTPUT%% *}"
   BUILD_MATERIALS_FILE="$RELEASE_OUTPUT_DIR/ntcore-build-materials.txt"
@@ -913,9 +913,6 @@ if [[ "$PHASE" == "phase4" ]]; then
   echo "final release wheel sha256: $WHEEL_SHA256"
   echo "final build materials sha256: $BUILD_MATERIALS_SHA256"
 
-  mkdir -p "$RELEASE_CONTEXT/runner/wheelhouse/$RELEASE_ARCH"
-  cp -- "${WHEEL_FILES[0]}" "$BUILD_MATERIALS_FILE" \
-    "$RELEASE_CONTEXT/runner/wheelhouse/$RELEASE_ARCH/"
   verify_nt_release_source "$NT_COMMIT"
   if [[ "$BUILD_INPUT_TREE_SHA256" != "$INITIAL_BUILD_INPUT_TREE_SHA256" ]]; then
     echo "NT-V3 build input tree changed before image build" >&2
@@ -933,6 +930,7 @@ if [[ "$PHASE" == "phase4" ]]; then
       --build-arg NTV3_BUILD_SOURCE=accounting-phase4-task43 \
       --build-arg NTV3_BUILD_INPUT_TREE_SHA256="$BUILD_INPUT_TREE_SHA256" \
       --build-arg NTV3_BUILD_MATERIALS_SHA256="$BUILD_MATERIALS_SHA256" \
+      --build-arg NTV3_BUILD_WHEEL_SHA256="$WHEEL_SHA256" \
       --tag "$CORE_IMAGE" \
       --file "$RELEASE_CONTEXT/runner/Dockerfile" \
       "$RELEASE_CONTEXT"
@@ -942,12 +940,14 @@ if [[ "$PHASE" == "phase4" ]]; then
   IMAGE_BUILD_MODE="$(docker image inspect --format '{{ index .Config.Labels "ntv3.nt_core.build_mode" }}' "$CORE_IMAGE")"
   IMAGE_INPUT_TREE="$(docker image inspect --format '{{ index .Config.Labels "ntv3.build.input_tree_sha256" }}' "$CORE_IMAGE")"
   IMAGE_MATERIALS="$(docker image inspect --format '{{ index .Config.Labels "ntv3.build.materials_sha256" }}' "$CORE_IMAGE")"
+  IMAGE_WHEEL="$(docker image inspect --format '{{ index .Config.Labels "ntv3.build.wheel_sha256" }}' "$CORE_IMAGE")"
   if [[ "$IMAGE_SOURCE" != "accounting-phase4-task43" \
      || "$IMAGE_COMMIT" != "$NT_COMMIT" \
      || "$IMAGE_BUILD_MODE" != "release-wheel" \
      || "$IMAGE_INPUT_TREE" != "$BUILD_INPUT_TREE_SHA256" \
-     || "$IMAGE_MATERIALS" != "$BUILD_MATERIALS_SHA256" ]]; then
-    echo "Task 4.3 release image provenance mismatch: source=$IMAGE_SOURCE commit=$IMAGE_COMMIT mode=$IMAGE_BUILD_MODE tree=$IMAGE_INPUT_TREE materials=$IMAGE_MATERIALS" >&2
+     || "$IMAGE_MATERIALS" != "$BUILD_MATERIALS_SHA256" \
+     || "$IMAGE_WHEEL" != "$WHEEL_SHA256" ]]; then
+    echo "Task 4.3 release image provenance mismatch: source=$IMAGE_SOURCE commit=$IMAGE_COMMIT mode=$IMAGE_BUILD_MODE tree=$IMAGE_INPUT_TREE materials=$IMAGE_MATERIALS wheel=$IMAGE_WHEEL" >&2
     exit 6
   fi
   echo "release image: $CORE_IMAGE"
@@ -957,6 +957,7 @@ if [[ "$PHASE" == "phase4" ]]; then
   echo "release image core mode: $IMAGE_BUILD_MODE"
   echo "release image input tree sha256: $IMAGE_INPUT_TREE"
   echo "release image materials sha256: $IMAGE_MATERIALS"
+  echo "release image wheel sha256: $IMAGE_WHEEL"
 
   PHASE4_INSTALLED_WHEEL_SCRIPT='
 python -m pip install --quiet "pytest>=7.4.4,<8.0.0" pytest-asyncio==0.23.8 pytest-timeout "pytest-mock>=3.15.1,<4.0.0" "aiohttp>=3.13.3,<4.0.0" "pytest-aiohttp>=1.1.0,<2.0.0"

@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import time
 
 def test_phase1_plan_is_explicitly_scoped(repo_root: Path) -> None:
     lane = repo_root / "scripts" / "test-accounting-release.sh"
@@ -540,6 +541,7 @@ def test_phase4_release_uses_clean_archive_and_labels_complete_tree(
     repo_root: Path,
 ) -> None:
     lane = (repo_root / "scripts/test-accounting-release.sh").read_text()
+    runtime_dockerfile = (repo_root / "runner/Dockerfile").read_text()
 
     assert 'git archive --format=tar "$NT_COMMIT"' in lane
     assert "verify_nt_release_source" in lane
@@ -547,6 +549,109 @@ def test_phase4_release_uses_clean_archive_and_labels_complete_tree(
     assert "NTV3_BUILD_INPUT_TREE_SHA256" in lane
     assert "ntv3.build.input_tree_sha256" in lane
     assert "Build input tree SHA-256" in lane
+    assert 'RELEASE_OUTPUT_DIR="$RELEASE_CONTEXT/runner/wheelhouse/$RELEASE_ARCH"' in lane
+    assert "NTV3_BUILD_WHEEL_SHA256" in lane
+    assert "ntv3.build.wheel_sha256" in lane
+    assert "ntv3.build.wheel_sha256" in runtime_dockerfile
+
+
+def test_ntcore_wheel_builder_isolates_parallel_exports(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    wheel_script = repo_root / "scripts/build-nautilus-wheel.sh"
+    script_source = wheel_script.read_text()
+
+    # Fail before invoking Docker on an implementation without the injectable,
+    # per-run exporter boundary.
+    assert "NTCORE_DOCKER_BIN" in script_source
+    assert "mktemp -d" in script_source
+
+    fake_docker = tmp_path / "fake-docker"
+    fake_docker.write_text(
+        """#!/usr/bin/env bash
+set -euo pipefail
+destination=""
+while [[ $# -gt 0 ]]; do
+  if [[ "$1" == "--output" ]]; then
+    destination="${2##*dest=}"
+    shift 2
+    continue
+  fi
+  shift
+done
+test -n "$destination"
+mkdir -p "$destination"
+printf '%s' "$FAKE_SENTINEL" > "$destination/nautilus_trader-1.224.0-cp312-cp312-manylinux_2_36_x86_64.whl"
+printf '%s' "$FAKE_SENTINEL-materials" > "$destination/ntcore-build-materials.txt"
+touch "$FAKE_READY_FILE"
+if [[ -n "${FAKE_HOLD_FILE:-}" ]]; then
+  while [[ -e "$FAKE_HOLD_FILE" ]]; do sleep 0.01; done
+fi
+"""
+    )
+    fake_docker.chmod(0o755)
+    extract_root = tmp_path / "extracts"
+    extract_root.mkdir()
+    hold_a = tmp_path / "hold-a"
+    hold_a.touch()
+    ready_a = tmp_path / "ready-a"
+    ready_b = tmp_path / "ready-b"
+    output_a = tmp_path / "output-a"
+    output_b = tmp_path / "output-b"
+
+    common_env = {
+        **os.environ,
+        "ARCH": "amd64",
+        "TMPDIR": str(extract_root),
+        "NTCORE_DOCKER_BIN": str(fake_docker),
+    }
+    process_a = subprocess.Popen(
+        ["bash", str(wheel_script)],
+        cwd=repo_root,
+        env={
+            **common_env,
+            "NTCORE_WHEEL_OUTPUT_DIR": str(output_a),
+            "FAKE_SENTINEL": "alpha",
+            "FAKE_READY_FILE": str(ready_a),
+            "FAKE_HOLD_FILE": str(hold_a),
+        },
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    for _ in range(200):
+        if ready_a.exists():
+            break
+        time.sleep(0.01)
+    assert ready_a.exists(), process_a.communicate(timeout=5)
+
+    process_b = subprocess.run(
+        ["bash", str(wheel_script)],
+        cwd=repo_root,
+        env={
+            **common_env,
+            "NTCORE_WHEEL_OUTPUT_DIR": str(output_b),
+            "FAKE_SENTINEL": "bravo",
+            "FAKE_READY_FILE": str(ready_b),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    hold_a.unlink()
+    stdout_a, stderr_a = process_a.communicate(timeout=5)
+
+    assert process_a.returncode == 0, (stdout_a, stderr_a)
+    assert process_b.returncode == 0, (process_b.stdout, process_b.stderr)
+    for output, sentinel in ((output_a, "alpha"), (output_b, "bravo")):
+        wheels = list(output.glob("nautilus_trader-*.whl"))
+        assert len(wheels) == 1
+        assert wheels[0].read_text() == sentinel
+        assert (output / "ntcore-build-materials.txt").read_text() == (
+            f"{sentinel}-materials"
+        )
+    assert list(extract_root.iterdir()) == []
 
 
 def test_phase4_checkpoint_requires_explicit_strategies_checkout(

@@ -114,6 +114,7 @@ ARG NTV3_BUILD_DATE=unknown
 ARG NTV3_BUILD_SOURCE=local
 ARG NTV3_BUILD_INPUT_TREE_SHA256=unknown
 ARG NTV3_BUILD_MATERIALS_SHA256=unknown
+ARG NTV3_BUILD_WHEEL_SHA256=unknown
 
 LABEL org.opencontainers.image.title="nt-v3-nautilus-runner" \
       org.opencontainers.image.description="NT-V3 shared Nautilus strategy runtime" \
@@ -123,7 +124,8 @@ LABEL org.opencontainers.image.title="nt-v3-nautilus-runner" \
       ntv3.build.branch="${NTV3_BUILD_BRANCH}" \
       ntv3.nt_core.build_mode="${NT_CORE_BUILD_MODE}" \
       ntv3.build.input_tree_sha256="${NTV3_BUILD_INPUT_TREE_SHA256}" \
-      ntv3.build.materials_sha256="${NTV3_BUILD_MATERIALS_SHA256}"
+      ntv3.build.materials_sha256="${NTV3_BUILD_MATERIALS_SHA256}" \
+      ntv3.build.wheel_sha256="${NTV3_BUILD_WHEEL_SHA256}"
 
 WORKDIR /app
 COPY --from=nt-core-builder /opt/ntv3-venv /opt/ntv3-venv

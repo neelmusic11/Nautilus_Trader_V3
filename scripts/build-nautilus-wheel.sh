@@ -66,9 +66,13 @@ DOCKER_BUILD_ARGS=(
 # on the host filesystem. The Dockerfile.ntcore-wheel's final stage
 # (FROM scratch + COPY /dist/ /) places the wheel at the image root, which
 # buildx then unpacks into our destination dir.
-EXTRACT_DIR="/tmp/_wheelhouse-$ARCH"
-rm -rf "$EXTRACT_DIR" && mkdir -p "$EXTRACT_DIR"
-docker buildx build \
+EXTRACT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ntcore-wheel-${ARCH}.XXXXXX")"
+cleanup_extract() {
+  rm -rf -- "$EXTRACT_DIR"
+}
+trap cleanup_extract EXIT
+DOCKER_BIN="${NTCORE_DOCKER_BIN:-docker}"
+"$DOCKER_BIN" buildx build \
   --platform "linux/$ARCH" \
   -f runner/Dockerfile.ntcore-wheel \
   "${DOCKER_BUILD_ARGS[@]}" \
@@ -90,7 +94,6 @@ if [ ! -f "$EXTRACT_DIR/ntcore-build-materials.txt" ]; then
 fi
 mv "$EXTRACT_DIR/ntcore-build-materials.txt" "$OUT_DIR/"
 echo "[wheel] ntcore-build-materials.txt → $OUT_DIR/"
-rm -rf "$EXTRACT_DIR"
 
 if [ "$moved" -eq 0 ]; then
   echo "[wheel] ERROR: no nautilus_trader-*.whl produced" >&2
