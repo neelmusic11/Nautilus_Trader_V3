@@ -215,6 +215,7 @@ def test_proven_unsubmitted_release_is_narrow_fixed_path_and_replay_safe():
         "'replayed'",
     ):
         assert marker in function
+    assert function.count("strategy_id in(r.strategy_id,event_strategy_id)") == 2
     assert "release_strategy_reservation(" not in function
     assert (
         "grant execute on function public."
@@ -224,6 +225,19 @@ def test_proven_unsubmitted_release_is_narrow_fixed_path_and_replay_safe():
         "revoke execute on function public.release_strategy_reservation"
         "(uuid,timestamptz,text)"
     ) in compact
+
+
+def test_fill_consumption_uses_immutable_native_trader_identity():
+    compact = _compact()
+    function = compact.split(
+        "create or replace function public.consume_strategy_reservation", 1
+    )[1].split("alter function public.consume_strategy_reservation", 1)[0]
+    for marker in (
+        "select * into intent from public.order_events",
+        "event_strategy_id:=coalesce(nullif(btrim(intent.trader_id),''),r.strategy_id)",
+        "and strategy_id=event_strategy_id",
+    ):
+        assert marker in function
 
 
 def test_reservation_decision_is_identity_complete_shared_and_unit_explicit():

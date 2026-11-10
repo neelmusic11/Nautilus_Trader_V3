@@ -2667,15 +2667,23 @@ SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE r public.capital_reservations%ROWTYPE; next_state text;
         fill public.order_events%ROWTYPE; intent public.order_events%ROWTYPE;
-        derived_requirement numeric; fill_evidence jsonb;
+        derived_requirement numeric; fill_evidence jsonb; event_strategy_id text;
 BEGIN
  SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_reservation_id;
  IF NOT FOUND THEN RAISE EXCEPTION 'reservation is missing' USING ERRCODE='23503'; END IF;
  PERFORM public.lock_accounting_pool_epoch(r.pool_id,r.epoch_id);
  SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_reservation_id FOR UPDATE;
+ SELECT * INTO intent FROM public.order_events
+  WHERE pool_id=r.pool_id AND epoch_id=r.epoch_id AND event_type='ENTRY_INTENT'
+    AND strategy_id=r.strategy_id AND request_id=r.request_id
+    AND client_order_id=r.client_order_id FOR UPDATE;
+ IF NOT FOUND OR intent.desired_quantity IS NULL OR intent.desired_quantity<=0 THEN
+  RAISE EXCEPTION 'immutable ENTRY_INTENT fill basis is missing' USING ERRCODE='23514';
+ END IF;
+ event_strategy_id:=COALESCE(NULLIF(btrim(intent.trader_id),''),r.strategy_id);
  SELECT * INTO fill FROM public.order_events
   WHERE pool_id=r.pool_id AND epoch_id=r.epoch_id
-    AND event_type='FILLED' AND strategy_id=r.strategy_id
+    AND event_type='FILLED' AND strategy_id=event_strategy_id
     AND instrument_id=r.instrument_id AND client_order_id=r.client_order_id
     AND venue_order_id=r.venue_order_id AND venue_fill_id=trim(p_venue_fill_id)
   FOR UPDATE;
@@ -2686,13 +2694,6 @@ BEGIN
       jsonb_build_object('order_event_id',fill.id)) THEN
   RETURN jsonb_build_object('reservation_id',r.reservation_id,'state',r.state,
     'held_quantity',r.held_quantity,'committed_quantity',r.committed_quantity,'replayed',true);
- END IF;
- SELECT * INTO intent FROM public.order_events
-  WHERE pool_id=r.pool_id AND epoch_id=r.epoch_id AND event_type='ENTRY_INTENT'
-    AND strategy_id=r.strategy_id AND request_id=r.request_id
-    AND client_order_id=r.client_order_id FOR UPDATE;
- IF NOT FOUND OR intent.desired_quantity IS NULL OR intent.desired_quantity<=0 THEN
-  RAISE EXCEPTION 'immutable ENTRY_INTENT fill basis is missing' USING ERRCODE='23514';
  END IF;
  derived_requirement:=CASE WHEN r.order_class='SPOT_SELL' THEN fill.last_qty
    ELSE (r.requested_quantity/intent.desired_quantity)*fill.last_qty END;
@@ -2974,7 +2975,7 @@ BEGIN
   ORDER BY route_event.id FOR UPDATE;
  SELECT EXISTS(
   SELECT 1 FROM public.order_events route_event
-   WHERE route_event.strategy_id=r.strategy_id
+   WHERE route_event.strategy_id IN(r.strategy_id,event_strategy_id)
      AND route_event.instrument_id=r.instrument_id
      AND route_event.client_order_id=r.client_order_id
      AND (route_event.venue_order_id IS NOT NULL

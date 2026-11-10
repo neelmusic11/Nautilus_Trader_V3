@@ -5960,6 +5960,230 @@ def test_live_proven_unsubmitted_release_accepts_exact_bridge_denial_identity(
         assert result["proof_order_event_id"] == denial_id
 
 
+def test_live_bridge_route_attempt_blocks_cleanup_and_invalidates_late_replay(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        pool_key = f"bridge-route-{uuid.uuid4().hex[:8]}"
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor,
+            pool_id,
+            epoch_id,
+            "bridge-route",
+            wallet="500",
+            fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor,
+            epoch_id,
+            snapshot_id,
+            expected="500",
+            observed="500",
+            source_fresh_at=fresh_at,
+        )
+        native_strategy_id = "MacheteV8b_NT-S3"
+
+        def reserve_and_deny(label, instrument):
+            request_id = f"{label}-{uuid.uuid4().hex[:8]}"
+            client_order_id = f"{request_id}-client"
+            cursor.execute("SET ROLE strategy_user")
+            _entry_intent(
+                cursor,
+                pool_key,
+                request_id,
+                client_order_id,
+                instrument,
+                strategy_id="S3",
+                trader_id=native_strategy_id,
+            )
+            cursor.execute(
+                "SELECT public.reserve_strategy_capital("
+                "%s,'S3',%s,%s,'LONG',"
+                "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+                (pool_key, request_id, instrument),
+            )
+            reservation = cursor.fetchone()[0]
+            cursor.execute(
+                "SELECT public.activate_strategy_instrument_claim(%s,%s)",
+                (reservation["reservation_id"], client_order_id),
+            )
+            cursor.fetchone()
+            cursor.execute("RESET ROLE")
+            cursor.execute(
+                "INSERT INTO order_events("
+                "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+                "venue_order_id,reconciliation,ts_event,ts_init) VALUES("
+                "'DENIED','TRADER',%s,%s,%s,NULL,false,"
+                "1700000000000000994,1700000000000000995) RETURNING id",
+                (native_strategy_id, instrument, client_order_id),
+            )
+            return reservation, client_order_id
+
+        routed, routed_client = reserve_and_deny(
+            "routed-before-denial",
+            "ADAUSDT-PERP.BINANCE",
+        )
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,reconciliation,ts_event,ts_init) VALUES("
+            "'SUBMITTED','TRADER',%s,'ADAUSDT-PERP.BINANCE',%s,"
+            "'routed-venue',false,1700000000000000996,1700000000000000997)",
+            (native_strategy_id, routed_client),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(Exception, match="exact no-route proof"):
+            cursor.execute(
+                "SELECT public.release_proven_unsubmitted_strategy_reservation(%s)",
+                (routed["reservation_id"],),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT state FROM capital_reservations WHERE reservation_id=%s",
+            (routed["reservation_id"],),
+        )
+        assert cursor.fetchone() == ("SUBMITTING",)
+        cursor.execute(
+            "SELECT lifecycle_state,active FROM strategy_instrument_claims "
+            "WHERE claim_id=%s",
+            (routed["claim_id"],),
+        )
+        assert cursor.fetchone() == ("ACTIVE", True)
+
+        late, late_client = reserve_and_deny(
+            "late-route",
+            "XRPUSDT-PERP.BINANCE",
+        )
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.release_proven_unsubmitted_strategy_reservation(%s)",
+            (late["reservation_id"],),
+        )
+        assert cursor.fetchone()[0]["state"] == "RELEASED"
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,reconciliation,ts_event,ts_init) VALUES("
+            "'SUBMITTED','TRADER',%s,'XRPUSDT-PERP.BINANCE',%s,"
+            "'late-venue',false,1700000000000000998,1700000000000000999)",
+            (native_strategy_id, late_client),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(Exception, match="exact no-route proof"):
+            cursor.execute(
+                "SELECT public.release_proven_unsubmitted_strategy_reservation(%s)",
+                (late["reservation_id"],),
+            )
+
+
+def test_live_fill_consumption_accepts_exact_bridge_native_strategy_identity(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        pool_key = f"bridge-fill-{uuid.uuid4().hex[:8]}"
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor,
+            pool_id,
+            epoch_id,
+            "bridge-fill",
+            wallet="500",
+            fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor,
+            epoch_id,
+            snapshot_id,
+            expected="500",
+            observed="500",
+            source_fresh_at=fresh_at,
+        )
+        request_id = f"bridge-fill-{uuid.uuid4().hex[:8]}"
+        client_order_id = f"{request_id}-client"
+        instrument = "DOGEUSDT-PERP.BINANCE"
+        native_strategy_id = "MacheteV8b_NT-S3"
+        venue_order_id = f"venue-{uuid.uuid4().hex[:8]}"
+        venue_fill_id = f"fill-{uuid.uuid4().hex[:8]}"
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor,
+            pool_key,
+            request_id,
+            client_order_id,
+            instrument,
+            strategy_id="S3",
+            trader_id=native_strategy_id,
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3',%s,%s,'LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key, request_id, instrument),
+        )
+        reservation = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.activate_strategy_instrument_claim(%s,%s)",
+            (reservation["reservation_id"], client_order_id),
+        )
+        cursor.fetchone()
+        cursor.execute(
+            "SELECT public.mark_strategy_reservation_submitted(%s,%s,%s)",
+            (reservation["reservation_id"], client_order_id, venue_order_id),
+        )
+        assert cursor.fetchone()[0]["state"] == "SUBMITTED"
+        cursor.execute("RESET ROLE")
+
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,last_qty,ts_event,ts_init) VALUES("
+            "'FILLED','TRADER',%s,%s,%s,%s,1,"
+            "1700000000000000992,1700000000000000993) RETURNING id",
+            (native_strategy_id, instrument, client_order_id, venue_order_id),
+        )
+        fill_event_id = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.record_strategy_fill_evidence("
+            "%s,%s,%s,%s,%s,%s,%s,%s,NULL,%s,%s,'LONG',"
+            "NULL,NULL,NULL,NULL,NULL,NULL)",
+            (
+                fill_event_id,
+                pool_key,
+                native_strategy_id,
+                client_order_id,
+                instrument,
+                venue_order_id,
+                venue_fill_id,
+                venue_fill_id,
+                f"{instrument}-LONG",
+                f"{instrument}-LONG",
+            ),
+        )
+        assert cursor.fetchone() == (fill_event_id,)
+        cursor.execute(
+            "SELECT strategy_id,pool_id,epoch_id FROM order_events WHERE id=%s",
+            (fill_event_id,),
+        )
+        assert cursor.fetchone() == (native_strategy_id, pool_id, epoch_id)
+
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.consume_strategy_reservation(%s,%s,%s,10,NULL)",
+            (reservation["reservation_id"], venue_order_id, venue_fill_id),
+        )
+        consumed = cursor.fetchone()[0]
+        assert consumed["state"] == "FILLED"
+        assert Decimal(consumed["held_quantity"]) == Decimal("0")
+
+
 def test_live_symbol_lease_release_requires_durable_post_mutation_readback(
     accounting_journal_pg,  # noqa: F811
 ):
