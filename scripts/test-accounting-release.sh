@@ -174,12 +174,37 @@ PHASE4_TASK42_TESTS=(
   tests/test_p1_05_role_separation_grants.py
 )
 
+PHASE4_TASK43_SDK_TESTS=(
+  tests/accounting/test_strategy_accounting_client.py
+)
+
+PHASE4_TASK43_CORE_TESTS=(
+  nautilus_core/tests/integration_tests/adapters/binance/test_config_validation.py
+  nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures.py
+  nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures_margin_type.py
+  nautilus_core/tests/integration_tests/adapters/binance/test_execution_spot.py
+)
+
+PHASE4_TASK43_SOURCE_SHA256=(
+  "alembic/versions/016_fixed_capital_reservations.py=d2dde8c86b8d81ebed86ed7a1099f2ca56efd6fa00e9df5215ce02330572df1f"
+  "scripts/role-separation-grants.sql=0f84444751ef8f3aa3c6683cfbbbd6b6447d6230106b79cfbcdb372f13914e34"
+  "tests/accounting/test_016_fixed_capital_reservations.py=052868d8cd646e8fe71c32f51864bed780ad449d90d045d215304851804734a5"
+  "tests/accounting/test_reservation_concurrency_pg.py=aa8fc0be7b4060a56c8289dd03552af82729d81139cd85f3b8c1135da520d873"
+  "tests/test_p1_05_role_separation_grants.py=708639f2375a866d785ca3845f44d9440952e20e5a7a5ee12d50dc40558f026e"
+  "nui/sdk/client.py=30986c3655f802beb802693a15101cbf2226050d347d9a84e5dd9c39ab41e344"
+  "tests/accounting/test_strategy_accounting_client.py=8abac2c8197a3894a0d6916fa0ea115ed994668eafd05ff0997195fb2ffe9bc5"
+  "nautilus_core/nautilus_trader/adapters/binance/config.py=3bffc78ea74b6713d58f81a888d4c598390da4c243994a13c679c21b09efa778"
+  "nautilus_core/nautilus_trader/adapters/binance/execution.py=997f9a4b637b9ad3e7f27bdec86af78ba33e5df2220d6e90404ef5e0216db2f4"
+  "nautilus_core/nautilus_trader/adapters/binance/futures/execution.py=94822df57046fc222882c3db31d59f8d8c8215a800d57044cae3575c1df4ea8e"
+  "nautilus_core/tests/integration_tests/adapters/binance/test_config_validation.py=6db78e1c47978c8af975dc55c7f38919dab6f85364c785b9d27d8a9eafa3609b"
+  "nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures.py=5b34b090a9ff396ecd63c2904a69a720d13a7bf6441f3ae792779506fd46be6b"
+  "nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures_margin_type.py=0ba7a914f3092fdbcd4f65b88c84bcdd2baa2496cad3a969e698e1e2526740a9"
+  "nautilus_core/tests/integration_tests/adapters/binance/test_execution_spot.py=b342fee55af2ef102cee8dd808cd248da7c435bcda3abcc5b5b8ecc429de1587"
+)
+
 PHASE4_CHECKPOINT_ABSENT=()
 
 PHASE4_CHECKPOINT_EXISTING_SHA256=(
-  "nui/sdk/client.py=0448c869bbd82da7cb4d0ac637977cfe37dfa48a23a528347740ce2368178d13"
-  "nautilus_core/nautilus_trader/adapters/binance/config.py=247de174ffb39857df9d7f8761cb3a70080d6e8bbf66ca29a29d85cdfd80f95f"
-  "nautilus_core/nautilus_trader/adapters/binance/futures/execution.py=55d60c3831a28a0bf6db58533c2355cf4de9618e3a033ac8f123c3fc37499c4b"
   "nui/manager/routers/reports.py=50cbfc373d32c49afcc860c1c812c3eaa4c830b9a07b1e242fc4a7f416f5bc7f"
   "nui/manager/static/v3/data/nt_data.js=49b04d779fdaa7f93e0a7a08ab2c6e632c68085b500071d84d6c45263958cd7c"
   "nui/manager/static/v3/components/v3_app.jsx=18b0fc9de849a40a828db67b9952badac2449be5a18b1d6a164dec65c8160914"
@@ -353,7 +378,7 @@ list_phase4() {
   echo "phase4-reuse-do-not-create (Task 4.1 collected)"
   print_command python3 -m pytest -q \
     tests/accounting/test_release_lane.py::test_phase4_reuses_existing_capabilities_without_parallel_owners
-  echo "phase4-fixed-capital-reservations (Task 4.2 collected)"
+  echo "phase4-fixed-capital-reservations (Task 4.2 collected; Task 4.3P collected)"
   printf '  path: %s\n' alembic/versions/015_fix_nui_pnl_misattribution.py \
     alembic/versions/016_fixed_capital_reservations.py \
     scripts/role-separation-grants.sql nui/manager/accounting_admin.py \
@@ -361,7 +386,29 @@ list_phase4() {
   echo "  revision: 015_fix_nui_pnl_misattribution; down_revision: 014_extend_strategy_accounting"
   echo "  revision: 016_fixed_capital_reservations; down_revision: 015_fix_nui_pnl_misattribution"
   print_command python3 -m pytest -q "${PHASE4_TASK42_TESTS[@]}"
-  echo "phase4-later-task-checkpoint (Task 4.3+ checkpoint; not collected)"
+  echo "phase4-task43-sdk (Task 4.3A collected)"
+  printf '  path: %s\n' nui/sdk/client.py "${PHASE4_TASK43_SDK_TESTS[@]}"
+  print_command python3 -m pytest -q "${PHASE4_TASK43_SDK_TESTS[@]}"
+  echo "phase4-task43-core-wheel (Task 4.3C collected; exactly one final wheel)"
+  print_command ./scripts/build-nautilus-wheel.sh
+  echo "phase4-task43-core-image (Task 4.3C collected; exact release wheel image)"
+  print_command docker build \
+    --build-arg NT_CORE_BUILD_MODE=release-wheel \
+    --build-arg NTV3_BUILD_COMMIT=current-NT-HEAD \
+    --build-arg NTV3_BUILD_SOURCE=accounting-phase4-task43 \
+    --tag nt-v3-accounting-task43:current-NT-short-head \
+    --file runner/Dockerfile .
+  echo "phase4-task43-installed-wheel (Task 4.3B collected; Task 4.3C collected; /tmp importlib origin proof)"
+  print_command docker run --rm --user 0 \
+    --volume "${ROOT_DIR}/nautilus_core/tests:/opt/ntv3-venv/lib/python3.12/site-packages/tests:ro" \
+    --workdir /tmp --entrypoint /bin/sh \
+    nt-v3-accounting-task43:current-NT-short-head \
+    -c 'python -c "import nautilus_trader.adapters.binance.config; import nautilus_trader.adapters.binance.execution; import nautilus_trader.adapters.binance.futures.execution; import nautilus_trader.execution.messages" && python -m pytest -q -p no:cacheprovider --import-mode=importlib /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_config_validation.py /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_futures.py /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_futures_margin_type.py /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_spot.py'
+  echo "phase4-task43-source-manifest (Task 4.3P/A/B immutable source identities)"
+  for checkpoint in "${PHASE4_TASK43_SOURCE_SHA256[@]}"; do
+    printf '  sha256: %s\n' "$checkpoint"
+  done
+  echo "phase4-later-task-checkpoint (Task 4.4+ checkpoint; not collected)"
   if [[ ${#PHASE4_CHECKPOINT_ABSENT[@]} -gt 0 ]]; then
     printf '  path: %s\n' "${PHASE4_CHECKPOINT_ABSENT[@]}"
   fi
@@ -424,6 +471,7 @@ check_phase3_planned_artifacts() {
 check_phase4_planned_artifacts() {
   local materialized=()
   local changed=()
+  local task43_changed=()
   local checkpoint relative expected actual digest_output
   local strategies_status
   if [[ -z "${STRATEGIES_REPO:-}" ]]; then
@@ -444,6 +492,17 @@ check_phase4_planned_artifacts() {
   fi
   for relative in "${PHASE4_CHECKPOINT_ABSENT[@]}"; do
     [[ -e "$ROOT_DIR/$relative" ]] && materialized+=("$relative")
+  done
+  for checkpoint in "${PHASE4_TASK43_SOURCE_SHA256[@]}"; do
+    relative="${checkpoint%%=*}"
+    expected="${checkpoint#*=}"
+    if [[ ! -f "$ROOT_DIR/$relative" ]]; then
+      task43_changed+=("$relative (missing)")
+      continue
+    fi
+    digest_output="$(sha256sum -- "$ROOT_DIR/$relative")"
+    actual="${digest_output%% *}"
+    [[ "$actual" != "$expected" ]] && task43_changed+=("$relative")
   done
   for checkpoint in "${PHASE4_CHECKPOINT_EXISTING_SHA256[@]}"; do
     relative="${checkpoint%%=*}"
@@ -467,11 +526,19 @@ check_phase4_planned_artifacts() {
     actual="${digest_output%% *}"
     [[ "$actual" != "$expected" ]] && changed+=("Nautilus_Strategies/$relative")
   done
-  if [[ ${#materialized[@]} -eq 0 && ${#changed[@]} -eq 0 ]]; then
+  if [[ ${#task43_changed[@]} -eq 0 \
+     && ${#materialized[@]} -eq 0 \
+     && ${#changed[@]} -eq 0 ]]; then
     return 0
   fi
-  echo "Phase 4 Task 4.3+ checkpoint is stale; integrate later-task artifacts into the lane before claiming it passes:" >&2
-  printf '  %s\n' "${materialized[@]}" "${changed[@]}" >&2
+  if [[ ${#task43_changed[@]} -ne 0 ]]; then
+    echo "Phase 4 Task 4.3 source manifest is stale; review source drift before claiming it passes:" >&2
+    printf '  %s\n' "${task43_changed[@]}" >&2
+  fi
+  if [[ ${#materialized[@]} -ne 0 || ${#changed[@]} -ne 0 ]]; then
+    echo "Phase 4 Task 4.4+ checkpoint is stale; integrate later-task artifacts into the lane before claiming it passes:" >&2
+    printf '  %s\n' "${materialized[@]}" "${changed[@]}" >&2
+  fi
   return 5
 }
 
@@ -568,6 +635,9 @@ if [[ -n "${STRATEGIES_REPO:-}" ]]; then
   STRATEGY_SECTION_RESULT="NOT EXERCISED (lane ended before section)"
 fi
 IMAGE_REVISION="not-participating"
+IMAGE_SOURCE="not-participating"
+WHEEL_ARTIFACT="not-participating"
+WHEEL_SHA256="not-participating"
 
 mkdir -p "$EVIDENCE_DIR"
 {
@@ -598,10 +668,14 @@ mkdir -p "$EVIDENCE_DIR"
       echo "- Phase 3 Task 3.5 reset allocations: \`COLLECTED\` (\`tests/accounting/test_accounting_reset_api.py\`; \`tests/accounting/test_reset_allocations_atomic.py\`)"
       echo "- Phase 4 prerequisite NUI PnL repair: \`COLLECTED\` (\`alembic/versions/015_fix_nui_pnl_misattribution.py\`; \`tests/accounting/test_015_nui_pnl_misattribution.py\`)"
     else
-      echo "- Runner build mode: \`not-participating\`"
+      echo "- Runner build mode: \`NT_CORE_BUILD_MODE=release-wheel\`"
       echo "- Phase 4 Task 4.1 immutable reservation lane: \`COLLECTED\`"
       echo "- Phase 4 Task 4.2 fixed capital/reservations: \`COLLECTED\`"
-      echo "- Phase 4 Task 4.3+: \`CHECKPOINT ONLY (not collected)\`"
+      echo "- Phase 4 Task 4.3P lease validation interface: \`COLLECTED\`"
+      echo "- Phase 4 Task 4.3A reservation SDK: \`COLLECTED\`"
+      echo "- Phase 4 Task 4.3B compiled Binance fence: \`COLLECTED\`"
+      echo "- Phase 4 Task 4.3C wheel/image proof: \`COLLECTED\`"
+      echo "- Phase 4 Task 4.4+: \`CHECKPOINT ONLY (not collected)\`"
     fi
   else
     echo "- Runner build mode: \`NT_CORE_BUILD_MODE=local\`"
@@ -640,6 +714,11 @@ finish_evidence() {
     fi
     echo "- Strategies tested commit: \`$STRATEGIES_TESTED_SHA\`"
     echo "- Strategy section: \`$STRATEGY_SECTION_RESULT\`"
+    if [[ "$PHASE" == "phase4" ]]; then
+      echo "- Wheel artifact: \`$WHEEL_ARTIFACT\`"
+      echo "- Wheel SHA-256: \`$WHEEL_SHA256\`"
+      echo "- Image source label: \`$IMAGE_SOURCE\`"
+    fi
     echo "- Image revision: \`$IMAGE_REVISION\`"
   } >> "$EVIDENCE_FILE"
   echo "accounting release evidence: $EVIDENCE_FILE"
@@ -694,6 +773,93 @@ if [[ "$PHASE" == "phase4" ]]; then
   run_child phase4-fixed-capital-reservations \
     python3 -m pytest -q "${PHASE4_TASK42_TESTS[@]}"
 
+  run_child phase4-task43-sdk \
+    python3 -m pytest -q "${PHASE4_TASK43_SDK_TESTS[@]}"
+
+  run_child phase4-task43-core-wheel \
+    ./scripts/build-nautilus-wheel.sh
+
+  RELEASE_ARCH="$(dpkg --print-architecture 2>/dev/null || uname -m)"
+  case "$RELEASE_ARCH" in
+    x86_64|amd64) RELEASE_ARCH=amd64 ;;
+    aarch64|arm64) RELEASE_ARCH=arm64 ;;
+    *)
+      echo "Unsupported release wheel architecture: $RELEASE_ARCH" >&2
+      exit 6
+      ;;
+  esac
+  WHEEL_FILES=("$ROOT_DIR/runner/wheelhouse/$RELEASE_ARCH"/nautilus_trader-*.whl)
+  if [[ ${#WHEEL_FILES[@]} -ne 1 || ! -f "${WHEEL_FILES[0]}" ]]; then
+    echo "Expected exactly one final release wheel for $RELEASE_ARCH; found ${#WHEEL_FILES[@]}" >&2
+    exit 6
+  fi
+  WHEEL_ARTIFACT="${WHEEL_FILES[0]#"$ROOT_DIR/"}"
+  WHEEL_DIGEST_OUTPUT="$(sha256sum -- "${WHEEL_FILES[0]}")"
+  WHEEL_SHA256="${WHEEL_DIGEST_OUTPUT%% *}"
+  echo "final release wheel: $WHEEL_ARTIFACT"
+  echo "final release wheel sha256: $WHEEL_SHA256"
+
+  CORE_IMAGE="nt-v3-accounting-task43:$SHORT_COMMIT"
+  IMAGE_REVISION="pending:$CORE_IMAGE"
+  run_child phase4-task43-core-image \
+    docker build \
+      --build-arg NT_CORE_BUILD_MODE=release-wheel \
+      --build-arg NTV3_BUILD_COMMIT="$NT_COMMIT" \
+      --build-arg NTV3_BUILD_BRANCH=codex/binance-accounting-phase4-integration \
+      --build-arg NTV3_BUILD_DATE="$RUN_UTC" \
+      --build-arg NTV3_BUILD_SOURCE=accounting-phase4-task43 \
+      --tag "$CORE_IMAGE" \
+      --file runner/Dockerfile \
+      .
+  IMAGE_REVISION="$(docker image inspect --format '{{.Id}}' "$CORE_IMAGE")"
+  IMAGE_SOURCE="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.source" }}' "$CORE_IMAGE")"
+  IMAGE_COMMIT="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$CORE_IMAGE")"
+  IMAGE_BUILD_MODE="$(docker image inspect --format '{{ index .Config.Labels "ntv3.nt_core.build_mode" }}' "$CORE_IMAGE")"
+  if [[ "$IMAGE_SOURCE" != "accounting-phase4-task43" \
+     || "$IMAGE_COMMIT" != "$NT_COMMIT" \
+     || "$IMAGE_BUILD_MODE" != "release-wheel" ]]; then
+    echo "Task 4.3 release image provenance mismatch: source=$IMAGE_SOURCE commit=$IMAGE_COMMIT mode=$IMAGE_BUILD_MODE" >&2
+    exit 6
+  fi
+  echo "release image: $CORE_IMAGE"
+  echo "release image digest: $IMAGE_REVISION"
+  echo "release image source: $IMAGE_SOURCE"
+  echo "release image commit: $IMAGE_COMMIT"
+  echo "release image core mode: $IMAGE_BUILD_MODE"
+
+  PHASE4_INSTALLED_WHEEL_SCRIPT='
+python -m pip install --quiet "pytest>=7.4.4,<8.0.0" pytest-asyncio==0.23.8 pytest-timeout "pytest-mock>=3.15.1,<4.0.0" "aiohttp>=3.13.3,<4.0.0" "pytest-aiohttp>=1.1.0,<2.0.0"
+python - <<"PY"
+import nautilus_trader.adapters.binance.config as config
+import nautilus_trader.adapters.binance.execution as common_execution
+import nautilus_trader.adapters.binance.futures.execution as futures_execution
+import nautilus_trader.execution.messages as messages
+
+for module in (config, common_execution, futures_execution):
+    assert "/site-packages/" in module.__file__, module.__file__
+    assert "/work/" not in module.__file__, module.__file__
+assert messages.__file__.endswith(".so"), messages.__file__
+assert "/site-packages/" in messages.__file__, messages.__file__
+assert "/work/" not in messages.__file__, messages.__file__
+print(config.__file__)
+print(common_execution.__file__)
+print(futures_execution.__file__)
+print(messages.__file__)
+PY
+exec python -m pytest -q -p no:cacheprovider --import-mode=importlib \
+  /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_config_validation.py \
+  /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_futures.py \
+  /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_futures_margin_type.py \
+  /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_spot.py
+'
+  run_child phase4-task43-installed-wheel \
+    docker run --rm --user 0 \
+      --volume "$ROOT_DIR/nautilus_core/tests:/opt/ntv3-venv/lib/python3.12/site-packages/tests:ro" \
+      --workdir /tmp \
+      --entrypoint /bin/sh \
+      "$CORE_IMAGE" \
+      -c "$PHASE4_INSTALLED_WHEEL_SCRIPT"
+
   if ! STRATEGIES_PRETEST_SHA="$(git -C "$STRATEGIES_REPO" rev-parse HEAD)"; then
     STRATEGY_SECTION_RESULT="UNVERIFIED (pre-test HEAD unreadable)"
     exit 4
@@ -708,7 +874,7 @@ if [[ "$PHASE" == "phase4" ]]; then
     exit 4
   fi
   pushd "$STRATEGIES_REPO" >/dev/null
-  STRATEGY_SECTION_RESULT="STARTED (Phase 4 Task 4.1 immutable reservation lane)"
+  STRATEGY_SECTION_RESULT="STARTED (Phase 4 Task 4.1 compatibility lane)"
   if run_child phase4-strategies \
     env PYTHONPATH="$STRATEGIES_REPO" python3 -m pytest -q \
       "${PHASE4_STRATEGIES_TESTS[@]}"; then
@@ -729,7 +895,7 @@ if [[ "$PHASE" == "phase4" ]]; then
     STRATEGY_SECTION_RESULT="FAILED (exit $STRATEGY_TEST_STATUS)"
     exit "$STRATEGY_TEST_STATUS"
   fi
-  STRATEGY_SECTION_RESULT="PASSED (Phase 4 Task 4.1; clean stable checkout)"
+  STRATEGY_SECTION_RESULT="PASSED (Phase 4 Task 4.1 compatibility; clean stable checkout)"
   exit 0
 fi
 

@@ -250,7 +250,7 @@ def test_phase4_lane_orders_current_revision_015_before_revision_016(
     )
 
 
-def test_phase4_plan_collects_task42_and_checkpoints_later_tasks(
+def test_phase4_plan_collects_task43_and_checkpoints_later_tasks(
     repo_root: Path,
 ) -> None:
     result = subprocess.run(
@@ -270,6 +270,10 @@ def test_phase4_plan_collects_task42_and_checkpoints_later_tasks(
         "phase4-strategies",
         "phase4-reuse-do-not-create",
         "phase4-fixed-capital-reservations",
+        "phase4-task43-sdk",
+        "phase4-task43-core-wheel",
+        "phase4-task43-core-image",
+        "phase4-task43-installed-wheel",
         "phase4-later-task-checkpoint",
     ):
         assert section in result.stdout
@@ -285,14 +289,34 @@ def test_phase4_plan_collects_task42_and_checkpoints_later_tasks(
         "tests/accounting/test_reservation_concurrency_pg.py",
         "tests/accounting/test_capital_adjustment_api.py",
         "tests/test_p1_05_role_separation_grants.py",
+        "tests/accounting/test_strategy_accounting_client.py",
+        "nautilus_core/nautilus_trader/adapters/binance/config.py",
+        "nautilus_core/nautilus_trader/adapters/binance/execution.py",
+        "nautilus_core/nautilus_trader/adapters/binance/futures/execution.py",
+        "nautilus_core/tests/integration_tests/adapters/binance/test_config_validation.py",
+        "nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures.py",
+        "nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures_margin_type.py",
+        "nautilus_core/tests/integration_tests/adapters/binance/test_execution_spot.py",
         "nui/manager/accounting_admin.py",
         "nui/manager/routers/accounting.py",
     ):
         assert collected_path in result.stdout
     assert "Task 4.1 collected" in result.stdout
     assert "Task 4.2 collected" in result.stdout
-    assert "Task 4.3+ checkpoint" in result.stdout
+    assert "Task 4.3P collected" in result.stdout
+    assert "Task 4.3A collected" in result.stdout
+    assert "Task 4.3B collected" in result.stdout
+    assert "Task 4.4+ checkpoint" in result.stdout
     assert "CAPITAL_RESERVATION_MODE" in result.stdout
+    assert "NT_CORE_BUILD_MODE=release-wheel" in result.stdout
+    assert "NTV3_BUILD_SOURCE=accounting-phase4-task43" in result.stdout
+    assert "--workdir /tmp" in result.stdout
+    assert "--import-mode=importlib" in result.stdout
+    assert "nautilus_trader.adapters.binance.config" in result.stdout
+    assert "nautilus_trader.adapters.binance.execution" in result.stdout
+    assert "nautilus_trader.adapters.binance.futures.execution" in result.stdout
+    assert "nautilus_trader.execution.messages" in result.stdout
+    assert "phase4-task43-core-source" not in result.stdout
     assert "tracked evidence only" in result.stdout
     assert "strategies.d/ns4dca-ctl.yml config" in result.stdout
     assert "strategies.d/_TEMPLATE_DO_NOT_RUN.yml.example config" in result.stdout
@@ -306,6 +330,32 @@ def test_phase4_plan_collects_task42_and_checkpoints_later_tasks(
     ):
         assert f"operator overlay checkpoint: {operator_overlay}" in result.stdout
     assert "tests/migration" not in result.stdout
+
+
+def test_phase4_task43_manifest_records_current_source_hashes(repo_root: Path) -> None:
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--list", "phase4"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    for relative in (
+        "alembic/versions/016_fixed_capital_reservations.py",
+        "nui/sdk/client.py",
+        "tests/accounting/test_strategy_accounting_client.py",
+        "nautilus_core/nautilus_trader/adapters/binance/config.py",
+        "nautilus_core/nautilus_trader/adapters/binance/execution.py",
+        "nautilus_core/nautilus_trader/adapters/binance/futures/execution.py",
+        "nautilus_core/tests/integration_tests/adapters/binance/test_config_validation.py",
+        "nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures.py",
+        "nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures_margin_type.py",
+        "nautilus_core/tests/integration_tests/adapters/binance/test_execution_spot.py",
+    ):
+        digest = hashlib.sha256((repo_root / relative).read_bytes()).hexdigest()
+        assert f"sha256: {relative}={digest}" in result.stdout
 
 
 def test_phase4_checkpoint_requires_explicit_strategies_checkout(
@@ -402,7 +452,7 @@ def test_phase4_plan_defers_operator_overlay_mutation_to_deployment(
         assert overlay in task47
 
 
-def test_phase4_checkpoint_rejects_changed_later_artifact(
+def test_phase4_checkpoint_rejects_changed_task43_artifact(
     repo_root: Path,
     tmp_path: Path,
 ) -> None:
@@ -424,7 +474,7 @@ def test_phase4_checkpoint_rejects_changed_later_artifact(
         check=False,
     )
     assert result.returncode != 0
-    assert "Phase 4 Task 4.3+ checkpoint is stale" in result.stderr
+    assert "Phase 4 Task 4.3 source manifest is stale" in result.stderr
     assert "nui/sdk/client.py" in result.stderr
 
 
