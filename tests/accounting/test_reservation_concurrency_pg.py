@@ -81,6 +81,7 @@ def _entry_intent(
     instrument_id: str, *, side: str = "BUY", position_side: str = "LONG",
     quantity: str = "1", notional: str = "100", leverage: str | None = "10",
     strategy_id: str = "S3", margin_mode: str = "ISOLATED",
+    trader_id: str | None = None,
 ):
     cursor.execute(
         "SELECT public.record_strategy_entry_intent("
@@ -88,7 +89,7 @@ def _entry_intent(
         "clock_timestamp(),%s,'MARKET')",
         (
             pool_key, strategy_id, request_id, client_order_id, instrument_id, side,
-            position_side, strategy_id, Decimal(quantity), Decimal(notional),
+            position_side, trader_id or strategy_id, Decimal(quantity), Decimal(notional),
             None if leverage is None else Decimal(leverage),
             None if leverage is None else margin_mode,
             "b" * 64,
@@ -5884,6 +5885,79 @@ def test_live_proven_unsubmitted_local_denial_releases_only_exact_no_route(
             (reservations["routed"]["reservation_id"],),
         )
         assert cursor.fetchone() == ("SUBMITTING", Decimal("1"), Decimal("0"))
+
+
+def test_live_proven_unsubmitted_release_accepts_exact_bridge_denial_identity(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        pool_key = f"bridge-denial-{uuid.uuid4().hex[:8]}"
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor,
+            pool_id,
+            epoch_id,
+            "bridge-denial",
+            wallet="500",
+            fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor,
+            epoch_id,
+            snapshot_id,
+            expected="500",
+            observed="500",
+            source_fresh_at=fresh_at,
+        )
+        request_id = f"bridge-denial-{uuid.uuid4().hex[:8]}"
+        client_order_id = f"{request_id}-client"
+        instrument = "DOGEUSDT-PERP.BINANCE"
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor,
+            pool_key,
+            request_id,
+            client_order_id,
+            instrument,
+            strategy_id="S3",
+            trader_id="MacheteV8b_NT-S3",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3',%s,%s,'LONG',"
+            "'ENTRY_INCREASE','BUY',clock_timestamp()+interval '5 minutes')",
+            (pool_key, request_id, instrument),
+        )
+        reservation = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.activate_strategy_instrument_claim(%s,%s)",
+            (reservation["reservation_id"], client_order_id),
+        )
+        assert cursor.fetchone()[0]["state"] == "SUBMITTING"
+        cursor.execute("RESET ROLE")
+
+        # Exact live bridge shape: NT StrategyId authority, with no Phase-4
+        # pool/epoch or position-side enrichment on the legacy event row.
+        cursor.execute(
+            "INSERT INTO order_events("
+            "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+            "venue_order_id,reconciliation,ts_event,ts_init) VALUES("
+            "'DENIED','TRADER','MacheteV8b_NT-S3',%s,%s,NULL,false,"
+            "1700000000000000990,1700000000000000991) RETURNING id",
+            (instrument, client_order_id),
+        )
+        denial_id = cursor.fetchone()[0]
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.release_proven_unsubmitted_strategy_reservation(%s)",
+            (reservation["reservation_id"],),
+        )
+        result = cursor.fetchone()[0]
+        assert result["state"] == "RELEASED"
+        assert result["proof_order_event_id"] == denial_id
 
 
 def test_live_symbol_lease_release_requires_durable_post_mutation_readback(

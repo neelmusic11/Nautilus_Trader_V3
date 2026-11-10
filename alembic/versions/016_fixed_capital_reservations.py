@@ -2937,9 +2937,11 @@ AS $function$
 DECLARE r public.capital_reservations%ROWTYPE;
         c public.strategy_instrument_claims%ROWTYPE;
         denial public.order_events%ROWTYPE;
+        intent public.order_events%ROWTYPE;
         projection jsonb;
         route_attempted boolean:=false;
         proof_event_id bigint;
+        event_strategy_id text;
 BEGIN
  SELECT * INTO r FROM public.capital_reservations
   WHERE reservation_id=p_reservation_id;
@@ -2951,12 +2953,22 @@ BEGIN
   WHERE claim_id=r.claim_id FOR UPDATE;
  SELECT * INTO r FROM public.capital_reservations
   WHERE reservation_id=p_reservation_id FOR UPDATE;
+ SELECT * INTO intent FROM public.order_events
+  WHERE pool_id=r.pool_id AND epoch_id=r.epoch_id
+    AND event_type='ENTRY_INTENT' AND strategy_id=r.strategy_id
+    AND request_id=r.request_id
+  ORDER BY id DESC LIMIT 1 FOR UPDATE;
+ IF intent.id IS NULL THEN
+  RAISE EXCEPTION 'local order denial lacks immutable intent identity'
+   USING ERRCODE='23514';
+ END IF;
+ event_strategy_id:=COALESCE(NULLIF(btrim(intent.trader_id),''),r.strategy_id);
 
  -- Serialize every durable event for this exact process-owned order.  Route
  -- evidence may predate Phase-4 pool enrichment, so the no-route proof is
  -- deliberately stricter than the scoped DENIED-row proof below.
  PERFORM 1 FROM public.order_events route_event
-  WHERE route_event.strategy_id=r.strategy_id
+  WHERE route_event.strategy_id IN(r.strategy_id,event_strategy_id)
     AND route_event.instrument_id=r.instrument_id
     AND route_event.client_order_id=r.client_order_id
   ORDER BY route_event.id FOR UPDATE;
@@ -2981,10 +2993,12 @@ BEGIN
    WHERE denied.id=proof_event_id AND denied.event_type='DENIED'
     AND NOT COALESCE(denied.reconciliation,false)
     AND denied.venue_order_id IS NULL
-    AND denied.pool_id=r.pool_id AND denied.epoch_id=r.epoch_id
-    AND denied.strategy_id=r.strategy_id
+    AND ((denied.pool_id=r.pool_id AND denied.epoch_id=r.epoch_id)
+      OR (denied.pool_id IS NULL AND denied.epoch_id IS NULL))
+    AND denied.strategy_id=event_strategy_id
     AND denied.instrument_id=r.instrument_id
-    AND denied.client_order_id=r.client_order_id;
+    AND denied.client_order_id=r.client_order_id
+    AND (denied.position_side IS NULL OR denied.position_side=r.position_side);
   IF denial.id IS NULL OR route_attempted
      OR r.block_reason IS DISTINCT FROM 'proven local OrderDenied without venue route' THEN
    RAISE EXCEPTION 'local order denial lacks exact no-route proof'
@@ -2999,11 +3013,12 @@ BEGIN
   WHERE denied.event_type='DENIED'
     AND NOT COALESCE(denied.reconciliation,false)
     AND denied.venue_order_id IS NULL
-    AND denied.pool_id=r.pool_id AND denied.epoch_id=r.epoch_id
-    AND denied.strategy_id=r.strategy_id
+    AND ((denied.pool_id=r.pool_id AND denied.epoch_id=r.epoch_id)
+      OR (denied.pool_id IS NULL AND denied.epoch_id IS NULL))
+    AND denied.strategy_id=event_strategy_id
     AND denied.instrument_id=r.instrument_id
     AND denied.client_order_id=r.client_order_id
-    AND denied.position_side IS NOT DISTINCT FROM r.position_side
+    AND (denied.position_side IS NULL OR denied.position_side=r.position_side)
   ORDER BY denied.id DESC LIMIT 1 FOR UPDATE;
  IF c.claim_id IS NULL
     OR c.epoch_id IS DISTINCT FROM r.epoch_id
