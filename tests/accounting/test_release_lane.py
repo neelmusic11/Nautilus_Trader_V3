@@ -535,6 +535,10 @@ def test_task43_release_build_is_pinned_and_release_stage_is_rust_free(
         "--hash=sha256:55b6c44cd30821f0b25220ceba6fe636ede48981d2a41b9bbfe3c7902ce44ea7 "
         "--hash=sha256:869487ea41d004f8b92171f42271fbfadb1ec03bede3158705d16cd570d6b891"
     ) in build_lock
+    assert (
+        "packaging==26.3 "
+        "--hash=sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c"
+    ) in build_lock
 
 
 def test_phase4_release_uses_clean_archive_and_labels_complete_tree(

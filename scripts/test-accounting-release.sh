@@ -204,7 +204,7 @@ PHASE4_TASK43_SOURCE_SHA256=(
   "runner/Dockerfile=b23551af733257779769c4ce1e13ea8131fcebab38c140a92f3c3e917be48563"
   "runner/Dockerfile.ntcore-wheel=199696d5e6df62e7765cf76336176870002ebaa5ffa26af285585c0fd63cab64"
   "runner/release-build-materials.env=d927d1db429bffd2c4678ee202af02c1b85b9c21dcfac66ad1931bed8a0d70ad"
-  "runner/requirements-ntcore-build.lock=4ff3b3d73c176e04a1f2e497720597a4a2a97c7b70ee64975ac2188fe1e43827"
+  "runner/requirements-ntcore-build.lock=7665be65696c360377b97df8299cd50102ee749ecefb573a054436c84f4877ab"
   "runner/requirements-runtime.lock=d5d172c3c015505b33303b3514c531f6aa4ff62b4bf18d819915142fb911f2bb"
 )
 
