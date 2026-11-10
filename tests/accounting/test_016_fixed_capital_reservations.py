@@ -29,6 +29,7 @@ from tests.accounting.test_015_nui_pnl_misattribution import (
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATION = ROOT / "alembic/versions/016_fixed_capital_reservations.py"
+LIFECYCLE_IDENTITY_INDEX = "idx_capital_reservations_lifecycle_identity"
 
 
 def _source() -> str:
@@ -37,6 +38,46 @@ def _source() -> str:
 
 def _compact() -> str:
     return re.sub(r"\s+", " ", _source()).lower()
+
+
+def _assert_lifecycle_identity_index(cursor) -> None:
+    cursor.execute(
+        "SELECT index_meta.indisunique,index_meta.indpred IS NULL,"
+        "array_agg(attribute.attname ORDER BY index_key.ordinality) "
+        "FROM pg_catalog.pg_class index_relation "
+        "JOIN pg_catalog.pg_namespace index_namespace "
+        "ON index_namespace.oid=index_relation.relnamespace "
+        "JOIN pg_catalog.pg_index index_meta "
+        "ON index_meta.indexrelid=index_relation.oid "
+        "JOIN pg_catalog.pg_class table_relation "
+        "ON table_relation.oid=index_meta.indrelid "
+        "CROSS JOIN LATERAL unnest(index_meta.indkey) WITH ORDINALITY "
+        "AS index_key(attnum,ordinality) "
+        "JOIN pg_catalog.pg_attribute attribute "
+        "ON attribute.attrelid=table_relation.oid "
+        "AND attribute.attnum=index_key.attnum "
+        "WHERE index_namespace.nspname='public' "
+        "AND table_relation.relname='capital_reservations' "
+        "AND index_relation.relname=%s "
+        "GROUP BY index_meta.indisunique,index_meta.indpred",
+        (LIFECYCLE_IDENTITY_INDEX,),
+    )
+    assert cursor.fetchone() == (
+        False, True, ["instrument_id", "client_order_id"],
+    )
+
+    cursor.execute("SET enable_seqscan=off")
+    try:
+        cursor.execute(
+            "EXPLAIN (FORMAT TEXT,COSTS OFF) "
+            "SELECT 1 FROM public.capital_reservations "
+            "WHERE instrument_id=%s AND client_order_id=%s",
+            ("INDEX-PROBE.BINANCE", "index-probe-client"),
+        )
+        plan = "\n".join(row[0] for row in cursor.fetchall())
+    finally:
+        cursor.execute("RESET enable_seqscan")
+    assert LIFECYCLE_IDENTITY_INDEX in plan
 
 
 def test_revision_016_chains_from_current_nui_projection_revision() -> None:
@@ -99,6 +140,7 @@ def test_empty_downgrade_restores_exact_015_unknown_semantics_then_reupgrades(
     with connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
         assert cursor.fetchone() == ("016_fixed_capital_reservations",)
+        _assert_lifecycle_identity_index(cursor)
     assert (_git_blob_hash(REVISION_014), _git_blob_hash(INIT_55)) == immutable_hashes
 
 
@@ -307,6 +349,20 @@ def test_direct_strategy_lifecycle_inserts_are_forced_through_protected_writer()
     )[1].split("execute function", 1)[0]
     assert "before insert on public.order_events" in trigger
     assert "when (current_user='strategy_user')" in trigger
+
+
+def test_lifecycle_identity_guard_has_full_history_composite_index():
+    source = _source()
+    match = re.search(
+        r'op\.create_index\(\s*'
+        rf'"{LIFECYCLE_IDENTITY_INDEX}",\s*"capital_reservations",\s*'
+        r'\[\s*"instrument_id",\s*"client_order_id"\s*\](?P<options>.*?)\)',
+        source,
+        re.DOTALL,
+    )
+    assert match is not None
+    assert "postgresql_where" not in match.group("options")
+    assert "unique=True" not in match.group("options")
 
 
 def test_reservation_decision_is_identity_complete_shared_and_unit_explicit():
@@ -758,6 +814,14 @@ def test_live_revision_016_catalog_and_direct_dml_are_fail_closed(
             with pytest.raises(Exception, match="permission denied"):
                 cursor.execute(f"INSERT INTO {table} DEFAULT VALUES")
         cursor.execute("RESET ROLE")
+
+
+def test_live_lifecycle_identity_index_supports_trigger_predicate(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        _assert_lifecycle_identity_index(cursor)
 
 
 def test_live_database_rejects_noncanonical_target_types_before_cast(

@@ -254,6 +254,10 @@ def upgrade() -> None:
         ["pool_id", "epoch_id", "strategy_id"],
         postgresql_where=sa.text("state <> 'RELEASED'"), schema="public",
     )
+    op.create_index(
+        "idx_capital_reservations_lifecycle_identity", "capital_reservations",
+        ["instrument_id", "client_order_id"], schema="public",
+    )
     op.create_foreign_key(
         "fk_capital_reservations_lease",
         "capital_reservations", "symbol_risk_configuration_leases",
