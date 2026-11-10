@@ -1952,7 +1952,11 @@ BEGIN
   RAISE EXCEPTION 'symbol risk lease requires a finite future bounded expiry'
    USING ERRCODE='23514';
  END IF;
- IF r.state<>'HELD' OR r.held_quantity<=0 OR r.committed_quantity<>0
+ IF r.state<>'HELD'
+    OR r.held_quantity IS DISTINCT FROM r.approved_quantity
+    OR r.committed_quantity<>0
+    OR r.expires_at<=clock_timestamp()
+    OR p_expires_at>r.expires_at
     OR lower(r.pool_key) IS DISTINCT FROM lower(trim(p_pool_key))
     OR upper(r.instrument_id) IS DISTINCT FROM upper(trim(p_instrument_id))
     OR r.strategy_id IS DISTINCT FROM trim(p_strategy_id)
@@ -2213,6 +2217,10 @@ BEGIN
  shared_owner_claim:=c.reservation_id IS DISTINCT FROM r.reservation_id;
  SELECT * INTO r FROM public.capital_reservations
   WHERE reservation_id=p_reservation_id FOR UPDATE;
+ IF r.expires_at<=clock_timestamp() THEN
+  RAISE EXCEPTION 'claim activation or reservation hold is stale'
+   USING ERRCODE='40001';
+ END IF;
  IF r.state='SUBMITTING' AND c.active
     AND r.client_order_id IS NOT DISTINCT FROM p_client_order_id THEN
   RETURN jsonb_build_object('reservation_id',r.reservation_id,'state',r.state,
@@ -3318,9 +3326,11 @@ SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE l public.symbol_risk_configuration_leases%ROWTYPE;
         r public.capital_reservations%ROWTYPE;
+        c public.strategy_instrument_claims%ROWTYPE;
         intent public.order_events%ROWTYPE;
         step jsonb; step_kind text; step_value text;
         step_count bigint; v_index bigint;
+        shared_owner_claim boolean:=false;
 BEGIN
  SELECT * INTO l FROM public.symbol_risk_configuration_leases WHERE lease_id=p_lease_id;
  IF NOT FOUND THEN RAISE EXCEPTION 'symbol lease is missing' USING ERRCODE='23503'; END IF;
@@ -3331,6 +3341,9 @@ BEGIN
  SELECT * INTO r FROM public.capital_reservations
   WHERE lease_id=l.lease_id AND lease_fencing_generation=l.fencing_generation
   FOR UPDATE;
+ SELECT * INTO c FROM public.strategy_instrument_claims
+  WHERE claim_id=r.claim_id FOR UPDATE;
+ shared_owner_claim:=c.reservation_id IS DISTINCT FROM r.reservation_id;
  SELECT * INTO intent FROM public.order_events
   WHERE event_type='ENTRY_INTENT' AND pool_id=l.pool_id AND epoch_id=l.epoch_id
    AND strategy_id=r.strategy_id AND request_id=r.request_id
@@ -3346,6 +3359,38 @@ BEGIN
   RETURN jsonb_build_object('authorized',false,'lease_id',p_lease_id,
    'fencing_generation',l.fencing_generation,'state',l.state,
    'block_reason','symbol mutation lease identity or lifecycle is invalid');
+ END IF;
+ IF r.state<>'HELD'
+    OR r.held_quantity IS DISTINCT FROM r.approved_quantity
+    OR r.committed_quantity<>0
+    OR r.expires_at<=clock_timestamp()
+    OR r.pool_id IS DISTINCT FROM l.pool_id
+    OR r.epoch_id IS DISTINCT FROM l.epoch_id
+    OR lower(r.pool_key) IS DISTINCT FROM lower(l.pool_key)
+    OR r.strategy_id IS DISTINCT FROM l.owner_strategy_id
+    OR upper(r.instrument_id) IS DISTINCT FROM upper(l.instrument_id)
+    OR c.claim_id IS NULL OR NOT c.active
+    OR c.pool_key IS DISTINCT FROM r.pool_key
+    OR c.epoch_id IS DISTINCT FROM r.epoch_id
+    OR c.strategy_id IS DISTINCT FROM r.strategy_id
+    OR upper(c.instrument_id) IS DISTINCT FROM upper(r.instrument_id)
+    OR c.position_side IS DISTINCT FROM r.position_side
+    OR (shared_owner_claim AND c.lifecycle_state<>'ACTIVE')
+    OR (NOT shared_owner_claim AND (
+      c.reservation_id IS DISTINCT FROM r.reservation_id
+      OR c.lifecycle_state<>'PROVISIONAL'))
+    OR intent.client_order_id IS DISTINCT FROM r.client_order_id
+    OR intent.position_side IS DISTINCT FROM r.position_side
+    OR intent.side IS DISTINCT FROM r.side THEN
+  UPDATE public.symbol_risk_configuration_leases
+   SET state='RECOVERY_REQUIRED',
+       recovery_reason='reservation or claim is stale before signed mutation',
+       updated_at=clock_timestamp()
+   WHERE lease_id=p_lease_id AND state IN('HELD','MUTATING')
+   RETURNING * INTO l;
+  RETURN jsonb_build_object('authorized',false,'lease_id',p_lease_id,
+   'fencing_generation',l.fencing_generation,'state',l.state,
+   'block_reason',l.recovery_reason);
  END IF;
  IF p_mutation_plan IS NULL OR jsonb_typeof(p_mutation_plan)<>'object'
     OR (SELECT array_agg(key ORDER BY key) FROM jsonb_object_keys(p_mutation_plan) key)

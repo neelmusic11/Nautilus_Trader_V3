@@ -464,6 +464,46 @@ def test_symbol_lease_generation_checks_are_null_safe_in_every_transition():
         assert "fencing_generation<>p_generation" not in body
 
 
+def test_pre_route_expiry_is_fenced_without_blocking_post_route_recovery():
+    compact = _compact()
+    acquire = compact.split(
+        "create or replace function public.acquire_symbol_risk_configuration_lease", 1
+    )[1].split(
+        "alter function public.acquire_symbol_risk_configuration_lease", 1
+    )[0]
+    activate = compact.split(
+        "create or replace function public.activate_strategy_instrument_claim", 1
+    )[1].split(
+        "alter function public.activate_strategy_instrument_claim", 1
+    )[0]
+    validate = compact.split(
+        "create or replace function public.validate_symbol_risk_configuration_mutation", 1
+    )[1].split(
+        "alter function public.validate_symbol_risk_configuration_mutation", 1
+    )[0]
+    for body in (acquire, validate):
+        assert "r.expires_at<=clock_timestamp()" in body
+        assert "r.held_quantity is distinct from r.approved_quantity" in body
+        assert "r.committed_quantity<>0" in body
+    assert "p_expires_at>r.expires_at" in acquire
+    assert "where claim_id=r.claim_id for update" in validate
+    assert "shared_owner_claim" in validate
+    assert activate.index("r.expires_at<=clock_timestamp()") < activate.index(
+        "if r.state='submitting'"
+    )
+    for function in (
+        "mark_strategy_reservation_submitted",
+        "consume_strategy_reservation",
+        "finalize_strategy_reservation_terminal",
+        "release_strategy_reservation",
+        "recover_orphaned_capital_reservation",
+    ):
+        body = compact.split(f"create or replace function public.{function}", 1)[1].split(
+            f"alter function public.{function}", 1
+        )[0]
+        assert "r.expires_at<=clock_timestamp()" not in body
+
+
 def test_release_proofs_canonicalize_cross_and_crossed_without_mutation_aliasing():
     compact = _compact()
     proof = compact.split(

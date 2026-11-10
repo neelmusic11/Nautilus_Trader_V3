@@ -832,7 +832,7 @@ def test_live_reused_reservation_persists_claim_and_recovers_only_reused_hold(
         cursor.execute(
             "SELECT public.authorize_symbol_risk_configuration("
             "%s,%s,%s,'S3','association-runner',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '4 minutes')",
             (reused["reservation_id"], pool_key, instrument),
         )
         reused_lease = cursor.fetchone()[0]
@@ -1450,7 +1450,7 @@ def test_live_acquire_whitespace_alias_contends_on_canonical_decision_key(
             worker_cursor.execute(
                 "SELECT public.authorize_symbol_risk_configuration("
                 "%s,%s,%s,'S3','alias-runner',"
-                "clock_timestamp()+interval '5 minutes')",
+                "clock_timestamp()+interval '4 minutes')",
                 (
                     reservation["reservation_id"], f" {pool_key} ",
                     f" {instrument} ",
@@ -1571,7 +1571,7 @@ def test_live_symbol_lease_acquire_denies_distinct_claim_order_and_exposure(
                 cursor.execute(
                     "SELECT public.authorize_symbol_risk_configuration("
                     "%s,%s,%s,'S3','symbol-scope-runner',"
-                    "clock_timestamp()+interval '5 minutes')",
+                    "clock_timestamp()+interval '4 minutes')",
                     (
                         reservations[request_id],
                         f" {pool_key} " if padded else pool_key,
@@ -1691,7 +1691,7 @@ def test_live_symbol_lease_requires_current_exact_signed_exposure_and_replay(
                 cursor.execute(
                     "SELECT public.authorize_symbol_risk_configuration("
                     "%s,%s,%s,'S3','signed-proof-runner',"
-                    "clock_timestamp()+interval '5 minutes')",
+                    "clock_timestamp()+interval '4 minutes')",
                     (reservations[instrument], pool_key, instrument),
                 )
             cursor.execute("RESET ROLE")
@@ -1715,7 +1715,7 @@ def test_live_symbol_lease_requires_current_exact_signed_exposure_and_replay(
         cursor.execute(
             "SELECT public.authorize_symbol_risk_configuration("
             "%s,%s,%s,'S3','signed-proof-runner',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '4 minutes')",
             (reservations[valid_instrument], pool_key, valid_instrument),
         )
         lease = cursor.fetchone()[0]
@@ -1736,7 +1736,7 @@ def test_live_symbol_lease_requires_current_exact_signed_exposure_and_replay(
             cursor.execute(
                 "SELECT public.authorize_symbol_risk_configuration("
                 "%s,%s,%s,'S3','signed-proof-runner',"
-                "clock_timestamp()+interval '5 minutes')",
+                "clock_timestamp()+interval '4 minutes')",
                 (reservations[valid_instrument], pool_key, valid_instrument),
             )
         cursor.execute("RESET ROLE")
@@ -1753,7 +1753,7 @@ def test_live_symbol_lease_requires_current_exact_signed_exposure_and_replay(
         cursor.execute(
             "SELECT public.authorize_symbol_risk_configuration("
             "%s,%s,%s,'S3','signed-proof-runner',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '4 minutes')",
             (reservations[valid_instrument], pool_key, valid_instrument),
         )
         replayed = cursor.fetchone()[0]
@@ -1832,7 +1832,7 @@ def test_live_repository_signed_exposure_scientific_notation_is_target_scoped(
             cursor.execute(
                 "SELECT public.authorize_symbol_risk_configuration("
                 "%s,%s,%s,'S3','repository-proof-runner',"
-                "clock_timestamp()+interval '5 minutes')",
+                "clock_timestamp()+interval '4 minutes')",
                 (reservation["reservation_id"], pool_key, instrument),
             )
             lease = cursor.fetchone()[0]
@@ -1905,7 +1905,7 @@ def test_live_signed_exposure_validation_is_strict_only_for_requested_symbol(
         cursor.execute(
             "SELECT public.authorize_symbol_risk_configuration("
             "%s,%s,%s,'S3','target-proof-runner',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '4 minutes')",
             (reservations[allowed_instrument], pool_key, allowed_instrument),
         )
         assert cursor.fetchone()[0]["state"] == "HELD"
@@ -1943,7 +1943,7 @@ def test_live_signed_exposure_validation_is_strict_only_for_requested_symbol(
                 cursor.execute(
                     "SELECT public.authorize_symbol_risk_configuration("
                     "%s,%s,%s,'S3','target-proof-runner',"
-                    "clock_timestamp()+interval '5 minutes')",
+                    "clock_timestamp()+interval '4 minutes')",
                     (reservations[instrument], pool_key, instrument),
                 )
             cursor.execute("RESET ROLE")
@@ -1976,7 +1976,7 @@ def test_live_signed_exposure_validation_is_strict_only_for_requested_symbol(
             cursor.execute(
                 "SELECT public.authorize_symbol_risk_configuration("
                 "%s,%s,%s,'S3','target-proof-runner',"
-                "clock_timestamp()+interval '5 minutes')",
+                "clock_timestamp()+interval '4 minutes')",
                 (reservations[order_instrument], pool_key, order_instrument),
             )
         cursor.execute("RESET ROLE")
@@ -2004,7 +2004,7 @@ def test_live_signed_exposure_validation_is_strict_only_for_requested_symbol(
             cursor.execute(
                 "SELECT public.authorize_symbol_risk_configuration("
                 "%s,%s,%s,'S3','target-proof-runner',"
-                "clock_timestamp()+interval '5 minutes')",
+                "clock_timestamp()+interval '4 minutes')",
                 (reservations[order_instrument], pool_key, order_instrument),
             )
         cursor.execute("RESET ROLE")
@@ -2037,7 +2037,7 @@ def test_live_signed_exposure_validation_is_strict_only_for_requested_symbol(
             cursor.execute(
                 "SELECT public.authorize_symbol_risk_configuration("
                 "%s,%s,%s,'S3','target-proof-runner',"
-                "clock_timestamp()+interval '5 minutes')",
+                "clock_timestamp()+interval '4 minutes')",
                 (reservations[close_instrument], pool_key, close_instrument),
             )
         cursor.execute("RESET ROLE")
@@ -2085,7 +2085,7 @@ def test_live_future_signed_exposure_denies_initial_acquire_and_held_replay(
         cursor.execute(
             "SELECT public.authorize_symbol_risk_configuration("
             "%s,%s,%s,'S3','future-proof-runner',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '4 minutes')",
             (reservations[replay_instrument], pool_key, replay_instrument),
         )
         replay_lease = cursor.fetchone()[0]
@@ -2108,7 +2108,7 @@ def test_live_future_signed_exposure_denies_initial_acquire_and_held_replay(
                 cursor.execute(
                     "SELECT public.authorize_symbol_risk_configuration("
                     "%s,%s,%s,'S3','future-proof-runner',"
-                    "clock_timestamp()+interval '5 minutes')",
+                    "clock_timestamp()+interval '4 minutes')",
                     (reservations[instrument], pool_key, instrument),
                 )
         cursor.execute("RESET ROLE")
@@ -2234,7 +2234,7 @@ def test_live_lease_after_reservation_race_denies_opposite_side_request(
                 cursor.execute(
                     "SELECT public.authorize_symbol_risk_configuration("
                     "%s,%s,%s,'S3','lease-race-runner',"
-                    "clock_timestamp()+interval '5 minutes')",
+                    "clock_timestamp()+interval '4 minutes')",
                     (owner["reservation_id"], pool_key, instrument),
                 )
                 lease = cursor.fetchone()[0]
@@ -2286,6 +2286,411 @@ def test_live_lease_after_reservation_race_denies_opposite_side_request(
         )
         assert evaluated == denied
         cursor.execute("RESET ROLE")
+
+
+@pytest.mark.parametrize("failure_kind", ("expired", "lease_bound", "partial_hold"))
+def test_live_wall_clock_expiry_fences_lease_authorization(
+    accounting_journal_pg, failure_kind,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    pool_key = f"pre-route-expiry-{failure_kind}-{uuid.uuid4().hex[:8]}"
+    instrument = "BTCUSDT-PERP.BINANCE"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, "pre-route-expiry", wallet="500",
+            fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, f"pre-route-{failure_kind}",
+            f"pre-route-{failure_kind}-client", instrument,
+            notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3',%s,%s,'LONG','ENTRY_INCREASE','BUY',"
+            "clock_timestamp()+interval '5 minutes')",
+            (pool_key, f"pre-route-{failure_kind}", instrument),
+        )
+        reservation = cursor.fetchone()[0]
+        cursor.execute("RESET ROLE")
+        lease_expiry = "clock_timestamp()+interval '1 minute'"
+        if failure_kind == "expired":
+            cursor.execute(
+                "UPDATE capital_reservations SET expires_at="
+                "clock_timestamp()-interval '1 second' WHERE reservation_id=%s",
+                (reservation["reservation_id"],),
+            )
+        elif failure_kind == "lease_bound":
+            cursor.execute(
+                "UPDATE capital_reservations SET expires_at="
+                "clock_timestamp()+interval '1 minute' WHERE reservation_id=%s",
+                (reservation["reservation_id"],),
+            )
+            lease_expiry = "clock_timestamp()+interval '2 minutes'"
+        else:
+            cursor.execute(
+                "UPDATE capital_reservations SET held_quantity=approved_quantity/2 "
+                "WHERE reservation_id=%s", (reservation["reservation_id"],),
+            )
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(Exception, match="exact held reservation and claim"):
+            cursor.execute(
+                "SELECT public.authorize_symbol_risk_configuration("
+                "%s,%s,%s,'S3','pre-route-runner'," + lease_expiry + ")",
+                (reservation["reservation_id"], pool_key, instrument),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT count(*) FROM symbol_risk_configuration_leases WHERE pool_id=%s",
+            (pool_id,),
+        )
+        assert cursor.fetchone() == (0,)
+
+
+@pytest.mark.parametrize("activation_kind", ("new", "replay"))
+def test_live_wall_clock_expiry_fences_activation_before_evidence(
+    accounting_journal_pg, activation_kind,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    pool_key = f"activation-expiry-{activation_kind}-{uuid.uuid4().hex[:8]}"
+    instrument = "XRPUSDT-PERP.BINANCE"
+    client_id = f"activation-expiry-{activation_kind}-client"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, f"activation-expiry-{activation_kind}",
+            wallet="500", fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, f"activation-expiry-{activation_kind}",
+            client_id, instrument, notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3',%s,%s,'LONG','ENTRY_INCREASE','BUY',"
+            "clock_timestamp()+interval '5 minutes')",
+            (pool_key, f"activation-expiry-{activation_kind}", instrument),
+        )
+        reservation = cursor.fetchone()[0]
+        if activation_kind == "replay":
+            cursor.execute(
+                "SELECT public.mark_strategy_reservation_submitting(%s,%s)",
+                (reservation["reservation_id"], client_id),
+            )
+            assert cursor.fetchone()[0]["state"] == "SUBMITTING"
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "UPDATE capital_reservations SET expires_at="
+            "clock_timestamp()-interval '1 second' WHERE reservation_id=%s",
+            (reservation["reservation_id"],),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(Exception, match="claim activation or reservation hold is stale"):
+            cursor.execute(
+                "SELECT public.mark_strategy_reservation_submitting(%s,%s)",
+                (reservation["reservation_id"], client_id),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT r.state,c.lifecycle_state FROM capital_reservations r "
+            "JOIN strategy_instrument_claims c ON c.claim_id=r.claim_id "
+            "WHERE r.reservation_id=%s", (reservation["reservation_id"],),
+        )
+        assert cursor.fetchone() == (
+            ("SUBMITTING", "ACTIVE") if activation_kind == "replay"
+            else ("HELD", "PROVISIONAL")
+        )
+
+
+def test_live_expired_reservation_blocks_existing_lease_before_and_after_sweep(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    pool_key = f"lease-reservation-expiry-{uuid.uuid4().hex[:8]}"
+    instruments = ("LINKUSDT-PERP.BINANCE", "AVAXUSDT-PERP.BINANCE")
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, "lease-reservation-expiry", wallet="500",
+            fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        reservations = {}
+        leases = {}
+        cursor.execute("SET ROLE strategy_user")
+        for index, instrument in enumerate(instruments):
+            request_id = f"lease-reservation-expiry-{index}"
+            client_id = f"lease-reservation-client-{index}"
+            _entry_intent(
+                cursor, pool_key, request_id, client_id, instrument,
+                notional="100", leverage="10",
+            )
+            cursor.execute(
+                "SELECT public.reserve_strategy_capital("
+                "%s,'S3',%s,%s,'LONG','ENTRY_INCREASE','BUY',"
+                "clock_timestamp()+interval '5 minutes')",
+                (pool_key, request_id, instrument),
+            )
+            reservations[index] = cursor.fetchone()[0]
+            cursor.execute(
+                "SELECT public.authorize_symbol_risk_configuration("
+                "%s,%s,%s,'S3',%s,clock_timestamp()+interval '4 minutes')",
+                (
+                    reservations[index]["reservation_id"], pool_key, instrument,
+                    f"lease-reservation-runner-{index}",
+                ),
+            )
+            leases[index] = cursor.fetchone()[0]
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "UPDATE capital_reservations SET expires_at="
+            "clock_timestamp()-interval '1 second' WHERE reservation_id IN(%s,%s)",
+            (
+                reservations[0]["reservation_id"],
+                reservations[1]["reservation_id"],
+            ),
+        )
+
+        cursor.execute("SET ROLE strategy_user")
+        denied = _validate_symbol_mutation(
+            cursor, leases[0]["lease_id"], 1, "lease-reservation-runner-0",
+            instruments[0],
+        )
+        assert denied["authorized"] is False
+        assert denied["state"] == "RECOVERY_REQUIRED"
+        assert "reservation" in denied["block_reason"]
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT state,lifecycle_state FROM capital_reservations r "
+            "JOIN strategy_instrument_claims c ON c.claim_id=r.claim_id "
+            "WHERE r.reservation_id=%s",
+            (reservations[0]["reservation_id"],),
+        )
+        assert cursor.fetchone() == ("HELD", "PROVISIONAL")
+
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute("SELECT public.expire_strategy_reservations(%s)", (pool_key,))
+        assert cursor.fetchone()[0] == 2
+        with pytest.raises(Exception, match="exact held reservation and claim"):
+            cursor.execute(
+                "SELECT public.authorize_symbol_risk_configuration("
+                "%s,%s,%s,'S3','lease-reservation-runner-1',"
+                "clock_timestamp()+interval '1 minute')",
+                (reservations[1]["reservation_id"], pool_key, instruments[1]),
+            )
+        with pytest.raises(Exception, match="claim activation or reservation hold is stale"):
+            cursor.execute(
+                "SELECT public.mark_strategy_reservation_submitting(%s,%s)",
+                (
+                    reservations[1]["reservation_id"],
+                    "lease-reservation-client-1",
+                ),
+            )
+        swept_denied = _validate_symbol_mutation(
+            cursor, leases[1]["lease_id"], 1, "lease-reservation-runner-1",
+            instruments[1],
+        )
+        assert swept_denied["authorized"] is False
+        assert swept_denied["state"] == "RECOVERY_REQUIRED"
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT r.state,c.lifecycle_state,l.state "
+            "FROM capital_reservations r "
+            "JOIN strategy_instrument_claims c ON c.claim_id=r.claim_id "
+            "JOIN symbol_risk_configuration_leases l ON l.lease_id=r.lease_id "
+            "WHERE r.reservation_id=%s",
+            (reservations[1]["reservation_id"],),
+        )
+        assert cursor.fetchone() == (
+            "EXPIRED_BLOCKED", "RECOVERY_REQUIRED", "RECOVERY_REQUIRED",
+        )
+
+
+@pytest.mark.parametrize("operation", ("acquire", "activate", "validate"))
+def test_live_expiry_sweep_serializes_against_pre_route_authorization(
+    accounting_journal_pg, operation,  # noqa: F811
+):
+    name, connection = accounting_journal_pg
+    psycopg2 = pytest.importorskip("psycopg2")
+    pool_key = f"expiry-race-{operation}-{uuid.uuid4().hex[:8]}"
+    instrument = "NEARUSDT-PERP.BINANCE"
+    client_id = f"expiry-race-{operation}-client"
+    runner = f"expiry-race-{operation}-runner"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, f"expiry-race-{operation}", wallet="500",
+            fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor, pool_key, f"expiry-race-{operation}", client_id, instrument,
+            notional="100", leverage="10",
+        )
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3',%s,%s,'LONG','ENTRY_INCREASE','BUY',"
+            "clock_timestamp()+interval '5 minutes')",
+            (pool_key, f"expiry-race-{operation}", instrument),
+        )
+        reservation = cursor.fetchone()[0]
+        lease = None
+        if operation == "validate":
+            cursor.execute(
+                "SELECT public.authorize_symbol_risk_configuration("
+                "%s,%s,%s,'S3',%s,clock_timestamp()+interval '4 minutes')",
+                (reservation["reservation_id"], pool_key, instrument, runner),
+            )
+            lease = cursor.fetchone()[0]
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "UPDATE capital_reservations SET expires_at="
+            "clock_timestamp()-interval '1 second' WHERE reservation_id=%s",
+            (reservation["reservation_id"],),
+        )
+
+    dsn = (
+        "postgresql://nt_trading_ops:accounting-schema-gate@127.0.0.1:"
+        f"{_mapped_port(name)}/nt_trading"
+    )
+    swept = Event()
+    allow_commit = Event()
+    attempted = Event()
+    action_pid = {}
+
+    def sweep_then_commit():
+        worker = psycopg2.connect(dsn, connect_timeout=10)
+        worker.autocommit = False
+        try:
+            with worker.cursor() as cursor:
+                cursor.execute("SET ROLE strategy_user")
+                cursor.execute(
+                    "SELECT public.expire_strategy_reservations(%s)", (pool_key,),
+                )
+                affected = cursor.fetchone()[0]
+                swept.set()
+                assert allow_commit.wait(timeout=10)
+            worker.commit()
+            return affected
+        finally:
+            worker.close()
+
+    def authorize_after_sweep():
+        assert swept.wait(timeout=10)
+        worker = psycopg2.connect(dsn, connect_timeout=10)
+        worker.autocommit = True
+        try:
+            with worker.cursor() as cursor:
+                cursor.execute("SELECT pg_backend_pid()")
+                action_pid["value"] = cursor.fetchone()[0]
+                cursor.execute("SET ROLE strategy_user")
+                attempted.set()
+                try:
+                    if operation == "acquire":
+                        cursor.execute(
+                            "SELECT public.authorize_symbol_risk_configuration("
+                            "%s,%s,%s,'S3',%s,clock_timestamp()+interval '1 minute')",
+                            (reservation["reservation_id"], pool_key, instrument, runner),
+                        )
+                    elif operation == "activate":
+                        cursor.execute(
+                            "SELECT public.mark_strategy_reservation_submitting(%s,%s)",
+                            (reservation["reservation_id"], client_id),
+                        )
+                    else:
+                        cursor.execute(
+                            "SELECT public.validate_symbol_risk_configuration_mutation("
+                            "%s,1,'S3',%s,%s,%s::jsonb,1)",
+                            (
+                                lease["lease_id"], runner, instrument,
+                                json.dumps({
+                                    "steps": [{
+                                        "kind": "LEVERAGE",
+                                        "value": "10.000000000000000000",
+                                    }],
+                                }),
+                            ),
+                        )
+                    return ("result", cursor.fetchone()[0])
+                except Exception as exc:  # exact protected rejection asserted below
+                    return ("error", str(exc))
+        finally:
+            worker.close()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        sweep_future = executor.submit(sweep_then_commit)
+        assert swept.wait(timeout=10)
+        action_future = executor.submit(authorize_after_sweep)
+        assert attempted.wait(timeout=10)
+        deadline = time.monotonic() + 5
+        waiting = False
+        while time.monotonic() < deadline:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT wait_event_type FROM pg_stat_activity WHERE pid=%s",
+                    (action_pid["value"],),
+                )
+                row = cursor.fetchone()
+            if row and row[0] == "Lock":
+                waiting = True
+                break
+            time.sleep(0.02)
+        assert waiting is True
+        assert action_future.done() is False
+        allow_commit.set()
+        assert sweep_future.result(timeout=10) == 1
+        outcome, detail = action_future.result(timeout=10)
+
+    if operation == "acquire":
+        assert outcome == "error"
+        assert "exact held reservation and claim" in detail
+    elif operation == "activate":
+        assert outcome == "error"
+        assert "claim activation or reservation hold is stale" in detail
+    else:
+        assert outcome == "result"
+        assert detail["authorized"] is False
+        assert detail["state"] == "RECOVERY_REQUIRED"
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT r.state,c.lifecycle_state FROM capital_reservations r "
+            "JOIN strategy_instrument_claims c ON c.claim_id=r.claim_id "
+            "WHERE r.reservation_id=%s",
+            (reservation["reservation_id"],),
+        )
+        assert cursor.fetchone() == ("EXPIRED_BLOCKED", "RECOVERY_REQUIRED")
+        cursor.execute(
+            "SELECT count(*) FROM symbol_risk_configuration_leases "
+            "WHERE pool_id=%s AND state<>'RECOVERY_REQUIRED'", (pool_id,),
+        )
+        assert cursor.fetchone() == (0,)
 
 
 @pytest.mark.parametrize("padded_aliases", (False, True))
@@ -2374,7 +2779,7 @@ def test_live_reservation_first_race_denies_waiting_lease_without_materializing(
                     cursor.execute(
                         "SELECT public.authorize_symbol_risk_configuration("
                         "%s,%s,%s,'S3','reservation-first-runner',"
-                        "clock_timestamp()+interval '5 minutes')",
+                        "clock_timestamp()+interval '4 minutes')",
                         (
                             owner["reservation_id"],
                             f" {pool_key} " if padded_aliases else pool_key,
@@ -2606,13 +3011,13 @@ def test_live_symbol_mutation_validator_binds_plan_order_identity_and_values(
                 cursor.execute(
                     "SELECT public.authorize_symbol_risk_configuration("
                     "%s,%s,'BTCUSDT-PERP.BINANCE','S3',%s,"
-                    "clock_timestamp()+interval '5 minutes')",
+                    "clock_timestamp()+interval '4 minutes')",
                     (reservation["reservation_id"], pool_key, invalid_instance),
                 )
         cursor.execute(
             "SELECT public.authorize_symbol_risk_configuration("
             "%s,%s,'BTCUSDT-PERP.BINANCE','S3','runner-plan',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '4 minutes')",
             (reservation["reservation_id"], pool_key),
         )
         lease = cursor.fetchone()[0]
@@ -2695,7 +3100,7 @@ def test_live_symbol_mutation_validator_binds_plan_order_identity_and_values(
         cursor.execute(
             "SELECT public.authorize_symbol_risk_configuration("
             "%s,%s,'ETHUSDT-PERP.BINANCE','S3','runner-reverse',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '4 minutes')",
             (reverse_reservation["reservation_id"], pool_key),
         )
         reverse_lease = cursor.fetchone()[0]
@@ -2748,7 +3153,7 @@ def test_live_symbol_mutation_validator_binds_plan_order_identity_and_values(
         cursor.execute(
             "SELECT public.authorize_symbol_risk_configuration("
             "%s,%s,'XRPUSDT-PERP.BINANCE','S3','runner-between',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '4 minutes')",
             (between_reservation["reservation_id"], pool_key),
         )
         between_lease = cursor.fetchone()[0]
@@ -2789,7 +3194,7 @@ def test_live_symbol_mutation_validator_binds_plan_order_identity_and_values(
         cursor.execute(
             "SELECT public.authorize_symbol_risk_configuration("
             "%s,%s,'ADAUSDT-PERP.BINANCE','S3','runner-expired-plan',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '4 minutes')",
             (expired_reservation["reservation_id"], pool_key),
         )
         expired_lease = cursor.fetchone()[0]
@@ -3438,7 +3843,7 @@ def test_live_conflicting_zero_and_nonzero_position_rows_never_release_lease(
         cursor.execute(
             "SELECT public.authorize_symbol_risk_configuration("
             "%s,%s,'SOLUSDT-PERP.BINANCE','S3','lease-conflict-runner',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '4 minutes')",
             (reservation["reservation_id"], pool_key),
         )
         lease = cursor.fetchone()[0]
@@ -5078,14 +5483,14 @@ def test_live_reservation_oversubscription_and_lease_fencing_fail_closed(
             cursor.execute(
                 "SELECT public.authorize_symbol_risk_configuration("
                 "%s,%s,'ADAUSDT-PERP.BINANCE','S3','runner-a',"
-                "clock_timestamp()+interval '5 minutes')",
+                "clock_timestamp()+interval '4 minutes')",
                 (str(uuid.uuid4()), pool_key),
             )
         with pytest.raises(Exception, match="exact held reservation and claim"):
             cursor.execute(
                 "SELECT public.authorize_symbol_risk_configuration("
                 "%s,%s,'ADAUSDT-PERP.BINANCE','S4','runner-a',"
-                "clock_timestamp()+interval '5 minutes')",
+                "clock_timestamp()+interval '4 minutes')",
                 (lease_reservation["reservation_id"], pool_key),
             )
         for invalid_expiry in (
@@ -5103,7 +5508,7 @@ def test_live_reservation_oversubscription_and_lease_fencing_fail_closed(
         cursor.execute(
             "SELECT public.authorize_symbol_risk_configuration("
             "%s,%s,'ADAUSDT-PERP.BINANCE','S3','runner-a',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '4 minutes')",
             (lease_reservation["reservation_id"], pool_key),
         )
         lease = cursor.fetchone()[0]
@@ -5202,7 +5607,7 @@ def test_live_reservation_oversubscription_and_lease_fencing_fail_closed(
         cursor.execute(
             "SELECT public.authorize_symbol_risk_configuration("
             "%s,%s,'ADAUSDT-PERP.BINANCE','S3','runner-b',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '4 minutes')",
             (lease_reservation["reservation_id"], pool_key),
         )
         restarted = cursor.fetchone()[0]
@@ -5317,7 +5722,7 @@ def test_live_symbol_lease_release_requires_durable_post_mutation_readback(
         cursor.execute(
             "SELECT public.authorize_symbol_risk_configuration("
             "%s,%s,'BTCUSDT-PERP.BINANCE','S3','runner-held',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '4 minutes')",
             (held_reservation["reservation_id"], pool_key),
         )
         held_lease = cursor.fetchone()[0]
@@ -5439,7 +5844,7 @@ def test_live_symbol_lease_release_requires_durable_post_mutation_readback(
         cursor.execute(
             "SELECT public.authorize_symbol_risk_configuration("
             "%s,%s,'ETHUSDT-PERP.BINANCE','S3','runner-mutating',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '4 minutes')",
             (mutating_reservation["reservation_id"], pool_key),
         )
         mutating_lease = cursor.fetchone()[0]
@@ -5561,7 +5966,7 @@ def test_live_symbol_lease_release_requires_durable_post_mutation_readback(
         cursor.execute(
             "SELECT public.authorize_symbol_risk_configuration("
             "%s,%s,'ADAUSDT-PERP.BINANCE','S3','runner-expired',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '4 minutes')",
             (expired_reservation["reservation_id"], pool_key),
         )
         expired_lease = cursor.fetchone()[0]
@@ -5681,7 +6086,7 @@ def test_live_repository_cross_alias_release_recovery_and_replay(
         cursor.execute(
             "SELECT public.authorize_symbol_risk_configuration("
             "%s,%s,'BTCUSDT-PERP.BINANCE','S3','cross-release-runner',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '4 minutes')",
             (release_reservation["reservation_id"], pool_key),
         )
         release_lease = cursor.fetchone()[0]
@@ -5742,7 +6147,7 @@ def test_live_repository_cross_alias_release_recovery_and_replay(
         cursor.execute(
             "SELECT public.authorize_symbol_risk_configuration("
             "%s,%s,'ETHUSDT-PERP.BINANCE','S3','cross-recovery-runner',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '4 minutes')",
             (recovery_reservation["reservation_id"], pool_key),
         )
         recovery_lease = cursor.fetchone()[0]
@@ -5840,7 +6245,7 @@ def test_live_signed_reconciliation_releases_lease_through_repository_after_rest
         cursor.execute(
             "SELECT public.authorize_symbol_risk_configuration("
             "%s,%s,'SOLUSDT-PERP.BINANCE','S3','runner-repository',"
-            "clock_timestamp()+interval '5 minutes')",
+            "clock_timestamp()+interval '4 minutes')",
             (reservation["reservation_id"], pool_key),
         )
         lease = cursor.fetchone()[0]
@@ -5965,7 +6370,7 @@ def test_live_coordinator_sweeps_held_and_mutating_expiry_before_durable_recover
             reservations[label] = cursor.fetchone()[0]
             cursor.execute(
                 "SELECT public.authorize_symbol_risk_configuration("
-                "%s,%s,%s,'S3',%s,clock_timestamp()+interval '5 minutes')",
+                "%s,%s,%s,'S3',%s,clock_timestamp()+interval '4 minutes')",
                 (
                     reservations[label]["reservation_id"], pool_key, instrument,
                     f"runner-expiry-{label}",
@@ -6125,7 +6530,7 @@ def test_live_coordinator_sweeps_held_and_mutating_expiry_before_durable_recover
             cursor.execute("SET ROLE strategy_user")
             cursor.execute(
                 "SELECT public.authorize_symbol_risk_configuration("
-                "%s,%s,%s,'S3',%s,clock_timestamp()+interval '5 minutes')",
+                "%s,%s,%s,'S3',%s,clock_timestamp()+interval '4 minutes')",
                 (
                     reservations[label]["reservation_id"], pool_key,
                     instruments[label], f"runner-next-{label}",
