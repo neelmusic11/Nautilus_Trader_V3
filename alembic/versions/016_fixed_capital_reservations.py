@@ -2667,7 +2667,11 @@ SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE r public.capital_reservations%ROWTYPE; next_state text;
         fill public.order_events%ROWTYPE; intent public.order_events%ROWTYPE;
-        derived_requirement numeric; fill_evidence jsonb; event_strategy_id text;
+        derived_requirement numeric(38,18); fill_evidence jsonb;
+        event_strategy_id text;
+        cumulative_filled_quantity numeric(38,18);
+        target_committed numeric(38,18);
+        normalized_fill_quantity numeric(38,18);
 BEGIN
  SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_reservation_id;
  IF NOT FOUND THEN RAISE EXCEPTION 'reservation is missing' USING ERRCODE='23503'; END IF;
@@ -2680,35 +2684,74 @@ BEGIN
  IF NOT FOUND OR intent.desired_quantity IS NULL OR intent.desired_quantity<=0 THEN
   RAISE EXCEPTION 'immutable ENTRY_INTENT fill basis is missing' USING ERRCODE='23514';
  END IF;
+ IF p_venue_order_id IS NULL OR p_venue_order_id='' OR p_venue_order_id<>btrim(p_venue_order_id)
+    OR p_venue_order_id IS DISTINCT FROM r.venue_order_id
+    OR p_venue_fill_id IS NULL OR p_venue_fill_id=''
+    OR p_venue_fill_id<>btrim(p_venue_fill_id) THEN
+  RAISE EXCEPTION 'partial fill identity or requirement is invalid' USING ERRCODE='23514';
+ END IF;
  event_strategy_id:=COALESCE(NULLIF(btrim(intent.trader_id),''),r.strategy_id);
  SELECT * INTO fill FROM public.order_events
   WHERE pool_id=r.pool_id AND epoch_id=r.epoch_id
     AND event_type='FILLED' AND strategy_id=event_strategy_id
     AND instrument_id=r.instrument_id AND client_order_id=r.client_order_id
-    AND venue_order_id=r.venue_order_id AND venue_fill_id=trim(p_venue_fill_id)
+    AND venue_order_id=p_venue_order_id AND venue_fill_id=p_venue_fill_id
   FOR UPDATE;
  IF NOT FOUND OR fill.last_qty IS NULL OR fill.last_qty<=0 THEN
   RAISE EXCEPTION 'persisted exact fill evidence is missing or invalid' USING ERRCODE='23514';
+ END IF;
+ BEGIN
+  normalized_fill_quantity:=fill.last_qty::numeric(38,18);
+ EXCEPTION WHEN numeric_value_out_of_range THEN
+  RAISE EXCEPTION 'partial fill identity or requirement is invalid' USING ERRCODE='23514';
+ END;
+ IF normalized_fill_quantity IS DISTINCT FROM fill.last_qty THEN
+  RAISE EXCEPTION 'partial fill identity or requirement is invalid' USING ERRCODE='23514';
  END IF;
  IF r.consumed_fill_evidence @> jsonb_build_array(
       jsonb_build_object('order_event_id',fill.id)) THEN
   RETURN jsonb_build_object('reservation_id',r.reservation_id,'state',r.state,
     'held_quantity',r.held_quantity,'committed_quantity',r.committed_quantity,'replayed',true);
  END IF;
- derived_requirement:=CASE WHEN r.order_class='SPOT_SELL' THEN fill.last_qty
-   ELSE (r.requested_quantity/intent.desired_quantity)*fill.last_qty END;
+ BEGIN
+  IF EXISTS(
+    SELECT 1 FROM jsonb_array_elements(r.consumed_fill_evidence) e(value)
+    WHERE e.value ? 'filled_quantity' AND (
+      (e.value->>'filled_quantity')::numeric IS DISTINCT FROM
+      (e.value->>'filled_quantity')::numeric(38,18))) THEN
+   RAISE EXCEPTION 'partial fill identity or requirement is invalid' USING ERRCODE='23514';
+  END IF;
+  SELECT COALESCE(sum((e.value->>'filled_quantity')::numeric(38,18)),0)::numeric(38,18)
+  INTO cumulative_filled_quantity
+  FROM jsonb_array_elements(r.consumed_fill_evidence) e(value)
+  WHERE e.value ? 'filled_quantity';
+  cumulative_filled_quantity:=(
+    cumulative_filled_quantity+normalized_fill_quantity)::numeric(38,18);
+ EXCEPTION WHEN numeric_value_out_of_range OR invalid_text_representation THEN
+  RAISE EXCEPTION 'partial fill identity or requirement is invalid' USING ERRCODE='23514';
+ END;
+ IF cumulative_filled_quantity>intent.desired_quantity THEN
+  RAISE EXCEPTION 'partial fill identity or requirement is invalid' USING ERRCODE='23514';
+ END IF;
+ IF cumulative_filled_quantity=intent.desired_quantity THEN
+  target_committed:=r.requested_quantity;
+ ELSE
+  target_committed:=round(
+    r.requested_quantity*cumulative_filled_quantity/intent.desired_quantity,18
+  )::numeric(38,18);
+ END IF;
+ derived_requirement:=target_committed-r.committed_quantity;
  IF r.state NOT IN ('SUBMITTED','PARTIALLY_FILLED')
-    OR r.venue_order_id IS DISTINCT FROM p_venue_order_id
-    OR p_venue_fill_id IS NULL OR p_venue_fill_id<>btrim(p_venue_fill_id)
-    OR p_venue_fill_id='' OR derived_requirement<=0
+    OR derived_requirement<=0
+    OR target_committed>r.requested_quantity
     OR derived_requirement>r.held_quantity THEN
   RAISE EXCEPTION 'partial fill identity or requirement is invalid' USING ERRCODE='23514';
  END IF;
- next_state:=CASE WHEN derived_requirement=r.held_quantity THEN 'FILLED'
+ next_state:=CASE WHEN target_committed=r.requested_quantity THEN 'FILLED'
                   ELSE 'PARTIALLY_FILLED' END;
  fill_evidence:=jsonb_build_object(
    'order_event_id',fill.id,'venue_fill_id',fill.venue_fill_id,
-   'filled_quantity',fill.last_qty::text,
+   'filled_quantity',normalized_fill_quantity::text,
    'consumed_requirement',derived_requirement::text);
  UPDATE public.capital_reservations SET state=next_state,
   held_quantity=held_quantity-derived_requirement,
@@ -2930,6 +2973,104 @@ ALTER FUNCTION public._strategy_claim_release_projection(uuid,uuid)
  OWNER TO accounting_owner;
 REVOKE ALL ON FUNCTION public._strategy_claim_release_projection(uuid,uuid) FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION public.reject_direct_strategy_reservation_lifecycle_event()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+BEGIN
+ IF EXISTS(
+  SELECT 1 FROM public.capital_reservations r
+  WHERE NEW.instrument_id=r.instrument_id
+    AND NEW.client_order_id=r.client_order_id
+    AND r.state<>'RELEASED'
+ ) THEN
+  RAISE EXCEPTION 'protected reservation lifecycle writer is required'
+   USING ERRCODE='42501';
+ END IF;
+ RETURN NEW;
+END
+$function$;
+ALTER FUNCTION public.reject_direct_strategy_reservation_lifecycle_event()
+ OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.reject_direct_strategy_reservation_lifecycle_event()
+ FROM PUBLIC;
+
+CREATE TRIGGER trg_reject_direct_strategy_reservation_lifecycle_event
+BEFORE INSERT ON public.order_events
+FOR EACH ROW WHEN (current_user='strategy_user')
+EXECUTE FUNCTION public.reject_direct_strategy_reservation_lifecycle_event();
+
+CREATE OR REPLACE FUNCTION public.record_strategy_reservation_lifecycle_event(
+ p_reservation_id uuid,p_event jsonb
+) RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE r public.capital_reservations%ROWTYPE;
+        intent public.order_events%ROWTYPE;
+        payload public.order_events%ROWTYPE;
+        event_strategy_id text;
+        inserted_id bigint;
+BEGIN
+ IF jsonb_typeof(p_event) IS DISTINCT FROM 'object'
+    OR octet_length(p_event::text)>16384 THEN
+  RAISE EXCEPTION 'reservation lifecycle event payload is invalid' USING ERRCODE='22023';
+ END IF;
+ SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_reservation_id;
+ IF NOT FOUND THEN RAISE EXCEPTION 'reservation is missing' USING ERRCODE='23503'; END IF;
+ PERFORM public.lock_accounting_pool_epoch(r.pool_id,r.epoch_id);
+ SELECT * INTO r FROM public.capital_reservations
+  WHERE reservation_id=p_reservation_id FOR UPDATE;
+ IF r.state='RELEASED' THEN
+  RAISE EXCEPTION 'released reservation cannot accept lifecycle evidence'
+   USING ERRCODE='23514';
+ END IF;
+ SELECT * INTO intent FROM public.order_events
+  WHERE pool_id=r.pool_id AND epoch_id=r.epoch_id
+    AND event_type='ENTRY_INTENT' AND strategy_id=r.strategy_id
+    AND request_id=r.request_id AND client_order_id=r.client_order_id
+  ORDER BY id DESC LIMIT 1 FOR UPDATE;
+ IF intent.id IS NULL THEN
+  RAISE EXCEPTION 'immutable ENTRY_INTENT lifecycle identity is missing'
+   USING ERRCODE='23514';
+ END IF;
+ payload:=jsonb_populate_record(NULL::public.order_events,p_event);
+ event_strategy_id:=COALESCE(NULLIF(btrim(intent.trader_id),''),r.strategy_id);
+ IF payload.event_type NOT IN(
+      'INITIALIZED','SUBMITTED','ACCEPTED','UPDATED','DENIED','REJECTED',
+      'CANCELED','CANCELLED','EXPIRED','FILLED')
+    OR payload.strategy_id IS DISTINCT FROM event_strategy_id
+    OR payload.instrument_id IS DISTINCT FROM r.instrument_id
+    OR payload.client_order_id IS DISTINCT FROM r.client_order_id THEN
+  RAISE EXCEPTION 'lifecycle event identity is contradictory' USING ERRCODE='23514';
+ END IF;
+ IF payload.event_type='DENIED' AND (
+      payload.reconciliation IS DISTINCT FROM false
+      OR payload.venue_order_id IS NOT NULL
+      OR payload.venue_fill_id IS NOT NULL
+      OR payload.venue_trade_id IS NOT NULL) THEN
+  RAISE EXCEPTION 'DENIED lifecycle evidence is not exact' USING ERRCODE='23514';
+ END IF;
+ INSERT INTO public.order_events(
+  event_type,trader_id,strategy_id,instrument_id,client_order_id,
+  venue_order_id,account_id,side,order_type,quantity,price,trigger_price,
+  reason,last_qty,last_px,cum_qty,avg_px,commission,liquidity_side,
+  reconciliation,ts_event,ts_init,tags,pool_id,epoch_id,position_side)
+ VALUES(
+  payload.event_type,payload.trader_id,payload.strategy_id,payload.instrument_id,
+  payload.client_order_id,payload.venue_order_id,payload.account_id,payload.side,
+  payload.order_type,payload.quantity,payload.price,payload.trigger_price,
+  payload.reason,payload.last_qty,payload.last_px,payload.cum_qty,payload.avg_px,
+  payload.commission,payload.liquidity_side,payload.reconciliation,
+  payload.ts_event,payload.ts_init,payload.tags,r.pool_id,r.epoch_id,r.position_side)
+ RETURNING id INTO inserted_id;
+ RETURN inserted_id;
+END
+$function$;
+ALTER FUNCTION public.record_strategy_reservation_lifecycle_event(uuid,jsonb)
+ OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.record_strategy_reservation_lifecycle_event(uuid,jsonb)
+ FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION public.release_proven_unsubmitted_strategy_reservation(
  p_reservation_id uuid
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
@@ -2957,7 +3098,7 @@ BEGIN
  SELECT * INTO intent FROM public.order_events
   WHERE pool_id=r.pool_id AND epoch_id=r.epoch_id
     AND event_type='ENTRY_INTENT' AND strategy_id=r.strategy_id
-    AND request_id=r.request_id
+    AND request_id=r.request_id AND client_order_id=r.client_order_id
   ORDER BY id DESC LIMIT 1 FOR UPDATE;
  IF intent.id IS NULL THEN
   RAISE EXCEPTION 'local order denial lacks immutable intent identity'
@@ -2969,14 +3110,12 @@ BEGIN
  -- evidence may predate Phase-4 pool enrichment, so the no-route proof is
  -- deliberately stricter than the scoped DENIED-row proof below.
  PERFORM 1 FROM public.order_events route_event
-  WHERE route_event.strategy_id IN(r.strategy_id,event_strategy_id)
-    AND route_event.instrument_id=r.instrument_id
+  WHERE route_event.instrument_id=r.instrument_id
     AND route_event.client_order_id=r.client_order_id
   ORDER BY route_event.id FOR UPDATE;
  SELECT EXISTS(
   SELECT 1 FROM public.order_events route_event
-   WHERE route_event.strategy_id IN(r.strategy_id,event_strategy_id)
-     AND route_event.instrument_id=r.instrument_id
+   WHERE route_event.instrument_id=r.instrument_id
      AND route_event.client_order_id=r.client_order_id
      AND (route_event.venue_order_id IS NOT NULL
        OR route_event.venue_fill_id IS NOT NULL
@@ -2992,7 +3131,7 @@ BEGIN
    ORDER BY (e.value->>'order_event_id')::bigint LIMIT 1;
   SELECT * INTO denial FROM public.order_events denied
    WHERE denied.id=proof_event_id AND denied.event_type='DENIED'
-    AND NOT COALESCE(denied.reconciliation,false)
+    AND denied.reconciliation IS FALSE
     AND denied.venue_order_id IS NULL
     AND ((denied.pool_id=r.pool_id AND denied.epoch_id=r.epoch_id)
       OR (denied.pool_id IS NULL AND denied.epoch_id IS NULL))
@@ -3012,7 +3151,7 @@ BEGIN
 
  SELECT * INTO denial FROM public.order_events denied
   WHERE denied.event_type='DENIED'
-    AND NOT COALESCE(denied.reconciliation,false)
+    AND denied.reconciliation IS FALSE
     AND denied.venue_order_id IS NULL
     AND ((denied.pool_id=r.pool_id AND denied.epoch_id=r.epoch_id)
       OR (denied.pool_id IS NULL AND denied.epoch_id IS NULL))
@@ -4252,6 +4391,8 @@ GRANT EXECUTE ON FUNCTION public.mark_strategy_reservation_submitting(uuid,text)
  TO strategy_user;
 GRANT EXECUTE ON FUNCTION public.release_proven_unsubmitted_strategy_reservation(uuid)
  TO strategy_user;
+GRANT EXECUTE ON FUNCTION public.record_strategy_reservation_lifecycle_event(uuid,jsonb)
+ TO strategy_user;
 GRANT EXECUTE ON FUNCTION public.validate_symbol_risk_configuration_mutation(
  uuid,bigint,text,text,text,jsonb,bigint) TO strategy_user;
 GRANT EXECUTE ON FUNCTION public.reflect_strategy_reservation_from_reconciliation(uuid)
@@ -4352,6 +4493,9 @@ DROP FUNCTION public.release_spot_buy_commitments_from_reduction(uuid,uuid,bigin
 DROP FUNCTION public.finalize_strategy_instrument_claim_release(uuid,timestamptz,text);
 DROP FUNCTION public.begin_strategy_instrument_claim_release(uuid);
 DROP FUNCTION public.release_proven_unsubmitted_strategy_reservation(uuid);
+DROP FUNCTION public.record_strategy_reservation_lifecycle_event(uuid,jsonb);
+DROP TRIGGER trg_reject_direct_strategy_reservation_lifecycle_event ON public.order_events;
+DROP FUNCTION public.reject_direct_strategy_reservation_lifecycle_event();
 DROP FUNCTION public._strategy_claim_release_projection(uuid,uuid);
 DROP FUNCTION public.expire_strategy_reservations(text);
 DROP FUNCTION public.release_strategy_reservation(uuid,timestamptz,text);

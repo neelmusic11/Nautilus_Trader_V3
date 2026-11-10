@@ -200,7 +200,7 @@ def test_proven_unsubmitted_release_is_narrow_fixed_path_and_replay_safe():
         "r.venue_order_id is not null",
         "r.committed_quantity<>0",
         "denied.event_type='denied'",
-        "not coalesce(denied.reconciliation,false)",
+        "denied.reconciliation is false",
         "denied.venue_order_id is null",
         "denied.pool_id=r.pool_id",
         "denied.epoch_id=r.epoch_id",
@@ -209,13 +209,14 @@ def test_proven_unsubmitted_release_is_narrow_fixed_path_and_replay_safe():
         "denied.client_order_id=r.client_order_id",
         "local order denial lacks exact no-route proof",
         "intent.trader_id",
+        "and client_order_id=r.client_order_id",
         "denied.pool_id is null",
         "_strategy_claim_release_projection",
         "'proof_order_event_id'",
         "'replayed'",
     ):
         assert marker in function
-    assert function.count("strategy_id in(r.strategy_id,event_strategy_id)") == 2
+    assert "route_event.strategy_id in(r.strategy_id,event_strategy_id)" not in function
     assert "release_strategy_reservation(" not in function
     assert (
         "grant execute on function public."
@@ -236,8 +237,76 @@ def test_fill_consumption_uses_immutable_native_trader_identity():
         "select * into intent from public.order_events",
         "event_strategy_id:=coalesce(nullif(btrim(intent.trader_id),''),r.strategy_id)",
         "and strategy_id=event_strategy_id",
+        "p_venue_order_id is null",
+        "p_venue_order_id<>btrim(p_venue_order_id)",
+        "p_venue_fill_id<>btrim(p_venue_fill_id)",
+        "derived_requirement numeric(38,18)",
+        "cumulative_filled_quantity numeric(38,18)",
+        "target_committed numeric(38,18)",
+        "normalized_fill_quantity numeric(38,18)",
+        "normalized_fill_quantity is distinct from fill.last_qty",
+        "cumulative_filled_quantity",
+        "target_committed",
+        "target_committed:=r.requested_quantity",
     ):
         assert marker in function
+    assert function.index("p_venue_order_id is null") < function.index(
+        "consumed_fill_evidence @>"
+    )
+
+
+def test_reservation_lifecycle_writer_locks_pool_before_durable_insert():
+    compact = _compact()
+    signature = (
+        "create or replace function public."
+        "record_strategy_reservation_lifecycle_event("
+    )
+    assert signature in compact
+    function = compact.split(signature, 1)[1].split(
+        "alter function public.record_strategy_reservation_lifecycle_event", 1
+    )[0]
+    assert "security definer" in function
+    assert "set search_path = pg_catalog, public, pg_temp" in function
+    assert function.index("lock_accounting_pool_epoch") < function.index(
+        "insert into public.order_events"
+    )
+    for marker in (
+        "r.state='released'",
+        "immutable entry_intent lifecycle identity is missing",
+        "lifecycle event identity is contradictory",
+        "payload.strategy_id is distinct from event_strategy_id",
+        "denied lifecycle evidence is not exact",
+    ):
+        assert marker in function
+    assert (
+        "grant execute on function public."
+        "record_strategy_reservation_lifecycle_event(uuid,jsonb) to strategy_user"
+    ) in compact
+
+
+def test_direct_strategy_lifecycle_inserts_are_forced_through_protected_writer():
+    compact = _compact()
+    signature = (
+        "create or replace function public."
+        "reject_direct_strategy_reservation_lifecycle_event()"
+    )
+    assert signature in compact
+    function = compact.split(signature, 1)[1].split(
+        "alter function public.reject_direct_strategy_reservation_lifecycle_event", 1
+    )[0]
+    for marker in (
+        "security definer",
+        "new.instrument_id=r.instrument_id",
+        "new.client_order_id=r.client_order_id",
+        "r.state<>'released'",
+        "protected reservation lifecycle writer is required",
+    ):
+        assert marker in function
+    trigger = compact.split(
+        "create trigger trg_reject_direct_strategy_reservation_lifecycle_event", 1
+    )[1].split("execute function", 1)[0]
+    assert "before insert on public.order_events" in trigger
+    assert "when (current_user='strategy_user')" in trigger
 
 
 def test_reservation_decision_is_identity_complete_shared_and_unit_explicit():
