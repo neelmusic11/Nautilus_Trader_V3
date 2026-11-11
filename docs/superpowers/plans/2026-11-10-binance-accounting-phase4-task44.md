@@ -253,6 +253,28 @@ specification and quality/security review.
 
 ## Task 4.4C — Restart, fill and durable local-denial lifecycle
 
+### Task 4.4C prerequisite — exact netting/BOTH ownership
+
+The existing core ownership registry originally had exact LONG/SHORT claims and
+an instrument-wide wildcard, but no exact netting/BOTH identity.  Before the
+Strategies bootstrap is committed, extend that registry narrowly so a canonical
+`{instrument}-BOTH` claim is exact, is resolved only for reports whose native
+position identity is absent, and conflicts with wildcard or Hedge-side claims.
+This must not change generic order/event models or turn Spot/netting ownership
+into an instrument wildcard.  Add compiled-core RED/GREEN coverage for exact
+BOTH registration, reconciliation, conflicts and unregister, then make the
+runner register every bootstrap row including BOTH.
+
+**NT-V3 prerequisite files**
+
+- Modify `nautilus_core/nautilus_trader/execution/engine.pyx`
+- Modify `nautilus_core/nautilus_trader/live/execution_engine.py`
+- Extend `nautilus_core/tests/unit_tests/execution/test_engine.py`
+- Extend `nautilus_core/tests/unit_tests/live/test_execution_engine.py`
+
+Complete separate specification and quality/security review of this prerequisite
+before accepting the Strategies Task 4.4C commit.
+
 **Strategies files**
 
 - Modify `strategies/shared/strategy_capital.py`
@@ -297,6 +319,36 @@ python3 -m pytest -q tests/test_capital_reservation_lifecycle.py \
 
 Commit `feat(accounting): persist reservation order lifecycle`, then complete
 specification and quality/security review.
+
+### Task 4.4C completion evidence — 2026-11-11
+
+Status: **complete and review-clean; not deployed**.
+
+- NT-V3 prerequisite and lifecycle support end at
+  `5a6f84196d162824b3c7a24615ae9d7d71c70473`.  The independently reviewed
+  commits add exact netting/BOTH ownership, protected lifecycle evidence,
+  late-route rejection, a full-history lifecycle identity index, and the
+  authoritative `pool_id` bootstrap contract required by durable replay.
+- Strategies lifecycle integration ends at
+  `aaf62cf060da1d971c9bc2bbeefe9388416e3c5a`.  The independently reviewed
+  commits preserve exact Decimal fill evidence, serialize protected
+  insert/enrichment/consumption, replay exact reconciliation evidence after
+  restart, reject malformed or ambiguous bootstrap state, and bind all ready
+  pools for one strategy to the same SDK client authority.
+- The final canonical Strategies Task 4.4C lane passed 218 tests.  The final
+  combined NT revision-016/concurrency/role/SDK boundary passed 270 tests,
+  including disposable
+  PostgreSQL role and downgrade/re-upgrade coverage.  Frozen revision 014 and
+  init migration 55 Git blob hashes remain
+  `b0435d02eaaa342c4d9f142be551a86600712fab` and
+  `6189002137c9a714b94a6194fdb2e3f0919f03b3` respectively.
+- Sequential final specification and quality/security reviews were CLEAN at
+  those exact heads.  No runtime database, signed Binance read, container,
+  allocation, mode, order, deployment, or live schema action was performed.
+
+The next authorized development checkpoint is Task 4.4D.  Do not begin the
+six real entry seams from a dirty or different head; reconfirm both exact heads,
+protected runtime dirt, images/modes, and the Task 4.4C lanes first.
 
 ## Task 4.4D — Six real entry seams
 
