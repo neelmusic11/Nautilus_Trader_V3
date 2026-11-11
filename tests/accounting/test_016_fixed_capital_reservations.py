@@ -519,6 +519,8 @@ def test_reservation_claim_association_is_durable_immutable_and_domain_bound():
     bootstrap = compact.split(
         "create or replace function public.read_strategy_reservation_bootstrap", 1
     )[1].split("alter function public.read_strategy_reservation_bootstrap", 1)[0]
+    assert "claim_id uuid,reservation_id uuid,pool_id uuid,pool_key text" in bootstrap
+    assert "select c.claim_id,r.reservation_id,p.id,r.pool_key" in bootstrap
     assert "c.claim_id=r.claim_id" in bootstrap
     assert "join lateral" not in bootstrap
 

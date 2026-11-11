@@ -110,6 +110,7 @@ def _bootstrap_row(**overrides) -> dict:
     row = {
         "claim_id": "claim-1",
         "reservation_id": "reservation-1",
+        "pool_id": "00000000-0000-0000-0000-000000000010",
         "pool_key": "binance_usdtm_futures",
         "epoch_id": "epoch-1",
         "strategy_id": "S3",
@@ -1270,6 +1271,7 @@ def test_read_strategy_reservation_bootstrap_returns_named_rows_and_closes_read(
         _bootstrap_row(claim_id=17),
         _bootstrap_row(claim_id=" claim-1"),
         _bootstrap_row(reservation_id="reservation-1 "),
+        _bootstrap_row(pool_id=17),
         _bootstrap_row(epoch_id=" epoch-1"),
         _bootstrap_row(held_quantity=Decimal("-1.000000000000000000")),
         _bootstrap_row(
@@ -1295,6 +1297,11 @@ def test_read_strategy_reservation_bootstrap_returns_named_rows_and_closes_read(
             key: value
             for key, value in _bootstrap_row().items()
             if key != "committed_quantity"
+        },
+        {
+            key: value
+            for key, value in _bootstrap_row().items()
+            if key != "pool_id"
         },
     ],
 )
@@ -1357,6 +1364,7 @@ def test_read_strategy_reservation_bootstrap_accepts_psycopg_uuid_identity_types
     row = _bootstrap_row(
         claim_id=uuid.UUID("00000000-0000-0000-0000-000000000001"),
         reservation_id=uuid.UUID("00000000-0000-0000-0000-000000000002"),
+        pool_id=uuid.UUID("00000000-0000-0000-0000-000000000010"),
         epoch_id=uuid.UUID("00000000-0000-0000-0000-000000000003"),
         lease_id=uuid.UUID("00000000-0000-0000-0000-000000000004"),
         lease_fencing_generation=2,

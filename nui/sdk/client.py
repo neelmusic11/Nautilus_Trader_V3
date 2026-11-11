@@ -1288,6 +1288,7 @@ class NautilusUIClient:
         keys = (
             "claim_id",
             "reservation_id",
+            "pool_id",
             "pool_key",
             "epoch_id",
             "strategy_id",
@@ -1329,7 +1330,7 @@ class NautilusUIClient:
             if result.get("strategy_id") != expected_strategy:
                 raise RuntimeError("bootstrap row returned cross-identity strategy")
 
-            for identity_key in ("claim_id", "reservation_id", "epoch_id"):
+            for identity_key in ("claim_id", "reservation_id", "pool_id", "epoch_id"):
                 self._require_response_identity(
                     result,
                     identity_key,

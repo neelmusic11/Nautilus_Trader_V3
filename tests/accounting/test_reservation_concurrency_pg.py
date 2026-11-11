@@ -5468,14 +5468,21 @@ def test_live_reservation_oversubscription_and_lease_fencing_fail_closed(
         cursor.execute("COMMIT")
         cursor.execute("SET ROLE strategy_user")
         cursor.execute(
-            "SELECT strategy_id,reservation_id,claim_lifecycle_state,reservation_state "
+            "SELECT pool_id,strategy_id,reservation_id,"
+            "claim_lifecycle_state,reservation_state "
             "FROM public.read_strategy_reservation_bootstrap(%s,'S3')",
             (pool_key,),
         )
         bootstrap = cursor.fetchall()
         assert bootstrap == [
-            ("S3", first["reservation_id"], "ACTIVE", "PARTIALLY_FILLED"),
-            ("S3", unknown["reservation_id"], "RECOVERY_REQUIRED", "EXPIRED_BLOCKED"),
+            (pool_id, "S3", first["reservation_id"], "ACTIVE", "PARTIALLY_FILLED"),
+            (
+                pool_id,
+                "S3",
+                unknown["reservation_id"],
+                "RECOVERY_REQUIRED",
+                "EXPIRED_BLOCKED",
+            ),
         ]
         cursor.execute("RESET ROLE")
         cursor.execute("SET ROLE accounting_manager")

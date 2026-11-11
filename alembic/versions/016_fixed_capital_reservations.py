@@ -4191,7 +4191,7 @@ REVOKE ALL ON FUNCTION public.recover_orphaned_capital_reservation(uuid,text) FR
 CREATE OR REPLACE FUNCTION public.read_strategy_reservation_bootstrap(
  p_pool_key text,p_strategy_id text
 ) RETURNS TABLE(
- claim_id uuid,reservation_id uuid,pool_key text,epoch_id uuid,strategy_id text,
+ claim_id uuid,reservation_id uuid,pool_id uuid,pool_key text,epoch_id uuid,strategy_id text,
  instrument_id text,position_side text,venue_position_id text,request_id text,
  claim_lifecycle_state text,reservation_state text,client_order_id text,
  venue_order_id text,held_quantity numeric,committed_quantity numeric,
@@ -4200,7 +4200,7 @@ CREATE OR REPLACE FUNCTION public.read_strategy_reservation_bootstrap(
 ) LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $function$
- SELECT c.claim_id,r.reservation_id,r.pool_key,r.epoch_id,r.strategy_id,
+ SELECT c.claim_id,r.reservation_id,p.id,r.pool_key,r.epoch_id,r.strategy_id,
   r.instrument_id,r.position_side,c.venue_position_id,r.request_id,
   c.lifecycle_state,r.state,r.client_order_id,r.venue_order_id,
   r.held_quantity,r.committed_quantity,r.lease_id,r.lease_fencing_generation,
