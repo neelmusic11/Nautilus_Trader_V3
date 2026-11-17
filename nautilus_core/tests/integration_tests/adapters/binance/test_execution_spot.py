@@ -14,7 +14,10 @@
 # -------------------------------------------------------------------------------------------------
 
 import asyncio
+import os
+import sys
 from decimal import Decimal
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -169,14 +172,10 @@ class TestBinanceSpotExecutionClient:
             "approved_order_quantity": "1.000000000000000000",
             "approved_reservation_requirement": "100.000000000000000000",
             "owner_strategy_id": str(self.strategy.id),
-            "owner_instance_id": "spot-runner-001",
             "symbol": "ETHUSDT",
             "position_side": "BOTH",
             "native_side": "BUY",
             "claim_id": "00000000-0000-0000-0000-000000000202",
-            "lease_id": "00000000-0000-0000-0000-000000000203",
-            "lease_generation": 2,
-            "recovery_required": False,
         }
         accounting.update(overrides)
         return accounting
@@ -201,11 +200,60 @@ class TestBinanceSpotExecutionClient:
 
         assert error is None
 
-    @pytest.mark.parametrize("missing_key", ["lease_id", "lease_generation"])
-    def test_enforce_rejects_spot_entry_without_fenced_lease_identity(self, missing_key):
+    def test_enforce_accepts_actual_strategies_spot_envelope(self):
+        strategies_repo = os.environ.get("NTV3_STRATEGIES_REPO")
+        if not strategies_repo or not Path(strategies_repo).is_dir():
+            pytest.skip("set NTV3_STRATEGIES_REPO for the cross-repository contract lane")
+        sys.path.insert(0, strategies_repo)
+        try:
+            from strategies.shared.strategy_capital import _fixed_capital_adapter_envelope
+
+            accounting = _fixed_capital_adapter_envelope(
+                futures=False,
+                request_id="request-spot-001",
+                reservation_id="00000000-0000-0000-0000-000000000201",
+                submitted_quantity=Decimal("1.000000000000000000"),
+                reservation_requirement=Decimal("100.000000000000000000"),
+                owner_strategy_id=str(self.strategy.id),
+                owner_instance_id=None,
+                instrument_id="ETHUSDT.BINANCE",
+                position_side="BOTH",
+                native_side="BUY",
+                claim_id="00000000-0000-0000-0000-000000000202",
+                lease_id=None,
+                lease_generation=None,
+                desired_leverage=None,
+                desired_margin_type=None,
+                signed_readback_at=None,
+            )
+        finally:
+            sys.path.remove(strategies_repo)
+
+        self.exec_client._capital_reservation_mode = "enforce"
+        error = self.exec_client._validate_capital_reservation_order(
+            self._spot_market_order(),
+            None,
+            {"accounting": accounting},
+        )
+
+        assert error is None
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("owner_instance_id", "spot-runner-001"),
+            ("lease_id", "00000000-0000-0000-0000-000000000203"),
+            ("lease_generation", 2),
+            ("desired_leverage", 1),
+            ("desired_margin_type", "CROSSED"),
+            ("recovery_required", False),
+            ("signed_config_readback", {}),
+        ],
+    )
+    def test_enforce_rejects_futures_only_spot_entry_evidence(self, field, value):
         self.exec_client._capital_reservation_mode = "enforce"
         accounting = self._spot_entry_accounting()
-        accounting.pop(missing_key)
+        accounting[field] = value
 
         error = self.exec_client._validate_capital_reservation_order(
             self._spot_market_order(),
@@ -223,7 +271,6 @@ class TestBinanceSpotExecutionClient:
             {"position_side": "LONG"},
             {"native_side": "SELL"},
             {"approved_order_quantity": "2.000000000000000000"},
-            {"recovery_required": True},
         ],
     )
     def test_enforce_rejects_contradictory_spot_entry_envelope(self, overrides):
@@ -266,10 +313,7 @@ class TestBinanceSpotExecutionClient:
             ({"native_side": "buy"}, "NATIVE_SIDE"),
             ({"reservation_id": "reservation-spot-001"}, "RESERVATION_ID"),
             ({"claim_id": "claim-spot-001"}, "CLAIM_ID"),
-            ({"lease_id": "lease-spot-001"}, "LEASE_ID"),
-            ({"lease_generation": 2**63}, "LEASE_GENERATION"),
             ({"request_id": "r" * 129}, "REQUEST_ID"),
-            ({"owner_instance_id": "ü" * 65}, "OWNER_INSTANCE_ID"),
             ({"approved_order_quantity": "1" * 21}, "ORDER_QUANTITY"),
             ({"approved_order_quantity": "1.0000000000000000001"}, "ORDER_QUANTITY"),
             (

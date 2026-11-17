@@ -15,6 +15,9 @@
 
 import asyncio
 import json
+from datetime import UTC
+from datetime import datetime
+from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock
 
@@ -195,7 +198,23 @@ class TestBinanceFuturesExecutionClient:
             "desired_margin_type": "ISOLATED",
             "recovery_required": False,
         }
+        readback = overrides.pop("signed_config_readback", None)
         accounting.update(overrides)
+        if readback is None:
+            readback = {
+                "signed_readback_at": datetime.now(UTC)
+                .isoformat(timespec="microseconds")
+                .replace("+00:00", "Z"),
+                "request_id": accounting["request_id"],
+                "reservation_id": accounting["reservation_id"],
+                "lease_id": accounting["lease_id"],
+                "lease_generation": accounting["lease_generation"],
+                "owner_instance_id": accounting["owner_instance_id"],
+                "symbol": accounting["symbol"],
+                "desired_leverage": accounting["desired_leverage"],
+                "desired_margin_type": accounting["desired_margin_type"],
+            }
+        accounting["signed_config_readback"] = readback
         return accounting
 
     def _entry_order(self, *, side=OrderSide.BUY, quantity="1"):
@@ -210,6 +229,160 @@ class TestBinanceFuturesExecutionClient:
         self.exec_client._symbol_leverages = {"ETHUSDT": 4}
         self.exec_client._symbol_margin_types = {"ETHUSDT": "ISOLATED"}
         self.exec_client._symbol_config_cached_at_ns = self.clock.timestamp_ns()
+
+    def _signed_config_readback(self, *, at, **overrides):
+        accounting = self._reservation_accounting()
+        readback = dict(accounting["signed_config_readback"])
+        readback["signed_readback_at"] = (
+            at.isoformat(timespec="microseconds").replace("+00:00", "Z")
+        )
+        readback.update(overrides)
+        return readback
+
+    def test_enforce_accepts_fresh_foreground_proof_when_adapter_cache_is_stale(self):
+        self.exec_client._capital_reservation_mode = "enforce"
+        self.exec_client._symbol_leverages = {"ETHUSDT": 2}
+        self.exec_client._symbol_margin_types = {"ETHUSDT": "CROSSED"}
+        self.exec_client._symbol_config_cached_at_ns = (
+            self.clock.timestamp_ns() - 31_000_000_000
+        )
+
+        error = self.exec_client._validate_capital_reservation_order(
+            self._entry_order(),
+            BinanceFuturesPositionSide.LONG,
+            {"accounting": self._reservation_accounting()},
+        )
+
+        assert error is None
+
+    def test_enforce_accepts_post_mutation_proof_over_older_contradictory_cache(self):
+        now = datetime.now(UTC)
+        self.exec_client._capital_reservation_mode = "enforce"
+        self.exec_client._symbol_leverages = {"ETHUSDT": 2}
+        self.exec_client._symbol_margin_types = {"ETHUSDT": "CROSSED"}
+        self.exec_client._symbol_config_cached_at_ns = int(
+            (now - timedelta(seconds=1)).timestamp() * 1_000_000_000
+        )
+
+        error = self.exec_client._validate_capital_reservation_order(
+            self._entry_order(),
+            BinanceFuturesPositionSide.LONG,
+            {
+                "accounting": self._reservation_accounting(
+                    signed_config_readback=self._signed_config_readback(at=now),
+                ),
+            },
+        )
+
+        assert error is None
+
+    @pytest.mark.parametrize(
+        ("readback_override", "expected"),
+        [
+            (
+                {"signed_readback_at": "not-a-canonical-timestamp"},
+                "SIGNED_READBACK",
+            ),
+            (
+                {
+                    "signed_readback_at": (
+                        datetime.now(UTC) - timedelta(seconds=31)
+                    )
+                    .isoformat(timespec="microseconds")
+                    .replace("+00:00", "Z"),
+                },
+                "STALE",
+            ),
+            (
+                {
+                    "signed_readback_at": (
+                        datetime.now(UTC) + timedelta(seconds=2)
+                    )
+                    .isoformat(timespec="microseconds")
+                    .replace("+00:00", "Z"),
+                },
+                "FUTURE",
+            ),
+            ({"request_id": "another-request"}, "READBACK_BINDING"),
+            ({"lease_id": "00000000-0000-0000-0000-000000000999"}, "READBACK_BINDING"),
+            ({"desired_leverage": 5}, "READBACK_BINDING"),
+        ],
+    )
+    def test_enforce_rejects_malformed_stale_future_or_cross_identity_readback(
+        self,
+        readback_override,
+        expected,
+    ):
+        self._prime_enforce_symbol_config()
+        accounting = self._reservation_accounting()
+        readback = dict(accounting["signed_config_readback"])
+        readback.update(readback_override)
+        accounting["signed_config_readback"] = readback
+
+        error = self.exec_client._validate_capital_reservation_order(
+            self._entry_order(),
+            BinanceFuturesPositionSide.LONG,
+            {"accounting": accounting},
+        )
+
+        assert expected in error
+
+    def test_enforce_revalidates_readback_freshness_on_retry(self, mocker):
+        readback_at = datetime.now(UTC)
+        accounting = self._reservation_accounting(
+            signed_config_readback=self._signed_config_readback(
+                at=readback_at,
+            ),
+        )
+        self.exec_client._capital_reservation_mode = "enforce"
+        self.exec_client._symbol_config_cached_at_ns = None
+
+        class RetryWallClock(datetime):
+            observations = iter(
+                [readback_at, readback_at + timedelta(seconds=31)],
+            )
+
+            @classmethod
+            def fromtimestamp(cls, *_args, **_kwargs):
+                return next(cls.observations)
+
+        mocker.patch(
+            "nautilus_trader.adapters.binance.futures.execution.datetime",
+            RetryWallClock,
+        )
+
+        first_retry_error = self.exec_client._validate_capital_reservation_order(
+            self._entry_order(),
+            BinanceFuturesPositionSide.LONG,
+            {"accounting": accounting},
+        )
+        second_retry_error = self.exec_client._validate_capital_reservation_order(
+            self._entry_order(),
+            BinanceFuturesPositionSide.LONG,
+            {"accounting": accounting},
+        )
+
+        assert first_retry_error is None
+        assert "STALE" in second_retry_error
+
+    def test_enforce_rejects_newer_fresh_contradictory_adapter_cache(self):
+        readback_at = datetime.now(UTC) - timedelta(milliseconds=100)
+        self.exec_client._capital_reservation_mode = "enforce"
+        self.exec_client._symbol_leverages = {"ETHUSDT": 2}
+        self.exec_client._symbol_margin_types = {"ETHUSDT": "CROSSED"}
+        self.exec_client._symbol_config_cached_at_ns = self.clock.timestamp_ns()
+
+        error = self.exec_client._validate_capital_reservation_order(
+            self._entry_order(),
+            BinanceFuturesPositionSide.LONG,
+            {
+                "accounting": self._reservation_accounting(
+                    signed_config_readback=self._signed_config_readback(at=readback_at),
+                ),
+            },
+        )
+
+        assert "NEWER_CONFIG" in error
 
     def _entry_command(self, order, *, params=None):
         return SubmitOrder(
@@ -300,8 +473,6 @@ class TestBinanceFuturesExecutionClient:
             ({"native_side": "SELL"}, "NATIVE_SIDE"),
             ({"approved_order_quantity": "2.000000000000000000"}, "ORDER_QUANTITY"),
             ({"approved_order_quantity": "01.000000000000000000"}, "ORDER_QUANTITY"),
-            ({"desired_leverage": 5}, "LEVERAGE"),
-            ({"desired_margin_type": "CROSSED"}, "MARGIN_TYPE"),
         ],
     )
     def test_enforce_rejects_contradictory_entry_envelope(self, overrides, expected):
@@ -334,6 +505,7 @@ class TestBinanceFuturesExecutionClient:
             "desired_leverage",
             "desired_margin_type",
             "recovery_required",
+            "signed_config_readback",
         ],
     )
     def test_enforce_rejects_entry_envelope_with_missing_field(self, missing_key):
@@ -384,7 +556,7 @@ class TestBinanceFuturesExecutionClient:
 
         assert error is None
 
-    def test_enforce_rejects_entry_when_signed_config_cache_is_missing(self):
+    def test_enforce_accepts_entry_when_independent_config_cache_is_missing(self):
         self._prime_enforce_symbol_config()
         self.exec_client._symbol_leverages.clear()
         self.exec_client._symbol_margin_types.clear()
@@ -395,9 +567,9 @@ class TestBinanceFuturesExecutionClient:
             {"accounting": self._reservation_accounting()},
         )
 
-        assert "CONFIG_CACHE" in error
+        assert error is None
 
-    def test_enforce_rejects_entry_when_signed_config_cache_is_stale(self):
+    def test_enforce_accepts_entry_when_independent_config_cache_is_stale(self):
         self._prime_enforce_symbol_config()
         self.exec_client._symbol_config_cached_at_ns = 0
 
@@ -407,7 +579,7 @@ class TestBinanceFuturesExecutionClient:
             {"accounting": self._reservation_accounting()},
         )
 
-        assert "CONFIG_CACHE_STALE" in error
+        assert error is None
 
     def test_enforce_rejects_entry_with_wrong_native_order_side(self):
         self._prime_enforce_symbol_config()
@@ -478,7 +650,7 @@ class TestBinanceFuturesExecutionClient:
         assert expected in error
 
     @pytest.mark.asyncio
-    async def test_review_toctou_invalidation_during_retry_pool_await_denies_before_post(
+    async def test_review_toctou_cache_invalidation_during_retry_keeps_fresh_proof(
         self,
         mocker,
     ):
@@ -510,13 +682,12 @@ class TestBinanceFuturesExecutionClient:
             ),
         )
 
-        final_order_method.assert_not_awaited()
-        submitted.assert_not_called()
-        denied.assert_called_once()
-        assert "CONFIG_CACHE_STALE" in denied.call_args.kwargs["reason"]
+        final_order_method.assert_awaited_once()
+        submitted.assert_called_once()
+        denied.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_review_toctou_invalidation_after_uncertain_attempt_aborts_retry_unknown(
+    async def test_review_toctou_cache_invalidation_revalidates_proof_on_retry(
         self,
         mocker,
     ):
@@ -546,10 +717,10 @@ class TestBinanceFuturesExecutionClient:
             ),
         )
 
-        final_order_method.assert_awaited_once()
+        assert final_order_method.await_count == 2
         submitted.assert_called_once()
         denied.assert_not_called()
-        rejected.assert_not_called()
+        rejected.assert_called_once()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("mode", ["off", "observe"])

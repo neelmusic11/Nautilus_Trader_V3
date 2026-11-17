@@ -15,6 +15,9 @@
 
 import asyncio
 from asyncio import TaskGroup
+from datetime import UTC
+from datetime import datetime
+from datetime import timedelta
 from decimal import Decimal
 
 import msgspec
@@ -103,6 +106,7 @@ _CAPITAL_ENTRY_FIELDS = frozenset(
         "desired_leverage",
         "desired_margin_type",
         "recovery_required",
+        "signed_config_readback",
     },
 )
 _CAPITAL_IDENTITY_FIELDS = (
@@ -117,6 +121,19 @@ _CAPITAL_IDENTITY_FIELDS = (
     "lease_id",
 )
 _SYMBOL_CONFIG_MAX_AGE_NS = 30_000_000_000
+_SIGNED_CONFIG_READBACK_FIELDS = frozenset(
+    {
+        "signed_readback_at",
+        "request_id",
+        "reservation_id",
+        "lease_id",
+        "lease_generation",
+        "owner_instance_id",
+        "symbol",
+        "desired_leverage",
+        "desired_margin_type",
+    },
+)
 
 
 class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
@@ -643,24 +660,63 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         symbol: str,
         accounting: dict[str, object],
     ) -> str | None:
+        readback = accounting["signed_config_readback"]
+        if not isinstance(readback, dict) or set(readback) != _SIGNED_CONFIG_READBACK_FIELDS:
+            return "CAPITAL_RESERVATION_SIGNED_READBACK_STRUCTURE"
+        for field in (
+            "request_id",
+            "reservation_id",
+            "lease_id",
+            "lease_generation",
+            "owner_instance_id",
+            "symbol",
+            "desired_leverage",
+            "desired_margin_type",
+        ):
+            if readback[field] != accounting[field]:
+                return "CAPITAL_RESERVATION_READBACK_BINDING_MISMATCH"
+
+        raw_readback_at = readback["signed_readback_at"]
+        if not isinstance(raw_readback_at, str):
+            return "CAPITAL_RESERVATION_INVALID_SIGNED_READBACK"
+        try:
+            readback_at = datetime.strptime(
+                raw_readback_at,
+                "%Y-%m-%dT%H:%M:%S.%fZ",
+            ).replace(tzinfo=UTC)
+        except ValueError:
+            return "CAPITAL_RESERVATION_INVALID_SIGNED_READBACK"
+        if (
+            readback_at.isoformat(timespec="microseconds").replace("+00:00", "Z")
+            != raw_readback_at
+        ):
+            return "CAPITAL_RESERVATION_INVALID_SIGNED_READBACK"
+
+        now = datetime.fromtimestamp(
+            self._clock.timestamp_ns() / 1_000_000_000,
+            tz=UTC,
+        )
+        readback_age = now - readback_at
+        if readback_age > timedelta(seconds=30):
+            return "CAPITAL_RESERVATION_SIGNED_READBACK_STALE"
+        if readback_age < -timedelta(seconds=1):
+            return "CAPITAL_RESERVATION_SIGNED_READBACK_FUTURE"
+
         cached_leverage = self._symbol_leverages.get(symbol)
         cached_margin_type = self._symbol_margin_types.get(symbol)
-        if cached_leverage is None or cached_margin_type is None:
-            return "CAPITAL_RESERVATION_CONFIG_CACHE_MISSING"
         cached_at_ns = self._symbol_config_cached_at_ns
-        cache_age_ns = (
-            None if cached_at_ns is None else self._clock.timestamp_ns() - cached_at_ns
-        )
         if (
-            cache_age_ns is None
-            or cache_age_ns < 0
-            or cache_age_ns > _SYMBOL_CONFIG_MAX_AGE_NS
+            cached_at_ns is not None
+            and -1_000_000_000
+            <= self._clock.timestamp_ns() - cached_at_ns
+            <= _SYMBOL_CONFIG_MAX_AGE_NS
+            and cached_at_ns >= int(readback_at.timestamp() * 1_000_000_000)
+            and (
+                cached_leverage != accounting["desired_leverage"]
+                or cached_margin_type != accounting["desired_margin_type"]
+            )
         ):
-            return "CAPITAL_RESERVATION_CONFIG_CACHE_STALE"
-        if cached_leverage != accounting["desired_leverage"]:
-            return "CAPITAL_RESERVATION_LEVERAGE_MISMATCH"
-        if cached_margin_type != accounting["desired_margin_type"]:
-            return "CAPITAL_RESERVATION_MARGIN_TYPE_MISMATCH"
+            return "CAPITAL_RESERVATION_NEWER_CONFIG_MISMATCH"
         return None
 
     def _validate_capital_reservation_order(

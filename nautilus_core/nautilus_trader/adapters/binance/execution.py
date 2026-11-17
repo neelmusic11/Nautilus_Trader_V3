@@ -113,26 +113,20 @@ _CAPITAL_SPOT_ENTRY_FIELDS = frozenset(
         "approved_order_quantity",
         "approved_reservation_requirement",
         "owner_strategy_id",
-        "owner_instance_id",
         "symbol",
         "position_side",
         "native_side",
         "claim_id",
-        "lease_id",
-        "lease_generation",
-        "recovery_required",
     },
 )
 _CAPITAL_SPOT_IDENTITY_FIELDS = (
     "request_id",
     "reservation_id",
     "owner_strategy_id",
-    "owner_instance_id",
     "symbol",
     "position_side",
     "native_side",
     "claim_id",
-    "lease_id",
 )
 _CAPITAL_UUID_FIELDS = frozenset({"reservation_id", "claim_id", "lease_id"})
 _CAPITAL_IDENTITY_MAX_BYTES = 128
@@ -1228,8 +1222,6 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
         )
         if identity_error:
             return identity_error
-        if accounting["recovery_required"] is not False:
-            return "CAPITAL_RESERVATION_RECOVERY_REQUIRED"
         if accounting["owner_strategy_id"] != str(order.strategy_id):
             return "CAPITAL_RESERVATION_OWNER_STRATEGY_MISMATCH"
         symbol = str(BinanceSymbol(order.instrument_id.symbol.value))
@@ -1246,13 +1238,6 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
         order: Order,
         accounting: dict[str, object],
     ) -> str | None:
-        generation = accounting["lease_generation"]
-        if (
-            isinstance(generation, bool)
-            or not isinstance(generation, int)
-            or not 1 <= generation <= _CAPITAL_PG_BIGINT_MAX
-        ):
-            return "CAPITAL_RESERVATION_INVALID_LEASE_GENERATION"
         approved_quantity = self._capital_decimal(accounting["approved_order_quantity"])
         if approved_quantity is None or approved_quantity != Decimal(str(order.quantity)):
             return "CAPITAL_RESERVATION_ORDER_QUANTITY_MISMATCH"
