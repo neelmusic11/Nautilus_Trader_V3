@@ -18,6 +18,7 @@ import os
 import sys
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -68,6 +69,7 @@ from nautilus_trader.test_kit.stubs.component import TestComponentStubs
 from nautilus_trader.test_kit.stubs.events import TestEventStubs
 from nautilus_trader.test_kit.stubs.identifiers import TestIdStubs
 from nautilus_trader.trading.strategy import Strategy
+from nui.sdk.client import NautilusUIClient
 
 
 ETHUSDT_BINANCE = TestInstrumentProvider.ethusdt_binance()
@@ -368,6 +370,53 @@ class TestBinanceSpotExecutionClient:
         assert proven is None
         assert spoofed_side is not None
         assert oversized is not None
+
+    def test_enforce_accepts_actual_s11_force_exit_order_and_classification(self):
+        self.cache.add_instrument(ETHUSDT_BINANCE)
+        entry = self._spot_market_order(quantity="2")
+        fill = TestEventStubs.order_filled(
+            entry,
+            instrument=ETHUSDT_BINANCE,
+            strategy_id=self.strategy.id,
+            position_id=PositionId(f"{ETHUSDT_BINANCE.id}-BOTH"),
+        )
+        self.cache.add_position(Position(ETHUSDT_BINANCE, fill), OmsType.NETTING)
+        submitted = []
+        actor = SimpleNamespace(
+            cache=self.cache,
+            id=self.strategy.id,
+            order_factory=self.strategy.order_factory,
+            submit_order=lambda order, **kwargs: submitted.append((order, kwargs)),
+        )
+        client = NautilusUIClient.__new__(NautilusUIClient)
+        client._actor = actor
+        client.log = lambda *_args, **_kwargs: None
+
+        client._submit_close_via_pg(
+            {
+                "nt_position_id": f"{ETHUSDT_BINANCE.id}-BOTH",
+                "instrument_id": str(ETHUSDT_BINANCE.id),
+                "symbol": "ETHUSDT",
+                "qty": 1.0,
+                "pos_dir": 1,
+                "entry_price": 100.0,
+            },
+            fraction=1.0,
+            reduce_only=True,
+            order_type="market",
+            command_id=4,
+        )
+
+        order, submit_kwargs = submitted[0]
+        assert submit_kwargs["params"] == {
+            "accounting": {"classification": "EXIT_REDUCE"},
+        }
+        self.exec_client._capital_reservation_mode = "enforce"
+        assert self.exec_client._validate_capital_reservation_order(
+            order,
+            None,
+            submit_kwargs["params"],
+        ) is None
 
     @pytest.mark.parametrize("side", [OrderSide.BUY, OrderSide.SELL])
     def test_enforce_spot_reduce_only_without_native_inventory_is_denied(self, side):

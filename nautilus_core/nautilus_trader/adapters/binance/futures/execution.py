@@ -17,7 +17,6 @@ import asyncio
 from asyncio import TaskGroup
 from datetime import UTC
 from datetime import datetime
-from datetime import timedelta
 from decimal import Decimal
 
 import msgspec
@@ -121,6 +120,8 @@ _CAPITAL_IDENTITY_FIELDS = (
     "lease_id",
 )
 _SYMBOL_CONFIG_MAX_AGE_NS = 30_000_000_000
+_SIGNED_CONFIG_FUTURE_TOLERANCE_NS = 1_000_000_000
+_UTC_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _SIGNED_CONFIG_READBACK_FIELDS = frozenset(
     {
         "signed_readback_at",
@@ -134,6 +135,14 @@ _SIGNED_CONFIG_READBACK_FIELDS = frozenset(
         "desired_margin_type",
     },
 )
+
+
+def _datetime_to_epoch_ns(value: datetime) -> int:
+    delta = value - _UTC_EPOCH
+    return (
+        (delta.days * 86_400 + delta.seconds) * 1_000_000
+        + delta.microseconds
+    ) * 1_000
 
 
 class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
@@ -692,14 +701,12 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         ):
             return "CAPITAL_RESERVATION_INVALID_SIGNED_READBACK"
 
-        now = datetime.fromtimestamp(
-            self._clock.timestamp_ns() / 1_000_000_000,
-            tz=UTC,
-        )
-        readback_age = now - readback_at
-        if readback_age > timedelta(seconds=30):
+        now_ns = self._clock.timestamp_ns()
+        readback_at_ns = _datetime_to_epoch_ns(readback_at)
+        readback_age_ns = now_ns - readback_at_ns
+        if readback_age_ns > _SYMBOL_CONFIG_MAX_AGE_NS:
             return "CAPITAL_RESERVATION_SIGNED_READBACK_STALE"
-        if readback_age < -timedelta(seconds=1):
+        if readback_age_ns < -_SIGNED_CONFIG_FUTURE_TOLERANCE_NS:
             return "CAPITAL_RESERVATION_SIGNED_READBACK_FUTURE"
 
         cached_leverage = self._symbol_leverages.get(symbol)
@@ -708,9 +715,9 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         if (
             cached_at_ns is not None
             and -1_000_000_000
-            <= self._clock.timestamp_ns() - cached_at_ns
+            <= now_ns - cached_at_ns
             <= _SYMBOL_CONFIG_MAX_AGE_NS
-            and cached_at_ns >= int(readback_at.timestamp() * 1_000_000_000)
+            and cached_at_ns >= readback_at_ns
             and (
                 cached_leverage != accounting["desired_leverage"]
                 or cached_margin_type != accounting["desired_margin_type"]

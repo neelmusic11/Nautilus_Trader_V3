@@ -42,6 +42,7 @@ from nautilus_trader.adapters.binance.http.client import BinanceHttpClient
 from nautilus_trader.adapters.binance.http.error import BinanceError
 from nautilus_trader.common.component import LiveClock
 from nautilus_trader.common.component import MessageBus
+from nautilus_trader.common.component import TestClock as NautilusTestClock
 from nautilus_trader.config import InstrumentProviderConfig
 from nautilus_trader.config import RiskEngineConfig
 from nautilus_trader.config import StrategyConfig
@@ -327,36 +328,40 @@ class TestBinanceFuturesExecutionClient:
 
         assert expected in error
 
-    def test_enforce_revalidates_readback_freshness_on_retry(self, mocker):
-        readback_at = datetime.now(UTC)
+    def test_enforce_revalidates_readback_freshness_on_retry(self):
+        readback_at = datetime(2026, 11, 17, tzinfo=UTC)
+        readback_ns = 1_794_873_600_000_000_000
         accounting = self._reservation_accounting(
             signed_config_readback=self._signed_config_readback(
                 at=readback_at,
             ),
         )
-        self.exec_client._capital_reservation_mode = "enforce"
-        self.exec_client._symbol_config_cached_at_ns = None
-
-        class RetryWallClock(datetime):
-            observations = iter(
-                [readback_at, readback_at + timedelta(seconds=31)],
-            )
-
-            @classmethod
-            def fromtimestamp(cls, *_args, **_kwargs):
-                return next(cls.observations)
-
-        mocker.patch(
-            "nautilus_trader.adapters.binance.futures.execution.datetime",
-            RetryWallClock,
+        exact_clock = NautilusTestClock()
+        exact_clock.set_time(readback_ns)
+        exec_client = BinanceFuturesExecutionClient(
+            loop=self.loop,
+            client=self.http_client,
+            msgbus=self.msgbus,
+            cache=self.cache,
+            clock=exact_clock,
+            instrument_provider=self.provider,
+            base_url_ws="",
+            config=BinanceExecClientConfig(),
+            account_type=BinanceAccountType.USDT_FUTURES,
+            environment=BinanceEnvironment.LIVE,
+            api_key="SOME_BINANCE_API_KEY",
+            api_secret="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         )
+        exec_client._capital_reservation_mode = "enforce"
+        exec_client._symbol_config_cached_at_ns = None
 
-        first_retry_error = self.exec_client._validate_capital_reservation_order(
+        first_retry_error = exec_client._validate_capital_reservation_order(
             self._entry_order(),
             BinanceFuturesPositionSide.LONG,
             {"accounting": accounting},
         )
-        second_retry_error = self.exec_client._validate_capital_reservation_order(
+        exact_clock.set_time(readback_ns + 31_000_000_000)
+        second_retry_error = exec_client._validate_capital_reservation_order(
             self._entry_order(),
             BinanceFuturesPositionSide.LONG,
             {"accounting": accounting},
@@ -383,6 +388,107 @@ class TestBinanceFuturesExecutionClient:
         )
 
         assert "NEWER_CONFIG" in error
+
+    @pytest.mark.parametrize(
+        ("cache_offset_ns", "expected"),
+        [
+            (0, "NEWER_CONFIG"),
+            (1, "NEWER_CONFIG"),
+            (-1, None),
+        ],
+    )
+    def test_enforce_compares_exact_readback_and_cache_nanoseconds(
+        self,
+        cache_offset_ns,
+        expected,
+    ):
+        # 2026-11-17T00:00:00.000001Z, expressed independently as exact epoch ns.
+        readback_ns = 1_794_873_600_000_001_000
+        exact_clock = NautilusTestClock()
+        exact_clock.set_time(readback_ns)
+        exec_client = BinanceFuturesExecutionClient(
+            loop=self.loop,
+            client=self.http_client,
+            msgbus=self.msgbus,
+            cache=self.cache,
+            clock=exact_clock,
+            instrument_provider=self.provider,
+            base_url_ws="",
+            config=BinanceExecClientConfig(),
+            account_type=BinanceAccountType.USDT_FUTURES,
+            environment=BinanceEnvironment.LIVE,
+            api_key="SOME_BINANCE_API_KEY",
+            api_secret="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        )
+        exec_client._capital_reservation_mode = "enforce"
+        exec_client._symbol_leverages = {"ETHUSDT": 2}
+        exec_client._symbol_margin_types = {"ETHUSDT": "CROSSED"}
+        exec_client._symbol_config_cached_at_ns = readback_ns + cache_offset_ns
+        accounting = self._reservation_accounting()
+        readback = dict(accounting["signed_config_readback"])
+        readback["signed_readback_at"] = "2026-11-17T00:00:00.000001Z"
+        accounting["signed_config_readback"] = readback
+
+        error = exec_client._validate_capital_reservation_order(
+            self._entry_order(),
+            BinanceFuturesPositionSide.LONG,
+            {"accounting": accounting},
+        )
+
+        if expected is None:
+            assert error is None
+        else:
+            assert expected in error
+
+    @pytest.mark.parametrize(
+        ("now_offset_ns", "expected"),
+        [
+            (30_000_000_000, None),
+            (30_000_000_001, "STALE"),
+            (-1_000_000_000, None),
+            (-1_000_000_001, "FUTURE"),
+        ],
+    )
+    def test_enforce_uses_exact_integer_readback_freshness_boundaries(
+        self,
+        now_offset_ns,
+        expected,
+    ):
+        # 2026-11-17T00:00:00.000001Z, expressed independently as exact epoch ns.
+        readback_ns = 1_794_873_600_000_001_000
+        exact_clock = NautilusTestClock()
+        exact_clock.set_time(readback_ns + now_offset_ns)
+        exec_client = BinanceFuturesExecutionClient(
+            loop=self.loop,
+            client=self.http_client,
+            msgbus=self.msgbus,
+            cache=self.cache,
+            clock=exact_clock,
+            instrument_provider=self.provider,
+            base_url_ws="",
+            config=BinanceExecClientConfig(),
+            account_type=BinanceAccountType.USDT_FUTURES,
+            environment=BinanceEnvironment.LIVE,
+            api_key="SOME_BINANCE_API_KEY",
+            api_secret="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        )
+        exec_client._capital_reservation_mode = "enforce"
+        exec_client._symbol_config_cached_at_ns = None
+        accounting = self._reservation_accounting()
+        readback = dict(accounting["signed_config_readback"])
+        readback["signed_readback_at"] = "2026-11-17T00:00:00.000001Z"
+        accounting["signed_config_readback"] = readback
+
+        error = exec_client._validate_capital_reservation_order(
+            self._entry_order(),
+            BinanceFuturesPositionSide.LONG,
+            {"accounting": accounting},
+        )
+
+        if expected is None:
+            assert error is None
+        else:
+            assert expected in error
 
     def _entry_command(self, order, *, params=None):
         return SubmitOrder(

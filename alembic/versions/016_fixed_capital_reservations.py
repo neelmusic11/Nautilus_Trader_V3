@@ -101,6 +101,39 @@ def upgrade() -> None:
     )
 
     op.create_table(
+        "strategy_entry_authority_evidence",
+        sa.Column("order_event_id", sa.BigInteger(), primary_key=True),
+        sa.Column("allocation_version", sa.BigInteger(), nullable=False),
+        sa.Column("allocation_config_hash", sa.Text(), nullable=False),
+        sa.Column("capital_adjustment_version", sa.BigInteger(), nullable=False),
+        sa.Column("capital_adjustment_hash", sa.Text()),
+        _amount("frozen_allocated_budget", nullable=False),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), nullable=False,
+            server_default=sa.text("clock_timestamp()"),
+        ),
+        sa.ForeignKeyConstraint(
+            ["order_event_id"], ["public.order_events.id"],
+            name="fk_strategy_entry_authority_order_event", ondelete="RESTRICT",
+        ),
+        sa.CheckConstraint(
+            "allocation_version>0 AND allocation_config_hash~'^[0-9a-f]{64}$'",
+            name="ck_strategy_entry_authority_allocation",
+        ),
+        sa.CheckConstraint(
+            "capital_adjustment_version>=0 AND "
+            "((capital_adjustment_version=0 AND capital_adjustment_hash IS NULL) OR "
+            "(capital_adjustment_version>0 AND capital_adjustment_hash~'^[0-9a-f]{64}$'))",
+            name="ck_strategy_entry_authority_adjustment",
+        ),
+        sa.CheckConstraint(
+            "frozen_allocated_budget>=0",
+            name="ck_strategy_entry_authority_budget",
+        ),
+        schema="public",
+    )
+
+    op.create_table(
         "capital_reservations",
         sa.Column(
             "reservation_id", postgresql.UUID(as_uuid=True), primary_key=True,
@@ -1404,6 +1437,154 @@ $function$;
 ALTER FUNCTION public.validate_strategy_capital_allocation() OWNER TO accounting_owner;
 REVOKE ALL ON FUNCTION public.validate_strategy_capital_allocation() FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION public.protect_strategy_entry_authority_evidence()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+BEGIN
+ RAISE EXCEPTION 'strategy entry sizing authority evidence is immutable'
+  USING ERRCODE='55000';
+END
+$function$;
+ALTER FUNCTION public.protect_strategy_entry_authority_evidence() OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.protect_strategy_entry_authority_evidence() FROM PUBLIC;
+CREATE TRIGGER trg_protect_strategy_entry_authority_evidence
+BEFORE UPDATE OR DELETE ON public.strategy_entry_authority_evidence
+FOR EACH ROW EXECUTE FUNCTION public.protect_strategy_entry_authority_evidence();
+
+ALTER FUNCTION public.record_strategy_entry_intent(
+ text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
+ text,numeric,text,timestamptz,text,text)
+ RENAME TO record_strategy_entry_intent_016_inner;
+REVOKE ALL ON FUNCTION public.record_strategy_entry_intent_016_inner(
+ text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
+ text,numeric,text,timestamptz,text,text) FROM PUBLIC,strategy_user;
+
+CREATE FUNCTION public.record_strategy_entry_intent(
+ p_pool_key text,p_strategy_id text,p_request_id text,p_client_order_id text,
+ p_instrument_id text,p_side text,p_position_side text,p_trader_id text,
+ p_desired_capital numeric,p_desired_quantity numeric,p_desired_notional numeric,
+ p_requested_leverage numeric,p_margin_mode text,p_price_evidence numeric,
+ p_price_evidence_source text,p_price_evidence_at timestamptz,
+ p_intent_config_hash text,p_order_type text
+) RETURNS bigint LANGUAGE sql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+ SELECT public.record_strategy_entry_intent_016_inner(
+  p_pool_key,p_strategy_id,p_request_id,p_client_order_id,p_instrument_id,
+  p_side,p_position_side,p_trader_id,p_desired_capital,p_desired_quantity,
+  p_desired_notional,p_requested_leverage,p_margin_mode,p_price_evidence,
+  p_price_evidence_source,p_price_evidence_at,p_intent_config_hash,p_order_type)
+$function$;
+ALTER FUNCTION public.record_strategy_entry_intent(
+ text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
+ text,numeric,text,timestamptz,text,text) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.record_strategy_entry_intent(
+ text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
+ text,numeric,text,timestamptz,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.record_strategy_entry_intent(
+ text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
+ text,numeric,text,timestamptz,text,text) TO strategy_user;
+
+CREATE FUNCTION public.record_strategy_entry_intent(
+ p_pool_key text,p_strategy_id text,p_request_id text,p_client_order_id text,
+ p_instrument_id text,p_side text,p_position_side text,p_trader_id text,
+ p_desired_capital numeric,p_desired_quantity numeric,p_desired_notional numeric,
+ p_requested_leverage numeric,p_margin_mode text,p_price_evidence numeric,
+ p_price_evidence_source text,p_price_evidence_at timestamptz,
+ p_intent_config_hash text,p_order_type text,
+ p_authority_allocation_version bigint,
+ p_authority_allocation_config_hash text,
+ p_authority_capital_adjustment_version bigint,
+ p_authority_capital_adjustment_hash text,
+ p_authority_frozen_allocated_budget numeric
+) RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE intent_id bigint; intent public.order_events%ROWTYPE;
+        allocation public.strategy_capital_allocations%ROWTYPE;
+        epoch public.accounting_epochs%ROWTYPE;
+        evidence public.strategy_entry_authority_evidence%ROWTYPE;
+        authority_absent boolean;
+BEGIN
+ authority_absent:=p_authority_allocation_version IS NULL
+   AND p_authority_allocation_config_hash IS NULL
+   AND p_authority_capital_adjustment_version IS NULL
+   AND p_authority_capital_adjustment_hash IS NULL
+   AND p_authority_frozen_allocated_budget IS NULL;
+ IF NOT authority_absent AND (
+   p_authority_allocation_version IS NULL OR p_authority_allocation_version<=0
+   OR p_authority_allocation_config_hash !~ '^[0-9a-f]{64}$'
+   OR p_authority_capital_adjustment_version IS NULL
+   OR p_authority_capital_adjustment_version<0
+   OR ((p_authority_capital_adjustment_version=0
+        AND p_authority_capital_adjustment_hash IS NOT NULL)
+       OR (p_authority_capital_adjustment_version>0
+           AND p_authority_capital_adjustment_hash !~ '^[0-9a-f]{64}$'))
+   OR p_authority_frozen_allocated_budget IS NULL
+   OR p_authority_frozen_allocated_budget<0
+   OR p_authority_frozen_allocated_budget IN
+      ('NaN'::numeric,'Infinity'::numeric,'-Infinity'::numeric)
+ ) THEN
+  RAISE EXCEPTION 'invalid strategy entry sizing authority evidence'
+   USING ERRCODE='22023';
+ END IF;
+ intent_id:=public.record_strategy_entry_intent_016_inner(
+  p_pool_key,p_strategy_id,p_request_id,p_client_order_id,p_instrument_id,
+  p_side,p_position_side,p_trader_id,p_desired_capital,p_desired_quantity,
+  p_desired_notional,p_requested_leverage,p_margin_mode,p_price_evidence,
+  p_price_evidence_source,p_price_evidence_at,p_intent_config_hash,p_order_type);
+ IF authority_absent THEN RETURN intent_id; END IF;
+ SELECT * INTO intent FROM public.order_events WHERE id=intent_id;
+ PERFORM public.lock_accounting_pool_epoch(intent.pool_id,intent.epoch_id);
+ SELECT * INTO allocation FROM public.strategy_capital_allocations
+  WHERE pool_id=intent.pool_id AND epoch_id=intent.epoch_id
+    AND strategy_id=intent.strategy_id AND allocation_basis='FIXED_AMOUNT'
+    AND activation_state='ACTIVE' FOR UPDATE;
+ SELECT * INTO epoch FROM public.accounting_epochs
+  WHERE pool_id=intent.pool_id AND id=intent.epoch_id FOR UPDATE;
+ IF allocation.allocation_id IS NULL
+    OR allocation.allocation_version IS DISTINCT FROM p_authority_allocation_version
+    OR allocation.allocation_config_hash IS DISTINCT FROM p_authority_allocation_config_hash
+    OR allocation.frozen_allocated_budget IS DISTINCT FROM p_authority_frozen_allocated_budget
+    OR epoch.capital_adjustment_version IS DISTINCT FROM p_authority_capital_adjustment_version
+    OR epoch.capital_adjustment_hash IS DISTINCT FROM p_authority_capital_adjustment_hash THEN
+  RAISE EXCEPTION 'strategy entry sizing authority differs from current protected database state'
+   USING ERRCODE='40001';
+ END IF;
+ INSERT INTO public.strategy_entry_authority_evidence(
+  order_event_id,allocation_version,allocation_config_hash,
+  capital_adjustment_version,capital_adjustment_hash,frozen_allocated_budget)
+ VALUES(intent_id,p_authority_allocation_version,p_authority_allocation_config_hash,
+  p_authority_capital_adjustment_version,p_authority_capital_adjustment_hash,
+  p_authority_frozen_allocated_budget)
+ ON CONFLICT(order_event_id) DO NOTHING;
+ SELECT * INTO evidence FROM public.strategy_entry_authority_evidence
+  WHERE order_event_id=intent_id;
+ IF evidence.allocation_version IS DISTINCT FROM p_authority_allocation_version
+    OR evidence.allocation_config_hash IS DISTINCT FROM p_authority_allocation_config_hash
+    OR evidence.capital_adjustment_version IS DISTINCT FROM p_authority_capital_adjustment_version
+    OR evidence.capital_adjustment_hash IS DISTINCT FROM p_authority_capital_adjustment_hash
+    OR evidence.frozen_allocated_budget IS DISTINCT FROM p_authority_frozen_allocated_budget THEN
+  RAISE EXCEPTION 'strategy entry sizing authority replay differs from immutable evidence'
+   USING ERRCODE='40001';
+ END IF;
+ RETURN intent_id;
+END
+$function$;
+ALTER FUNCTION public.record_strategy_entry_intent(
+ text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
+ text,numeric,text,timestamptz,text,text,bigint,text,bigint,text,numeric)
+ OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.record_strategy_entry_intent(
+ text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
+ text,numeric,text,timestamptz,text,text,bigint,text,bigint,text,numeric)
+ FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.record_strategy_entry_intent(
+ text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
+ text,numeric,text,timestamptz,text,text,bigint,text,bigint,text,numeric)
+ TO strategy_user;
+
 DO $projection_fixed_basis$
 DECLARE definition text; revised text;
 BEGIN
@@ -1551,6 +1732,8 @@ SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE eligibility jsonb; intent public.order_events%ROWTYPE;
         pool public.accounting_pools%ROWTYPE; epoch public.accounting_epochs%ROWTYPE;
+        allocation public.strategy_capital_allocations%ROWTYPE;
+        authority_evidence public.strategy_entry_authority_evidence%ROWTYPE;
         claim record; claim_conflict boolean:=false;
         shared_owner_claim boolean:=false;
         shared_claim_id uuid;
@@ -1616,20 +1799,42 @@ BEGIN
    claim_conflict:=true;
   END IF;
  END LOOP;
- SELECT frozen_safety_buffer_pct,capital_policy_hash
-  INTO safety_buffer_pct,frozen_policy_hash
+ SELECT * INTO allocation
   FROM public.strategy_capital_allocations
   WHERE pool_id=pool.id AND epoch_id=epoch.id
    AND strategy_id=trim(p_strategy_id) AND allocation_basis='FIXED_AMOUNT'
    AND activation_state='ACTIVE' FOR UPDATE;
+ safety_buffer_pct:=allocation.frozen_safety_buffer_pct;
+ frozen_policy_hash:=allocation.capital_policy_hash;
  approved_order_quantity:=intent.desired_quantity;
- IF NOT FOUND OR intent.intent_config_hash IS DISTINCT FROM frozen_policy_hash THEN
+ IF allocation.allocation_id IS NULL
+    OR intent.intent_config_hash IS DISTINCT FROM frozen_policy_hash THEN
   RETURN jsonb_build_object('eligible',false,
    'block_reason','ENTRY_INTENT capital policy hash differs from frozen authority',
    'approved_order_quantity',approved_order_quantity,
    'approved_reservation_requirement',NULL,
    'native_side',intent.side,
    'capital_policy_hash',frozen_policy_hash,'epoch_id',epoch.id);
+ END IF;
+ SELECT * INTO authority_evidence
+  FROM public.strategy_entry_authority_evidence
+  WHERE order_event_id=intent.id;
+ IF authority_evidence.order_event_id IS NULL
+    OR authority_evidence.allocation_version IS DISTINCT FROM allocation.allocation_version
+    OR authority_evidence.allocation_config_hash IS DISTINCT FROM allocation.allocation_config_hash
+    OR authority_evidence.capital_adjustment_version IS DISTINCT FROM epoch.capital_adjustment_version
+    OR authority_evidence.capital_adjustment_hash IS DISTINCT FROM epoch.capital_adjustment_hash
+    OR authority_evidence.frozen_allocated_budget IS DISTINCT FROM allocation.frozen_allocated_budget THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','sizing authority differs from current protected database state',
+   'approved_order_quantity',approved_order_quantity,
+   'approved_reservation_requirement',NULL,'native_side',intent.side,
+   'capital_policy_hash',frozen_policy_hash,'epoch_id',epoch.id,
+   'authority_allocation_version',allocation.allocation_version,
+   'authority_allocation_config_hash',allocation.allocation_config_hash,
+   'authority_capital_adjustment_version',epoch.capital_adjustment_version,
+   'authority_capital_adjustment_hash',epoch.capital_adjustment_hash,
+   'authority_frozen_allocated_budget',allocation.frozen_allocated_budget);
  END IF;
  IF intent.price_evidence_at IS NULL THEN
   RETURN jsonb_build_object('eligible',false,
@@ -1683,7 +1888,12 @@ BEGIN
   'native_side',intent.side,
   'materialize_claim',NOT shared_owner_claim,
   'claim_id',shared_claim_id,
-  'capital_policy_hash',frozen_policy_hash,'epoch_id',epoch.id);
+  'capital_policy_hash',frozen_policy_hash,'epoch_id',epoch.id,
+  'authority_allocation_version',authority_evidence.allocation_version,
+  'authority_allocation_config_hash',authority_evidence.allocation_config_hash,
+  'authority_capital_adjustment_version',authority_evidence.capital_adjustment_version,
+  'authority_capital_adjustment_hash',authority_evidence.capital_adjustment_hash,
+  'authority_frozen_allocated_budget',authority_evidence.frozen_allocated_budget);
  IF NOT (eligibility->>'eligible')::boolean THEN RETURN eligibility; END IF;
  IF claim_conflict THEN
   RETURN eligibility||jsonb_build_object('eligible',false,
@@ -1758,6 +1968,7 @@ SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE decision jsonb; reservation public.capital_reservations%ROWTYPE;
         intent public.order_events%ROWTYPE; pool public.accounting_pools%ROWTYPE;
+        authority_evidence public.strategy_entry_authority_evidence%ROWTYPE;
         v_pool_id uuid; v_epoch_id uuid; required_quantity numeric;
         required_risk numeric; v_reservation_asset text; valuation_at timestamptz;
         v_reservation_id uuid; v_claim_id uuid;
@@ -1787,6 +1998,8 @@ BEGIN
   WHERE event_type='ENTRY_INTENT' AND pool_id=pool.id AND epoch_id=v_epoch_id
     AND strategy_id=trim(p_strategy_id) AND request_id=trim(p_request_id)
   FOR UPDATE;
+ SELECT * INTO authority_evidence FROM public.strategy_entry_authority_evidence
+  WHERE order_event_id=intent.id;
  IF NOT FOUND OR intent.instrument_id IS DISTINCT FROM trim(p_instrument_id)
     OR intent.position_side IS DISTINCT FROM upper(p_position_side)
     OR intent.side IS DISTINCT FROM upper(p_side)
@@ -1815,6 +2028,11 @@ BEGIN
    'approved_order_quantity',intent.desired_quantity,
    'approved_reservation_requirement',reservation.approved_quantity,
    'capital_policy_hash',intent.intent_config_hash,'epoch_id',reservation.epoch_id,
+   'authority_allocation_version',authority_evidence.allocation_version,
+   'authority_allocation_config_hash',authority_evidence.allocation_config_hash,
+   'authority_capital_adjustment_version',authority_evidence.capital_adjustment_version,
+   'authority_capital_adjustment_hash',authority_evidence.capital_adjustment_hash,
+   'authority_frozen_allocated_budget',authority_evidence.frozen_allocated_budget,
    'block_reason',NULL);
  END IF;
  decision:=public._strategy_reservation_decision(
@@ -4534,12 +4752,16 @@ REVOKE ALL ON FUNCTION public.read_strategy_capital_snapshot(text,text) FROM PUB
 
 ALTER TABLE public.capital_reservations OWNER TO accounting_owner;
 ALTER TABLE public.symbol_risk_configuration_leases OWNER TO accounting_owner;
+ALTER TABLE public.strategy_entry_authority_evidence OWNER TO accounting_owner;
 GRANT SELECT,INSERT,UPDATE ON TABLE public.strategy_instrument_claims TO accounting_owner;
 REVOKE ALL ON TABLE public.capital_reservations FROM PUBLIC,strategy_user,accounting_manager,
  accounting_coordinator,accounting_ingest,accounting_reader;
 REVOKE ALL ON TABLE public.symbol_risk_configuration_leases FROM PUBLIC,strategy_user,
  accounting_manager,accounting_coordinator,accounting_ingest,accounting_reader;
-GRANT SELECT ON TABLE public.capital_reservations,public.symbol_risk_configuration_leases
+REVOKE ALL ON TABLE public.strategy_entry_authority_evidence FROM PUBLIC,strategy_user,
+ accounting_manager,accounting_coordinator,accounting_ingest,accounting_reader;
+GRANT SELECT ON TABLE public.capital_reservations,public.symbol_risk_configuration_leases,
+ public.strategy_entry_authority_evidence
  TO accounting_reader;
 REVOKE EXECUTE ON FUNCTION public.release_strategy_reservation(uuid,timestamptz,text),
  public.finalize_strategy_instrument_claim_release(uuid,timestamptz,text),
@@ -4619,6 +4841,7 @@ BEGIN
             WHERE capital_adjustment_control IS NOT NULL LIMIT 1)
  OR EXISTS(SELECT 1 FROM public.capital_reservations LIMIT 1)
  OR EXISTS(SELECT 1 FROM public.symbol_risk_configuration_leases LIMIT 1)
+ OR EXISTS(SELECT 1 FROM public.strategy_entry_authority_evidence LIMIT 1)
  OR EXISTS(SELECT 1 FROM public.strategy_instrument_claims
             WHERE reservation_id IS NOT NULL LIMIT 1) THEN
   RAISE EXCEPTION 'refusing downgrade 016: fixed capital, control, reservation, lease, or claim-link state exists; preserve schema and use forward rollback'
@@ -4645,6 +4868,21 @@ ALTER FUNCTION public.append_attributed_event_compensation_pair_016_inner(
  RENAME TO append_attributed_event_compensation_pair;
 GRANT EXECUTE ON FUNCTION public.append_attributed_event_compensation_pair(
  uuid,text,text,text,timestamptz,jsonb,text,timestamptz,jsonb) TO accounting_ingest;
+DROP FUNCTION public.record_strategy_entry_intent(
+ text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
+ text,numeric,text,timestamptz,text,text,bigint,text,bigint,text,numeric);
+DROP FUNCTION public.record_strategy_entry_intent(
+ text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
+ text,numeric,text,timestamptz,text,text);
+ALTER FUNCTION public.record_strategy_entry_intent_016_inner(
+ text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
+ text,numeric,text,timestamptz,text,text) RENAME TO record_strategy_entry_intent;
+GRANT EXECUTE ON FUNCTION public.record_strategy_entry_intent(
+ text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
+ text,numeric,text,timestamptz,text,text) TO strategy_user;
+DROP TRIGGER trg_protect_strategy_entry_authority_evidence
+ ON public.strategy_entry_authority_evidence;
+DROP FUNCTION public.protect_strategy_entry_authority_evidence();
 DROP FUNCTION public.read_strategy_capital_snapshot(text,text);
 DROP FUNCTION public.read_strategy_reservation_bootstrap(text,text);
 DROP FUNCTION public.read_capital_reservation_reconciliation_candidates(uuid,uuid);
@@ -4869,6 +5107,7 @@ REVOKE ALL ON FUNCTION public.validate_strategy_capital_allocation() FROM PUBLIC
     )
     op.drop_table("capital_reservations", schema="public")
     op.drop_table("symbol_risk_configuration_leases", schema="public")
+    op.drop_table("strategy_entry_authority_evidence", schema="public")
     op.drop_constraint("ck_account_reconciliation_operation_shape", "account_reconciliation_runs", schema="public", type_="check")
     op.drop_constraint("ck_account_reconciliation_preview_expiry", "account_reconciliation_runs", schema="public", type_="check")
     op.drop_constraint("ck_account_reconciliation_operation", "account_reconciliation_runs", schema="public", type_="check")

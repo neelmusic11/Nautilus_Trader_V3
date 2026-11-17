@@ -154,12 +154,14 @@ def test_empty_downgrade_restores_exact_015_unknown_semantics_then_reupgrades(
     assert (_git_blob_hash(REVISION_014), _git_blob_hash(INIT_55)) == immutable_hashes
 
 
-def test_revision_016_is_additive_and_creates_only_reservation_and_lease_tables():
+def test_revision_016_is_additive_and_creates_only_phase4_tables():
     source = _source()
     assert 'revision = "016_fixed_capital_reservations"' in source
     assert 'down_revision = "015_fix_nui_pnl_misattribution"' in source
     assert set(re.findall(r'op\.create_table\(\s*"([^"]+)"', source)) == {
-        "capital_reservations", "symbol_risk_configuration_leases",
+        "capital_reservations",
+        "symbol_risk_configuration_leases",
+        "strategy_entry_authority_evidence",
     }
     assert "strategy_capital_accounts" not in source
 
@@ -432,6 +434,16 @@ def test_reservation_decision_is_identity_complete_shared_and_unit_explicit():
     )
     assert "evaluate_strategy_capital_reservation(text,text,numeric)" not in compact
     assert "function public._strategy_reservation_decision" in compact
+    for marker in (
+        "strategy_entry_authority_evidence",
+        "authority_allocation_version",
+        "authority_allocation_config_hash",
+        "authority_capital_adjustment_version",
+        "authority_capital_adjustment_hash",
+        "authority_frozen_allocated_budget",
+        "sizing authority differs from current protected database state",
+    ):
+        assert marker in compact
     evaluate = compact.split(
         "create or replace function public.evaluate_strategy_capital_reservation", 1
     )[1].split("alter function public.evaluate_strategy_capital_reservation", 1)[0]

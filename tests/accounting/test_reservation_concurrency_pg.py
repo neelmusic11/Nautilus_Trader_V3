@@ -84,15 +84,24 @@ def _entry_intent(
     trader_id: str | None = None,
 ):
     cursor.execute(
+        "SELECT allocation_version,allocation_config_hash,"
+        "capital_adjustment_version,capital_adjustment_hash,frozen_allocated_budget "
+        "FROM public.read_strategy_capital_snapshot(%s,%s)",
+        (pool_key, strategy_id),
+    )
+    authority = cursor.fetchone()
+    assert authority is not None
+    cursor.execute(
         "SELECT public.record_strategy_entry_intent("
         "%s,%s,%s,%s,%s,%s,%s,%s,10,%s,%s,%s,%s,100,'test-price',"
-        "clock_timestamp(),%s,'MARKET')",
+        "TIMESTAMPTZ '2026-11-17 00:00:00+00',%s,'MARKET',%s,%s,%s,%s,%s)",
         (
             pool_key, strategy_id, request_id, client_order_id, instrument_id, side,
             position_side, trader_id or strategy_id, Decimal(quantity), Decimal(notional),
             None if leverage is None else Decimal(leverage),
             None if leverage is None else margin_mode,
             "b" * 64,
+            *authority,
         ),
     )
 
@@ -545,6 +554,106 @@ def test_live_evaluate_and_reserve_share_identity_decision_and_explicit_units(
             "epoch_id": None,
         }
         cursor.execute("RESET ROLE")
+
+
+def test_live_reserve_denies_same_epoch_authority_change_without_residue(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    pool_key = f"authority-toctou-{uuid.uuid4().hex[:8]}"
+    request_id = f"authority-request-{uuid.uuid4().hex[:8]}"
+    client_order_id = f"authority-client-{uuid.uuid4().hex[:8]}"
+    instrument_id = "BTCUSDT-PERP.BINANCE"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor,
+            pool_id,
+            epoch_id,
+            "authority-toctou",
+            wallet="500",
+            fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor,
+            epoch_id,
+            snapshot_id,
+            expected="500",
+            observed="500",
+            source_fresh_at=fresh_at,
+        )
+
+        cursor.execute("SET ROLE strategy_user")
+        _entry_intent(
+            cursor,
+            pool_key,
+            request_id,
+            client_order_id,
+            instrument_id,
+            quantity="1",
+            notional="100",
+            leverage="10",
+        )
+        _entry_intent(
+            cursor,
+            pool_key,
+            request_id,
+            client_order_id,
+            instrument_id,
+            quantity="1",
+            notional="100",
+            leverage="10",
+        )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT count(*) FROM strategy_entry_authority_evidence evidence "
+            "JOIN order_events intent ON intent.id=evidence.order_event_id "
+            "WHERE intent.pool_id=%s AND intent.request_id=%s",
+            (pool_id, request_id),
+        )
+        assert cursor.fetchone() == (1,)
+
+        targets = [{"strategy_id": "S3", "target_realized_wallet": "110.000"}]
+        cursor.execute("SET ROLE accounting_manager")
+        cursor.execute(
+            "SELECT public.create_capital_adjustment_preview("
+            "%s,'operator-a','same epoch authority change',%s::jsonb,%s,"
+            "clock_timestamp()+interval '5 minutes')",
+            (pool_id, json.dumps(targets), "d" * 64),
+        )
+        preview = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT public.execute_capital_adjustment("
+            "%s,%s,'operator-a',%s,'same epoch authority change',%s::jsonb)",
+            (pool_id, preview["preview_id"], "d" * 64, json.dumps(targets)),
+        )
+        assert cursor.fetchone()[0]["capital_version"] == 1
+        cursor.execute("RESET ROLE")
+
+        cursor.execute("SET ROLE strategy_user")
+        cursor.execute(
+            "SELECT public.reserve_strategy_capital("
+            "%s,'S3',%s,%s,'LONG','ENTRY_INCREASE','BUY',"
+            "clock_timestamp()+interval '5 minutes')",
+            (pool_key, request_id, instrument_id),
+        )
+        denied = cursor.fetchone()[0]
+        cursor.execute("RESET ROLE")
+
+        assert denied["eligible"] is False
+        assert "sizing authority differs" in denied["block_reason"]
+        cursor.execute(
+            "SELECT count(*) FROM capital_reservations WHERE pool_id=%s",
+            (pool_id,),
+        )
+        assert cursor.fetchone() == (0,)
+        cursor.execute(
+            "SELECT count(*) FROM strategy_instrument_claims WHERE epoch_id=%s",
+            (epoch_id,),
+        )
+        assert cursor.fetchone() == (0,)
 
 
 def test_live_evaluate_and_reserve_deny_claim_conflicts_but_allow_opposite_side(

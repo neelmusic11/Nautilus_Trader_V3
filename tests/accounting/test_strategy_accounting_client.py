@@ -85,6 +85,11 @@ def _reservation_kwargs() -> dict:
         "side": "BUY",
         "desired_quantity": Decimal("0.001234567890123456"),
         "expires_at": datetime(2026, 11, 9, 8, 5, tzinfo=timezone.utc),
+        "authority_allocation_version": 3,
+        "authority_allocation_config_hash": "b" * 64,
+        "authority_capital_adjustment_version": 2,
+        "authority_capital_adjustment_hash": "c" * 64,
+        "authority_frozen_allocated_budget": Decimal("100.000000000000000000"),
     }
 
 
@@ -101,6 +106,11 @@ def _eligible_decision(**overrides) -> dict:
         "reservation_id": "00000000-0000-0000-0000-000000000002",
         "claim_id": "00000000-0000-0000-0000-000000000003",
         "state": "HELD",
+        "authority_allocation_version": 3,
+        "authority_allocation_config_hash": "b" * 64,
+        "authority_capital_adjustment_version": 2,
+        "authority_capital_adjustment_hash": "c" * 64,
+        "authority_frozen_allocated_budget": Decimal("100.000000000000000000"),
     }
     decision.update(overrides)
     return decision
@@ -170,6 +180,11 @@ def _intent_kwargs() -> dict:
         "price_evidence_at": datetime(2026, 10, 28, tzinfo=timezone.utc),
         "trader_id": "TRADER-001",
         "order_type": "MARKET",
+        "authority_allocation_version": 3,
+        "authority_allocation_config_hash": "b" * 64,
+        "authority_capital_adjustment_version": 2,
+        "authority_capital_adjustment_hash": "c" * 64,
+        "authority_frozen_allocated_budget": Decimal("100.000000000000000000"),
     }
 
 
@@ -204,6 +219,13 @@ def test_shadow_entry_intent_preserves_decimal_evidence_and_commits(monkeypatch)
         Decimal("0.001234567890123456"),
         Decimal("12.345678901234567890"),
         Decimal("3"),
+    )
+    assert params[-5:] == (
+        3,
+        "b" * 64,
+        2,
+        "c" * 64,
+        Decimal("100.000000000000000000"),
     )
     assert all(not isinstance(value, float) for value in params)
     assert connection.commits == 1
@@ -851,6 +873,16 @@ def test_prepare_reservation_enforce_accepts_exact_held_replay_contract(monkeypa
         _eligible_decision(native_side=None),
         _eligible_decision(native_side="SELL"),
         _eligible_decision(native_side="BUY "),
+        _eligible_decision(authority_allocation_version=4),
+        {
+            key: value
+            for key, value in _eligible_decision().items()
+            if key != "authority_frozen_allocated_budget"
+        },
+        _eligible_decision(
+            authority_capital_adjustment_version=0,
+            authority_capital_adjustment_hash="c" * 64,
+        ),
     ],
 )
 def test_prepare_reservation_enforce_rejects_denied_partial_or_malformed_decisions(
@@ -867,6 +899,37 @@ def test_prepare_reservation_enforce_rejects_denied_partial_or_malformed_decisio
 
     assert connection.commits == 0
     assert connection.rollbacks == 1
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"authority_frozen_allocated_budget": 100.0},
+        {
+            "authority_capital_adjustment_version": 0,
+            "authority_capital_adjustment_hash": "c" * 64,
+        },
+        {"authority_capital_adjustment_hash": None},
+    ],
+)
+def test_prepare_reservation_enforce_rejects_invalid_sizing_authority_before_database(
+    monkeypatch,
+    overrides,
+):
+    client = NautilusUIClient("S3", "S3")
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(
+        client,
+        "_conn",
+        lambda: (_ for _ in ()).throw(
+            AssertionError("invalid sizing authority touched PostgreSQL")
+        ),
+    )
+    kwargs = _reservation_kwargs()
+    kwargs.update(overrides)
+
+    with pytest.raises(RuntimeError, match="authority"):
+        client.prepare_strategy_capital_reservation(**kwargs)
 
 
 @pytest.mark.parametrize("mode", ["observe", "enforce"])

@@ -106,6 +106,7 @@ _RESERVATION_DECIMAL_RESULT_FIELDS = frozenset(
         "approved_capital_transfers",
         "committed_quantity",
         "frozen_allocated_budget",
+        "authority_frozen_allocated_budget",
         "held_committed",
         "held_quantity",
         "max_deployable",
@@ -515,6 +516,11 @@ class NautilusUIClient:
         price_evidence_at: Optional[datetime] = None,
         trader_id: Optional[str] = None,
         order_type: Optional[str] = None,
+        authority_allocation_version: Optional[int] = None,
+        authority_allocation_config_hash: Optional[str] = None,
+        authority_capital_adjustment_version: Optional[int] = None,
+        authority_capital_adjustment_hash: Optional[str] = None,
+        authority_frozen_allocated_budget: Optional[Decimal] = None,
     ) -> bool:
         """Append immutable entry evidence without authorizing or resizing an order.
 
@@ -553,6 +559,14 @@ class NautilusUIClient:
                 or price_evidence_at.utcoffset() is None
             ):
                 raise ValueError("price_evidence_at must be timezone-aware")
+            authority = self._sizing_authority_identity(
+                allocation_version=authority_allocation_version,
+                allocation_config_hash=authority_allocation_config_hash,
+                capital_adjustment_version=authority_capital_adjustment_version,
+                capital_adjustment_hash=authority_capital_adjustment_hash,
+                frozen_allocated_budget=authority_frozen_allocated_budget,
+                required=False,
+            )
 
             params = (
                 str(pool).strip(),
@@ -573,12 +587,13 @@ class NautilusUIClient:
                 price_evidence_at,
                 str(intent_config_hash).strip(),
                 None if order_type is None else str(order_type).strip().upper(),
+                *authority,
             )
             with self._lock:
                 connection = self._conn()
                 row = connection.execute(
                     "SELECT public.record_strategy_entry_intent("
-                    "?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     params,
                 ).fetchone()
                 if row is None:
@@ -678,6 +693,116 @@ class NautilusUIClient:
         if normalized not in {"BUY", "SELL"}:
             raise ValueError("native side must normalize to BUY or SELL")
         return normalized
+
+    @classmethod
+    def _sizing_authority_identity(
+        cls,
+        *,
+        allocation_version: Optional[int],
+        allocation_config_hash: Optional[str],
+        capital_adjustment_version: Optional[int],
+        capital_adjustment_hash: Optional[str],
+        frozen_allocated_budget: Optional[Decimal],
+        required: bool,
+    ) -> tuple[Optional[int], Optional[str], Optional[int], Optional[str], Optional[Decimal]]:
+        values = (
+            allocation_version,
+            allocation_config_hash,
+            capital_adjustment_version,
+            capital_adjustment_hash,
+            frozen_allocated_budget,
+        )
+        if all(value is None for value in values):
+            if required:
+                raise ValueError("exact sizing authority evidence is required")
+            return values
+        required_values = (
+            allocation_version,
+            allocation_config_hash,
+            capital_adjustment_version,
+            frozen_allocated_budget,
+        )
+        if any(value is None for value in required_values):
+            raise ValueError("sizing authority evidence must be complete")
+        if (
+            isinstance(allocation_version, bool)
+            or not isinstance(allocation_version, int)
+            or allocation_version <= 0
+        ):
+            raise ValueError("authority allocation version must be a positive integer")
+        if (
+            isinstance(capital_adjustment_version, bool)
+            or not isinstance(capital_adjustment_version, int)
+            or capital_adjustment_version < 0
+        ):
+            raise ValueError(
+                "authority capital adjustment version must be a nonnegative integer"
+            )
+        for name, value in (("allocation config hash", allocation_config_hash),):
+            if (
+                not isinstance(value, str)
+                or not value
+                or value != value.strip()
+                or len(value.encode("utf-8")) > 128
+            ):
+                raise ValueError(f"authority {name} must be canonical text")
+        if capital_adjustment_version == 0:
+            if capital_adjustment_hash is not None:
+                raise ValueError(
+                    "authority capital adjustment hash must be absent at version zero"
+                )
+        elif (
+            not isinstance(capital_adjustment_hash, str)
+            or not capital_adjustment_hash
+            or capital_adjustment_hash != capital_adjustment_hash.strip()
+            or len(capital_adjustment_hash.encode("utf-8")) > 128
+        ):
+            raise ValueError(
+                "authority capital adjustment hash must be canonical text"
+            )
+        budget = cls._require_decimal(
+            "authority_frozen_allocated_budget",
+            frozen_allocated_budget,
+        )
+        if budget < 0:
+            raise ValueError("authority frozen allocated budget must be nonnegative")
+        return (
+            allocation_version,
+            allocation_config_hash,
+            capital_adjustment_version,
+            capital_adjustment_hash,
+            budget,
+        )
+
+    @classmethod
+    def _validate_sizing_authority_response(
+        cls,
+        decision: dict[str, Any],
+        authority: tuple[int, str, int, Optional[str], Decimal],
+    ) -> None:
+        fields = (
+            "authority_allocation_version",
+            "authority_allocation_config_hash",
+            "authority_capital_adjustment_version",
+            "authority_capital_adjustment_hash",
+            "authority_frozen_allocated_budget",
+        )
+        missing = [field_name for field_name in fields if field_name not in decision]
+        if missing:
+            raise RuntimeError(
+                "reservation decision omitted sizing authority fields: "
+                + ", ".join(missing)
+            )
+        response = cls._sizing_authority_identity(
+            allocation_version=decision[fields[0]],
+            allocation_config_hash=decision[fields[1]],
+            capital_adjustment_version=decision[fields[2]],
+            capital_adjustment_hash=decision[fields[3]],
+            frozen_allocated_budget=decision[fields[4]],
+            required=True,
+        )
+        if response != authority:
+            raise RuntimeError("reservation decision returned cross-authority evidence")
 
     @classmethod
     def _reservation_identity(
@@ -862,6 +987,11 @@ class NautilusUIClient:
         order_class: str,
         side: str,
         desired_quantity: Decimal,
+        authority_allocation_version: int,
+        authority_allocation_config_hash: str,
+        authority_capital_adjustment_version: int,
+        authority_capital_adjustment_hash: Optional[str],
+        authority_frozen_allocated_budget: Decimal,
     ) -> Optional[dict[str, Any]]:
         """Evaluate the exact revision-016 decision without durable state."""
         mode = self._capital_reservation_mode()
@@ -872,6 +1002,14 @@ class NautilusUIClient:
                 "desired_quantity",
                 desired_quantity,
                 positive=True,
+            )
+            authority = self._sizing_authority_identity(
+                allocation_version=authority_allocation_version,
+                allocation_config_hash=authority_allocation_config_hash,
+                capital_adjustment_version=authority_capital_adjustment_version,
+                capital_adjustment_hash=authority_capital_adjustment_hash,
+                frozen_allocated_budget=authority_frozen_allocated_budget,
+                required=True,
             )
             params = self._reservation_identity(
                 pool=pool,
@@ -886,6 +1024,8 @@ class NautilusUIClient:
 
             def validate(decision: dict[str, Any]) -> None:
                 self._validate_reservation_observation(decision, expected_native_side)
+                if decision["eligible"] is True:
+                    self._validate_sizing_authority_response(decision, authority)
                 if (
                     decision["eligible"] is True
                     and decision["approved_order_quantity"] != normalized_quantity
@@ -923,6 +1063,11 @@ class NautilusUIClient:
         side: str,
         desired_quantity: Decimal,
         expires_at: datetime,
+        authority_allocation_version: int,
+        authority_allocation_config_hash: str,
+        authority_capital_adjustment_version: int,
+        authority_capital_adjustment_hash: Optional[str],
+        authority_frozen_allocated_budget: Decimal,
     ) -> Optional[dict[str, Any]]:
         """Acquire one exact enforce-mode hold and provisional claim."""
         if self._capital_reservation_mode() != "enforce":
@@ -934,6 +1079,14 @@ class NautilusUIClient:
         )
         expiry = self._require_aware_datetime("expires_at", expires_at)
         try:
+            authority = self._sizing_authority_identity(
+                allocation_version=authority_allocation_version,
+                allocation_config_hash=authority_allocation_config_hash,
+                capital_adjustment_version=authority_capital_adjustment_version,
+                capital_adjustment_hash=authority_capital_adjustment_hash,
+                frozen_allocated_budget=authority_frozen_allocated_budget,
+                required=True,
+            )
             params = self._reservation_identity(
                 pool=pool,
                 strategy_id=self.strategy_id,
@@ -953,6 +1106,7 @@ class NautilusUIClient:
                 normalized_quantity,
                 expected_native_side,
             )
+            self._validate_sizing_authority_response(decision, authority)
 
         try:
             return self._call_reservation_jsonb_function(
@@ -977,6 +1131,11 @@ class NautilusUIClient:
         side: str,
         desired_quantity: Decimal,
         expires_at: datetime,
+        authority_allocation_version: int,
+        authority_allocation_config_hash: str,
+        authority_capital_adjustment_version: int,
+        authority_capital_adjustment_hash: Optional[str],
+        authority_frozen_allocated_budget: Decimal,
     ) -> CapitalReservationPreparation:
         """Apply the immutable Phase-4 mode without changing observe quantity."""
         mode = self._capital_reservation_mode()
@@ -994,6 +1153,11 @@ class NautilusUIClient:
                 order_class=order_class,
                 side=side,
                 desired_quantity=desired_quantity,
+                authority_allocation_version=authority_allocation_version,
+                authority_allocation_config_hash=authority_allocation_config_hash,
+                authority_capital_adjustment_version=authority_capital_adjustment_version,
+                authority_capital_adjustment_hash=authority_capital_adjustment_hash,
+                authority_frozen_allocated_budget=authority_frozen_allocated_budget,
             )
             if observation is not None:
                 observation = {
@@ -1025,6 +1189,11 @@ class NautilusUIClient:
             side=side,
             desired_quantity=desired_quantity,
             expires_at=expires_at,
+            authority_allocation_version=authority_allocation_version,
+            authority_allocation_config_hash=authority_allocation_config_hash,
+            authority_capital_adjustment_version=authority_capital_adjustment_version,
+            authority_capital_adjustment_hash=authority_capital_adjustment_hash,
+            authority_frozen_allocated_budget=authority_frozen_allocated_budget,
         )
         if authorization is None:
             raise CapitalReservationDenied("enforce reservation returned no authorization")
@@ -4212,7 +4381,11 @@ class NautilusUIClient:
             instrument_id, opposite_side, managed_position_id
         )
 
-        actor.submit_order(order, position_id=PositionId(managed_position_id))
+        actor.submit_order(
+            order,
+            position_id=PositionId(managed_position_id),
+            params={"accounting": {"classification": "EXIT_REDUCE"}},
+        )
         self.log(
             "INFO",
             f"[CMD] close: {pg_row['symbol']} {opposite_side} qty={qty} "
@@ -4320,7 +4493,10 @@ class NautilusUIClient:
                 order = actor.order_factory.market(**order_kwargs)
         else:
             order = actor.order_factory.market(**order_kwargs)
-        actor.submit_order(order)
+        actor.submit_order(
+            order,
+            params={"accounting": {"classification": "EXIT_REDUCE"}},
+        )
         self.log(
             "INFO",
             f"[CMD] reduce_position trade_id={raw_tid} qty={qty} side={opposite_side} (NT-cache fallback)",
