@@ -3769,6 +3769,173 @@ ALTER FUNCTION public.validate_symbol_risk_configuration_mutation(
 REVOKE ALL ON FUNCTION public.validate_symbol_risk_configuration_mutation(
  uuid,bigint,text,text,text,jsonb,bigint) FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION public.complete_symbol_risk_configuration(
+ p_lease_id uuid,p_generation bigint,p_owner_strategy_id text,
+ p_owner_instance_id text,p_instrument_id text,p_observed_leverage numeric,
+ p_observed_margin_mode text,p_signed_readback_at timestamptz
+) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE l public.symbol_risk_configuration_leases%ROWTYPE;
+        r public.capital_reservations%ROWTYPE;
+        c public.strategy_instrument_claims%ROWTYPE;
+        intent public.order_events%ROWTYPE;
+        pool public.accounting_pools%ROWTYPE;
+        shared_owner_claim boolean:=false;
+        mutation_step_count bigint:=0;
+        v_recovery_reason text;
+        observed_margin text;
+        intended_margin text;
+BEGIN
+ SELECT * INTO l FROM public.symbol_risk_configuration_leases
+  WHERE lease_id=p_lease_id;
+ IF NOT FOUND THEN RAISE EXCEPTION 'symbol lease is missing' USING ERRCODE='23503'; END IF;
+ PERFORM public.lock_accounting_pool_epoch(l.pool_id,l.epoch_id);
+ PERFORM pg_advisory_xact_lock(hashtextextended(
+  lower(l.pool_key)||E'\x1f'||upper(l.instrument_id),0));
+ SELECT * INTO l FROM public.symbol_risk_configuration_leases
+  WHERE lease_id=p_lease_id FOR UPDATE;
+ IF l.fencing_generation IS DISTINCT FROM p_generation
+    OR p_owner_strategy_id IS NULL
+    OR p_owner_strategy_id IS DISTINCT FROM btrim(p_owner_strategy_id)
+    OR l.owner_strategy_id IS DISTINCT FROM p_owner_strategy_id
+    OR p_owner_instance_id IS NULL
+    OR p_owner_instance_id IS DISTINCT FROM btrim(p_owner_instance_id)
+    OR l.owner_instance_id IS DISTINCT FROM p_owner_instance_id
+    OR p_instrument_id IS NULL
+    OR p_instrument_id IS DISTINCT FROM btrim(p_instrument_id)
+    OR l.instrument_id IS DISTINCT FROM p_instrument_id THEN
+  RAISE EXCEPTION 'symbol lease completion identity or fence conflicts'
+   USING ERRCODE='40001';
+ END IF;
+ SELECT * INTO r FROM public.capital_reservations
+  WHERE lease_id=l.lease_id AND lease_fencing_generation=l.fencing_generation
+   AND pool_id=l.pool_id AND epoch_id=l.epoch_id FOR UPDATE;
+ SELECT * INTO c FROM public.strategy_instrument_claims
+  WHERE claim_id=r.claim_id FOR UPDATE;
+ shared_owner_claim:=c.reservation_id IS DISTINCT FROM r.reservation_id;
+ SELECT * INTO intent FROM public.order_events
+  WHERE event_type='ENTRY_INTENT' AND pool_id=r.pool_id AND epoch_id=r.epoch_id
+   AND strategy_id=r.strategy_id AND request_id=r.request_id
+   AND instrument_id=r.instrument_id AND side=r.side
+   AND position_side=r.position_side FOR UPDATE;
+ SELECT * INTO pool FROM public.accounting_pools WHERE id=l.pool_id;
+ observed_margin:=CASE WHEN upper(p_observed_margin_mode) IN('CROSS','CROSSED')
+   THEN 'CROSS' ELSE upper(p_observed_margin_mode) END;
+ intended_margin:=CASE WHEN upper(intent.margin_mode) IN('CROSS','CROSSED')
+   THEN 'CROSS' ELSE upper(intent.margin_mode) END;
+ IF l.state='RELEASED' THEN
+  IF r.reservation_id IS NULL OR intent.id IS NULL OR pool.pool_kind<>'FUTURES'
+     OR p_signed_readback_at IS DISTINCT FROM l.confirmed_at
+     OR p_observed_leverage IS DISTINCT FROM intent.requested_leverage
+     OR observed_margin IS DISTINCT FROM intended_margin THEN
+   RAISE EXCEPTION 'symbol lease completion replay conflicts with signed evidence'
+    USING ERRCODE='40001';
+  END IF;
+  RETURN jsonb_build_object('lease_id',l.lease_id,
+   'fencing_generation',l.fencing_generation,'reservation_id',r.reservation_id,
+   'state','RELEASED','confirmed_at',l.confirmed_at,'replayed',true);
+ END IF;
+ IF l.state NOT IN('HELD','MUTATING') THEN
+  RAISE EXCEPTION 'symbol lease completion is not in a completable state'
+   USING ERRCODE='40001';
+ END IF;
+ IF l.expires_at<=clock_timestamp() THEN
+  v_recovery_reason:='lease expired before foreground signed readback';
+  UPDATE public.symbol_risk_configuration_leases
+   SET state='RECOVERY_REQUIRED',recovery_reason=v_recovery_reason,
+       updated_at=clock_timestamp()
+   WHERE lease_id=l.lease_id RETURNING * INTO l;
+  RETURN jsonb_build_object('lease_id',l.lease_id,
+   'fencing_generation',l.fencing_generation,'reservation_id',r.reservation_id,
+   'state',l.state,'block_reason',v_recovery_reason,'replayed',false);
+ END IF;
+ IF r.reservation_id IS NULL OR c.claim_id IS NULL OR intent.id IS NULL
+    OR pool.pool_kind<>'FUTURES'
+    OR r.state<>'HELD'
+    OR r.held_quantity IS DISTINCT FROM r.approved_quantity
+    OR r.committed_quantity<>0 OR r.expires_at<=clock_timestamp()
+    OR r.pool_id IS DISTINCT FROM l.pool_id OR r.epoch_id IS DISTINCT FROM l.epoch_id
+    OR lower(r.pool_key) IS DISTINCT FROM lower(l.pool_key)
+    OR r.strategy_id IS DISTINCT FROM l.owner_strategy_id
+    OR r.instrument_id IS DISTINCT FROM l.instrument_id
+    OR c.epoch_id IS DISTINCT FROM r.epoch_id
+    OR lower(c.pool_key) IS DISTINCT FROM lower(r.pool_key)
+    OR c.strategy_id IS DISTINCT FROM r.strategy_id
+    OR c.instrument_id IS DISTINCT FROM r.instrument_id
+    OR c.position_side IS DISTINCT FROM r.position_side OR NOT c.active
+    OR (shared_owner_claim AND c.lifecycle_state<>'ACTIVE')
+    OR (NOT shared_owner_claim AND (c.reservation_id IS DISTINCT FROM r.reservation_id
+      OR c.lifecycle_state<>'PROVISIONAL'))
+    OR intent.client_order_id IS DISTINCT FROM r.client_order_id
+    OR intent.requested_leverage IS NULL OR intent.requested_leverage<=0
+    OR intent.margin_mode IS NULL THEN
+  v_recovery_reason:='reservation, claim, or immutable entry intent is stale';
+  UPDATE public.symbol_risk_configuration_leases
+   SET state='RECOVERY_REQUIRED',recovery_reason=v_recovery_reason,
+       updated_at=clock_timestamp()
+   WHERE lease_id=l.lease_id RETURNING * INTO l;
+  RETURN jsonb_build_object('lease_id',l.lease_id,
+   'fencing_generation',l.fencing_generation,'reservation_id',r.reservation_id,
+   'state',l.state,'block_reason',v_recovery_reason,'replayed',false);
+ END IF;
+ IF l.state='MUTATING' THEN
+  IF l.mutation_plan IS NULL OR jsonb_typeof(l.mutation_plan)<>'object'
+     OR jsonb_typeof(l.mutation_plan->'steps')<>'array' THEN
+   mutation_step_count:=0;
+  ELSE
+   mutation_step_count:=jsonb_array_length(l.mutation_plan->'steps');
+  END IF;
+  IF mutation_step_count NOT IN(1,2)
+     OR l.last_validated_step IS DISTINCT FROM mutation_step_count THEN
+   v_recovery_reason:='symbol mutation plan is incomplete at foreground readback';
+   UPDATE public.symbol_risk_configuration_leases
+    SET state='RECOVERY_REQUIRED',recovery_reason=v_recovery_reason,
+        updated_at=clock_timestamp()
+    WHERE lease_id=l.lease_id RETURNING * INTO l;
+   RETURN jsonb_build_object('lease_id',l.lease_id,
+    'fencing_generation',l.fencing_generation,'reservation_id',r.reservation_id,
+    'state',l.state,'block_reason',v_recovery_reason,'replayed',false);
+  END IF;
+ END IF;
+ IF p_signed_readback_at IS NULL OR NOT isfinite(p_signed_readback_at)
+    OR p_signed_readback_at<clock_timestamp()-interval '30 seconds'
+    OR p_signed_readback_at>clock_timestamp()+interval '1 second'
+    OR (l.state='MUTATING' AND p_signed_readback_at<=l.updated_at)
+    OR (l.state='HELD' AND p_signed_readback_at<=l.created_at)
+    OR p_observed_leverage IS NULL OR p_observed_leverage<=0
+    OR p_observed_leverage>125
+    OR p_observed_leverage<>trunc(p_observed_leverage)
+    OR p_observed_margin_mode NOT IN('ISOLATED','CROSSED')
+    OR p_observed_leverage IS DISTINCT FROM intent.requested_leverage
+    OR observed_margin IS DISTINCT FROM intended_margin THEN
+  IF l.state='MUTATING' THEN
+   v_recovery_reason:='mutated symbol configuration lacks exact fresh signed readback';
+   UPDATE public.symbol_risk_configuration_leases
+    SET state='RECOVERY_REQUIRED',recovery_reason=v_recovery_reason,
+        updated_at=clock_timestamp()
+    WHERE lease_id=l.lease_id RETURNING * INTO l;
+   RETURN jsonb_build_object('lease_id',l.lease_id,
+    'fencing_generation',l.fencing_generation,'reservation_id',r.reservation_id,
+    'state',l.state,'block_reason',v_recovery_reason,'replayed',false);
+  END IF;
+  RAISE EXCEPTION 'symbol lease completion lacks exact fresh signed readback'
+   USING ERRCODE='23514';
+ END IF;
+ UPDATE public.symbol_risk_configuration_leases
+  SET state='RELEASED',confirmed_at=p_signed_readback_at,
+      updated_at=clock_timestamp()
+  WHERE lease_id=l.lease_id RETURNING * INTO l;
+ RETURN jsonb_build_object('lease_id',l.lease_id,
+  'fencing_generation',l.fencing_generation,'reservation_id',r.reservation_id,
+  'state',l.state,'confirmed_at',l.confirmed_at,'replayed',false);
+END
+$function$;
+ALTER FUNCTION public.complete_symbol_risk_configuration(
+ uuid,bigint,text,text,text,numeric,text,timestamptz) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.complete_symbol_risk_configuration(
+ uuid,bigint,text,text,text,numeric,text,timestamptz) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION public._symbol_risk_configuration_release_proof(
  p_lease_id uuid,p_signed_readback_at timestamptz
 ) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER
@@ -4398,6 +4565,8 @@ GRANT EXECUTE ON FUNCTION public.record_strategy_reservation_lifecycle_event(uui
  TO strategy_user;
 GRANT EXECUTE ON FUNCTION public.validate_symbol_risk_configuration_mutation(
  uuid,bigint,text,text,text,jsonb,bigint) TO strategy_user;
+GRANT EXECUTE ON FUNCTION public.complete_symbol_risk_configuration(
+ uuid,bigint,text,text,text,numeric,text,timestamptz) TO strategy_user;
 GRANT EXECUTE ON FUNCTION public.reflect_strategy_reservation_from_reconciliation(uuid)
  TO accounting_ingest,accounting_coordinator;
 GRANT EXECUTE ON FUNCTION public.finalize_strategy_reservation_terminal(uuid)
@@ -4490,6 +4659,8 @@ DROP FUNCTION public.release_symbol_risk_configuration(uuid,bigint,timestamptz);
 DROP FUNCTION public._symbol_risk_configuration_release_proof(uuid,timestamptz);
 DROP FUNCTION public.validate_symbol_risk_configuration_mutation(
  uuid,bigint,text,text,text,jsonb,bigint);
+DROP FUNCTION public.complete_symbol_risk_configuration(
+ uuid,bigint,text,text,text,numeric,text,timestamptz);
 DROP FUNCTION public.authorize_symbol_risk_configuration(uuid,text,text,text,text,timestamptz);
 DROP FUNCTION public.recover_strategy_instrument_claim(uuid,text,timestamptz,text);
 DROP FUNCTION public.release_spot_buy_commitments_from_reduction(uuid,uuid,bigint);

@@ -78,6 +78,11 @@ def test_phase4_reservation_grants_are_named_capabilities_without_direct_dml():
         "grant execute on function public.validate_symbol_risk_configuration_mutation( "
         "uuid,bigint,text,text,text,jsonb,bigint ) to strategy_user" in NSQL
     )
+    assert (
+        "grant execute on function public.complete_symbol_risk_configuration( "
+        "uuid,bigint,text,text,text,numeric,text,timestamptz ) to strategy_user"
+        in NSQL
+    )
     assert "commit_symbol_risk_configuration(uuid,bigint,text)" not in NSQL
     assert (
         "grant execute on function public."

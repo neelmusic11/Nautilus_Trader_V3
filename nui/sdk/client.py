@@ -95,6 +95,7 @@ _RESERVATION_JSONB_FUNCTION_ARITIES = {
     "release_proven_unsubmitted_strategy_reservation": 1,
     "authorize_symbol_risk_configuration": 6,
     "validate_symbol_risk_configuration_mutation": 7,
+    "complete_symbol_risk_configuration": 8,
 }
 
 _RESERVATION_DECIMAL_RESULT_FIELDS = frozenset(
@@ -1644,6 +1645,98 @@ class NautilusUIClient:
                 normalized_instrument_id,
                 serialized_plan,
                 step_index,
+            ),
+            commit=True,
+            validate=validate,
+        )
+
+    def complete_symbol_risk_configuration(
+        self,
+        *,
+        lease_id: str,
+        lease_generation: int,
+        owner_instance_id: str,
+        instrument_id: str,
+        observed_leverage: Decimal,
+        observed_margin_mode: str,
+        signed_readback_at: datetime,
+    ) -> Optional[dict[str, Any]]:
+        """Release one owned Futures lease from exact foreground signed evidence."""
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        if isinstance(lease_generation, bool) or not isinstance(lease_generation, int):
+            raise TypeError("lease_generation must be int")
+        if lease_generation <= 0:
+            raise ValueError("lease_generation must be positive")
+        expected_lease_id = self._normalize_identity("lease_id", lease_id)
+        owner_instance = self._normalize_identity(
+            "owner_instance_id", owner_instance_id,
+        )
+        instrument = self._normalize_identity("instrument_id", instrument_id)
+        leverage = self._require_decimal(
+            "observed_leverage", observed_leverage, positive=True,
+        )
+        if leverage != leverage.to_integral_value() or leverage > 125:
+            raise ValueError("observed_leverage must be an integer in [1, 125]")
+        if not isinstance(observed_margin_mode, str):
+            raise TypeError("observed_margin_mode must be str")
+        margin_mode = observed_margin_mode.strip()
+        if margin_mode != observed_margin_mode or margin_mode not in {
+            "ISOLATED", "CROSSED",
+        }:
+            raise ValueError("observed_margin_mode must be ISOLATED or CROSSED")
+        readback_at = self._require_aware_datetime(
+            "signed_readback_at", signed_readback_at,
+        )
+
+        def validate(result: dict[str, Any]) -> None:
+            self._require_response_identity(
+                result, "lease_id", expected=expected_lease_id,
+            )
+            self._require_response_identity(result, "reservation_id")
+            generation = result.get("fencing_generation")
+            if (
+                isinstance(generation, bool)
+                or not isinstance(generation, int)
+                or generation != lease_generation
+            ):
+                raise RuntimeError("symbol completion returned a stale fence")
+            self._require_replayed(result)
+            state = result.get("state")
+            if state == "RELEASED":
+                confirmed = result.get("confirmed_at")
+                if not isinstance(confirmed, str):
+                    raise RuntimeError("symbol completion omitted signed confirmation")
+                try:
+                    confirmed_at = datetime.fromisoformat(
+                        confirmed.replace("Z", "+00:00")
+                    )
+                except ValueError as exc:
+                    raise RuntimeError(
+                        "symbol completion returned invalid signed confirmation"
+                    ) from exc
+                if confirmed_at != readback_at:
+                    raise RuntimeError(
+                        "symbol completion returned conflicting signed confirmation"
+                    )
+            elif state == "RECOVERY_REQUIRED":
+                reason = result.get("block_reason")
+                if not isinstance(reason, str) or not reason.strip():
+                    raise RuntimeError("recovery-required completion omitted reason")
+            else:
+                raise RuntimeError("symbol completion did not reach a terminal fence")
+
+        return self._call_reservation_jsonb_function(
+            "complete_symbol_risk_configuration",
+            (
+                expected_lease_id,
+                lease_generation,
+                self.strategy_id,
+                owner_instance,
+                instrument,
+                leverage,
+                margin_mode,
+                readback_at,
             ),
             commit=True,
             validate=validate,

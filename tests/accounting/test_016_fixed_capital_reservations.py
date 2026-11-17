@@ -108,6 +108,11 @@ def test_empty_downgrade_restores_exact_015_unknown_semantics_then_reupgrades(
         with connection.cursor() as cursor:
             cursor.execute("SELECT version_num FROM alembic_version")
             assert cursor.fetchone() == ("015_fix_nui_pnl_misattribution",)
+            cursor.execute(
+                "SELECT to_regprocedure("
+                "'public.complete_symbol_risk_configuration(uuid,bigint,text,text,text,numeric,text,timestamptz)')"
+            )
+            assert cursor.fetchone() == (None,)
             _insert_strategy(cursor, strategy_id)
             _insert_closed(cursor, strategy_id, realized="12.34567890")
             _insert_closed(cursor, strategy_id, realized=None)
@@ -140,6 +145,11 @@ def test_empty_downgrade_restores_exact_015_unknown_semantics_then_reupgrades(
     with connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
         assert cursor.fetchone() == ("016_fixed_capital_reservations",)
+        cursor.execute(
+            "SELECT to_regprocedure("
+            "'public.complete_symbol_risk_configuration(uuid,bigint,text,text,text,numeric,text,timestamptz)')"
+        )
+        assert cursor.fetchone()[0] is not None
         _assert_lifecycle_identity_index(cursor)
     assert (_git_blob_hash(REVISION_014), _git_blob_hash(INIT_55)) == immutable_hashes
 
@@ -216,6 +226,7 @@ def test_authoritative_lifecycle_functions_are_named_and_narrow():
         "recover_strategy_instrument_claim",
         "authorize_symbol_risk_configuration",
         "validate_symbol_risk_configuration_mutation",
+        "complete_symbol_risk_configuration",
         "release_symbol_risk_configuration",
         "recover_symbol_risk_configuration",
         "release_proven_unsubmitted_strategy_reservation",
@@ -224,6 +235,46 @@ def test_authoritative_lifecycle_functions_are_named_and_narrow():
     assert "unknown submission outcome requires venue recovery" in compact
     assert "partial fill" in compact
     assert "function public.read_strategy_reservation_bootstrap" in compact
+
+
+def test_foreground_symbol_risk_completion_is_exact_and_strategy_scoped():
+    compact = _compact()
+    signature = "create or replace function public.complete_symbol_risk_configuration"
+    assert signature in compact
+    function = compact.split(signature, 1)[1].split(
+        "alter function public.complete_symbol_risk_configuration", 1
+    )[0]
+    for marker in (
+        "p_lease_id uuid",
+        "p_generation bigint",
+        "p_owner_strategy_id text",
+        "p_owner_instance_id text",
+        "p_instrument_id text",
+        "p_observed_leverage numeric",
+        "p_observed_margin_mode text",
+        "p_signed_readback_at timestamptz",
+        "security definer",
+        "lock_accounting_pool_epoch",
+        "pg_advisory_xact_lock",
+        "entry_intent",
+        "requested_leverage",
+        "margin_mode",
+        "last_validated_step",
+        "recovery_required",
+        "released",
+    ):
+        assert marker in function
+    assert function.index("lock_accounting_pool_epoch") < function.index(
+        "pg_advisory_xact_lock"
+    )
+    assert (
+        "grant execute on function public.complete_symbol_risk_configuration("
+        " uuid,bigint,text,text,text,numeric,text,timestamptz) to strategy_user"
+    ) in compact
+    assert (
+        "drop function public.complete_symbol_risk_configuration("
+        " uuid,bigint,text,text,text,numeric,text,timestamptz)"
+    ) in compact
 
 
 def test_proven_unsubmitted_release_is_narrow_fixed_path_and_replay_safe():

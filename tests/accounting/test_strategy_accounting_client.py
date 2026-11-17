@@ -1650,6 +1650,124 @@ def test_validate_symbol_mutation_accepts_exact_new_or_replayed_step(monkeypatch
     assert connection.rollbacks == 0
 
 
+def test_complete_symbol_risk_configuration_binds_foreground_readback_and_commits(monkeypatch):
+    client = NautilusUIClient("S3", "S3")
+    readback_at = datetime(2026, 11, 17, 8, 8, tzinfo=timezone.utc)
+    payload = {
+        "lease_id": "lease-1",
+        "fencing_generation": 2,
+        "reservation_id": "reservation-1",
+        "state": "RELEASED",
+        "confirmed_at": readback_at.isoformat(),
+        "replayed": False,
+    }
+    connection = _Connection(rows=[_jsonb_row(payload)])
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(client, "_conn", lambda: connection)
+
+    result = client.complete_symbol_risk_configuration(
+        lease_id="lease-1",
+        lease_generation=2,
+        owner_instance_id="runner-S3-1",
+        instrument_id="BTCUSDT-PERP.BINANCE",
+        observed_leverage=Decimal("3"),
+        observed_margin_mode="ISOLATED",
+        signed_readback_at=readback_at,
+    )
+
+    assert result["state"] == "RELEASED"
+    assert connection.calls[0][1] == (
+        "lease-1", 2, "S3", "runner-S3-1", "BTCUSDT-PERP.BINANCE",
+        Decimal("3"), "ISOLATED", readback_at,
+    )
+    assert connection.commits == 1
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"lease_generation": True},
+        {"lease_generation": 0},
+        {"observed_leverage": 3.0},
+        {"observed_leverage": Decimal("0")},
+        {"observed_margin_mode": "cross"},
+        {"signed_readback_at": datetime(2026, 11, 17, 8, 8)},
+    ],
+)
+def test_complete_symbol_risk_configuration_rejects_invalid_evidence_before_database(
+    monkeypatch, override,
+):
+    client = NautilusUIClient("S3", "S3")
+    connection = _Connection()
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(client, "_conn", lambda: connection)
+    kwargs = {
+        "lease_id": "lease-1",
+        "lease_generation": 2,
+        "owner_instance_id": "runner-S3-1",
+        "instrument_id": "BTCUSDT-PERP.BINANCE",
+        "observed_leverage": Decimal("3"),
+        "observed_margin_mode": "ISOLATED",
+        "signed_readback_at": datetime(2026, 11, 17, 8, 8, tzinfo=timezone.utc),
+    }
+    kwargs.update(override)
+    with pytest.raises((TypeError, ValueError)):
+        client.complete_symbol_risk_configuration(**kwargs)
+    assert connection.calls == []
+
+
+def test_complete_symbol_risk_configuration_commits_recovery_required_state(monkeypatch):
+    client = NautilusUIClient("S3", "S3")
+    readback_at = datetime(2026, 11, 17, 8, 8, tzinfo=timezone.utc)
+    connection = _Connection(rows=[_jsonb_row({
+        "lease_id": "lease-1",
+        "fencing_generation": 2,
+        "reservation_id": "reservation-1",
+        "state": "RECOVERY_REQUIRED",
+        "block_reason": "symbol mutation plan is incomplete",
+        "replayed": False,
+    })])
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(client, "_conn", lambda: connection)
+    result = client.complete_symbol_risk_configuration(
+        lease_id="lease-1",
+        lease_generation=2,
+        owner_instance_id="runner-S3-1",
+        instrument_id="BTCUSDT-PERP.BINANCE",
+        observed_leverage=Decimal("3"),
+        observed_margin_mode="ISOLATED",
+        signed_readback_at=readback_at,
+    )
+    assert result["state"] == "RECOVERY_REQUIRED"
+    assert connection.commits == 1 and connection.rollbacks == 0
+
+
+def test_complete_symbol_risk_configuration_rolls_back_cross_identity_response(monkeypatch):
+    client = NautilusUIClient("S3", "S3")
+    readback_at = datetime(2026, 11, 17, 8, 8, tzinfo=timezone.utc)
+    connection = _Connection(rows=[_jsonb_row({
+        "lease_id": "other-lease",
+        "fencing_generation": 2,
+        "reservation_id": "reservation-1",
+        "state": "RELEASED",
+        "confirmed_at": readback_at.isoformat(),
+        "replayed": False,
+    })])
+    monkeypatch.setattr(client, "_capital_reservation_mode", lambda: "enforce")
+    monkeypatch.setattr(client, "_conn", lambda: connection)
+    with pytest.raises(RuntimeError, match="cross-identity"):
+        client.complete_symbol_risk_configuration(
+            lease_id="lease-1",
+            lease_generation=2,
+            owner_instance_id="runner-S3-1",
+            instrument_id="BTCUSDT-PERP.BINANCE",
+            observed_leverage=Decimal("3"),
+            observed_margin_mode="ISOLATED",
+            signed_readback_at=readback_at,
+        )
+    assert connection.commits == 0 and connection.rollbacks == 1
+
+
 @pytest.mark.parametrize(
     "overrides",
     [

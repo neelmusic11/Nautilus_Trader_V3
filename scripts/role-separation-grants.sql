@@ -243,6 +243,9 @@ TO strategy_user;
 GRANT EXECUTE ON FUNCTION public.validate_symbol_risk_configuration_mutation(
   uuid,bigint,text,text,text,jsonb,bigint
 ) TO strategy_user;
+GRANT EXECUTE ON FUNCTION public.complete_symbol_risk_configuration(
+  uuid,bigint,text,text,text,numeric,text,timestamptz
+) TO strategy_user;
 GRANT EXECUTE ON FUNCTION public.release_proven_unsubmitted_strategy_reservation(uuid)
 TO strategy_user;
 GRANT EXECUTE ON FUNCTION public.record_strategy_reservation_lifecycle_event(uuid,jsonb)

@@ -168,6 +168,22 @@ def _validate_symbol_mutation(
     return cursor.fetchone()[0]
 
 
+def _complete_symbol_risk(
+    cursor, lease, owner_instance_id: str, instrument_id: str, *,
+    leverage: str = "10", margin_mode: str = "ISOLATED", readback_at=None,
+):
+    readback_at = readback_at or datetime.now(timezone.utc)
+    cursor.execute(
+        "SELECT public.complete_symbol_risk_configuration("
+        "%s,%s,'S3',%s,%s,%s,%s,%s)",
+        (
+            lease["lease_id"], lease["fencing_generation"], owner_instance_id,
+            instrument_id, Decimal(leverage), margin_mode, readback_at,
+        ),
+    )
+    return cursor.fetchone()[0]
+
+
 def _insert_claim(
     cursor, pool_key: str, epoch_id, request_id: str, instrument_id: str,
     position_side: str, *, strategy_id: str = "S4",
@@ -7066,6 +7082,8 @@ def test_live_symbol_lease_release_requires_durable_post_mutation_readback(
                 (held_lease["lease_id"], before_lease),
             )
         cursor.execute("RESET ROLE")
+
+
         cursor.execute("SET ROLE accounting_coordinator")
         for invalid_readback in (
             before_lease,
@@ -7318,6 +7336,160 @@ def test_live_symbol_lease_release_requires_durable_post_mutation_readback(
         expired = cursor.fetchone()[0]
         assert expired["state"] == "RECOVERY_REQUIRED"
         assert expired["replayed"] is False
+        cursor.execute("RESET ROLE")
+
+
+def test_live_strategy_foreground_completion_releases_exact_owned_lease_before_activation(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        pool_key = f"foreground-completion-{uuid.uuid4().hex[:8]}"
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, "foreground-completion", wallet="500",
+            fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            source_fresh_at=fresh_at,
+        )
+
+        def reserve_and_lease(label, instrument, owner):
+            request_id = f"foreground-{label}"
+            client_order_id = f"{request_id}-client"
+            _entry_intent(
+                cursor, pool_key, request_id, client_order_id, instrument,
+                notional="100", leverage="10",
+            )
+            cursor.execute(
+                "SELECT public.reserve_strategy_capital("
+                "%s,'S3',%s,%s,'LONG','ENTRY_INCREASE','BUY',"
+                "clock_timestamp()+interval '5 minutes')",
+                (pool_key, request_id, instrument),
+            )
+            reservation = cursor.fetchone()[0]
+            cursor.execute(
+                "SELECT public.authorize_symbol_risk_configuration("
+                "%s,%s,%s,'S3',%s,clock_timestamp()+interval '4 minutes')",
+                (reservation["reservation_id"], pool_key, instrument, owner),
+            )
+            return reservation, cursor.fetchone()[0], client_order_id
+
+        cursor.execute("SET ROLE strategy_user")
+        held_reservation, held_lease, held_client = reserve_and_lease(
+            "held", "BTCUSDT-PERP.BINANCE", "runner-held",
+        )
+        with pytest.raises(Exception, match="claim activation or reservation hold is stale"):
+            cursor.execute(
+                "SELECT public.activate_strategy_instrument_claim(%s,%s)",
+                (held_reservation["reservation_id"], held_client),
+            )
+        held_readback = datetime.now(timezone.utc)
+        held_completed = _complete_symbol_risk(
+            cursor, held_lease, "runner-held", "BTCUSDT-PERP.BINANCE",
+            readback_at=held_readback,
+        )
+        assert held_completed["state"] == "RELEASED"
+        assert held_completed["replayed"] is False
+        cursor.execute(
+            "SELECT public.activate_strategy_instrument_claim(%s,%s)",
+            (held_reservation["reservation_id"], held_client),
+        )
+        assert cursor.fetchone()[0]["state"] == "SUBMITTING"
+        replay = _complete_symbol_risk(
+            cursor, held_lease, "runner-held", "BTCUSDT-PERP.BINANCE",
+            readback_at=held_readback,
+        )
+        assert replay["state"] == "RELEASED" and replay["replayed"] is True
+        with pytest.raises(Exception, match="replay conflicts"):
+            _complete_symbol_risk(
+                cursor, held_lease, "runner-held", "BTCUSDT-PERP.BINANCE",
+                readback_at=held_readback + timedelta(microseconds=1),
+            )
+
+        mutating_reservation, mutating_lease, mutating_client = reserve_and_lease(
+            "mutating", "ETHUSDT-PERP.BINANCE", "runner-mutating",
+        )
+        mutation = _validate_symbol_mutation(
+            cursor, mutating_lease["lease_id"], mutating_lease["fencing_generation"],
+            "runner-mutating", "ETHUSDT-PERP.BINANCE",
+        )
+        assert mutation["state"] == "MUTATING"
+        mutating_completed = _complete_symbol_risk(
+            cursor, mutating_lease, "runner-mutating", "ETHUSDT-PERP.BINANCE",
+            readback_at=datetime.now(timezone.utc),
+        )
+        assert mutating_completed["state"] == "RELEASED"
+        cursor.execute(
+            "SELECT public.activate_strategy_instrument_claim(%s,%s)",
+            (mutating_reservation["reservation_id"], mutating_client),
+        )
+        assert cursor.fetchone()[0]["state"] == "SUBMITTING"
+
+        _, partial_lease, _ = reserve_and_lease(
+            "partial", "SOLUSDT-PERP.BINANCE", "runner-partial",
+        )
+        partial = _validate_symbol_mutation(
+            cursor, partial_lease["lease_id"], partial_lease["fencing_generation"],
+            "runner-partial", "SOLUSDT-PERP.BINANCE", step_index=1,
+            plan_order=("MARGIN_TYPE", "LEVERAGE"),
+        )
+        assert partial["last_validated_step"] == 1
+        partial_completion = _complete_symbol_risk(
+            cursor, partial_lease, "runner-partial", "SOLUSDT-PERP.BINANCE",
+            readback_at=datetime.now(timezone.utc),
+        )
+        assert partial_completion["state"] == "RECOVERY_REQUIRED"
+        assert "incomplete" in partial_completion["block_reason"]
+
+        _, wrong_lease, _ = reserve_and_lease(
+            "wrong", "ADAUSDT-PERP.BINANCE", "runner-wrong",
+        )
+        with pytest.raises(Exception, match="identity or fence conflicts"):
+            _complete_symbol_risk(
+                cursor, wrong_lease, "other-runner", "ADAUSDT-PERP.BINANCE",
+            )
+        with pytest.raises(Exception, match="exact fresh signed readback"):
+            _complete_symbol_risk(
+                cursor, wrong_lease, "runner-wrong", "ADAUSDT-PERP.BINANCE",
+                leverage="9",
+            )
+        with pytest.raises(Exception, match="exact fresh signed readback"):
+            _complete_symbol_risk(
+                cursor, wrong_lease, "runner-wrong", "ADAUSDT-PERP.BINANCE",
+                margin_mode="isolated",
+            )
+        with pytest.raises(Exception, match="exact fresh signed readback"):
+            _complete_symbol_risk(
+                cursor, wrong_lease, "runner-wrong", "ADAUSDT-PERP.BINANCE",
+                readback_at=datetime.now(timezone.utc) - timedelta(seconds=31),
+            )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT state FROM symbol_risk_configuration_leases WHERE lease_id=%s",
+            (wrong_lease["lease_id"],),
+        )
+        assert cursor.fetchone() == ("HELD",)
+
+        cursor.execute("SET ROLE strategy_user")
+        _, expired_lease, _ = reserve_and_lease(
+            "expired", "XRPUSDT-PERP.BINANCE", "runner-expired",
+        )
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "UPDATE symbol_risk_configuration_leases SET expires_at="
+            "clock_timestamp()-interval '1 second' WHERE lease_id=%s",
+            (expired_lease["lease_id"],),
+        )
+        cursor.execute("SET ROLE strategy_user")
+        expired = _complete_symbol_risk(
+            cursor, expired_lease, "runner-expired", "XRPUSDT-PERP.BINANCE",
+        )
+        assert expired["state"] == "RECOVERY_REQUIRED"
+        assert "expired" in expired["block_reason"]
         cursor.execute("RESET ROLE")
 
 
