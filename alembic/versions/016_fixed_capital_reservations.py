@@ -1545,12 +1545,12 @@ BEGIN
  IF authority_absent THEN RETURN intent_id; END IF;
  SELECT * INTO intent FROM public.order_events WHERE id=intent_id;
  PERFORM public.lock_accounting_pool_epoch(intent.pool_id,intent.epoch_id);
+ SELECT * INTO epoch FROM public.accounting_epochs
+  WHERE pool_id=intent.pool_id AND state='ACTIVE' FOR UPDATE;
  SELECT * INTO allocation FROM public.strategy_capital_allocations
-  WHERE pool_id=intent.pool_id AND epoch_id=intent.epoch_id
+  WHERE pool_id=intent.pool_id AND epoch_id=epoch.id
     AND strategy_id=intent.strategy_id AND allocation_basis='FIXED_AMOUNT'
     AND activation_state='ACTIVE' FOR UPDATE;
- SELECT * INTO epoch FROM public.accounting_epochs
-  WHERE pool_id=intent.pool_id AND id=intent.epoch_id FOR UPDATE;
  IF intent.epoch_id IS DISTINCT FROM p_authority_epoch_id
     OR epoch.id IS DISTINCT FROM p_authority_epoch_id
     OR allocation.allocation_id IS NULL

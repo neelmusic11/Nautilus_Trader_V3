@@ -711,6 +711,111 @@ def test_live_entry_intent_rejects_colliding_prior_epoch_authority_without_resid
         assert cursor.fetchone() == (0,)
 
 
+def test_live_entry_intent_rechecks_active_epoch_after_waiting_on_rollover_lock(
+    accounting_journal_pg,  # noqa: F811
+):
+    psycopg2 = pytest.importorskip("psycopg2")
+    name, connection = accounting_journal_pg
+    pool_key = f"authority-rollover-{uuid.uuid4().hex[:8]}"
+    request_id = f"authority-rollover-request-{uuid.uuid4().hex[:8]}"
+    worker_application = f"authority-rollover-worker-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+        _fixed_allocation(cursor, pool_id, epoch_id)
+
+    dsn = (
+        "postgresql://nt_trading_ops:accounting-schema-gate@127.0.0.1:"
+        f"{_mapped_port(name)}/nt_trading"
+    )
+    blocker = psycopg2.connect(dsn, connect_timeout=10)
+    worker = psycopg2.connect(
+        dsn, connect_timeout=10, application_name=worker_application,
+    )
+    blocker.autocommit = False
+    worker.autocommit = True
+    try:
+        with blocker.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended("
+                "%s::text||E'\\x1f'||%s::text,0))",
+                (pool_id, epoch_id),
+            )
+
+        def record_while_rollover_lock_is_held():
+            with worker.cursor() as cursor:
+                cursor.execute("SET ROLE strategy_user")
+                try:
+                    _entry_intent(
+                        cursor,
+                        pool_key,
+                        request_id,
+                        f"authority-rollover-client-{uuid.uuid4().hex[:8]}",
+                        "BTCUSDT-PERP.BINANCE",
+                    )
+                except Exception as exc:  # exact SQLSTATE is asserted by the parent
+                    return exc
+                finally:
+                    cursor.execute("RESET ROLE")
+            return None
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(record_while_rollover_lock_is_held)
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT wait_event_type FROM pg_stat_activity "
+                        "WHERE application_name=%s",
+                        (worker_application,),
+                    )
+                    row = cursor.fetchone()
+                if row == ("Lock",):
+                    break
+                time.sleep(0.01)
+            else:
+                raise AssertionError("entry intent did not reach the pool/epoch lock")
+
+            with blocker.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE accounting_epochs SET state='CLOSED' WHERE id=%s",
+                    (epoch_id,),
+                )
+            blocker.commit()
+            failure = future.result(timeout=10)
+
+        assert failure is not None
+        assert getattr(failure, "pgcode", None) == "40001"
+        assert "sizing authority" in str(failure)
+    finally:
+        blocker.rollback()
+        blocker.close()
+        worker.close()
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT count(*) FROM order_events WHERE pool_id=%s AND request_id=%s",
+            (pool_id, request_id),
+        )
+        assert cursor.fetchone() == (0,)
+        cursor.execute(
+            "SELECT count(*) FROM strategy_entry_authority_evidence evidence "
+            "JOIN order_events intent ON intent.id=evidence.order_event_id "
+            "WHERE intent.pool_id=%s",
+            (pool_id,),
+        )
+        assert cursor.fetchone() == (0,)
+        cursor.execute(
+            "SELECT count(*) FROM capital_reservations WHERE pool_id=%s",
+            (pool_id,),
+        )
+        assert cursor.fetchone() == (0,)
+        cursor.execute(
+            "SELECT count(*) FROM strategy_instrument_claims WHERE epoch_id=%s",
+            (epoch_id,),
+        )
+        assert cursor.fetchone() == (0,)
+
+
 def test_live_evaluate_and_reserve_deny_claim_conflicts_but_allow_opposite_side(
     accounting_journal_pg,  # noqa: F811
 ):
