@@ -351,7 +351,9 @@ Task 4.4D is complete at NT-V3
 `ce0fbe1493e8d48c902c8fb8a63047376f696900`.  The next authorized development
 checkpoint is Task 4.4E.  Do not begin release integration from a dirty or
 different head; reconfirm both exact heads, protected runtime dirt,
-images/modes, and the final Task 4.4D lanes first.
+images/modes, and the final Task 4.4D lanes first.  The final read-only runtime
+audit also observed the externally restarted S8 container described below;
+Task 4.4E must adopt or resolve that runtime baseline before any release work.
 
 ## Task 4.4D — Six real entry seams
 
@@ -429,6 +431,17 @@ paths`, then complete specification and quality/security review.
 - No live database, signed Binance read, container restart, allocation, mode,
   order, deployment, or Task 4.4E action occurred.  Runtime worktrees and their
   unrelated dirty state were preserved.
+- The final read-only runtime audit found one operational drift event not
+  caused by this task: `nt-v3-s8-elliotv5ho-5m` had advanced from restart count
+  171 to 172 and started at `2026-11-17T08:17:41.912292405Z`, while retaining
+  image `sha256:3fdcf7ab80359cb51f319524646c696017ccf022e482b33bed355416e8446925`.
+  Logs immediately before the restart ended with a healthy regime heartbeat;
+  the new process passed `DECISION=ALLOW_START`, restored its restart-capacity
+  state, and was healthy at closeout.  No fatal/exception/stale-data block was
+  present in the retained interval and Docker no longer retained the initiating
+  event, so the trigger remains unexplained external operational drift.  No
+  container action was taken.  This is a hard gate for Task 4.4E startup, not a
+  Task 4.4D code or review failure.
 
 ## Task 4.4E — Cross-repository release integration
 
