@@ -346,9 +346,12 @@ Status: **complete and review-clean; not deployed**.
   those exact heads.  No runtime database, signed Binance read, container,
   allocation, mode, order, deployment, or live schema action was performed.
 
-The next authorized development checkpoint is Task 4.4D.  Do not begin the
-six real entry seams from a dirty or different head; reconfirm both exact heads,
-protected runtime dirt, images/modes, and the Task 4.4C lanes first.
+Task 4.4D is complete at NT-V3
+`c424da3ed3f47896ed6df55ba5c8ff940cc1c359` and Strategies
+`ce0fbe1493e8d48c902c8fb8a63047376f696900`.  The next authorized development
+checkpoint is Task 4.4E.  Do not begin release integration from a dirty or
+different head; reconfirm both exact heads, protected runtime dirt,
+images/modes, and the final Task 4.4D lanes first.
 
 ## Task 4.4D — Six real entry seams
 
@@ -392,6 +395,40 @@ python3 -m pytest -q tests/test_strategy_accounting_entry_paths.py \
 Run the exact reviewed six-path/default-off safety boundary from the Task 4.3
 release lane. Commit `feat(accounting): authorize fixed capital at six entry
 paths`, then complete specification and quality/security review.
+
+### Task 4.4D completion evidence — 2026-11-17
+
+- Strategies entry integration is committed through
+  `ce0fbe1493e8d48c902c8fb8a63047376f696900`.  The chain includes the isolated
+  baseline-fixture repair, runner authority binding, all six real entry seams,
+  coherent authority reuse, real-path denial/exit coverage, fenced lease
+  completion, account-specific envelope/readback propagation, explicit S11
+  `EXIT_REDUCE` classification, and exact epoch/version authority binding.
+- NT-V3 support is committed through
+  `c424da3ed3f47896ed6df55ba5c8ff940cc1c359`.  Revision 016 and the SDK now
+  complete exact strategy-owned Futures leases before activation, reject
+  same-epoch and cross-epoch authority drift without residue, and re-resolve
+  the ACTIVE epoch after the advisory lock.  The final Binance boundary uses
+  account-specific Spot/Futures evidence and integer timestamp ordering.
+- Final fresh verification passed: disposable-PostgreSQL concurrency `79`,
+  revision-016/downgrade/capital-adjustment/role `59`, targeted cross-epoch
+  `36`, Strategies combined `515`, six-runner Task 4.4D `185`, and the
+  current-source compiled Spot/Futures adapter lane `274 passed, 1 skipped`.
+  Parent closeout reran the exact reviewed Task 4.4D lane (`133 passed`), the
+  canonical Task 4.4C lane (`226 passed`), and focused final NT authority tests
+  (`3 passed`).
+- Fresh sequential specification and quality/security reviews were CLEAN at
+  those code heads.  The Strategies worktree was clean; NT-V3 retained only
+  the previously recorded untracked forensic/test-result artifacts.  All
+  disposable test containers were removed.
+- Immutable Git blob hashes remain rev014
+  `b0435d02eaaa342c4d9f142be551a86600712fab`, rev015
+  `55e67a3b1e922aabbbf3a40d936082865d82e029`, init55
+  `6189002137c9a714b94a6194fdb2e3f0919f03b3`, and init55a
+  `8e450f4eec5c9b5f23a11cc5b4324676629c7a03`.
+- No live database, signed Binance read, container restart, allocation, mode,
+  order, deployment, or Task 4.4E action occurred.  Runtime worktrees and their
+  unrelated dirty state were preserved.
 
 ## Task 4.4E — Cross-repository release integration
 
