@@ -85,6 +85,7 @@ def _reservation_kwargs() -> dict:
         "side": "BUY",
         "desired_quantity": Decimal("0.001234567890123456"),
         "expires_at": datetime(2026, 11, 9, 8, 5, tzinfo=timezone.utc),
+        "authority_epoch_id": "00000000-0000-0000-0000-000000000001",
         "authority_allocation_version": 3,
         "authority_allocation_config_hash": "b" * 64,
         "authority_capital_adjustment_version": 2,
@@ -106,6 +107,7 @@ def _eligible_decision(**overrides) -> dict:
         "reservation_id": "00000000-0000-0000-0000-000000000002",
         "claim_id": "00000000-0000-0000-0000-000000000003",
         "state": "HELD",
+        "authority_epoch_id": "00000000-0000-0000-0000-000000000001",
         "authority_allocation_version": 3,
         "authority_allocation_config_hash": "b" * 64,
         "authority_capital_adjustment_version": 2,
@@ -180,6 +182,7 @@ def _intent_kwargs() -> dict:
         "price_evidence_at": datetime(2026, 10, 28, tzinfo=timezone.utc),
         "trader_id": "TRADER-001",
         "order_type": "MARKET",
+        "authority_epoch_id": "00000000-0000-0000-0000-000000000001",
         "authority_allocation_version": 3,
         "authority_allocation_config_hash": "b" * 64,
         "authority_capital_adjustment_version": 2,
@@ -220,7 +223,8 @@ def test_shadow_entry_intent_preserves_decimal_evidence_and_commits(monkeypatch)
         Decimal("12.345678901234567890"),
         Decimal("3"),
     )
-    assert params[-5:] == (
+    assert params[-6:] == (
+        "00000000-0000-0000-0000-000000000001",
         3,
         "b" * 64,
         2,
@@ -868,12 +872,16 @@ def test_prepare_reservation_enforce_accepts_exact_held_replay_contract(monkeypa
         _eligible_decision(reservation_id=" reservation-1"),
         _eligible_decision(claim_id="claim-1 "),
         _eligible_decision(epoch_id=" epoch-1"),
+        _eligible_decision(epoch_id="00000000-0000-0000-0000-000000000099"),
         _eligible_decision(capital_policy_hash=("a" * 64) + " "),
         {key: value for key, value in _eligible_decision().items() if key != "native_side"},
         _eligible_decision(native_side=None),
         _eligible_decision(native_side="SELL"),
         _eligible_decision(native_side="BUY "),
         _eligible_decision(authority_allocation_version=4),
+        _eligible_decision(
+            authority_epoch_id="00000000-0000-0000-0000-000000000099",
+        ),
         {
             key: value
             for key, value in _eligible_decision().items()

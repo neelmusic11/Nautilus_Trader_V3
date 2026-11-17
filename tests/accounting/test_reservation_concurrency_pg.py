@@ -82,19 +82,23 @@ def _entry_intent(
     quantity: str = "1", notional: str = "100", leverage: str | None = "10",
     strategy_id: str = "S3", margin_mode: str = "ISOLATED",
     trader_id: str | None = None,
+    authority_epoch_id=None,
 ):
     cursor.execute(
-        "SELECT allocation_version,allocation_config_hash,"
+        "SELECT epoch_id,allocation_version,allocation_config_hash,"
         "capital_adjustment_version,capital_adjustment_hash,frozen_allocated_budget "
         "FROM public.read_strategy_capital_snapshot(%s,%s)",
         (pool_key, strategy_id),
     )
-    authority = cursor.fetchone()
-    assert authority is not None
+    authority_row = cursor.fetchone()
+    assert authority_row is not None
+    authority = list(authority_row)
+    if authority_epoch_id is not None:
+        authority[0] = authority_epoch_id
     cursor.execute(
         "SELECT public.record_strategy_entry_intent("
         "%s,%s,%s,%s,%s,%s,%s,%s,10,%s,%s,%s,%s,100,'test-price',"
-        "TIMESTAMPTZ '2026-11-17 00:00:00+00',%s,'MARKET',%s,%s,%s,%s,%s)",
+        "TIMESTAMPTZ '2026-11-17 00:00:00+00',%s,'MARKET',%s,%s,%s,%s,%s,%s)",
         (
             pool_key, strategy_id, request_id, client_order_id, instrument_id, side,
             position_side, trader_id or strategy_id, Decimal(quantity), Decimal(notional),
@@ -652,6 +656,57 @@ def test_live_reserve_denies_same_epoch_authority_change_without_residue(
         cursor.execute(
             "SELECT count(*) FROM strategy_instrument_claims WHERE epoch_id=%s",
             (epoch_id,),
+        )
+        assert cursor.fetchone() == (0,)
+
+
+def test_live_entry_intent_rejects_colliding_prior_epoch_authority_without_residue(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    source_pool_key = f"authority-prior-{uuid.uuid4().hex[:8]}"
+    target_pool_key = f"authority-current-{uuid.uuid4().hex[:8]}"
+    request_id = f"authority-epoch-{uuid.uuid4().hex[:8]}"
+    with connection.cursor() as cursor:
+        source_pool_id, source_epoch_id = _pool_epoch(cursor, source_pool_key)
+        _fixed_allocation(cursor, source_pool_id, source_epoch_id)
+        target_pool_id, target_epoch_id = _pool_epoch(cursor, target_pool_key)
+        _fixed_allocation(cursor, target_pool_id, target_epoch_id)
+
+        cursor.execute("SET ROLE strategy_user")
+        with pytest.raises(Exception, match="sizing authority") as raised:
+            _entry_intent(
+                cursor,
+                target_pool_key,
+                request_id,
+                f"authority-client-{uuid.uuid4().hex[:8]}",
+                "BTCUSDT-PERP.BINANCE",
+                authority_epoch_id=source_epoch_id,
+            )
+        assert getattr(raised.value, "pgcode", None) == "40001"
+        cursor.execute("RESET ROLE")
+
+        cursor.execute(
+            "SELECT count(*) FROM order_events "
+            "WHERE pool_id=%s AND epoch_id=%s AND request_id=%s",
+            (target_pool_id, target_epoch_id, request_id),
+        )
+        assert cursor.fetchone() == (0,)
+        cursor.execute(
+            "SELECT count(*) FROM strategy_entry_authority_evidence evidence "
+            "JOIN order_events intent ON intent.id=evidence.order_event_id "
+            "WHERE intent.pool_id=%s AND intent.epoch_id=%s",
+            (target_pool_id, target_epoch_id),
+        )
+        assert cursor.fetchone() == (0,)
+        cursor.execute(
+            "SELECT count(*) FROM capital_reservations WHERE pool_id=%s",
+            (target_pool_id,),
+        )
+        assert cursor.fetchone() == (0,)
+        cursor.execute(
+            "SELECT count(*) FROM strategy_instrument_claims WHERE epoch_id=%s",
+            (target_epoch_id,),
         )
         assert cursor.fetchone() == (0,)
 

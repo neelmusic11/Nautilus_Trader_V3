@@ -103,6 +103,7 @@ def upgrade() -> None:
     op.create_table(
         "strategy_entry_authority_evidence",
         sa.Column("order_event_id", sa.BigInteger(), primary_key=True),
+        sa.Column("authority_epoch_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("allocation_version", sa.BigInteger(), nullable=False),
         sa.Column("allocation_config_hash", sa.Text(), nullable=False),
         sa.Column("capital_adjustment_version", sa.BigInteger(), nullable=False),
@@ -115,6 +116,10 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["order_event_id"], ["public.order_events.id"],
             name="fk_strategy_entry_authority_order_event", ondelete="RESTRICT",
+        ),
+        sa.ForeignKeyConstraint(
+            ["authority_epoch_id"], ["public.accounting_epochs.id"],
+            name="fk_strategy_entry_authority_epoch", ondelete="RESTRICT",
         ),
         sa.CheckConstraint(
             "allocation_version>0 AND allocation_config_hash~'^[0-9a-f]{64}$'",
@@ -1493,6 +1498,7 @@ CREATE FUNCTION public.record_strategy_entry_intent(
  p_requested_leverage numeric,p_margin_mode text,p_price_evidence numeric,
  p_price_evidence_source text,p_price_evidence_at timestamptz,
  p_intent_config_hash text,p_order_type text,
+ p_authority_epoch_id uuid,
  p_authority_allocation_version bigint,
  p_authority_allocation_config_hash text,
  p_authority_capital_adjustment_version bigint,
@@ -1507,13 +1513,15 @@ DECLARE intent_id bigint; intent public.order_events%ROWTYPE;
         evidence public.strategy_entry_authority_evidence%ROWTYPE;
         authority_absent boolean;
 BEGIN
- authority_absent:=p_authority_allocation_version IS NULL
+ authority_absent:=p_authority_epoch_id IS NULL
+   AND p_authority_allocation_version IS NULL
    AND p_authority_allocation_config_hash IS NULL
    AND p_authority_capital_adjustment_version IS NULL
    AND p_authority_capital_adjustment_hash IS NULL
    AND p_authority_frozen_allocated_budget IS NULL;
  IF NOT authority_absent AND (
-   p_authority_allocation_version IS NULL OR p_authority_allocation_version<=0
+   p_authority_epoch_id IS NULL
+   OR p_authority_allocation_version IS NULL OR p_authority_allocation_version<=0
    OR p_authority_allocation_config_hash !~ '^[0-9a-f]{64}$'
    OR p_authority_capital_adjustment_version IS NULL
    OR p_authority_capital_adjustment_version<0
@@ -1543,7 +1551,9 @@ BEGIN
     AND activation_state='ACTIVE' FOR UPDATE;
  SELECT * INTO epoch FROM public.accounting_epochs
   WHERE pool_id=intent.pool_id AND id=intent.epoch_id FOR UPDATE;
- IF allocation.allocation_id IS NULL
+ IF intent.epoch_id IS DISTINCT FROM p_authority_epoch_id
+    OR epoch.id IS DISTINCT FROM p_authority_epoch_id
+    OR allocation.allocation_id IS NULL
     OR allocation.allocation_version IS DISTINCT FROM p_authority_allocation_version
     OR allocation.allocation_config_hash IS DISTINCT FROM p_authority_allocation_config_hash
     OR allocation.frozen_allocated_budget IS DISTINCT FROM p_authority_frozen_allocated_budget
@@ -1553,15 +1563,16 @@ BEGIN
    USING ERRCODE='40001';
  END IF;
  INSERT INTO public.strategy_entry_authority_evidence(
-  order_event_id,allocation_version,allocation_config_hash,
+  order_event_id,authority_epoch_id,allocation_version,allocation_config_hash,
   capital_adjustment_version,capital_adjustment_hash,frozen_allocated_budget)
- VALUES(intent_id,p_authority_allocation_version,p_authority_allocation_config_hash,
+ VALUES(intent_id,p_authority_epoch_id,p_authority_allocation_version,p_authority_allocation_config_hash,
   p_authority_capital_adjustment_version,p_authority_capital_adjustment_hash,
   p_authority_frozen_allocated_budget)
  ON CONFLICT(order_event_id) DO NOTHING;
  SELECT * INTO evidence FROM public.strategy_entry_authority_evidence
   WHERE order_event_id=intent_id;
- IF evidence.allocation_version IS DISTINCT FROM p_authority_allocation_version
+ IF evidence.authority_epoch_id IS DISTINCT FROM p_authority_epoch_id
+    OR evidence.allocation_version IS DISTINCT FROM p_authority_allocation_version
     OR evidence.allocation_config_hash IS DISTINCT FROM p_authority_allocation_config_hash
     OR evidence.capital_adjustment_version IS DISTINCT FROM p_authority_capital_adjustment_version
     OR evidence.capital_adjustment_hash IS DISTINCT FROM p_authority_capital_adjustment_hash
@@ -1574,15 +1585,15 @@ END
 $function$;
 ALTER FUNCTION public.record_strategy_entry_intent(
  text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
- text,numeric,text,timestamptz,text,text,bigint,text,bigint,text,numeric)
+ text,numeric,text,timestamptz,text,text,uuid,bigint,text,bigint,text,numeric)
  OWNER TO accounting_owner;
 REVOKE ALL ON FUNCTION public.record_strategy_entry_intent(
  text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
- text,numeric,text,timestamptz,text,text,bigint,text,bigint,text,numeric)
+ text,numeric,text,timestamptz,text,text,uuid,bigint,text,bigint,text,numeric)
  FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.record_strategy_entry_intent(
  text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
- text,numeric,text,timestamptz,text,text,bigint,text,bigint,text,numeric)
+ text,numeric,text,timestamptz,text,text,uuid,bigint,text,bigint,text,numeric)
  TO strategy_user;
 
 DO $projection_fixed_basis$
@@ -1818,8 +1829,9 @@ BEGIN
  END IF;
  SELECT * INTO authority_evidence
   FROM public.strategy_entry_authority_evidence
-  WHERE order_event_id=intent.id;
+ WHERE order_event_id=intent.id;
  IF authority_evidence.order_event_id IS NULL
+    OR authority_evidence.authority_epoch_id IS DISTINCT FROM epoch.id
     OR authority_evidence.allocation_version IS DISTINCT FROM allocation.allocation_version
     OR authority_evidence.allocation_config_hash IS DISTINCT FROM allocation.allocation_config_hash
     OR authority_evidence.capital_adjustment_version IS DISTINCT FROM epoch.capital_adjustment_version
@@ -1830,6 +1842,7 @@ BEGIN
    'approved_order_quantity',approved_order_quantity,
    'approved_reservation_requirement',NULL,'native_side',intent.side,
    'capital_policy_hash',frozen_policy_hash,'epoch_id',epoch.id,
+   'authority_epoch_id',epoch.id,
    'authority_allocation_version',allocation.allocation_version,
    'authority_allocation_config_hash',allocation.allocation_config_hash,
    'authority_capital_adjustment_version',epoch.capital_adjustment_version,
@@ -1889,6 +1902,7 @@ BEGIN
   'materialize_claim',NOT shared_owner_claim,
   'claim_id',shared_claim_id,
   'capital_policy_hash',frozen_policy_hash,'epoch_id',epoch.id,
+  'authority_epoch_id',authority_evidence.authority_epoch_id,
   'authority_allocation_version',authority_evidence.allocation_version,
   'authority_allocation_config_hash',authority_evidence.allocation_config_hash,
   'authority_capital_adjustment_version',authority_evidence.capital_adjustment_version,
@@ -2028,6 +2042,7 @@ BEGIN
    'approved_order_quantity',intent.desired_quantity,
    'approved_reservation_requirement',reservation.approved_quantity,
    'capital_policy_hash',intent.intent_config_hash,'epoch_id',reservation.epoch_id,
+   'authority_epoch_id',authority_evidence.authority_epoch_id,
    'authority_allocation_version',authority_evidence.allocation_version,
    'authority_allocation_config_hash',authority_evidence.allocation_config_hash,
    'authority_capital_adjustment_version',authority_evidence.capital_adjustment_version,
@@ -4870,7 +4885,7 @@ GRANT EXECUTE ON FUNCTION public.append_attributed_event_compensation_pair(
  uuid,text,text,text,timestamptz,jsonb,text,timestamptz,jsonb) TO accounting_ingest;
 DROP FUNCTION public.record_strategy_entry_intent(
  text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
- text,numeric,text,timestamptz,text,text,bigint,text,bigint,text,numeric);
+ text,numeric,text,timestamptz,text,text,uuid,bigint,text,bigint,text,numeric);
 DROP FUNCTION public.record_strategy_entry_intent(
  text,text,text,text,text,text,text,text,numeric,numeric,numeric,numeric,
  text,numeric,text,timestamptz,text,text);

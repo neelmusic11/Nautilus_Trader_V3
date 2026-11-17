@@ -516,6 +516,7 @@ class NautilusUIClient:
         price_evidence_at: Optional[datetime] = None,
         trader_id: Optional[str] = None,
         order_type: Optional[str] = None,
+        authority_epoch_id: Optional[str] = None,
         authority_allocation_version: Optional[int] = None,
         authority_allocation_config_hash: Optional[str] = None,
         authority_capital_adjustment_version: Optional[int] = None,
@@ -560,6 +561,7 @@ class NautilusUIClient:
             ):
                 raise ValueError("price_evidence_at must be timezone-aware")
             authority = self._sizing_authority_identity(
+                epoch_id=authority_epoch_id,
                 allocation_version=authority_allocation_version,
                 allocation_config_hash=authority_allocation_config_hash,
                 capital_adjustment_version=authority_capital_adjustment_version,
@@ -593,7 +595,7 @@ class NautilusUIClient:
                 connection = self._conn()
                 row = connection.execute(
                     "SELECT public.record_strategy_entry_intent("
-                    "?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     params,
                 ).fetchone()
                 if row is None:
@@ -698,14 +700,19 @@ class NautilusUIClient:
     def _sizing_authority_identity(
         cls,
         *,
+        epoch_id: Optional[str],
         allocation_version: Optional[int],
         allocation_config_hash: Optional[str],
         capital_adjustment_version: Optional[int],
         capital_adjustment_hash: Optional[str],
         frozen_allocated_budget: Optional[Decimal],
         required: bool,
-    ) -> tuple[Optional[int], Optional[str], Optional[int], Optional[str], Optional[Decimal]]:
+    ) -> tuple[
+        Optional[str], Optional[int], Optional[str], Optional[int], Optional[str],
+        Optional[Decimal],
+    ]:
         values = (
+            epoch_id,
             allocation_version,
             allocation_config_hash,
             capital_adjustment_version,
@@ -717,6 +724,7 @@ class NautilusUIClient:
                 raise ValueError("exact sizing authority evidence is required")
             return values
         required_values = (
+            epoch_id,
             allocation_version,
             allocation_config_hash,
             capital_adjustment_version,
@@ -724,6 +732,13 @@ class NautilusUIClient:
         )
         if any(value is None for value in required_values):
             raise ValueError("sizing authority evidence must be complete")
+        if not isinstance(epoch_id, str) or epoch_id != epoch_id.strip():
+            raise ValueError("authority epoch id must be a canonical UUID")
+        try:
+            if str(uuid.UUID(epoch_id)) != epoch_id:
+                raise ValueError
+        except (ValueError, AttributeError, TypeError):
+            raise ValueError("authority epoch id must be a canonical UUID") from None
         if (
             isinstance(allocation_version, bool)
             or not isinstance(allocation_version, int)
@@ -767,6 +782,7 @@ class NautilusUIClient:
         if budget < 0:
             raise ValueError("authority frozen allocated budget must be nonnegative")
         return (
+            epoch_id,
             allocation_version,
             allocation_config_hash,
             capital_adjustment_version,
@@ -778,9 +794,10 @@ class NautilusUIClient:
     def _validate_sizing_authority_response(
         cls,
         decision: dict[str, Any],
-        authority: tuple[int, str, int, Optional[str], Decimal],
+        authority: tuple[str, int, str, int, Optional[str], Decimal],
     ) -> None:
         fields = (
+            "authority_epoch_id",
             "authority_allocation_version",
             "authority_allocation_config_hash",
             "authority_capital_adjustment_version",
@@ -793,12 +810,15 @@ class NautilusUIClient:
                 "reservation decision omitted sizing authority fields: "
                 + ", ".join(missing)
             )
+        if decision.get("epoch_id") != authority[0]:
+            raise RuntimeError("reservation decision returned cross-authority epoch")
         response = cls._sizing_authority_identity(
-            allocation_version=decision[fields[0]],
-            allocation_config_hash=decision[fields[1]],
-            capital_adjustment_version=decision[fields[2]],
-            capital_adjustment_hash=decision[fields[3]],
-            frozen_allocated_budget=decision[fields[4]],
+            epoch_id=decision[fields[0]],
+            allocation_version=decision[fields[1]],
+            allocation_config_hash=decision[fields[2]],
+            capital_adjustment_version=decision[fields[3]],
+            capital_adjustment_hash=decision[fields[4]],
+            frozen_allocated_budget=decision[fields[5]],
             required=True,
         )
         if response != authority:
@@ -987,6 +1007,7 @@ class NautilusUIClient:
         order_class: str,
         side: str,
         desired_quantity: Decimal,
+        authority_epoch_id: str,
         authority_allocation_version: int,
         authority_allocation_config_hash: str,
         authority_capital_adjustment_version: int,
@@ -1004,6 +1025,7 @@ class NautilusUIClient:
                 positive=True,
             )
             authority = self._sizing_authority_identity(
+                epoch_id=authority_epoch_id,
                 allocation_version=authority_allocation_version,
                 allocation_config_hash=authority_allocation_config_hash,
                 capital_adjustment_version=authority_capital_adjustment_version,
@@ -1063,6 +1085,7 @@ class NautilusUIClient:
         side: str,
         desired_quantity: Decimal,
         expires_at: datetime,
+        authority_epoch_id: str,
         authority_allocation_version: int,
         authority_allocation_config_hash: str,
         authority_capital_adjustment_version: int,
@@ -1080,6 +1103,7 @@ class NautilusUIClient:
         expiry = self._require_aware_datetime("expires_at", expires_at)
         try:
             authority = self._sizing_authority_identity(
+                epoch_id=authority_epoch_id,
                 allocation_version=authority_allocation_version,
                 allocation_config_hash=authority_allocation_config_hash,
                 capital_adjustment_version=authority_capital_adjustment_version,
@@ -1131,6 +1155,7 @@ class NautilusUIClient:
         side: str,
         desired_quantity: Decimal,
         expires_at: datetime,
+        authority_epoch_id: str,
         authority_allocation_version: int,
         authority_allocation_config_hash: str,
         authority_capital_adjustment_version: int,
@@ -1153,6 +1178,7 @@ class NautilusUIClient:
                 order_class=order_class,
                 side=side,
                 desired_quantity=desired_quantity,
+                authority_epoch_id=authority_epoch_id,
                 authority_allocation_version=authority_allocation_version,
                 authority_allocation_config_hash=authority_allocation_config_hash,
                 authority_capital_adjustment_version=authority_capital_adjustment_version,
@@ -1189,6 +1215,7 @@ class NautilusUIClient:
             side=side,
             desired_quantity=desired_quantity,
             expires_at=expires_at,
+            authority_epoch_id=authority_epoch_id,
             authority_allocation_version=authority_allocation_version,
             authority_allocation_config_hash=authority_allocation_config_hash,
             authority_capital_adjustment_version=authority_capital_adjustment_version,

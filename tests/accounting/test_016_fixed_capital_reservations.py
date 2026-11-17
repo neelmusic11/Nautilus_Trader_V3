@@ -436,6 +436,7 @@ def test_reservation_decision_is_identity_complete_shared_and_unit_explicit():
     assert "function public._strategy_reservation_decision" in compact
     for marker in (
         "strategy_entry_authority_evidence",
+        "authority_epoch_id",
         "authority_allocation_version",
         "authority_allocation_config_hash",
         "authority_capital_adjustment_version",
