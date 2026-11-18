@@ -206,6 +206,20 @@ PHASE4_TASK43_CORE_TESTS=(
   nautilus_core/tests/integration_tests/adapters/binance/test_execution_spot.py
 )
 
+PHASE4_TASK45_MANAGER_TESTS=(
+  tests/accounting/test_capital_adjustment_api.py
+  tests/accounting/test_strategy_wallet_api.py
+  tests/test_capital_summary_core_projection.py
+  tests/test_sdk_settings.py
+  tests/test_p1_05_role_separation_grants.py
+)
+
+PHASE4_TASK45_FRONTEND_TESTS=(
+  tests/test_frontend_build.py
+  tests/test_capital_summary_core_projection.py
+  tests/test_sdk_settings.py
+)
+
 PHASE4_TASK44_NT_SOURCE_SHA256=(
   "nui/sdk/client.py=e1bac4f628b47766c3979aed38ddd94637adb1b6cbac1a442dc9bbd6dd49427f"
   "tests/accounting/test_strategy_accounting_client.py=6254c942b22f14b01d6579969a04306493b5663079b4ac6b3fc80f2202f0f8d7"
@@ -285,6 +299,18 @@ PHASE4_TASK45_NT_SOURCE_SHA256=(
   "tests/test_sdk_settings.py=685bf59a4e06fd288adbc413af2988ae369f90c345c3d4ce247ad1c51e6fd71c"
   "tests/ui/accounting_strategy_wallets_manager.spec.js=47624297b5978a0323b074194a026e81010e95b626416366cb46ba0eb8413abb"
   "tests/ui/manager_db_fixture_server.py=179951d949eea3cb5db716a1ac1d80fbb9b815779d8b4a5afa09cf199d564a15"
+)
+
+PHASE4_TASK46_NT_BUILD_INPUT_SHA256=(
+  ".dockerignore=bc2b60c2ce7f6a255d7c5daec5bf4a7f2f603a816de49011b43e84e852abe915"
+  "runner/Dockerfile=b23551af733257779769c4ce1e13ea8131fcebab38c140a92f3c3e917be48563"
+  "nui/manager/Dockerfile=79eddbb0f2b43b3ba8716fc2918e82a3087342c910124591d56ebfcb6d2626cf"
+  "nui/manager/requirements.txt=4f03b67827f95b64dd2c11eb166f8c9bd5fa6c979753c89f4693b9cce595ac6a"
+  "nui/manager/static/v3/package.json=b3dd3cc6bb726ffb0b2bf751b43158abab8318193eba0f747809b8c1bebbf712"
+  "nui/manager/static/v3/package-lock.json=8af32064ab363e5538fa9daf2451c66e70ef11f5f223a646a32b7f841d4b7377"
+  "nui/manager/static/v3/.babelrc.json=da49b2f14c2e3c1c4724968d2db920861557065ab7f76c7db947659a9684773c"
+  "ops/telegram-relay/Dockerfile=7da52970abe72216ddefab39f426d8955aded87474e8d8b18c3bc5c5951894d0"
+  "ops/telegram-relay/requirements.txt=804c3fd485abddb4287aadc189d5c644d3d709f9da7e8eee24027284063ab41f"
 )
 
 PHASE4_OPERATOR_OVERLAY_CHECKPOINTS=(
@@ -450,9 +476,9 @@ list_phase3() {
   print_command python3 -m pytest -q "${PHASE3_RESET_TESTS[@]}"
   echo "phase3-core (Task 3.1 collected; runner build: NT_CORE_BUILD_MODE=release-wheel)"
   printf '  path: %s\n' "${PHASE3_CORE_TESTS[@]}"
-  echo "phase3-task44-core-reuse (same HEAD and validated provenance labels)"
-  print_command docker image inspect nt-v3-accounting-task44:current-NT-short-head
-  echo "  standalone fallback only when the exact Task 4.4 image is absent"
+  echo "phase3-task46-runner-reuse (same HEAD and validated provenance labels)"
+  print_command docker image inspect nt-v3-accounting-task46-runner:current-NT-short-head
+  echo "  standalone fallback only when the exact Task 4.6 runner is absent"
   print_command ./scripts/build-nautilus-wheel.sh
   print_command docker build --build-arg NT_CORE_BUILD_MODE=release-wheel \
     -f runner/Dockerfile .
@@ -528,10 +554,40 @@ list_phase4() {
   echo "phase4-task43-sdk (Task 4.3A collected)"
   printf '  path: %s\n' nui/sdk/client.py "${PHASE4_TASK43_SDK_TESTS[@]}"
   print_command python3 -m pytest -q "${PHASE4_TASK43_SDK_TESTS[@]}"
+  echo "phase4-task45-manager-backend (Task 4.5 API/Telegram contracts)"
+  printf '  path: %s\n' "${PHASE4_TASK45_MANAGER_TESTS[@]}"
+  print_command python3 -m pytest -q "${PHASE4_TASK45_MANAGER_TESTS[@]}"
+  echo "phase4-task45-frontend-build (Task 4.5 deterministic dist)"
+  print_command npm --prefix nui/manager/static/v3 run build
+  echo "phase4-task45-frontend-contract (Task 4.5 source/dist/settings)"
+  printf '  path: %s\n' "${PHASE4_TASK45_FRONTEND_TESTS[@]}"
+  print_command python3 -m pytest -q "${PHASE4_TASK45_FRONTEND_TESTS[@]}"
+  echo "phase4-task45-ui (Task 4.5 full mandatory screenshot protocol)"
+  printf '  path: %s\n' tests/ui/accounting_strategy_wallets_manager.spec.js
+  print_command npx playwright test --config tests/ui/playwright.config.js \
+    tests/ui/accounting_strategy_wallets_manager.spec.js
   echo "phase4-task8-income-identity (account namespace + incomeType + tranId)"
   printf '  path: %s\n' "${PHASE4_TASK8_IDENTITY_TESTS[@]}"
   print_command python3 -m pytest -q "${PHASE4_TASK8_IDENTITY_TESTS[@]}"
-  echo "phase4-task44-core-wheel (Task 4.4E; exactly one final wheel)"
+  echo "phase4-task46-manager-image (Task 4.6; one exact manager/NUI image)"
+  print_command docker build \
+    --build-arg NTV3_BUILD_COMMIT=current-NT-HEAD \
+    --build-arg NTV3_BUILD_BRANCH=codex/binance-accounting-phase4-integration \
+    --build-arg NTV3_BUILD_DATE=current-release-UTC \
+    --build-arg NTV3_BUILD_SOURCE=accounting-phase4-task46 \
+    --label ntv3.build.input_tree_sha256=current-clean-HEAD-tree-sha256 \
+    --label ntv3.release.component=manager \
+    --tag nt-v3-accounting-task46-manager:current-NT-short-head \
+    --file nui/manager/Dockerfile .
+  echo "phase4-task46-telegram-relay-image (Task 4.6; one exact relay image)"
+  print_command docker build \
+    --label org.opencontainers.image.revision=current-NT-HEAD \
+    --label org.opencontainers.image.source=accounting-phase4-task46 \
+    --label ntv3.build.input_tree_sha256=current-clean-HEAD-tree-sha256 \
+    --label ntv3.release.component=telegram-relay \
+    --tag nt-v3-accounting-task46-telegram-relay:current-NT-short-head \
+    --file ops/telegram-relay/Dockerfile .
+  echo "phase4-task46-runner-wheel (Task 4.6; exactly one final wheel)"
   printf '  build input: %s\n' \
     scripts/build-nautilus-wheel.sh runner/Dockerfile \
     runner/Dockerfile.ntcore-wheel runner/release-build-materials.env \
@@ -539,23 +595,42 @@ list_phase4() {
     nautilus_core
   print_command bash scripts/test-accounting-release.sh --verify-build-inputs phase4
   print_command ./scripts/build-nautilus-wheel.sh
-  echo "phase4-task44-core-image (Task 4.4E; exact release wheel image)"
+  echo "phase4-task46-runner-image (Task 4.6; exact release wheel image)"
   print_command docker build \
     --build-arg NT_CORE_BUILD_MODE=release-wheel \
     --build-arg NTV3_BUILD_COMMIT=current-NT-HEAD \
     --build-arg NTV3_BUILD_INPUT_TREE_SHA256=current-clean-HEAD-tree-sha256 \
     --build-arg NTV3_BUILD_MATERIALS_SHA256=current-materials-sha256 \
     --build-arg NTV3_BUILD_WHEEL_SHA256=current-wheel-sha256 \
-    --build-arg NTV3_BUILD_SOURCE=accounting-phase4-task44 \
-    --tag nt-v3-accounting-task44:current-NT-short-head \
+    --build-arg NTV3_BUILD_SOURCE=accounting-phase4-task46 \
+    --label ntv3.release.component=runner \
+    --tag nt-v3-accounting-task46-runner:current-NT-short-head \
     --file runner/Dockerfile .
-  echo "phase4-task44-installed-wheel (Task 4.3B collected; Task 4.4E final /tmp importlib origin proof)"
+  echo "phase4-task46-installed-wheel (Task 4.3B collected; Task 4.6 /tmp importlib origin proof)"
   print_command docker run --rm --user 0 \
     --volume "${ROOT_DIR}/nautilus_core/tests:/opt/ntv3-venv/lib/python3.12/site-packages/tests:ro" \
     --volume "${ROOT_DIR}/nui:/release-test-deps/nui:ro" \
     --workdir /tmp --entrypoint /bin/sh \
-    nt-v3-accounting-task44:current-NT-short-head \
+    nt-v3-accounting-task46-runner:current-NT-short-head \
     -c 'python -c "import nautilus_trader.adapters.binance.config; import nautilus_trader.adapters.binance.execution; import nautilus_trader.adapters.binance.futures.execution; import nautilus_trader.execution.messages" && python -m pytest -q -p no:cacheprovider --import-mode=importlib /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_config_validation.py /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_futures.py /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_futures_margin_type.py /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_spot.py'
+  echo "phase4-task46-component-content (exact manager/NUI and relay hashes/imports)"
+  printf '  manager image path: %s\n' \
+    /app/alembic/versions/016_fixed_capital_reservations.py \
+    /app/nui/manager/accounting_admin.py \
+    /app/nui/manager/routers/accounting.py \
+    /app/nui/manager/routers/reports.py \
+    /app/nui/sdk/settings.py \
+    /app/nui/manager/static/v3/data/nt_data.js \
+    /app/nui/manager/static/v3/components/v3_app.jsx \
+    /app/nui/manager/static/v3/components/v3_ext.jsx \
+    /app/nui/manager/static/v3/dist/v3_app.js \
+    /app/nui/manager/static/v3/dist/v3_ext.js
+  printf '  relay image path: %s\n' /app/queries.py /app/bot_handler.py \
+    /app/nui/sdk/settings.py
+  print_command docker run --rm --workdir /tmp --env PYTHONPATH=/app \
+    --entrypoint python \
+    nt-v3-accounting-task46-telegram-relay:current-NT-short-head \
+    -c 'import bot_handler, queries; assert bot_handler._fmt_usdt("0") == "$+0.00"; print(queries.__file__)'
   echo "phase4-task44-source-manifest (Task 4.4 NT-V3 immutable source identities)"
   for checkpoint in "${PHASE4_TASK44_NT_SOURCE_SHA256[@]}"; do
     printf '  sha256: %s\n' "$checkpoint"
@@ -568,11 +643,10 @@ list_phase4() {
   for checkpoint in "${PHASE4_TASK45_NT_SOURCE_SHA256[@]}"; do
     printf '  sha256: %s\n' "$checkpoint"
   done
-  echo "phase4-later-task-checkpoint (Task 4.6+ checkpoint; not collected)"
-  if [[ ${#PHASE4_CHECKPOINT_ABSENT[@]} -gt 0 ]]; then
-    printf '  path: %s\n' "${PHASE4_CHECKPOINT_ABSENT[@]}"
-  fi
-  local checkpoint
+  echo "phase4-task46-source-manifest (Task 4.6 collected)"
+  for checkpoint in "${PHASE4_TASK46_NT_BUILD_INPUT_SHA256[@]}"; do
+    printf '  sha256: %s\n' "$checkpoint"
+  done
   print_command bash scripts/test-accounting-release.sh --check-planned phase4
 }
 
@@ -626,6 +700,7 @@ check_phase4_planned_artifacts() {
   local materialized=()
   local changed=()
   local task44_changed=()
+  local task46_changed=()
   local checkpoint relative expected actual digest_output
   local strategies_status
   if [[ -z "${STRATEGIES_REPO:-}" ]]; then
@@ -681,9 +756,21 @@ check_phase4_planned_artifacts() {
     actual="${digest_output%% *}"
     [[ "$actual" != "$expected" ]] && changed+=("$relative")
   done
+  for checkpoint in "${PHASE4_TASK46_NT_BUILD_INPUT_SHA256[@]}"; do
+    relative="${checkpoint%%=*}"
+    expected="${checkpoint#*=}"
+    if [[ ! -f "$ROOT_DIR/$relative" ]]; then
+      task46_changed+=("$relative (missing)")
+      continue
+    fi
+    digest_output="$(sha256sum -- "$ROOT_DIR/$relative")"
+    actual="${digest_output%% *}"
+    [[ "$actual" != "$expected" ]] && task46_changed+=("$relative")
+  done
   if [[ ${#task44_changed[@]} -eq 0 \
      && ${#materialized[@]} -eq 0 \
-     && ${#changed[@]} -eq 0 ]]; then
+     && ${#changed[@]} -eq 0 \
+     && ${#task46_changed[@]} -eq 0 ]]; then
     return 0
   fi
   if [[ ${#task44_changed[@]} -ne 0 ]]; then
@@ -693,6 +780,10 @@ check_phase4_planned_artifacts() {
   if [[ ${#materialized[@]} -ne 0 || ${#changed[@]} -ne 0 ]]; then
     echo "Phase 4 Task 4.5 source manifest is stale; review source drift before claiming it passes:" >&2
     printf '  %s\n' "${materialized[@]}" "${changed[@]}" >&2
+  fi
+  if [[ ${#task46_changed[@]} -ne 0 ]]; then
+    echo "Phase 4 Task 4.6 build-input manifest is stale; review source drift before claiming it passes:" >&2
+    printf '  %s\n' "${task46_changed[@]}" >&2
   fi
   return 5
 }
@@ -813,6 +904,10 @@ BUILD_INPUT_TREE_SHA256="${BUILD_INPUT_TREE_SHA256:-not-participating}"
 BUILD_MATERIALS_SHA256="not-participating"
 RELEASE_CONTEXT=""
 CORE_RELEASE_RESULT="not-participating"
+MANAGER_IMAGE="not-participating"
+MANAGER_IMAGE_ID="not-participating"
+RELAY_IMAGE="not-participating"
+RELAY_IMAGE_ID="not-participating"
 
 mkdir -p "$EVIDENCE_DIR"
 {
@@ -855,7 +950,7 @@ mkdir -p "$EVIDENCE_DIR"
       echo "- Phase 4 Task 4.3C wheel/image proof: \`COLLECTED\`"
       echo "- Phase 4 Task 4.4 entry/lifecycle/release integration: \`COLLECTED\`"
       echo "- Phase 4 Task 4.5 manager/NUI/Telegram controls: \`COLLECTED\`"
-      echo "- Phase 4 Task 4.6+: \`CHECKPOINT ONLY (not collected)\`"
+      echo "- Phase 4 Task 4.6 exact-head release artifacts: \`COLLECTED\`"
     fi
   else
     echo "- Runner build mode: \`NT_CORE_BUILD_MODE=local\`"
@@ -874,7 +969,7 @@ finish_evidence() {
   trap - EXIT
   set +e
   if [[ -n "$RELEASE_CONTEXT" \
-     && "$RELEASE_CONTEXT" == /tmp/ntv3-task44-release.* \
+     && "$RELEASE_CONTEXT" == /tmp/ntv3-task46-release.* \
      && -d "$RELEASE_CONTEXT" ]]; then
     rm -rf -- "$RELEASE_CONTEXT"
   fi
@@ -905,6 +1000,10 @@ finish_evidence() {
       echo "- Build input tree SHA-256: \`$BUILD_INPUT_TREE_SHA256\`"
       echo "- Build materials SHA-256: \`$BUILD_MATERIALS_SHA256\`"
       echo "- Image source label: \`$IMAGE_SOURCE\`"
+      echo "- Manager image: \`$MANAGER_IMAGE\`"
+      echo "- Manager image ID: \`$MANAGER_IMAGE_ID\`"
+      echo "- Telegram relay image: \`$RELAY_IMAGE\`"
+      echo "- Telegram relay image ID: \`$RELAY_IMAGE_ID\`"
     fi
     echo "- Core release provenance: \`$CORE_RELEASE_RESULT\`"
     echo "- Image revision: \`$IMAGE_REVISION\`"
@@ -979,37 +1078,38 @@ run_phase4_task44_strategies() {
   STRATEGY_SECTION_RESULT="PASSED (Phase 4 Task 4.4; clean stable checkout)"
 }
 
-reuse_phase4_task44_image() {
-  local candidate="nt-v3-accounting-task44:$SHORT_COMMIT"
+reuse_phase4_task46_runner() {
+  local candidate="nt-v3-accounting-task46-runner:$SHORT_COMMIT"
   local inspect_output expected_tree
   local image_id image_source image_commit image_mode image_tree
-  local image_materials image_wheel
+  local image_materials image_wheel image_component
 
   if ! inspect_output="$(docker image inspect --format \
-    '{{.Id}}|{{ index .Config.Labels "org.opencontainers.image.source" }}|{{ index .Config.Labels "org.opencontainers.image.revision" }}|{{ index .Config.Labels "ntv3.nt_core.build_mode" }}|{{ index .Config.Labels "ntv3.build.input_tree_sha256" }}|{{ index .Config.Labels "ntv3.build.materials_sha256" }}|{{ index .Config.Labels "ntv3.build.wheel_sha256" }}' \
+    '{{.Id}}|{{ index .Config.Labels "org.opencontainers.image.source" }}|{{ index .Config.Labels "org.opencontainers.image.revision" }}|{{ index .Config.Labels "ntv3.nt_core.build_mode" }}|{{ index .Config.Labels "ntv3.build.input_tree_sha256" }}|{{ index .Config.Labels "ntv3.build.materials_sha256" }}|{{ index .Config.Labels "ntv3.build.wheel_sha256" }}|{{ index .Config.Labels "ntv3.release.component" }}' \
     "$candidate" 2>&1)"; then
     if [[ "$inspect_output" == *"No such image"* ]]; then
       return 1
     fi
-    echo "Unable to inspect candidate Task 4.4 image $candidate: $inspect_output" >&2
+    echo "Unable to inspect candidate Task 4.6 runner $candidate: $inspect_output" >&2
     return 6
   fi
 
   IFS='|' read -r image_id image_source image_commit image_mode image_tree \
-    image_materials image_wheel <<< "$inspect_output"
+    image_materials image_wheel image_component <<< "$inspect_output"
   expected_tree="$(release_tree_sha256)"
   if [[ ! "$expected_tree" =~ ^[a-f0-9]{64}$ ]]; then
-    echo "Unable to calculate the Phase 3 input tree for Task 4.4 image reuse" >&2
+    echo "Unable to calculate the Phase 3 input tree for Task 4.6 runner reuse" >&2
     return 6
   fi
   if [[ ! "$image_id" =~ ^sha256:[a-f0-9]{64}$ \
-     || "$image_source" != "accounting-phase4-task44" \
+     || "$image_source" != "accounting-phase4-task46" \
      || "$image_commit" != "$NT_COMMIT" \
      || "$image_mode" != "release-wheel" \
      || "$image_tree" != "$expected_tree" \
      || ! "$image_materials" =~ ^[a-f0-9]{64}$ \
-     || ! "$image_wheel" =~ ^[a-f0-9]{64}$ ]]; then
-    echo "Phase 3 found Task 4.4 image with invalid provenance: image=$candidate id=$image_id source=$image_source commit=$image_commit mode=$image_mode tree=$image_tree expected_tree=$expected_tree materials=$image_materials wheel=$image_wheel" >&2
+     || ! "$image_wheel" =~ ^[a-f0-9]{64}$ \
+     || "$image_component" != "runner" ]]; then
+    echo "Phase 3 found Task 4.6 runner with invalid provenance: image=$candidate id=$image_id source=$image_source commit=$image_commit mode=$image_mode tree=$image_tree expected_tree=$expected_tree materials=$image_materials wheel=$image_wheel component=$image_component" >&2
     return 6
   fi
 
@@ -1019,7 +1119,7 @@ reuse_phase4_task44_image() {
   BUILD_INPUT_TREE_SHA256="$image_tree"
   BUILD_MATERIALS_SHA256="$image_materials"
   WHEEL_SHA256="$image_wheel"
-  CORE_RELEASE_RESULT="REUSED (validated Task 4.4 release image)"
+  CORE_RELEASE_RESULT="REUSED (validated Task 4.6 runner image)"
   echo "reused release image: $CORE_IMAGE"
   echo "reused release image digest: $IMAGE_REVISION"
   echo "reused release image source: $IMAGE_SOURCE"
@@ -1028,6 +1128,59 @@ reuse_phase4_task44_image() {
   echo "reused release image input tree sha256: $BUILD_INPUT_TREE_SHA256"
   echo "reused release image materials sha256: $BUILD_MATERIALS_SHA256"
   echo "reused release image wheel sha256: $WHEEL_SHA256"
+}
+
+verify_task46_image_file() {
+  local image="$1"
+  local source_path="$2"
+  local image_path="$3"
+  local expected_output expected actual_output actual
+
+  expected_output="$(sha256sum -- "$ROOT_DIR/$source_path")"
+  expected="${expected_output%% *}"
+  actual_output="$(docker run --rm --entrypoint sha256sum "$image" "$image_path")"
+  actual="${actual_output%% *}"
+  if [[ "$actual" != "$expected" ]]; then
+    echo "Task 4.6 image content mismatch: image=$image path=$image_path expected=$expected actual=$actual" >&2
+    return 6
+  fi
+  echo "verified image content: $image $image_path $actual"
+}
+
+verify_task46_component_content() {
+  local relative
+  local manager_paths=(
+    alembic/versions/016_fixed_capital_reservations.py
+    nui/manager/accounting_admin.py
+    nui/manager/routers/accounting.py
+    nui/manager/routers/reports.py
+    nui/sdk/settings.py
+    nui/manager/static/v3/data/nt_data.js
+    nui/manager/static/v3/components/v3_app.jsx
+    nui/manager/static/v3/components/v3_ext.jsx
+    nui/manager/static/v3/dist/v3_app.js
+    nui/manager/static/v3/dist/v3_ext.js
+  )
+  for relative in "${manager_paths[@]}"; do
+    verify_task46_image_file "$MANAGER_IMAGE" "$relative" "/app/$relative"
+  done
+  verify_task46_image_file "$RELAY_IMAGE" \
+    ops/telegram-relay/queries.py /app/queries.py
+  verify_task46_image_file "$RELAY_IMAGE" \
+    ops/telegram-relay/bot_handler.py /app/bot_handler.py
+  verify_task46_image_file "$RELAY_IMAGE" \
+    nui/sdk/settings.py /app/nui/sdk/settings.py
+  docker run --rm --workdir /tmp --env PYTHONPATH=/app \
+    --entrypoint python "$RELAY_IMAGE" -c '
+import bot_handler
+import queries
+
+assert bot_handler.__file__ == "/app/bot_handler.py", bot_handler.__file__
+assert queries.__file__ == "/app/queries.py", queries.__file__
+assert bot_handler._fmt_usdt("0") == "$+0.00"
+print(bot_handler.__file__)
+print(queries.__file__)
+'
 }
 
 if [[ "$PHASE" == "phase4" ]]; then
@@ -1054,6 +1207,19 @@ if [[ "$PHASE" == "phase4" ]]; then
   run_child phase4-task43-sdk \
     python3 -m pytest -q "${PHASE4_TASK43_SDK_TESTS[@]}"
 
+  run_child phase4-task45-manager-backend \
+    python3 -m pytest -q "${PHASE4_TASK45_MANAGER_TESTS[@]}"
+
+  run_child phase4-task45-frontend-build \
+    npm --prefix nui/manager/static/v3 run build
+
+  run_child phase4-task45-frontend-contract \
+    python3 -m pytest -q "${PHASE4_TASK45_FRONTEND_TESTS[@]}"
+
+  run_child phase4-task45-ui \
+    npx playwright test --config tests/ui/playwright.config.js \
+      tests/ui/accounting_strategy_wallets_manager.spec.js
+
   run_phase4_task44_strategies
 
   run_child phase4-task8-income-identity \
@@ -1064,8 +1230,60 @@ if [[ "$PHASE" == "phase4" ]]; then
     echo "NT-V3 build input tree changed before wheel build" >&2
     exit 6
   fi
-  RELEASE_CONTEXT="$(mktemp -d /tmp/ntv3-task44-release.XXXXXX)"
+  RELEASE_CONTEXT="$(mktemp -d /tmp/ntv3-task46-release.XXXXXX)"
   git archive --format=tar "$NT_COMMIT" | tar -xf - -C "$RELEASE_CONTEXT"
+
+  MANAGER_IMAGE="nt-v3-accounting-task46-manager:$SHORT_COMMIT"
+  run_child phase4-task46-manager-image \
+    docker build \
+      --build-arg NTV3_BUILD_COMMIT="$NT_COMMIT" \
+      --build-arg NTV3_BUILD_BRANCH=codex/binance-accounting-phase4-integration \
+      --build-arg NTV3_BUILD_DATE="$RUN_UTC" \
+      --build-arg NTV3_BUILD_SOURCE=accounting-phase4-task46 \
+      --label ntv3.build.input_tree_sha256="$BUILD_INPUT_TREE_SHA256" \
+      --label ntv3.release.component=manager \
+      --tag "$MANAGER_IMAGE" \
+      --file "$RELEASE_CONTEXT/nui/manager/Dockerfile" \
+      "$RELEASE_CONTEXT"
+  MANAGER_INSPECT="$(docker image inspect --format \
+    '{{.Id}}|{{ index .Config.Labels "org.opencontainers.image.source" }}|{{ index .Config.Labels "org.opencontainers.image.revision" }}|{{ index .Config.Labels "ntv3.build.input_tree_sha256" }}|{{ index .Config.Labels "ntv3.release.component" }}' \
+    "$MANAGER_IMAGE")"
+  IFS='|' read -r MANAGER_IMAGE_ID MANAGER_SOURCE MANAGER_COMMIT \
+    MANAGER_INPUT_TREE MANAGER_COMPONENT <<< "$MANAGER_INSPECT"
+  if [[ ! "$MANAGER_IMAGE_ID" =~ ^sha256:[a-f0-9]{64}$ \
+     || "$MANAGER_SOURCE" != "accounting-phase4-task46" \
+     || "$MANAGER_COMMIT" != "$NT_COMMIT" \
+     || "$MANAGER_INPUT_TREE" != "$BUILD_INPUT_TREE_SHA256" \
+     || "$MANAGER_COMPONENT" != "manager" ]]; then
+    echo "Task 4.6 manager image provenance mismatch: id=$MANAGER_IMAGE_ID source=$MANAGER_SOURCE commit=$MANAGER_COMMIT tree=$MANAGER_INPUT_TREE component=$MANAGER_COMPONENT" >&2
+    exit 6
+  fi
+
+  RELAY_IMAGE="nt-v3-accounting-task46-telegram-relay:$SHORT_COMMIT"
+  run_child phase4-task46-telegram-relay-image \
+    docker build \
+      --label org.opencontainers.image.revision="$NT_COMMIT" \
+      --label org.opencontainers.image.created="$RUN_UTC" \
+      --label org.opencontainers.image.source=accounting-phase4-task46 \
+      --label ntv3.build.branch=codex/binance-accounting-phase4-integration \
+      --label ntv3.build.input_tree_sha256="$BUILD_INPUT_TREE_SHA256" \
+      --label ntv3.release.component=telegram-relay \
+      --tag "$RELAY_IMAGE" \
+      --file "$RELEASE_CONTEXT/ops/telegram-relay/Dockerfile" \
+      "$RELEASE_CONTEXT"
+  RELAY_INSPECT="$(docker image inspect --format \
+    '{{.Id}}|{{ index .Config.Labels "org.opencontainers.image.source" }}|{{ index .Config.Labels "org.opencontainers.image.revision" }}|{{ index .Config.Labels "ntv3.build.input_tree_sha256" }}|{{ index .Config.Labels "ntv3.release.component" }}' \
+    "$RELAY_IMAGE")"
+  IFS='|' read -r RELAY_IMAGE_ID RELAY_SOURCE RELAY_COMMIT \
+    RELAY_INPUT_TREE RELAY_COMPONENT <<< "$RELAY_INSPECT"
+  if [[ ! "$RELAY_IMAGE_ID" =~ ^sha256:[a-f0-9]{64}$ \
+     || "$RELAY_SOURCE" != "accounting-phase4-task46" \
+     || "$RELAY_COMMIT" != "$NT_COMMIT" \
+     || "$RELAY_INPUT_TREE" != "$BUILD_INPUT_TREE_SHA256" \
+     || "$RELAY_COMPONENT" != "telegram-relay" ]]; then
+    echo "Task 4.6 relay image provenance mismatch: id=$RELAY_IMAGE_ID source=$RELAY_SOURCE commit=$RELAY_COMMIT tree=$RELAY_INPUT_TREE component=$RELAY_COMPONENT" >&2
+    exit 6
+  fi
 
   RELEASE_ARCH="$(dpkg --print-architecture 2>/dev/null || uname -m)"
   case "$RELEASE_ARCH" in
@@ -1087,7 +1305,7 @@ if [[ "$PHASE" == "phase4" ]]; then
     printf '  %s\n' "${RELEASE_BUILD_MATERIAL[@]}" >&2
     exit 6
   fi
-  run_child phase4-task44-core-wheel \
+  run_child phase4-task46-runner-wheel \
     "$RELEASE_CONTEXT/scripts/build-nautilus-wheel.sh"
 
   WHEEL_FILES=("$RELEASE_OUTPUT_DIR"/nautilus_trader-*.whl)
@@ -1123,18 +1341,19 @@ if [[ "$PHASE" == "phase4" ]]; then
     exit 6
   fi
 
-  CORE_IMAGE="nt-v3-accounting-task44:$SHORT_COMMIT"
+  CORE_IMAGE="nt-v3-accounting-task46-runner:$SHORT_COMMIT"
   IMAGE_REVISION="pending:$CORE_IMAGE"
-  run_child phase4-task44-core-image \
+  run_child phase4-task46-runner-image \
     docker build \
       --build-arg NT_CORE_BUILD_MODE=release-wheel \
       --build-arg NTV3_BUILD_COMMIT="$NT_COMMIT" \
       --build-arg NTV3_BUILD_BRANCH=codex/binance-accounting-phase4-integration \
       --build-arg NTV3_BUILD_DATE="$RUN_UTC" \
-      --build-arg NTV3_BUILD_SOURCE=accounting-phase4-task44 \
+      --build-arg NTV3_BUILD_SOURCE=accounting-phase4-task46 \
       --build-arg NTV3_BUILD_INPUT_TREE_SHA256="$BUILD_INPUT_TREE_SHA256" \
       --build-arg NTV3_BUILD_MATERIALS_SHA256="$BUILD_MATERIALS_SHA256" \
       --build-arg NTV3_BUILD_WHEEL_SHA256="$WHEEL_SHA256" \
+      --label ntv3.release.component=runner \
       --tag "$CORE_IMAGE" \
       --file "$RELEASE_CONTEXT/runner/Dockerfile" \
       "$RELEASE_CONTEXT"
@@ -1145,13 +1364,15 @@ if [[ "$PHASE" == "phase4" ]]; then
   IMAGE_INPUT_TREE="$(docker image inspect --format '{{ index .Config.Labels "ntv3.build.input_tree_sha256" }}' "$CORE_IMAGE")"
   IMAGE_MATERIALS="$(docker image inspect --format '{{ index .Config.Labels "ntv3.build.materials_sha256" }}' "$CORE_IMAGE")"
   IMAGE_WHEEL="$(docker image inspect --format '{{ index .Config.Labels "ntv3.build.wheel_sha256" }}' "$CORE_IMAGE")"
-  if [[ "$IMAGE_SOURCE" != "accounting-phase4-task44" \
+  IMAGE_COMPONENT="$(docker image inspect --format '{{ index .Config.Labels "ntv3.release.component" }}' "$CORE_IMAGE")"
+  if [[ "$IMAGE_SOURCE" != "accounting-phase4-task46" \
      || "$IMAGE_COMMIT" != "$NT_COMMIT" \
      || "$IMAGE_BUILD_MODE" != "release-wheel" \
      || "$IMAGE_INPUT_TREE" != "$BUILD_INPUT_TREE_SHA256" \
      || "$IMAGE_MATERIALS" != "$BUILD_MATERIALS_SHA256" \
-     || "$IMAGE_WHEEL" != "$WHEEL_SHA256" ]]; then
-    echo "Task 4.4 release image provenance mismatch: source=$IMAGE_SOURCE commit=$IMAGE_COMMIT mode=$IMAGE_BUILD_MODE tree=$IMAGE_INPUT_TREE materials=$IMAGE_MATERIALS wheel=$IMAGE_WHEEL" >&2
+     || "$IMAGE_WHEEL" != "$WHEEL_SHA256" \
+     || "$IMAGE_COMPONENT" != "runner" ]]; then
+    echo "Task 4.6 runner image provenance mismatch: source=$IMAGE_SOURCE commit=$IMAGE_COMMIT mode=$IMAGE_BUILD_MODE tree=$IMAGE_INPUT_TREE materials=$IMAGE_MATERIALS wheel=$IMAGE_WHEEL component=$IMAGE_COMPONENT" >&2
     exit 6
   fi
   echo "release image: $CORE_IMAGE"
@@ -1162,7 +1383,7 @@ if [[ "$PHASE" == "phase4" ]]; then
   echo "release image input tree sha256: $IMAGE_INPUT_TREE"
   echo "release image materials sha256: $IMAGE_MATERIALS"
   echo "release image wheel sha256: $IMAGE_WHEEL"
-  CORE_RELEASE_RESULT="BUILT (Task 4.4 release wheel/image)"
+  CORE_RELEASE_RESULT="BUILT (Task 4.6 exact runner/manager/relay images)"
 
   PHASE4_INSTALLED_WHEEL_SCRIPT='
 export PYTHONPATH=/release-test-deps
@@ -1192,7 +1413,7 @@ exec python -m pytest -q -p no:cacheprovider --import-mode=importlib \
   /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_futures_margin_type.py \
   /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_spot.py
 '
-  run_child phase4-task44-installed-wheel \
+  run_child phase4-task46-installed-wheel \
     docker run --rm --user 0 \
       --volume "$ROOT_DIR/nautilus_core/tests:/opt/ntv3-venv/lib/python3.12/site-packages/tests:ro" \
       --volume "$ROOT_DIR/nui:/release-test-deps/nui:ro" \
@@ -1200,6 +1421,10 @@ exec python -m pytest -q -p no:cacheprovider --import-mode=importlib \
       --entrypoint /bin/sh \
       "$CORE_IMAGE" \
       -c "$PHASE4_INSTALLED_WHEEL_SCRIPT"
+
+  verify_nt_release_source "$NT_COMMIT"
+  run_child phase4-task46-component-content \
+    verify_task46_component_content
 
   exit 0
 fi
@@ -1253,20 +1478,20 @@ if [[ "$PHASE" == "phase3" ]]; then
       "${PHASE3_UI_TESTS[@]}"
 
   echo
-  echo "== phase3-task44-core-reuse =="
-  print_command docker image inspect "nt-v3-accounting-task44:$SHORT_COMMIT"
-  if reuse_phase4_task44_image; then
-    PHASE3_REUSED_TASK44=1
+  echo "== phase3-task46-runner-reuse =="
+  print_command docker image inspect "nt-v3-accounting-task46-runner:$SHORT_COMMIT"
+  if reuse_phase4_task46_runner; then
+    PHASE3_REUSED_TASK46=1
   else
     PHASE3_REUSE_STATUS=$?
     if [[ "$PHASE3_REUSE_STATUS" -ne 1 ]]; then
       exit "$PHASE3_REUSE_STATUS"
     fi
-    PHASE3_REUSED_TASK44=0
-    echo "exact Task 4.4 image is absent; using standalone Phase 3 fallback"
+    PHASE3_REUSED_TASK46=0
+    echo "exact Task 4.6 runner is absent; using standalone Phase 3 fallback"
   fi
 
-  if [[ "$PHASE3_REUSED_TASK44" -eq 0 ]]; then
+  if [[ "$PHASE3_REUSED_TASK46" -eq 0 ]]; then
     run_child phase3-core-wheel \
       ./scripts/build-nautilus-wheel.sh
 

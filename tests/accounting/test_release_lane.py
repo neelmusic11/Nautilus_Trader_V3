@@ -251,7 +251,7 @@ def test_phase4_lane_orders_current_revision_015_before_revision_016(
     )
 
 
-def test_phase4_plan_collects_task44_and_checkpoints_later_tasks(
+def test_phase4_plan_collects_task46_exact_release_artifacts(
     repo_root: Path,
 ) -> None:
     result = subprocess.run(
@@ -272,10 +272,17 @@ def test_phase4_plan_collects_task44_and_checkpoints_later_tasks(
         "phase4-reuse-do-not-create",
         "phase4-fixed-capital-reservations",
         "phase4-task43-sdk",
-        "phase4-task44-core-wheel",
-        "phase4-task44-core-image",
-        "phase4-task44-installed-wheel",
-        "phase4-later-task-checkpoint",
+        "phase4-task45-manager-backend",
+        "phase4-task45-frontend-build",
+        "phase4-task45-frontend-contract",
+        "phase4-task45-ui",
+        "phase4-task46-manager-image",
+        "phase4-task46-telegram-relay-image",
+        "phase4-task46-runner-wheel",
+        "phase4-task46-runner-image",
+        "phase4-task46-installed-wheel",
+        "phase4-task46-component-content",
+        "phase4-task46-source-manifest",
     ):
         assert section in result.stdout
     for collected_path in (
@@ -310,7 +317,13 @@ def test_phase4_plan_collects_task44_and_checkpoints_later_tasks(
     assert "Task 4.5 collected" in result.stdout
     assert "CAPITAL_RESERVATION_MODE" in result.stdout
     assert "NT_CORE_BUILD_MODE=release-wheel" in result.stdout
-    assert "NTV3_BUILD_SOURCE=accounting-phase4-task44" in result.stdout
+    assert "NTV3_BUILD_SOURCE=accounting-phase4-task46" in result.stdout
+    for tag in (
+        "nt-v3-accounting-task46-runner:current-NT-short-head",
+        "nt-v3-accounting-task46-manager:current-NT-short-head",
+        "nt-v3-accounting-task46-telegram-relay:current-NT-short-head",
+    ):
+        assert tag in result.stdout
     assert "--workdir /tmp" in result.stdout
     assert "--import-mode=importlib" in result.stdout
     assert "nautilus_trader.adapters.binance.config" in result.stdout
@@ -322,6 +335,7 @@ def test_phase4_plan_collects_task44_and_checkpoints_later_tasks(
     assert "strategies.d/ns4dca-ctl.yml config" in result.stdout
     assert "strategies.d/_TEMPLATE_DO_NOT_RUN.yml.example config" in result.stdout
     assert "fleet propagation is Task 4.7 deployment work" in result.stdout
+    assert "phase4-later-task-checkpoint" not in result.stdout
     for operator_overlay in (
         "at-v11-ho.yml",
         "s3-machete-v8b.yml",
@@ -452,7 +466,35 @@ def test_phase4_task45_manifest_records_every_changed_input(repo_root: Path) -> 
         assert f"sha256: {relative}={digest}" in result.stdout
 
 
-def test_phase4_task44_runs_real_strategy_boundaries_before_single_build(
+def test_phase4_task46_manifest_records_every_image_build_input(
+    repo_root: Path,
+) -> None:
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--list", "phase4"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "phase4-task46-source-manifest (Task 4.6 collected)" in result.stdout
+    for relative in (
+        ".dockerignore",
+        "runner/Dockerfile",
+        "nui/manager/Dockerfile",
+        "nui/manager/requirements.txt",
+        "nui/manager/static/v3/package.json",
+        "nui/manager/static/v3/package-lock.json",
+        "nui/manager/static/v3/.babelrc.json",
+        "ops/telegram-relay/Dockerfile",
+        "ops/telegram-relay/requirements.txt",
+    ):
+        digest = hashlib.sha256((repo_root / relative).read_bytes()).hexdigest()
+        assert f"sha256: {relative}={digest}" in result.stdout
+
+
+def test_phase4_task46_runs_every_preartifact_boundary_before_single_builds(
     repo_root: Path,
 ) -> None:
     result = subprocess.run(
@@ -474,21 +516,39 @@ def test_phase4_task44_runs_real_strategy_boundaries_before_single_build(
         "tests/test_strategy_accounting_entry_paths.py",
         "tests/test_s6_live_stop_regressions.py",
         "tests/test_s11_order_cancel_coverage.py",
-        "phase4-task44-core-wheel",
-        "phase4-task44-core-image",
-        "phase4-task44-installed-wheel",
-        "NTV3_BUILD_SOURCE=accounting-phase4-task44",
+        "phase4-task45-manager-backend",
+        "tests/accounting/test_strategy_wallet_api.py",
+        "phase4-task45-frontend-build",
+        "tests/test_frontend_build.py",
+        "phase4-task45-ui",
+        "tests/ui/accounting_strategy_wallets_manager.spec.js",
+        "phase4-task46-manager-image",
+        "phase4-task46-telegram-relay-image",
+        "phase4-task46-runner-wheel",
+        "phase4-task46-runner-image",
+        "phase4-task46-installed-wheel",
+        "NTV3_BUILD_SOURCE=accounting-phase4-task46",
     ):
         assert marker in result.stdout
-    assert result.stdout.index("phase4-task44-strategies") < result.stdout.index(
-        "phase4-task44-core-wheel"
-    )
+    first_build = result.stdout.index("phase4-task46-manager-image")
+    for preartifact in (
+        "phase4-task44-strategies",
+        "phase4-task45-manager-backend",
+        "phase4-task45-frontend-build",
+        "phase4-task45-frontend-contract",
+        "phase4-task45-ui",
+    ):
+        assert result.stdout.index(preartifact) < first_build
     assert result.stdout.count("./scripts/build-nautilus-wheel.sh") == 1
     assert result.stdout.count("--file runner/Dockerfile") == 1
-    assert "Task 4.4+ checkpoint" not in result.stdout
+    assert result.stdout.count("--file nui/manager/Dockerfile") == 1
+    assert result.stdout.count("--file ops/telegram-relay/Dockerfile") == 1
+    assert ":latest" not in "\n".join(
+        line for line in result.stdout.splitlines() if "task46" in line
+    )
 
 
-def test_phase3_reuses_exact_task44_release_before_standalone_fallback(
+def test_phase3_reuses_exact_task46_runner_before_standalone_fallback(
     repo_root: Path,
 ) -> None:
     lane = (repo_root / "scripts/test-accounting-release.sh").read_text()
@@ -502,31 +562,36 @@ def test_phase3_reuses_exact_task44_release_before_standalone_fallback(
 
     assert result.returncode == 0, result.stderr
     for marker in (
-        "phase3-task44-core-reuse",
-        "nt-v3-accounting-task44:current-NT-short-head",
+        "phase3-task46-runner-reuse",
+        "nt-v3-accounting-task46-runner:current-NT-short-head",
         "same HEAD and validated provenance labels",
-        "standalone fallback only when the exact Task 4.4 image is absent",
+        "standalone fallback only when the exact Task 4.6 runner is absent",
     ):
         assert marker in result.stdout
     for marker in (
-        "reuse_phase4_task44_image",
+        "reuse_phase4_task46_runner",
         "org.opencontainers.image.revision",
         "ntv3.nt_core.build_mode",
         "ntv3.build.input_tree_sha256",
         "ntv3.build.materials_sha256",
         "ntv3.build.wheel_sha256",
-        "accounting-phase4-task44",
-        "REUSED (validated Task 4.4 release image)",
+        "accounting-phase4-task46",
+        "REUSED (validated Task 4.6 runner image)",
     ):
         assert marker in lane
     phase3 = lane.split('if [[ "$PHASE" == "phase3" ]]', 2)[-1]
-    assert phase3.index("reuse_phase4_task44_image") < phase3.index(
+    reuse = lane.split("reuse_phase4_task46_runner()", 1)[1].split(
+        '\nif [[ "$PHASE" == "phase4" ]]', 1
+    )[0]
+    assert phase3.index("reuse_phase4_task46_runner") < phase3.index(
         "phase3-core-wheel"
     )
-    assert "Phase 3 found Task 4.4 image with invalid provenance" in lane
+    assert "Phase 3 found Task 4.6 runner with invalid provenance" in lane
+    assert '"ntv3.release.component"' in reuse
+    assert '"$image_component" != "runner"' in reuse
 
 
-def test_task44_image_tests_mount_only_nui_as_read_only_test_dependency(
+def test_task46_runner_tests_mount_only_nui_as_read_only_test_dependency(
     repo_root: Path,
 ) -> None:
     lane = (repo_root / "scripts/test-accounting-release.sh").read_text()
@@ -544,7 +609,7 @@ def test_task44_image_tests_mount_only_nui_as_read_only_test_dependency(
         '--volume "$ROOT_DIR/nui:/release-test-deps/nui:ro"'
     ) == 2
     assert lane.count("export PYTHONPATH=/release-test-deps") == 2
-    phase4_image_test = lane.split("run_child phase4-task44-installed-wheel", 1)[1]
+    phase4_image_test = lane.split("run_child phase4-task46-installed-wheel", 1)[1]
     phase4_image_test = phase4_image_test.split("exit 0", 1)[0]
     phase3_image_test = lane.split("run_child phase3-core-tests", 1)[1]
     phase3_image_test = phase3_image_test.split('if [[ -n "${STRATEGIES_REPO:-}" ]]', 1)[0]
@@ -575,6 +640,45 @@ def test_phase4_task44_checkpoint_accepts_final_source_manifests(
     )
 
     assert result.returncode == 0, result.stderr
+
+
+def test_phase4_task46_uses_one_archive_and_proves_component_content(
+    repo_root: Path,
+) -> None:
+    lane = (repo_root / "scripts/test-accounting-release.sh").read_text()
+    phase4_start = lane.rindex('\nif [[ "$PHASE" == "phase4" ]]; then\n')
+    phase3_start = lane.index('\nif [[ "$PHASE" == "phase3" ]]; then\n', phase4_start)
+    phase4 = lane[phase4_start:phase3_start]
+
+    assert phase4.count('git archive --format=tar "$NT_COMMIT"') == 1
+    assert phase4.count('verify_nt_release_source "$NT_COMMIT"') == 3
+    assert "mktemp -d /tmp/ntv3-task46-release.XXXXXX" in phase4
+    for component in ("runner", "manager", "telegram-relay"):
+        assert f'nt-v3-accounting-task46-{component}:$SHORT_COMMIT' in phase4
+    for label in (
+        "org.opencontainers.image.revision",
+        "org.opencontainers.image.source",
+        "ntv3.build.input_tree_sha256",
+        "ntv3.release.component",
+    ):
+        assert label in phase4
+    for embedded in (
+        "/app/alembic/versions/016_fixed_capital_reservations.py",
+        "/app/nui/manager/accounting_admin.py",
+        "/app/nui/manager/routers/accounting.py",
+        "/app/nui/manager/routers/reports.py",
+        "/app/nui/sdk/settings.py",
+        "/app/nui/manager/static/v3/data/nt_data.js",
+        "/app/nui/manager/static/v3/components/v3_app.jsx",
+        "/app/nui/manager/static/v3/components/v3_ext.jsx",
+        "/app/nui/manager/static/v3/dist/v3_app.js",
+        "/app/nui/manager/static/v3/dist/v3_ext.js",
+        "/app/queries.py",
+        "/app/bot_handler.py",
+    ):
+        assert embedded in lane
+    assert "bot_handler._fmt_usdt" in lane
+    assert "queries.__file__" in lane
 
 
 def test_phase4_nt_build_gate_rejects_dirty_and_untracked_inputs(
