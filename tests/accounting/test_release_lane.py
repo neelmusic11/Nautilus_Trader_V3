@@ -251,7 +251,7 @@ def test_phase4_lane_orders_current_revision_015_before_revision_016(
     )
 
 
-def test_phase4_plan_collects_task43_and_checkpoints_later_tasks(
+def test_phase4_plan_collects_task44_and_checkpoints_later_tasks(
     repo_root: Path,
 ) -> None:
     result = subprocess.run(
@@ -268,13 +268,13 @@ def test_phase4_plan_collects_task43_and_checkpoints_later_tasks(
         "phase4-compose",
         "phase4-compose-tracked-s11",
         "phase4-compose-runner-template",
-        "phase4-strategies",
+        "phase4-task44-strategies",
         "phase4-reuse-do-not-create",
         "phase4-fixed-capital-reservations",
         "phase4-task43-sdk",
-        "phase4-task43-core-wheel",
-        "phase4-task43-core-image",
-        "phase4-task43-installed-wheel",
+        "phase4-task44-core-wheel",
+        "phase4-task44-core-image",
+        "phase4-task44-installed-wheel",
         "phase4-later-task-checkpoint",
     ):
         assert section in result.stdout
@@ -307,10 +307,10 @@ def test_phase4_plan_collects_task43_and_checkpoints_later_tasks(
     assert "Task 4.3P collected" in result.stdout
     assert "Task 4.3A collected" in result.stdout
     assert "Task 4.3B collected" in result.stdout
-    assert "Task 4.4+ checkpoint" in result.stdout
+    assert "Task 4.5+ checkpoint" in result.stdout
     assert "CAPITAL_RESERVATION_MODE" in result.stdout
     assert "NT_CORE_BUILD_MODE=release-wheel" in result.stdout
-    assert "NTV3_BUILD_SOURCE=accounting-phase4-task43" in result.stdout
+    assert "NTV3_BUILD_SOURCE=accounting-phase4-task44" in result.stdout
     assert "--workdir /tmp" in result.stdout
     assert "--import-mode=importlib" in result.stdout
     assert "nautilus_trader.adapters.binance.config" in result.stdout
@@ -363,6 +363,108 @@ def test_phase4_task43_manifest_records_current_source_hashes(repo_root: Path) -
     ):
         digest = hashlib.sha256((repo_root / relative).read_bytes()).hexdigest()
         assert f"sha256: {relative}={digest}" in result.stdout
+
+
+def test_phase4_task44_manifest_records_every_changed_source(
+    repo_root: Path,
+) -> None:
+    strategies_repo = Path(
+        "/home/neelesh/.config/superpowers/worktrees/"
+        "Nautilus_Strategies/binance-accounting-phase4-integration"
+    )
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--list", "phase4"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    nt_sources = (
+        "alembic/versions/016_fixed_capital_reservations.py",
+        "nautilus_core/nautilus_trader/adapters/binance/execution.py",
+        "nautilus_core/nautilus_trader/adapters/binance/futures/execution.py",
+        "nautilus_core/nautilus_trader/execution/engine.pyx",
+        "nautilus_core/nautilus_trader/live/execution_engine.py",
+        "nui/sdk/client.py",
+        "scripts/role-separation-grants.sql",
+    )
+    strategy_sources = (
+        "strategies/S3/S3_MacheteV8b_Binance/MacheteV8b_NT.py",
+        "strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py",
+        "strategies/S5/S5_ElliotV5HO_30m_Binance/ElliotV5HO_30m_NT.py",
+        "strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py",
+        "strategies/S8/S8_ElliotV5HO_5m_Binance/ElliotV5HO_5m_NT.py",
+        "strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py",
+        "strategies/run.py",
+        "strategies/shared/fill_handlers.py",
+        "strategies/shared/futures_risk.py",
+        "strategies/shared/nui_bridge_actor.py",
+        "strategies/shared/order_sizing.py",
+        "strategies/shared/strategy_capital.py",
+    )
+    for relative in nt_sources:
+        digest = hashlib.sha256((repo_root / relative).read_bytes()).hexdigest()
+        assert f"sha256: {relative}={digest}" in result.stdout
+    for relative in strategy_sources:
+        digest = hashlib.sha256((strategies_repo / relative).read_bytes()).hexdigest()
+        assert f"sha256: Nautilus_Strategies/{relative}={digest}" in result.stdout
+
+
+def test_phase4_task44_runs_real_strategy_boundaries_before_single_build(
+    repo_root: Path,
+) -> None:
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--list", "phase4"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    for marker in (
+        "phase4-task44-strategies",
+        "phase4-task8-income-identity",
+        "tests/accounting/test_binance_income_identity_evidence.py",
+        "tests/test_fixed_capital_authorization.py",
+        "tests/test_capital_reservation_lifecycle.py",
+        "tests/test_futures_risk.py",
+        "tests/test_strategy_accounting_entry_paths.py",
+        "tests/test_s6_live_stop_regressions.py",
+        "tests/test_s11_order_cancel_coverage.py",
+        "phase4-task44-core-wheel",
+        "phase4-task44-core-image",
+        "phase4-task44-installed-wheel",
+        "NTV3_BUILD_SOURCE=accounting-phase4-task44",
+    ):
+        assert marker in result.stdout
+    assert result.stdout.index("phase4-task44-strategies") < result.stdout.index(
+        "phase4-task44-core-wheel"
+    )
+    assert result.stdout.count("./scripts/build-nautilus-wheel.sh") == 1
+    assert result.stdout.count("--file runner/Dockerfile") == 1
+    assert "Task 4.4+ checkpoint" not in result.stdout
+
+
+def test_phase4_task44_checkpoint_accepts_final_source_manifests(
+    repo_root: Path,
+) -> None:
+    strategies_repo = (
+        "/home/neelesh/.config/superpowers/worktrees/"
+        "Nautilus_Strategies/binance-accounting-phase4-integration"
+    )
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--check-planned", "phase4"],
+        cwd=repo_root,
+        env={**os.environ, "STRATEGIES_REPO": strategies_repo},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
 
 
 def test_phase4_nt_build_gate_rejects_dirty_and_untracked_inputs(
@@ -484,6 +586,51 @@ def test_phase4_nt_build_gate_allows_only_forensics_and_reports_tree(
 
     assert result.returncode == 0, result.stderr
     assert f"build input tree sha256: {expected_digest}" in result.stdout
+
+
+def test_phase4_nt_build_gate_rejects_ignored_prior_build_material(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    fixture = tmp_path / "nt-release-prior-build"
+    fixture.mkdir()
+    lane = fixture / "scripts/test-accounting-release.sh"
+    lane.parent.mkdir()
+    lane.write_text((repo_root / "scripts/test-accounting-release.sh").read_text())
+    (fixture / ".gitignore").write_text("runner/wheelhouse/\n")
+    subprocess.run(["git", "init", "-q"], cwd=fixture, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "release-gate@example.invalid"],
+        cwd=fixture,
+        check=True,
+    )
+    subprocess.run(
+        ["git", "config", "user.name", "Release Gate"],
+        cwd=fixture,
+        check=True,
+    )
+    subprocess.run(["git", "add", "."], cwd=fixture, check=True)
+    subprocess.run(["git", "commit", "-qm", "fixture"], cwd=fixture, check=True)
+    prior_wheel = fixture / "runner/wheelhouse/amd64/prior.whl"
+    prior_wheel.parent.mkdir(parents=True)
+    prior_wheel.write_text("unexpected prior artifact\n")
+
+    result = subprocess.run(
+        [
+            "bash",
+            "scripts/test-accounting-release.sh",
+            "--verify-build-inputs",
+            "phase4",
+        ],
+        cwd=fixture,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert "unexpected pre-existing build material" in result.stderr.lower()
+    assert "runner/wheelhouse/amd64/prior.whl" in result.stderr
 
 
 def test_task43_release_build_is_pinned_and_release_stage_is_rust_free(
@@ -786,7 +933,7 @@ def test_phase4_plan_defers_operator_overlay_mutation_to_deployment(
         assert overlay in task47
 
 
-def test_phase4_checkpoint_rejects_changed_task43_artifact(
+def test_phase4_checkpoint_rejects_changed_task44_artifact(
     repo_root: Path,
     tmp_path: Path,
 ) -> None:
@@ -808,7 +955,7 @@ def test_phase4_checkpoint_rejects_changed_task43_artifact(
         check=False,
     )
     assert result.returncode != 0
-    assert "Phase 4 Task 4.3 source manifest is stale" in result.stderr
+    assert "Phase 4 Task 4.4 source manifest is stale" in result.stderr
     assert "nui/sdk/client.py" in result.stderr
 
 

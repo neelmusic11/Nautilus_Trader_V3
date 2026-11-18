@@ -160,10 +160,22 @@ PHASE4_SETTINGS_TESTS=(
   tests/accounting/test_release_lane.py
 )
 
-PHASE4_STRATEGIES_TESTS=(
+PHASE4_TASK44_STRATEGIES_TESTS=(
+  tests/test_fixed_capital_authorization.py
+  tests/test_capital_reservation_lifecycle.py
+  tests/test_futures_risk.py
+  tests/test_order_sizing.py
+  tests/test_phase3_fill_funding_evidence.py
+  tests/test_s11_order_cancel_coverage.py
+  tests/test_s6_live_stop_regressions.py
   tests/test_strategy_accounting_runner.py
   tests/test_strategy_capital_config.py
   tests/test_strategy_accounting_entry_paths.py
+  strategies/shared/tests/test_fill_handlers.py
+  strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py
+  strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py
+  strategies/S8/S8_ElliotV5HO_5m_Binance/tests/test_regime_integration.py
+  strategies/S8/S8_ElliotV5HO_5m_Binance/tests/test_regime_leverage.py
 )
 
 PHASE4_TASK42_TESTS=(
@@ -178,28 +190,42 @@ PHASE4_TASK43_SDK_TESTS=(
   tests/accounting/test_strategy_accounting_client.py
 )
 
+PHASE4_TASK8_IDENTITY_TESTS=(
+  tests/accounting/test_binance_income_identity_evidence.py
+  tests/accounting/test_binance_income_source.py
+  tests/accounting/test_observation_coordinator.py
+  tests/accounting/test_futures_ledger.py
+)
+
 PHASE4_TASK43_CORE_TESTS=(
+  nautilus_core/tests/unit_tests/execution/test_engine.py
+  nautilus_core/tests/unit_tests/live/test_execution_engine.py
   nautilus_core/tests/integration_tests/adapters/binance/test_config_validation.py
   nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures.py
   nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures_margin_type.py
   nautilus_core/tests/integration_tests/adapters/binance/test_execution_spot.py
 )
 
-PHASE4_TASK43_SOURCE_SHA256=(
-  "alembic/versions/016_fixed_capital_reservations.py=896e455c1dd0776cc68fb045105c5386a85fffe32ba0513b7f7430839f823367"
-  "scripts/role-separation-grants.sql=0f84444751ef8f3aa3c6683cfbbbd6b6447d6230106b79cfbcdb372f13914e34"
-  "tests/accounting/test_016_fixed_capital_reservations.py=408b0057c2ab42e8822e5b8ce6f4cee27b25295ada6135602b62a02e032f4f39"
-  "tests/accounting/test_reservation_concurrency_pg.py=282acf834a1c3882e208b8881a2a439972cc1f303b520c32ae888f896cd60c1b"
-  "tests/test_p1_05_role_separation_grants.py=708639f2375a866d785ca3845f44d9440952e20e5a7a5ee12d50dc40558f026e"
-  "nui/sdk/client.py=30986c3655f802beb802693a15101cbf2226050d347d9a84e5dd9c39ab41e344"
-  "tests/accounting/test_strategy_accounting_client.py=8abac2c8197a3894a0d6916fa0ea115ed994668eafd05ff0997195fb2ffe9bc5"
+PHASE4_TASK44_NT_SOURCE_SHA256=(
+  "alembic/versions/016_fixed_capital_reservations.py=1f73e3550b96779281ba7006e4cc3e65b88e98a65c08d0d954fb00b09fafb933"
+  "scripts/role-separation-grants.sql=ff5134c46e7275f297b9ac71b197a7e26447b36a2c30adacb42d85ca5af4c0aa"
+  "tests/accounting/test_016_fixed_capital_reservations.py=d00c3ffac75d3210cb6801b76e1e1284a209fa235e6ef2cd1172b1553254f462"
+  "tests/accounting/test_reservation_concurrency_pg.py=cc490db1b73514a5cd005c524e161277ff177cd843cec62ad06807f0a5e605c1"
+  "tests/test_p1_05_role_separation_grants.py=5cacd9b6d54be50d9f47dca8b1a9162eb78f6a9dd5d577916332df7b853a32f5"
+  "nui/sdk/client.py=e1bac4f628b47766c3979aed38ddd94637adb1b6cbac1a442dc9bbd6dd49427f"
+  "tests/accounting/test_strategy_accounting_client.py=6254c942b22f14b01d6579969a04306493b5663079b4ac6b3fc80f2202f0f8d7"
   "nautilus_core/nautilus_trader/adapters/binance/config.py=3bffc78ea74b6713d58f81a888d4c598390da4c243994a13c679c21b09efa778"
-  "nautilus_core/nautilus_trader/adapters/binance/execution.py=997f9a4b637b9ad3e7f27bdec86af78ba33e5df2220d6e90404ef5e0216db2f4"
-  "nautilus_core/nautilus_trader/adapters/binance/futures/execution.py=94822df57046fc222882c3db31d59f8d8c8215a800d57044cae3575c1df4ea8e"
+  "nautilus_core/nautilus_trader/adapters/binance/execution.py=de8205c493814d86d8599310de7474b42d9c8d797461c6c5dbfe2d1533f14c7f"
+  "nautilus_core/nautilus_trader/adapters/binance/futures/execution.py=7c6bd0a2d8ce4d5501c69ab5fdaff4b68240ae5866d2682b8246cf58d5b65132"
+  "nautilus_core/nautilus_trader/execution/engine.pyx=1f64d73bce05c6dce7f113c1e90b41cf813dde9d6e6a955b11814250db1ace07"
+  "nautilus_core/nautilus_trader/live/execution_engine.py=81f211fc3f6d0784d4f93559c9ec325e2bedcc3621c133b2ceaa027f2f39c988"
   "nautilus_core/tests/integration_tests/adapters/binance/test_config_validation.py=6db78e1c47978c8af975dc55c7f38919dab6f85364c785b9d27d8a9eafa3609b"
-  "nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures.py=5b34b090a9ff396ecd63c2904a69a720d13a7bf6441f3ae792779506fd46be6b"
+  "nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures.py=f9bf5cb4f87e1e0caf071ad9155f4b58f6edb84c59dee3689db9c9997e28ba1a"
   "nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures_margin_type.py=0ba7a914f3092fdbcd4f65b88c84bcdd2baa2496cad3a969e698e1e2526740a9"
-  "nautilus_core/tests/integration_tests/adapters/binance/test_execution_spot.py=b342fee55af2ef102cee8dd808cd248da7c435bcda3abcc5b5b8ecc429de1587"
+  "nautilus_core/tests/integration_tests/adapters/binance/test_execution_spot.py=6b6fcdaa4c0e2639405f371a80b2d4a707ef6038b6ca6285d812a32922260003"
+  "nautilus_core/tests/unit_tests/execution/test_engine.py=6ac144c1cc2838511ca72016662f463bd4d006cc330d7410f27a07de92a5a198"
+  "nautilus_core/tests/unit_tests/live/test_execution_engine.py=3567edbc8a81709c15f5fab2265a32ffc1646a9d10974dcffcd5744cc2ec0b53"
+  "tests/test_sdk_force_exit_cache_authoritative.py=d32ec3699f0bbeede1cf843f3a1030d8af1802638a41f4ffa91868f63342afbf"
   "scripts/build-nautilus-wheel.sh=52fbd6aa3f6fed1c36ac682f900c16b754f97bed8ba12d6b4148543a88a1a15f"
   "runner/Dockerfile=b23551af733257779769c4ce1e13ea8131fcebab38c140a92f3c3e917be48563"
   "runner/Dockerfile.ntcore-wheel=227929117bea01df740ccdefa071c21e1bcac322b67bd10727ae0172cbf7a90d"
@@ -207,6 +233,34 @@ PHASE4_TASK43_SOURCE_SHA256=(
   "runner/release-build-materials.env=d927d1db429bffd2c4678ee202af02c1b85b9c21dcfac66ad1931bed8a0d70ad"
   "runner/requirements-ntcore-build.lock=7665be65696c360377b97df8299cd50102ee749ecefb573a054436c84f4877ab"
   "runner/requirements-runtime.lock=d5d172c3c015505b33303b3514c531f6aa4ff62b4bf18d819915142fb911f2bb"
+)
+
+PHASE4_TASK44_STRATEGIES_SOURCE_SHA256=(
+  "strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py=0aa3308e5e8178ea71c40573a05f83de074f7a4ddbe64a07c9ad6f7825048000"
+  "strategies/S3/S3_MacheteV8b_Binance/MacheteV8b_NT.py=6827a969796bc79e94d3578f31ec38c4cbfc97ebee015e5aa371b3a85d6f57b1"
+  "strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py=fd843c051f4aeb1e86288260779a9a0e0ead5a867490f0dd5d5eb35882fd09ed"
+  "strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py=bbaa8a7e1e70ad15ae3227cb813d3506250cfb301b57310034da0ff19bb9385a"
+  "strategies/S5/S5_ElliotV5HO_30m_Binance/ElliotV5HO_30m_NT.py=fc353a0e6c5343dac85679cc00401a89f619e1b69b52bb830daab2dd35df30bd"
+  "strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py=013fce7fa2adfad95484ff78fd0c4ee8e739c8c3da25a00d741b45661bac09d2"
+  "strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py=10a951fa680719e49bf913ea5a99b4f416a6d42e422b84b50191908f5a86825c"
+  "strategies/S8/S8_ElliotV5HO_5m_Binance/ElliotV5HO_5m_NT.py=d10760888b5f9392d380bb580cf1f933d2551d2567de0303b119d8bc3f2ef81a"
+  "strategies/S8/S8_ElliotV5HO_5m_Binance/tests/test_regime_integration.py=0799884f880a670d1009be1a47cbda9d9a81b7aeb6602eb621b3785d9a4b6b90"
+  "strategies/run.py=a785c64467ec849579bbc2ec26b19d478248ca893535f6f76f4c1dc7f2a1ee35"
+  "strategies/shared/fill_handlers.py=f7d5ea716ab3abfab6c3f78981b6102c7d6a1903d2dd9e71fb112837017a8544"
+  "strategies/shared/futures_risk.py=f0ef187c070fe14b67b48ce2c7df63a98205b82ebab0583080f126c87b766a22"
+  "strategies/shared/nui_bridge_actor.py=c1b30587c8c8bf23baea72d6abfe170be7350b2c15d82943588737a9c3d26c14"
+  "strategies/shared/order_sizing.py=e041bd3ee2d8c42f9f5a3c069b43d85c38550823e9d2264fbd89ed8e0d43274c"
+  "strategies/shared/strategy_capital.py=ba76568b3337268bad90ab52574d663d41c0318d83f6d50fcfa51304b6876ae7"
+  "strategies/shared/tests/test_fill_handlers.py=86897afc9e61e809cbedbe785a1b824824435ed1660c039d3c59bfc3fe4a050a"
+  "tests/test_capital_reservation_lifecycle.py=3d034b73ae45a5fe4f64837e2afb908ff00cc4e90691ea21e14cc7a887676fd1"
+  "tests/test_fixed_capital_authorization.py=35a9797e7828ef99398824d0c1887a113e0e9920d8a28da6e919ede04db00428"
+  "tests/test_futures_risk.py=62a5201aadeb9331567770dcf53d09a8cad55a4de060d32c294441674b382cd7"
+  "tests/test_order_sizing.py=546ebfa9b04f41df0463b964113286b4557d6215a8432cbc202d37882d63fa32"
+  "tests/test_phase3_fill_funding_evidence.py=1725f857d65c4b0673f1e4b219ccb29c395d6473be5a7c3e52810805b9df4157"
+  "tests/test_s11_order_cancel_coverage.py=cb18eaf5bb11af494007c0dc43be7e4fd991ed98a6cb0f30fb7afaac0006924c"
+  "tests/test_s6_live_stop_regressions.py=65115e9ec9664477dbaca9ac269082be60b91c73c2f0f65a7be72bdc90fd6072"
+  "tests/test_strategy_accounting_entry_paths.py=4de5262ad79be30e299bd839375cebe0f9444cefd752773e11dd3dc918081f8d"
+  "tests/test_strategy_accounting_runner.py=9bbfec5910d4bd999854803a40729d3526ae1b054989527783da08ab55f57995"
 )
 
 PHASE4_CHECKPOINT_ABSENT=()
@@ -222,13 +276,6 @@ PHASE4_CHECKPOINT_EXISTING_SHA256=(
   "tests/ui/manager_db_fixture_server.py=7beac8ab96f9310ef79fe0c6e64a8ba969b547c6934b786d931dfa6f9ed3ff27"
   "ops/telegram-relay/queries.py=537ccb8df03bdab17ab32dbb2c80f819e96fdb1dad9add293d87c3423cac7eb7"
   "ops/telegram-relay/formatter.py=a1671ef4ac8c221f742ef8876df12658bfb02d2a9dda68d1f468bd1d80e62673"
-)
-
-PHASE4_STRATEGIES_CHECKPOINT_EXISTING_SHA256=(
-  "strategies/shared/strategy_capital.py=d02e0c3fff351c4e8410e4e9a8d63a29f33634b50a43d1e769aa5d0cd687a16e"
-  "strategies/shared/futures_risk.py=f332f776dd5c625e7b23627068653be17428c9504db49248d855be904b13d13a"
-  "strategies/shared/order_sizing.py=bb999e7037c4053d614bf33d577ddc368a6cbd4cd646b34ec6b43113223a0c02"
-  "strategies/run.py=4c9bd21b123739d7f0515e1347662240c43bc7ffeffdd230f192328322e838f5"
 )
 
 PHASE4_OPERATOR_OVERLAY_CHECKPOINTS=(
@@ -253,6 +300,7 @@ verify_nt_release_source() {
   local expected_head="${1:-}"
   local actual_head status_record status_code relative
   local dirty=()
+  local unexpected_build_material=()
 
   if ! git -C "$ROOT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     echo "NT-V3 release source is not a readable git checkout: $ROOT_DIR" >&2
@@ -285,6 +333,25 @@ verify_nt_release_source() {
   if [[ ${#dirty[@]} -ne 0 ]]; then
     echo "NT-V3 release source must be clean before provenance or build:" >&2
     printf '  %s\n' "${dirty[@]}" >&2
+    return 3
+  fi
+
+  while IFS= read -r -d '' relative; do
+    relative="${relative#"$ROOT_DIR/"}"
+    case "$relative" in
+      runner/wheelhouse/.gitkeep | \
+      runner/wheelhouse/amd64/nautilus_trader-*.whl | \
+      runner/wheelhouse/arm64/nautilus_trader-*.whl | \
+      runner/wheelhouse/amd64/ntcore-build-materials.txt | \
+      runner/wheelhouse/arm64/ntcore-build-materials.txt)
+        continue
+        ;;
+    esac
+    unexpected_build_material+=("$relative")
+  done < <(find "$ROOT_DIR/runner/wheelhouse" -type f -print0 2>/dev/null || true)
+  if [[ ${#unexpected_build_material[@]} -ne 0 ]]; then
+    echo "NT-V3 release source contains unexpected pre-existing build material:" >&2
+    printf '  %s\n' "${unexpected_build_material[@]}" >&2
     return 3
   fi
 
@@ -431,10 +498,10 @@ list_phase4() {
   for operator_overlay in "${PHASE4_OPERATOR_OVERLAY_CHECKPOINTS[@]}"; do
     printf '  operator overlay checkpoint: %s\n' "$operator_overlay"
   done
-  echo "phase4-strategies (Task 4.1 collected; STRATEGIES_REPO required)"
-  printf '  path: Nautilus_Strategies/%s\n' "${PHASE4_STRATEGIES_TESTS[@]}"
+  echo "phase4-task44-strategies (Task 4.4 shared/fill/risk/six-path; STRATEGIES_REPO required)"
+  printf '  path: Nautilus_Strategies/%s\n' "${PHASE4_TASK44_STRATEGIES_TESTS[@]}"
   print_command env PYTHONPATH='${STRATEGIES_REPO}' python3 -m pytest -q \
-    "${PHASE4_STRATEGIES_TESTS[@]}"
+    "${PHASE4_TASK44_STRATEGIES_TESTS[@]}"
   echo "phase4-reuse-do-not-create (Task 4.1 collected)"
   print_command python3 -m pytest -q \
     tests/accounting/test_release_lane.py::test_phase4_reuses_existing_capabilities_without_parallel_owners
@@ -449,7 +516,10 @@ list_phase4() {
   echo "phase4-task43-sdk (Task 4.3A collected)"
   printf '  path: %s\n' nui/sdk/client.py "${PHASE4_TASK43_SDK_TESTS[@]}"
   print_command python3 -m pytest -q "${PHASE4_TASK43_SDK_TESTS[@]}"
-  echo "phase4-task43-core-wheel (Task 4.3C collected; exactly one final wheel)"
+  echo "phase4-task8-income-identity (account namespace + incomeType + tranId)"
+  printf '  path: %s\n' "${PHASE4_TASK8_IDENTITY_TESTS[@]}"
+  print_command python3 -m pytest -q "${PHASE4_TASK8_IDENTITY_TESTS[@]}"
+  echo "phase4-task44-core-wheel (Task 4.4E; exactly one final wheel)"
   printf '  build input: %s\n' \
     scripts/build-nautilus-wheel.sh runner/Dockerfile \
     runner/Dockerfile.ntcore-wheel runner/release-build-materials.env \
@@ -457,36 +527,37 @@ list_phase4() {
     nautilus_core
   print_command bash scripts/test-accounting-release.sh --verify-build-inputs phase4
   print_command ./scripts/build-nautilus-wheel.sh
-  echo "phase4-task43-core-image (Task 4.3C collected; exact release wheel image)"
+  echo "phase4-task44-core-image (Task 4.4E; exact release wheel image)"
   print_command docker build \
     --build-arg NT_CORE_BUILD_MODE=release-wheel \
     --build-arg NTV3_BUILD_COMMIT=current-NT-HEAD \
     --build-arg NTV3_BUILD_INPUT_TREE_SHA256=current-clean-HEAD-tree-sha256 \
     --build-arg NTV3_BUILD_MATERIALS_SHA256=current-materials-sha256 \
     --build-arg NTV3_BUILD_WHEEL_SHA256=current-wheel-sha256 \
-    --build-arg NTV3_BUILD_SOURCE=accounting-phase4-task43 \
-    --tag nt-v3-accounting-task43:current-NT-short-head \
+    --build-arg NTV3_BUILD_SOURCE=accounting-phase4-task44 \
+    --tag nt-v3-accounting-task44:current-NT-short-head \
     --file runner/Dockerfile .
-  echo "phase4-task43-installed-wheel (Task 4.3B collected; Task 4.3C collected; /tmp importlib origin proof)"
+  echo "phase4-task44-installed-wheel (Task 4.3B collected; Task 4.4E final /tmp importlib origin proof)"
   print_command docker run --rm --user 0 \
     --volume "${ROOT_DIR}/nautilus_core/tests:/opt/ntv3-venv/lib/python3.12/site-packages/tests:ro" \
     --workdir /tmp --entrypoint /bin/sh \
-    nt-v3-accounting-task43:current-NT-short-head \
+    nt-v3-accounting-task44:current-NT-short-head \
     -c 'python -c "import nautilus_trader.adapters.binance.config; import nautilus_trader.adapters.binance.execution; import nautilus_trader.adapters.binance.futures.execution; import nautilus_trader.execution.messages" && python -m pytest -q -p no:cacheprovider --import-mode=importlib /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_config_validation.py /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_futures.py /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_futures_margin_type.py /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_spot.py'
-  echo "phase4-task43-source-manifest (Task 4.3P/A/B immutable source identities)"
-  for checkpoint in "${PHASE4_TASK43_SOURCE_SHA256[@]}"; do
+  echo "phase4-task44-source-manifest (Task 4.4 NT-V3 immutable source identities)"
+  for checkpoint in "${PHASE4_TASK44_NT_SOURCE_SHA256[@]}"; do
     printf '  sha256: %s\n' "$checkpoint"
   done
-  echo "phase4-later-task-checkpoint (Task 4.4+ checkpoint; not collected)"
+  echo "phase4-task44-strategies-source-manifest (Task 4.4 Strategies immutable source identities)"
+  for checkpoint in "${PHASE4_TASK44_STRATEGIES_SOURCE_SHA256[@]}"; do
+    printf '  sha256: Nautilus_Strategies/%s\n' "$checkpoint"
+  done
+  echo "phase4-later-task-checkpoint (Task 4.5+ checkpoint; not collected)"
   if [[ ${#PHASE4_CHECKPOINT_ABSENT[@]} -gt 0 ]]; then
     printf '  path: %s\n' "${PHASE4_CHECKPOINT_ABSENT[@]}"
   fi
   local checkpoint
   for checkpoint in "${PHASE4_CHECKPOINT_EXISTING_SHA256[@]}"; do
     printf '  existing path: %s\n' "${checkpoint%%=*}"
-  done
-  for checkpoint in "${PHASE4_STRATEGIES_CHECKPOINT_EXISTING_SHA256[@]}"; do
-    printf '  existing path: Nautilus_Strategies/%s\n' "${checkpoint%%=*}"
   done
   print_command bash scripts/test-accounting-release.sh --check-planned phase4
 }
@@ -540,7 +611,7 @@ check_phase3_planned_artifacts() {
 check_phase4_planned_artifacts() {
   local materialized=()
   local changed=()
-  local task43_changed=()
+  local task44_changed=()
   local checkpoint relative expected actual digest_output
   local strategies_status
   if [[ -z "${STRATEGIES_REPO:-}" ]]; then
@@ -562,16 +633,28 @@ check_phase4_planned_artifacts() {
   for relative in "${PHASE4_CHECKPOINT_ABSENT[@]}"; do
     [[ -e "$ROOT_DIR/$relative" ]] && materialized+=("$relative")
   done
-  for checkpoint in "${PHASE4_TASK43_SOURCE_SHA256[@]}"; do
+  for checkpoint in "${PHASE4_TASK44_NT_SOURCE_SHA256[@]}"; do
     relative="${checkpoint%%=*}"
     expected="${checkpoint#*=}"
     if [[ ! -f "$ROOT_DIR/$relative" ]]; then
-      task43_changed+=("$relative (missing)")
+      task44_changed+=("$relative (missing)")
       continue
     fi
     digest_output="$(sha256sum -- "$ROOT_DIR/$relative")"
     actual="${digest_output%% *}"
-    [[ "$actual" != "$expected" ]] && task43_changed+=("$relative")
+    [[ "$actual" != "$expected" ]] && task44_changed+=("$relative")
+  done
+  for checkpoint in "${PHASE4_TASK44_STRATEGIES_SOURCE_SHA256[@]}"; do
+    relative="${checkpoint%%=*}"
+    expected="${checkpoint#*=}"
+    if [[ ! -f "$STRATEGIES_REPO/$relative" ]]; then
+      task44_changed+=("Nautilus_Strategies/$relative (missing)")
+      continue
+    fi
+    digest_output="$(sha256sum -- "$STRATEGIES_REPO/$relative")"
+    actual="${digest_output%% *}"
+    [[ "$actual" != "$expected" ]] \
+      && task44_changed+=("Nautilus_Strategies/$relative")
   done
   for checkpoint in "${PHASE4_CHECKPOINT_EXISTING_SHA256[@]}"; do
     relative="${checkpoint%%=*}"
@@ -584,28 +667,17 @@ check_phase4_planned_artifacts() {
     actual="${digest_output%% *}"
     [[ "$actual" != "$expected" ]] && changed+=("$relative")
   done
-  for checkpoint in "${PHASE4_STRATEGIES_CHECKPOINT_EXISTING_SHA256[@]}"; do
-    relative="${checkpoint%%=*}"
-    expected="${checkpoint#*=}"
-    if [[ ! -f "$STRATEGIES_REPO/$relative" ]]; then
-      changed+=("Nautilus_Strategies/$relative (missing)")
-      continue
-    fi
-    digest_output="$(sha256sum -- "$STRATEGIES_REPO/$relative")"
-    actual="${digest_output%% *}"
-    [[ "$actual" != "$expected" ]] && changed+=("Nautilus_Strategies/$relative")
-  done
-  if [[ ${#task43_changed[@]} -eq 0 \
+  if [[ ${#task44_changed[@]} -eq 0 \
      && ${#materialized[@]} -eq 0 \
      && ${#changed[@]} -eq 0 ]]; then
     return 0
   fi
-  if [[ ${#task43_changed[@]} -ne 0 ]]; then
-    echo "Phase 4 Task 4.3 source manifest is stale; review source drift before claiming it passes:" >&2
-    printf '  %s\n' "${task43_changed[@]}" >&2
+  if [[ ${#task44_changed[@]} -ne 0 ]]; then
+    echo "Phase 4 Task 4.4 source manifest is stale; review source drift before claiming it passes:" >&2
+    printf '  %s\n' "${task44_changed[@]}" >&2
   fi
   if [[ ${#materialized[@]} -ne 0 || ${#changed[@]} -ne 0 ]]; then
-    echo "Phase 4 Task 4.4+ checkpoint is stale; integrate later-task artifacts into the lane before claiming it passes:" >&2
+    echo "Phase 4 Task 4.5+ checkpoint is stale; integrate later-task artifacts into the lane before claiming it passes:" >&2
     printf '  %s\n' "${materialized[@]}" "${changed[@]}" >&2
   fi
   return 5
@@ -766,7 +838,8 @@ mkdir -p "$EVIDENCE_DIR"
       echo "- Phase 4 Task 4.3A reservation SDK: \`COLLECTED\`"
       echo "- Phase 4 Task 4.3B compiled Binance fence: \`COLLECTED\`"
       echo "- Phase 4 Task 4.3C wheel/image proof: \`COLLECTED\`"
-      echo "- Phase 4 Task 4.4+: \`CHECKPOINT ONLY (not collected)\`"
+      echo "- Phase 4 Task 4.4 entry/lifecycle/release integration: \`COLLECTED\`"
+      echo "- Phase 4 Task 4.5+: \`CHECKPOINT ONLY (not collected)\`"
     fi
   else
     echo "- Runner build mode: \`NT_CORE_BUILD_MODE=local\`"
@@ -785,7 +858,7 @@ finish_evidence() {
   trap - EXIT
   set +e
   if [[ -n "$RELEASE_CONTEXT" \
-     && "$RELEASE_CONTEXT" == /tmp/ntv3-task43-release.* \
+     && "$RELEASE_CONTEXT" == /tmp/ntv3-task44-release.* \
      && -d "$RELEASE_CONTEXT" ]]; then
     rm -rf -- "$RELEASE_CONTEXT"
   fi
@@ -850,6 +923,45 @@ run_child() {
   "$@"
 }
 
+run_phase4_task44_strategies() {
+  if ! STRATEGIES_PRETEST_SHA="$(git -C "$STRATEGIES_REPO" rev-parse HEAD)"; then
+    STRATEGY_SECTION_RESULT="UNVERIFIED (pre-test HEAD unreadable)"
+    return 4
+  fi
+  if [[ "$STRATEGIES_PRETEST_SHA" != "$STRATEGIES_REFERENCE_SHA" ]]; then
+    STRATEGY_SECTION_RESULT="UNSTABLE (HEAD changed before tests)"
+    return 4
+  fi
+  STRATEGIES_PRETEST_STATUS="$(git -C "$STRATEGIES_REPO" status --porcelain)"
+  if [[ -n "$STRATEGIES_PRETEST_STATUS" ]]; then
+    STRATEGY_SECTION_RESULT="DIRTY (checkout dirty before tests)"
+    return 4
+  fi
+  pushd "$STRATEGIES_REPO" >/dev/null
+  STRATEGY_SECTION_RESULT="STARTED (Phase 4 Task 4.4 shared/fill/risk/six-path lane)"
+  if run_child phase4-task44-strategies \
+    env PYTHONPATH="$STRATEGIES_REPO" python3 -m pytest -q \
+      "${PHASE4_TASK44_STRATEGIES_TESTS[@]}"; then
+    STRATEGY_TEST_STATUS=0
+  else
+    STRATEGY_TEST_STATUS=$?
+  fi
+  popd >/dev/null
+  STRATEGIES_POSTTEST_SHA="$(git -C "$STRATEGIES_REPO" rev-parse HEAD)"
+  STRATEGIES_POSTTEST_STATUS="$(git -C "$STRATEGIES_REPO" status --porcelain)"
+  if [[ "$STRATEGIES_POSTTEST_SHA" != "$STRATEGIES_PRETEST_SHA" ]] \
+     || [[ -n "$STRATEGIES_POSTTEST_STATUS" ]]; then
+    STRATEGY_SECTION_RESULT="UNSTABLE (checkout changed during Phase 4 tests)"
+    return 4
+  fi
+  STRATEGIES_TESTED_SHA="$STRATEGIES_POSTTEST_SHA"
+  if [[ "$STRATEGY_TEST_STATUS" -ne 0 ]]; then
+    STRATEGY_SECTION_RESULT="FAILED (exit $STRATEGY_TEST_STATUS)"
+    return "$STRATEGY_TEST_STATUS"
+  fi
+  STRATEGY_SECTION_RESULT="PASSED (Phase 4 Task 4.4; clean stable checkout)"
+}
+
 if [[ "$PHASE" == "phase4" ]]; then
   run_child phase4-settings \
     python3 -m pytest -q "${PHASE4_SETTINGS_TESTS[@]}"
@@ -874,12 +986,17 @@ if [[ "$PHASE" == "phase4" ]]; then
   run_child phase4-task43-sdk \
     python3 -m pytest -q "${PHASE4_TASK43_SDK_TESTS[@]}"
 
+  run_phase4_task44_strategies
+
+  run_child phase4-task8-income-identity \
+    python3 -m pytest -q "${PHASE4_TASK8_IDENTITY_TESTS[@]}"
+
   verify_nt_release_source "$NT_COMMIT"
   if [[ "$BUILD_INPUT_TREE_SHA256" != "$INITIAL_BUILD_INPUT_TREE_SHA256" ]]; then
     echo "NT-V3 build input tree changed before wheel build" >&2
     exit 6
   fi
-  RELEASE_CONTEXT="$(mktemp -d /tmp/ntv3-task43-release.XXXXXX)"
+  RELEASE_CONTEXT="$(mktemp -d /tmp/ntv3-task44-release.XXXXXX)"
   git archive --format=tar "$NT_COMMIT" | tar -xf - -C "$RELEASE_CONTEXT"
 
   RELEASE_ARCH="$(dpkg --print-architecture 2>/dev/null || uname -m)"
@@ -892,7 +1009,17 @@ if [[ "$PHASE" == "phase4" ]]; then
       ;;
   esac
   RELEASE_OUTPUT_DIR="$RELEASE_CONTEXT/runner/wheelhouse/$RELEASE_ARCH"
-  run_child phase4-task43-core-wheel \
+  RELEASE_BUILD_MATERIAL=()
+  while IFS= read -r -d '' BUILD_MATERIAL; do
+    [[ "$BUILD_MATERIAL" == "$RELEASE_CONTEXT/runner/wheelhouse/.gitkeep" ]] \
+      || RELEASE_BUILD_MATERIAL+=("${BUILD_MATERIAL#"$RELEASE_CONTEXT/"}")
+  done < <(find "$RELEASE_CONTEXT/runner/wheelhouse" -type f -print0 2>/dev/null || true)
+  if [[ ${#RELEASE_BUILD_MATERIAL[@]} -ne 0 ]]; then
+    echo "Clean release context contains unexpected pre-existing build material:" >&2
+    printf '  %s\n' "${RELEASE_BUILD_MATERIAL[@]}" >&2
+    exit 6
+  fi
+  run_child phase4-task44-core-wheel \
     "$RELEASE_CONTEXT/scripts/build-nautilus-wheel.sh"
 
   WHEEL_FILES=("$RELEASE_OUTPUT_DIR"/nautilus_trader-*.whl)
@@ -928,15 +1055,15 @@ if [[ "$PHASE" == "phase4" ]]; then
     exit 6
   fi
 
-  CORE_IMAGE="nt-v3-accounting-task43:$SHORT_COMMIT"
+  CORE_IMAGE="nt-v3-accounting-task44:$SHORT_COMMIT"
   IMAGE_REVISION="pending:$CORE_IMAGE"
-  run_child phase4-task43-core-image \
+  run_child phase4-task44-core-image \
     docker build \
       --build-arg NT_CORE_BUILD_MODE=release-wheel \
       --build-arg NTV3_BUILD_COMMIT="$NT_COMMIT" \
       --build-arg NTV3_BUILD_BRANCH=codex/binance-accounting-phase4-integration \
       --build-arg NTV3_BUILD_DATE="$RUN_UTC" \
-      --build-arg NTV3_BUILD_SOURCE=accounting-phase4-task43 \
+      --build-arg NTV3_BUILD_SOURCE=accounting-phase4-task44 \
       --build-arg NTV3_BUILD_INPUT_TREE_SHA256="$BUILD_INPUT_TREE_SHA256" \
       --build-arg NTV3_BUILD_MATERIALS_SHA256="$BUILD_MATERIALS_SHA256" \
       --build-arg NTV3_BUILD_WHEEL_SHA256="$WHEEL_SHA256" \
@@ -950,13 +1077,13 @@ if [[ "$PHASE" == "phase4" ]]; then
   IMAGE_INPUT_TREE="$(docker image inspect --format '{{ index .Config.Labels "ntv3.build.input_tree_sha256" }}' "$CORE_IMAGE")"
   IMAGE_MATERIALS="$(docker image inspect --format '{{ index .Config.Labels "ntv3.build.materials_sha256" }}' "$CORE_IMAGE")"
   IMAGE_WHEEL="$(docker image inspect --format '{{ index .Config.Labels "ntv3.build.wheel_sha256" }}' "$CORE_IMAGE")"
-  if [[ "$IMAGE_SOURCE" != "accounting-phase4-task43" \
+  if [[ "$IMAGE_SOURCE" != "accounting-phase4-task44" \
      || "$IMAGE_COMMIT" != "$NT_COMMIT" \
      || "$IMAGE_BUILD_MODE" != "release-wheel" \
      || "$IMAGE_INPUT_TREE" != "$BUILD_INPUT_TREE_SHA256" \
      || "$IMAGE_MATERIALS" != "$BUILD_MATERIALS_SHA256" \
      || "$IMAGE_WHEEL" != "$WHEEL_SHA256" ]]; then
-    echo "Task 4.3 release image provenance mismatch: source=$IMAGE_SOURCE commit=$IMAGE_COMMIT mode=$IMAGE_BUILD_MODE tree=$IMAGE_INPUT_TREE materials=$IMAGE_MATERIALS wheel=$IMAGE_WHEEL" >&2
+    echo "Task 4.4 release image provenance mismatch: source=$IMAGE_SOURCE commit=$IMAGE_COMMIT mode=$IMAGE_BUILD_MODE tree=$IMAGE_INPUT_TREE materials=$IMAGE_MATERIALS wheel=$IMAGE_WHEEL" >&2
     exit 6
   fi
   echo "release image: $CORE_IMAGE"
@@ -988,12 +1115,14 @@ print(futures_execution.__file__)
 print(messages.__file__)
 PY
 exec python -m pytest -q -p no:cacheprovider --import-mode=importlib \
+  /opt/ntv3-venv/lib/python3.12/site-packages/tests/unit_tests/execution/test_engine.py \
+  /opt/ntv3-venv/lib/python3.12/site-packages/tests/unit_tests/live/test_execution_engine.py \
   /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_config_validation.py \
   /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_futures.py \
   /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_futures_margin_type.py \
   /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_spot.py
 '
-  run_child phase4-task43-installed-wheel \
+  run_child phase4-task44-installed-wheel \
     docker run --rm --user 0 \
       --volume "$ROOT_DIR/nautilus_core/tests:/opt/ntv3-venv/lib/python3.12/site-packages/tests:ro" \
       --workdir /tmp \
@@ -1001,42 +1130,6 @@ exec python -m pytest -q -p no:cacheprovider --import-mode=importlib \
       "$CORE_IMAGE" \
       -c "$PHASE4_INSTALLED_WHEEL_SCRIPT"
 
-  if ! STRATEGIES_PRETEST_SHA="$(git -C "$STRATEGIES_REPO" rev-parse HEAD)"; then
-    STRATEGY_SECTION_RESULT="UNVERIFIED (pre-test HEAD unreadable)"
-    exit 4
-  fi
-  if [[ "$STRATEGIES_PRETEST_SHA" != "$STRATEGIES_REFERENCE_SHA" ]]; then
-    STRATEGY_SECTION_RESULT="UNSTABLE (HEAD changed before tests)"
-    exit 4
-  fi
-  STRATEGIES_PRETEST_STATUS="$(git -C "$STRATEGIES_REPO" status --porcelain)"
-  if [[ -n "$STRATEGIES_PRETEST_STATUS" ]]; then
-    STRATEGY_SECTION_RESULT="DIRTY (checkout dirty before tests)"
-    exit 4
-  fi
-  pushd "$STRATEGIES_REPO" >/dev/null
-  STRATEGY_SECTION_RESULT="STARTED (Phase 4 Task 4.1 compatibility lane)"
-  if run_child phase4-strategies \
-    env PYTHONPATH="$STRATEGIES_REPO" python3 -m pytest -q \
-      "${PHASE4_STRATEGIES_TESTS[@]}"; then
-    STRATEGY_TEST_STATUS=0
-  else
-    STRATEGY_TEST_STATUS=$?
-  fi
-  popd >/dev/null
-  STRATEGIES_POSTTEST_SHA="$(git -C "$STRATEGIES_REPO" rev-parse HEAD)"
-  STRATEGIES_POSTTEST_STATUS="$(git -C "$STRATEGIES_REPO" status --porcelain)"
-  if [[ "$STRATEGIES_POSTTEST_SHA" != "$STRATEGIES_PRETEST_SHA" ]] \
-     || [[ -n "$STRATEGIES_POSTTEST_STATUS" ]]; then
-    STRATEGY_SECTION_RESULT="UNSTABLE (checkout changed during Phase 4 tests)"
-    exit 4
-  fi
-  STRATEGIES_TESTED_SHA="$STRATEGIES_POSTTEST_SHA"
-  if [[ "$STRATEGY_TEST_STATUS" -ne 0 ]]; then
-    STRATEGY_SECTION_RESULT="FAILED (exit $STRATEGY_TEST_STATUS)"
-    exit "$STRATEGY_TEST_STATUS"
-  fi
-  STRATEGY_SECTION_RESULT="PASSED (Phase 4 Task 4.1 compatibility; clean stable checkout)"
   exit 0
 fi
 
