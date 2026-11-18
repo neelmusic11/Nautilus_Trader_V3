@@ -982,6 +982,33 @@ def test_phase4_manifest_names_every_explicit_later_task_artifact(
         assert relative in result.stdout, relative
 
 
+def test_phase4_futures_readback_time_cases_are_derived_at_test_execution(
+    repo_root: Path,
+) -> None:
+    fixture = (
+        repo_root
+        / "nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures.py"
+    ).read_text()
+    test_start = fixture.index(
+        "def test_enforce_rejects_malformed_stale_future_or_cross_identity_readback("
+    )
+    test_end = fixture.index(
+        "def test_enforce_revalidates_readback_freshness_on_retry(",
+        test_start,
+    )
+    parametrization_start = fixture.rindex("@pytest.mark.parametrize", 0, test_start)
+    case = fixture[parametrization_start:test_end]
+
+    assert 'readback_time_case' in case
+    assert '{}, "STALE", "STALE"' in case
+    assert '{}, "FUTURE", "FUTURE"' in case
+    assert 'if readback_time_case == "STALE":' in case
+    assert 'elif readback_time_case == "FUTURE":' in case
+    assert "datetime.now(UTC) - timedelta(seconds=31)" in case
+    assert "datetime.now(UTC) + timedelta(seconds=2)" in case
+    assert "datetime.now(UTC)" not in case[: case.index("def test_enforce_")]
+
+
 def test_phase4_plan_defers_operator_overlay_mutation_to_deployment(
     repo_root: Path,
 ) -> None:

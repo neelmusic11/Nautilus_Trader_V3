@@ -278,45 +278,41 @@ class TestBinanceFuturesExecutionClient:
         assert error is None
 
     @pytest.mark.parametrize(
-        ("readback_override", "expected"),
+        ("readback_override", "readback_time_case", "expected"),
         [
             (
                 {"signed_readback_at": "not-a-canonical-timestamp"},
+                None,
                 "SIGNED_READBACK",
             ),
+            ({}, "STALE", "STALE"),
+            ({}, "FUTURE", "FUTURE"),
+            ({"request_id": "another-request"}, None, "READBACK_BINDING"),
             (
-                {
-                    "signed_readback_at": (
-                        datetime.now(UTC) - timedelta(seconds=31)
-                    )
-                    .isoformat(timespec="microseconds")
-                    .replace("+00:00", "Z"),
-                },
-                "STALE",
+                {"lease_id": "00000000-0000-0000-0000-000000000999"},
+                None,
+                "READBACK_BINDING",
             ),
-            (
-                {
-                    "signed_readback_at": (
-                        datetime.now(UTC) + timedelta(seconds=2)
-                    )
-                    .isoformat(timespec="microseconds")
-                    .replace("+00:00", "Z"),
-                },
-                "FUTURE",
-            ),
-            ({"request_id": "another-request"}, "READBACK_BINDING"),
-            ({"lease_id": "00000000-0000-0000-0000-000000000999"}, "READBACK_BINDING"),
-            ({"desired_leverage": 5}, "READBACK_BINDING"),
+            ({"desired_leverage": 5}, None, "READBACK_BINDING"),
         ],
     )
     def test_enforce_rejects_malformed_stale_future_or_cross_identity_readback(
         self,
         readback_override,
+        readback_time_case,
         expected,
     ):
         self._prime_enforce_symbol_config()
         accounting = self._reservation_accounting()
         readback = dict(accounting["signed_config_readback"])
+        if readback_time_case == "STALE":
+            readback["signed_readback_at"] = (
+                datetime.now(UTC) - timedelta(seconds=31)
+            ).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        elif readback_time_case == "FUTURE":
+            readback["signed_readback_at"] = (
+                datetime.now(UTC) + timedelta(seconds=2)
+            ).isoformat(timespec="microseconds").replace("+00:00", "Z")
         readback.update(readback_override)
         accounting["signed_config_readback"] = readback
 
