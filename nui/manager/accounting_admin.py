@@ -960,6 +960,14 @@ class AccountingAdminService:
         UUID(str(reservation_id))
         _bounded_text(actor, "actor", maximum=128)
         _bounded_text(reason, "reason", maximum=256)
+        try:
+            reservation_mode = get_settings().capital_reservation_mode
+        except Exception as exc:
+            raise AccountingUnavailable(
+                "reservation recovery requires enforce mode",
+            ) from exc
+        if reservation_mode != "enforce":
+            raise AccountingUnavailable("reservation recovery requires enforce mode")
         result = self.transport.recover_orphaned_reservation(
             pool_id=pool_id,
             reservation_id=str(reservation_id),

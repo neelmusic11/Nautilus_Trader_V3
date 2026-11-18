@@ -5,10 +5,12 @@ from uuid import uuid4
 
 import pytest
 
+from fastapi import HTTPException
 from fastapi.routing import APIRoute
 
+from nui.manager import accounting_admin
 from nui.manager.routers import accounting
-from nui.manager.accounting_admin import AccountingAdminService, _hash
+from nui.manager.accounting_admin import AccountingAdminService, AccountingUnavailable, _hash
 
 
 def test_capital_adjustment_routes_use_existing_auth_and_csrf_boundary():
@@ -102,6 +104,66 @@ def test_protected_orphan_recovery_route_owns_actor_and_pool_scope():
         accounting.ReservationRecoveryBody.model_validate({
             "reason": "terminal venue evidence confirmed", "actor": "spoofed",
         })
+
+
+@pytest.mark.parametrize("mode", ["off", "observe", "invalid"])
+def test_orphan_recovery_service_rejects_non_enforce_mode_before_transport(
+    monkeypatch, mode,
+):
+    class Transport:
+        def __init__(self):
+            self.calls = []
+
+        def recover_orphaned_reservation(self, **kwargs):
+            self.calls.append(kwargs)
+            raise AssertionError("transport must not be called")
+
+    transport = Transport()
+    monkeypatch.setattr(
+        accounting_admin,
+        "get_settings",
+        lambda: type("Settings", (), {"capital_reservation_mode": mode})(),
+    )
+    service = AccountingAdminService(transport=transport)
+
+    with pytest.raises(AccountingUnavailable, match="enforce mode"):
+        service.recover_orphaned_reservation(
+            pool_id=str(uuid4()), reservation_id=uuid4(), actor="admin",
+            reason="terminal venue evidence confirmed",
+        )
+
+    assert transport.calls == []
+
+
+def test_orphan_recovery_route_rejects_observe_mode_before_transport(monkeypatch):
+    class Transport:
+        def __init__(self):
+            self.calls = []
+
+        def recover_orphaned_reservation(self, **kwargs):
+            self.calls.append(kwargs)
+            raise AssertionError("transport must not be called")
+
+    transport = Transport()
+    monkeypatch.setattr(
+        accounting_admin,
+        "get_settings",
+        lambda: type("Settings", (), {"capital_reservation_mode": "observe"})(),
+    )
+    accounting.set_accounting_service_for_tests(AccountingAdminService(transport=transport))
+    try:
+        with pytest.raises(HTTPException) as failure:
+            accounting.recover_orphaned_reservation(
+                pool_id=uuid4(), reservation_id=uuid4(),
+                body=accounting.ReservationRecoveryBody(
+                    reason="terminal venue evidence confirmed",
+                ),
+                _auth={"sub": "admin"}, _csrf=None,
+            )
+        assert failure.value.status_code == 503
+        assert transport.calls == []
+    finally:
+        accounting.set_accounting_service_for_tests(None)
 
 
 def test_execute_failure_is_recorded_through_protected_transport():
