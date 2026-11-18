@@ -1392,6 +1392,22 @@ def test_live_claim_recovery_is_closed_over_every_linked_reservation(
                     pool_id, epoch_id,
                 ),
             )
+        recovery_at = datetime.now(timezone.utc).isoformat()
+        recovery_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "claim-recovery-flat", wallet="500",
+            fetched_at=recovery_at,
+            raw_payload={
+                "open_orders": [],
+                "positions": [{
+                    "symbol": "BTCUSDT", "positionSide": "LONG",
+                    "positionAmt": "0",
+                }],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, recovery_snapshot, expected="500", observed="500",
+            source_fresh_at=recovery_at,
+        )
 
         first, second = recovery_order
         cursor.execute("SET ROLE accounting_manager")
@@ -1507,6 +1523,23 @@ def test_live_claim_recovery_is_closed_over_every_linked_reservation(
             "1700000000000000300,1700000000000000301,%s,%s,'LONG')",
             (surviving_instrument, pool_id, epoch_id),
         )
+        surviving_recovery_at = datetime.now(timezone.utc).isoformat()
+        surviving_recovery_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "surviving-origin-flat", wallet="500",
+            fetched_at=surviving_recovery_at,
+            raw_payload={
+                "open_orders": [],
+                "positions": [{
+                    "symbol": "ETHUSDT", "positionSide": "LONG",
+                    "positionAmt": "0",
+                }],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, surviving_recovery_snapshot,
+            expected="500", observed="500",
+            source_fresh_at=surviving_recovery_at,
+        )
         cursor.execute("SET ROLE accounting_manager")
         cursor.execute(
             "SELECT public.recover_orphaned_capital_reservation("
@@ -1572,6 +1605,23 @@ def test_live_claim_recovery_is_closed_over_every_linked_reservation(
             "1700000000000000310,1700000000000000311,%s,%s,'LONG')",
             (pending_instrument, pool_id, epoch_id),
         )
+        pending_recovery_at = datetime.now(timezone.utc).isoformat()
+        pending_recovery_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "pending-origin-flat", wallet="500",
+            fetched_at=pending_recovery_at,
+            raw_payload={
+                "open_orders": [],
+                "positions": [{
+                    "symbol": "SOLUSDT", "positionSide": "LONG",
+                    "positionAmt": "0",
+                }],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, pending_recovery_snapshot,
+            expected="500", observed="500",
+            source_fresh_at=pending_recovery_at,
+        )
         cursor.execute("SET ROLE accounting_manager")
         cursor.execute(
             "SELECT public.recover_orphaned_capital_reservation("
@@ -1585,6 +1635,159 @@ def test_live_claim_recovery_is_closed_over_every_linked_reservation(
             "WHERE claim_id=%s", (pending["origin"]["claim_id"],),
         )
         assert cursor.fetchone() == ("RECOVERY_REQUIRED", True)
+
+
+def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
+    accounting_journal_pg,  # noqa: F811
+):
+    _, connection = accounting_journal_pg
+    scenarios = (
+        "missing_reconciliation",
+        "stale_snapshot",
+        "open_order",
+        "nonflat_position",
+        "spot_commitment",
+        "exact_success",
+    )
+    with connection.cursor() as cursor:
+        for index, scenario in enumerate(scenarios, start=1):
+            is_spot = scenario == "spot_commitment"
+            pool_key = f"orphan-proof-{scenario}-{uuid.uuid4().hex[:8]}"
+            pool_id, epoch_id = _pool_epoch(
+                cursor, pool_key, "SPOT" if is_spot else "FUTURES",
+            )
+            _fixed_allocation(cursor, pool_id, epoch_id)
+            instrument = (
+                "BTCUSDT.BINANCE" if is_spot else "BTCUSDT-PERP.BINANCE"
+            )
+            request_id = f"orphan-proof-{scenario}"
+            client_order_id = f"orphan-proof-{scenario}-client"
+            venue_order_id = f"orphan-proof-{scenario}-venue"
+            claim_id = str(uuid.uuid4())
+            cursor.execute("BEGIN")
+            cursor.execute(
+                "INSERT INTO capital_reservations("
+                "claim_id,pool_id,epoch_id,pool_key,strategy_id,request_id,"
+                "instrument_id,position_side,order_class,side,reservation_asset,"
+                "requested_quantity,approved_quantity,held_quantity,"
+                "committed_quantity,risk_valuation_usdt,risk_valuation_at,state,"
+                "expires_at,client_order_id,venue_order_id,block_reason) VALUES("
+                "%s,%s,%s,%s,'S3',%s,%s,'LONG','ENTRY_INCREASE','BUY','USDT',"
+                "10,10,10,0,10,clock_timestamp(),'EXPIRED_BLOCKED',"
+                "clock_timestamp()-interval '1 second',%s,%s,"
+                "'unknown submission outcome requires venue recovery') "
+                "RETURNING reservation_id",
+                (
+                    claim_id, pool_id, epoch_id, pool_key, request_id,
+                    instrument, client_order_id, venue_order_id,
+                ),
+            )
+            reservation_id = cursor.fetchone()[0]
+            cursor.execute(
+                "INSERT INTO strategy_instrument_claims("
+                "claim_id,strategy_id,instrument_id,account_type,venue,source,"
+                "active,updated_at,note,request_id,pool_key,epoch_id,"
+                "position_side,venue_position_id,reservation_id,lifecycle_state,"
+                "created_at) VALUES(%s,'S3',%s,%s,'BINANCE','test',true,"
+                "clock_timestamp(),'orphan proof',%s,%s,%s,'LONG',%s,%s,"
+                "'RECOVERY_REQUIRED',clock_timestamp())",
+                (
+                    claim_id, instrument, "spot" if is_spot else "futures",
+                    request_id, pool_key, epoch_id,
+                    f"{instrument}-LONG", reservation_id,
+                ),
+            )
+            cursor.execute("COMMIT")
+            cursor.execute(
+                "INSERT INTO order_events("
+                "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+                "venue_order_id,ts_event,ts_init,pool_id,epoch_id,position_side) "
+                "VALUES('DENIED','TRADER','S3',%s,%s,%s,%s,%s,%s,%s,'LONG')",
+                (
+                    instrument, client_order_id, venue_order_id,
+                    1700000000001000000 + index * 2,
+                    1700000000001000001 + index * 2,
+                    pool_id, epoch_id,
+                ),
+            )
+            if scenario != "missing_reconciliation":
+                signed_at = datetime.now(timezone.utc)
+                if scenario == "stale_snapshot":
+                    signed_at -= timedelta(seconds=31)
+                if is_spot:
+                    raw_payload = {"open_orders": [], "inventory": []}
+                    snapshot_id = _snapshot(
+                        cursor, pool_id, epoch_id, scenario,
+                        wallet=None, spot_free="500",
+                        spot_locked="1", fetched_at=signed_at.isoformat(),
+                        raw_payload=raw_payload,
+                    )
+                else:
+                    raw_payload = {
+                        "open_orders": ([{
+                            "symbol": "BTCUSDT",
+                            "clientOrderId": client_order_id,
+                            "orderId": venue_order_id,
+                            "positionSide": "LONG",
+                        }] if scenario == "open_order" else []),
+                        "positions": [{
+                            "symbol": "BTCUSDT", "positionSide": "LONG",
+                            "positionAmt": (
+                                "1" if scenario == "nonflat_position" else "0"
+                            ),
+                        }],
+                    }
+                    snapshot_id = _snapshot(
+                        cursor, pool_id, epoch_id, scenario, wallet="500",
+                        fetched_at=signed_at.isoformat(), raw_payload=raw_payload,
+                    )
+                _reconcile(
+                    cursor, epoch_id, snapshot_id,
+                    expected="501" if is_spot else "500",
+                    observed="501" if is_spot else "500",
+                    source_fresh_at=signed_at.isoformat(),
+                )
+            cursor.execute(
+                "SELECT count(*) FROM nui_audit_log "
+                "WHERE action='reservation_orphan_recovered' "
+                "AND payload::jsonb->>'reservation_id'=%s",
+                (str(reservation_id),),
+            )
+            before_audit = cursor.fetchone()[0]
+            cursor.execute("SET ROLE accounting_manager")
+            if scenario == "exact_success":
+                cursor.execute(
+                    "SELECT public.recover_orphaned_capital_reservation("
+                    "%s,%s,'manager-test','exact signed proof')",
+                    (pool_id, reservation_id),
+                )
+                assert cursor.fetchone()[0]["state"] == "RELEASED"
+            else:
+                with pytest.raises(
+                    Exception, match="authoritative signed recovery proof",
+                ):
+                    cursor.execute(
+                        "SELECT public.recover_orphaned_capital_reservation("
+                        "%s,%s,'manager-test','must reject contradiction')",
+                        (pool_id, reservation_id),
+                    )
+            cursor.execute("RESET ROLE")
+            cursor.execute(
+                "SELECT state FROM capital_reservations WHERE reservation_id=%s",
+                (reservation_id,),
+            )
+            expected_state = (
+                "RELEASED" if scenario == "exact_success" else "EXPIRED_BLOCKED"
+            )
+            assert cursor.fetchone() == (expected_state,)
+            cursor.execute(
+                "SELECT count(*) FROM nui_audit_log "
+                "WHERE action='reservation_orphan_recovered' "
+                "AND payload::jsonb->>'reservation_id'=%s",
+                (str(reservation_id),),
+            )
+            expected_audit = before_audit + (scenario == "exact_success")
+            assert cursor.fetchone() == (expected_audit,)
 
 
 def test_live_claim_release_rechecks_linked_reservations_and_pending_orders(

@@ -2688,7 +2688,7 @@ BEGIN
     AND terminal.strategy_id=r.strategy_id
     AND terminal.instrument_id=r.instrument_id
     AND terminal.client_order_id=r.client_order_id
-    AND terminal.venue_order_id=r.venue_order_id
+    AND terminal.venue_order_id IS NOT DISTINCT FROM r.venue_order_id
     AND terminal.event_type IN('FILLED','CANCELED','CANCELLED','REJECTED','DENIED','EXPIRED')
  ) INTO terminal_order;
  SELECT EXISTS(
@@ -2697,7 +2697,7 @@ BEGIN
     AND terminal.strategy_id=r.strategy_id
     AND terminal.instrument_id=r.instrument_id
     AND terminal.client_order_id=r.client_order_id
-    AND terminal.venue_order_id=r.venue_order_id
+    AND terminal.venue_order_id IS NOT DISTINCT FROM r.venue_order_id
     AND terminal.event_type='FILLED'
  ) INTO filled_order;
  SELECT EXISTS(
@@ -2707,7 +2707,7 @@ BEGIN
    WHERE fill.pool_id=r.pool_id AND fill.epoch_id=r.epoch_id
     AND fill.strategy_id=r.strategy_id AND fill.instrument_id=r.instrument_id
     AND fill.client_order_id=r.client_order_id
-    AND fill.venue_order_id=r.venue_order_id
+    AND fill.venue_order_id IS NOT DISTINCT FROM r.venue_order_id
     AND fill.event_type='FILLED'
     AND evidence.value->>'evidence_kind' IS NULL
     AND evidence.value->>'order_event_id'=fill.id::text
@@ -2800,7 +2800,7 @@ BEGIN
     AND terminal.strategy_id=r.strategy_id
     AND terminal.instrument_id=r.instrument_id
     AND terminal.client_order_id=r.client_order_id
-    AND terminal.venue_order_id=r.venue_order_id
+    AND terminal.venue_order_id IS NOT DISTINCT FROM r.venue_order_id
     AND terminal.event_type IN('CANCELED','CANCELLED','REJECTED','DENIED','EXPIRED')
  ) INTO no_fill_terminal;
  -- A filled Spot ENTRY_INCREASE retains committed quote until the immutable
@@ -4543,6 +4543,7 @@ SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE r public.capital_reservations%ROWTYPE;
         c public.strategy_instrument_claims%ROWTYPE;
+        proof jsonb;
         linked_remaining bigint:=0;
         proven_surviving bigint:=0;
 BEGIN SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_reservation_id;
@@ -4592,8 +4593,18 @@ BEGIN SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_re
          AND fill.instrument_id=r.instrument_id
          AND fill.client_order_id=r.client_order_id
          AND fill.event_type='FILLED') THEN
-  RAISE EXCEPTION 'terminal venue order evidence is missing or exposure remains'
+ RAISE EXCEPTION 'terminal venue order evidence is missing or exposure remains'
    USING ERRCODE='23514'; END IF;
+ proof:=public._capital_reservation_reconciliation_proof(p_reservation_id);
+ IF NOT COALESCE((proof->>'fresh')::boolean,false)
+    OR NOT COALESCE((proof->>'finalization_ready')::boolean,false)
+    OR NOT COALESCE((proof->>'no_fill_terminal')::boolean,false)
+    OR COALESCE((proof->>'open_order')::boolean,true)
+    OR COALESCE((proof->>'filled_order')::boolean,true)
+    OR jsonb_array_length(r.consumed_fill_evidence)<>0 THEN
+  RAISE EXCEPTION 'authoritative signed recovery proof is missing or contradictory'
+   USING ERRCODE='23514';
+ END IF;
  UPDATE public.capital_reservations SET state='RELEASED',held_quantity=0,committed_quantity=0,
   block_reason=p_reason,updated_at=clock_timestamp() WHERE reservation_id=p_reservation_id RETURNING * INTO r;
  SELECT count(*),count(*) FILTER (WHERE
@@ -4735,23 +4746,24 @@ WITH pool_epoch AS (
    'orphan_recovery_candidate',(
      r.state IN('EXPIRED_BLOCKED','RELEASE_PENDING')
      AND r.committed_quantity=0
-     AND EXISTS(SELECT 1 FROM public.order_events terminal
-       WHERE terminal.pool_id=r.pool_id AND terminal.epoch_id=r.epoch_id
-        AND terminal.strategy_id=r.strategy_id
-        AND terminal.instrument_id=r.instrument_id
-        AND terminal.client_order_id=r.client_order_id
-        AND terminal.venue_order_id IS NOT DISTINCT FROM r.venue_order_id
-        AND terminal.event_type IN
-          ('CANCELED','CANCELLED','REJECTED','DENIED','EXPIRED'))
-     AND NOT EXISTS(SELECT 1 FROM public.order_events fill
-       WHERE fill.pool_id=r.pool_id AND fill.epoch_id=r.epoch_id
-        AND fill.strategy_id=r.strategy_id
-        AND fill.instrument_id=r.instrument_id
-        AND fill.client_order_id=r.client_order_id
-        AND fill.event_type='FILLED')))
+     AND jsonb_array_length(r.consumed_fill_evidence)=0
+     AND c.claim_id IS NOT NULL
+     AND c.epoch_id IS NOT DISTINCT FROM r.epoch_id
+     AND lower(c.pool_key) IS NOT DISTINCT FROM lower(r.pool_key)
+     AND c.strategy_id IS NOT DISTINCT FROM r.strategy_id
+     AND upper(c.instrument_id) IS NOT DISTINCT FROM upper(r.instrument_id)
+     AND c.position_side IS NOT DISTINCT FROM r.position_side
+     AND COALESCE((proof.value->>'fresh')::boolean,false)
+     AND COALESCE((proof.value->>'finalization_ready')::boolean,false)
+     AND COALESCE((proof.value->>'no_fill_terminal')::boolean,false)
+     AND NOT COALESCE((proof.value->>'open_order')::boolean,true)
+     AND NOT COALESCE((proof.value->>'filled_order')::boolean,true)))
    ORDER BY r.reservation_id) reservation_health
  FROM pool_epoch pe JOIN public.capital_reservations r
   ON r.pool_id=pe.pool_id AND r.epoch_id=pe.epoch_id AND r.state<>'RELEASED'
+ LEFT JOIN public.strategy_instrument_claims c ON c.claim_id=r.claim_id
+ CROSS JOIN LATERAL (SELECT public._capital_reservation_reconciliation_proof(
+   r.reservation_id) AS value) proof
  GROUP BY r.strategy_id
 ), strategies AS (
  SELECT a.strategy_id,a.opening_allocation,a.approved_capital_transfers,

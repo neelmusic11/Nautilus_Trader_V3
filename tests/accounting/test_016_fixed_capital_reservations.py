@@ -224,6 +224,18 @@ def test_manager_orphan_recovery_is_pool_bound_actor_bound_and_audited() -> None
     assert "r.pool_id is distinct from p_pool_id" in recovery
     assert "from public.order_events terminal" in recovery
     assert "from public.order_events fill" in recovery
+    assert "_capital_reservation_reconciliation_proof(p_reservation_id)" in recovery
+    proof_check = recovery.index("_capital_reservation_reconciliation_proof")
+    assert recovery.index("order by linked_order.id for update") < proof_check
+    assert proof_check < recovery.index("update public.capital_reservations")
+    for marker in (
+        "proof->>'fresh'",
+        "proof->>'finalization_ready'",
+        "proof->>'no_fill_terminal'",
+        "proof->>'open_order'",
+        "proof->>'filled_order'",
+    ):
+        assert marker in recovery
     assert "insert into public.nui_audit_log" in recovery
     assert "reservation_orphan_recovered" in recovery
     assert f"alter function public.{signature}" in compact
