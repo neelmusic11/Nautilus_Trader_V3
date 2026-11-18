@@ -172,6 +172,9 @@ class TestSourceFiles:
             "capitalSummaryReceivedAt: null",
             "capitalSummaryUnavailableReason:",
             "_capitalSummaryRequestGeneration",
+            "_capitalSummaryExpiryTimer",
+            "_clearCapitalSummaryExpiryTimer",
+            "_armCapitalSummaryExpiryTimer",
             "_capitalSummaryIsFresh",
             "_markCapitalSummaryUnavailable",
             "timeout: 10000",
@@ -181,6 +184,9 @@ class TestSourceFiles:
             assert contract in data
         assert "requestGeneration !== _capitalSummaryRequestGeneration" in data
         assert "capitalSummaryGeneration = requestGeneration" in data
+        assert 'window.addEventListener("pagehide", _clearCapitalSummaryExpiryTimer)' in data
+        assert "window.NTStore.capitalSummary !== capitalSummary" in data
+        assert "setInterval(_capitalSummary" not in data
         assert "window._ntForceUpdate" in data
         assert "NTData._capitalSummaryIsFresh = _capitalSummaryIsFresh" in data
 

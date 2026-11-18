@@ -647,11 +647,39 @@ test("client-side projection aging revokes strategy-money authority", async ({pa
   await verifyWalletFlow(page, response, "task45_client_side_aging", async shot => {
     await expect(page.locator(".kpi").filter({hasText:"Allocated equity"}).first()).toContainText("$2,957");
     await page.waitForTimeout(3250);
-    await page.evaluate(() => window._ntForceUpdate && window._ntForceUpdate());
+    await expect.poll(
+      () => page.evaluate(() => NTStore.capitalSummaryUnavailableReason),
+      {timeout:5000},
+    ).toContain("aged past its display threshold");
     for (const label of ["Allocated equity", "Allocated free", "Capital deployed", "7d rolling PnL", "Realized PnL", "Unrealized PnL"]) {
       await expect(page.locator(".kpi").filter({hasText:label}).first()).toContainText("—");
     }
     await shot("after_client_age_revokes_authority");
+  });
+});
+
+test("stale projection-expiry timer cannot revoke a newer accepted generation", async ({page}) => {
+  let requestCount = 0;
+  await page.route("**/api/v1/reports/capital-summary*", route => {
+    requestCount += 1;
+    const response = displayResponse();
+    response.strategy_accounting.display_max_age_seconds = requestCount === 1 ? 2 : 5;
+    return route.fulfill({
+      status:200, contentType:"application/json", body:JSON.stringify(response),
+    });
+  });
+  await verifyWalletFlow(page, null, "task45_stale_expiry_timer_newer_generation", async shot => {
+    await expect(page.locator(".kpi").filter({hasText:"Allocated equity"}).first()).toContainText("$2,957");
+    await page.waitForTimeout(1000);
+    const previousGeneration = await page.evaluate(() => NTStore.capitalSummaryGeneration);
+    await page.evaluate(() => NTBus.refreshData());
+    await expect.poll(
+      () => page.evaluate(() => NTStore.capitalSummaryGeneration),
+    ).toBeGreaterThan(previousGeneration);
+    await page.waitForTimeout(1250);
+    await expect(page.locator(".kpi").filter({hasText:"Allocated equity"}).first()).toContainText("$2,957");
+    expect(await page.evaluate(() => NTStore.capitalSummaryUnavailableReason)).toBeNull();
+    await shot("after_stale_timer_cannot_revoke_newer_generation");
   });
 });
 

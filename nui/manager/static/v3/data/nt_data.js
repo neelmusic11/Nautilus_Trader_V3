@@ -2212,6 +2212,14 @@ window.NTDecimal = (function () {
   }
 
   var _capitalSummaryRequestGeneration = 0;
+  var _capitalSummaryExpiryTimer = null;
+
+  function _clearCapitalSummaryExpiryTimer() {
+    if (_capitalSummaryExpiryTimer) {
+      clearTimeout(_capitalSummaryExpiryTimer);
+      _capitalSummaryExpiryTimer = null;
+    }
+  }
 
   function _capitalSummaryIsFresh(capitalSummary, nowMs) {
     var accounting = capitalSummary && capitalSummary.strategy_accounting;
@@ -2226,8 +2234,34 @@ window.NTDecimal = (function () {
   }
   NTData._capitalSummaryIsFresh = _capitalSummaryIsFresh;
 
+  function _armCapitalSummaryExpiryTimer(capitalSummary, requestGeneration) {
+    _clearCapitalSummaryExpiryTimer();
+    var accounting = capitalSummary && capitalSummary.strategy_accounting;
+    var asOfMs = Date.parse(accounting && accounting.projection_as_of || "");
+    var maxAgeSeconds = Number(accounting && accounting.display_max_age_seconds);
+    if (requestGeneration !== _capitalSummaryRequestGeneration ||
+        !Number.isFinite(asOfMs) || !Number.isInteger(maxAgeSeconds) ||
+        maxAgeSeconds < 1 || maxAgeSeconds > 30) return;
+    var delayMs = Math.max(0, asOfMs + maxAgeSeconds * 1000 - Date.now() + 1);
+    _capitalSummaryExpiryTimer = setTimeout(function () {
+      _capitalSummaryExpiryTimer = null;
+      if (requestGeneration !== _capitalSummaryRequestGeneration ||
+          window.NTStore.capitalSummaryGeneration !== requestGeneration ||
+          window.NTStore.capitalSummary !== capitalSummary) return;
+      if (_capitalSummaryIsFresh(capitalSummary)) {
+        _armCapitalSummaryExpiryTimer(capitalSummary, requestGeneration);
+        return;
+      }
+      _markCapitalSummaryUnavailable(
+        "Strategy accounting projection aged past its display threshold",
+        requestGeneration
+      );
+    }, delayMs);
+  }
+
   function _markCapitalSummaryUnavailable(reason, requestGeneration) {
     if (requestGeneration !== _capitalSummaryRequestGeneration) return;
+    _clearCapitalSummaryExpiryTimer();
     var previous = window.NTStore.capitalSummary || {};
     var previousAccounting = previous.strategy_accounting || {};
     window.NTStore.capitalSummary = {
@@ -2257,6 +2291,7 @@ window.NTDecimal = (function () {
 
   function _fetchCapitalSummary() {
     var requestGeneration = ++_capitalSummaryRequestGeneration;
+    _clearCapitalSummaryExpiryTimer();
     window.NTStore.capitalSummaryGeneration = requestGeneration;
     window.NTStore.capitalSummaryLoading = true;
     if (window._ntForceUpdate) window._ntForceUpdate();
@@ -2289,6 +2324,7 @@ window.NTDecimal = (function () {
           ? null
           : String(strategyAccounting.reason || "Strategy accounting projection is unavailable or stale");
         NTData._capitalSummaryByStrategy = strategies;
+        _armCapitalSummaryExpiryTimer(window.NTStore.capitalSummary, requestGeneration);
         if (window._ntForceUpdate) window._ntForceUpdate();
         return d;
       })
@@ -2302,6 +2338,8 @@ window.NTDecimal = (function () {
         return null;
       });
   }
+
+  window.addEventListener("pagehide", _clearCapitalSummaryExpiryTimer);
 
   // ─── Fetch all data from backend ──────────────────────────────────────────
   function fetchAllData() {
