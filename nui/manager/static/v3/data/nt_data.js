@@ -2172,8 +2172,10 @@ window.NTDecimal = (function () {
   // ─── Fetch all data from backend ──────────────────────────────────────────
   function fetchAllData() {
     var identityRepairListSeq = ++_identityRepairListSeq;
-    if (window.NTStore.capitalSummary == null) {
+    if (window.NTStore.capitalSummary == null &&
+        window.NTStore.capitalSummaryLoading === false) {
       window.NTStore.capitalSummaryLoading = true;
+      if (window._ntForceUpdate) window._ntForceUpdate();
     }
     var jobs = [
       apiFetch("/api/v1/portfolio").then(function (r) { return r.json(); })

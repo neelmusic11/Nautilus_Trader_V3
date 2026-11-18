@@ -345,6 +345,7 @@ async function verifyWalletFlow(page, response, flowName, assertion, options={})
     await page.getByRole("button", {name:"Unlock"}).click();
     await shot("after_click_button_unlock");
     await expect(page.getByText("Portfolio", {exact:true}).first()).toBeVisible();
+    if (options.beforePortfolioClick) await options.beforePortfolioClick();
     await shot("before_click_link_portfolio");
     await page.getByText("Portfolio", {exact:true}).first().click();
     if (options.afterPortfolioClickBeforeAfterShot) {
@@ -643,8 +644,10 @@ test("incomplete shared-core PnL fails closed across Portfolio and Account", asy
   const seeded = await request.post(`${base}/__fixture/accounting/stale`);
   expect(seeded.ok()).toBeTruthy();
   let releaseCapitalSummary;
+  let markCapitalSummaryIntercepted;
   let pendingCardsAsserted = false;
   const capitalSummaryRelease = new Promise(resolve => { releaseCapitalSummary = resolve; });
+  const capitalSummaryIntercepted = new Promise(resolve => { markCapitalSummaryIntercepted = resolve; });
   const assertPendingCardsAreUnknown = async () => {
     for (const label of [
       "Allocated equity", "Allocated free", "Capital deployed",
@@ -701,9 +704,13 @@ test("incomplete shared-core PnL fails closed across Portfolio and Account", asy
         beforeUnlock: async () => {
           await page.route("**/api/v1/reports/capital-summary*", async route => {
             const response = await route.fetch();
+            markCapitalSummaryIntercepted();
             await capitalSummaryRelease;
             await route.fulfill({response});
           });
+        },
+        beforePortfolioClick: async () => {
+          await capitalSummaryIntercepted;
         },
         afterPortfolioClickBeforeAfterShot: assertPendingCardsAreUnknown,
       },

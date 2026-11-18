@@ -148,7 +148,14 @@ class TestSourceFiles:
         assert "Null means no capital-summary response object is retained" in data
         assert "fallback also requires capitalSummaryLoading=false" in data
         assert "capitalSummaryLoading: true" in data
-        assert "if (window.NTStore.capitalSummary == null)" in data
+        loading_transition = (
+            "if (window.NTStore.capitalSummary == null &&\n"
+            "        window.NTStore.capitalSummaryLoading === false) {\n"
+            "      window.NTStore.capitalSummaryLoading = true;\n"
+            "      if (window._ntForceUpdate) window._ntForceUpdate();\n"
+            "    }"
+        )
+        assert loading_transition in data
         assert data.count("window.NTStore.capitalSummaryLoading = false;") >= 3
         assert "window.NTStore.capitalSummary = null;" in data
         assert "[NTData] capital-summary:" in data
