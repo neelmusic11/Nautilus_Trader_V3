@@ -1,6 +1,7 @@
 """Revision-016 fixed-capital and reservation schema contracts."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 import re
@@ -11,8 +12,10 @@ import pytest
 from tests.accounting.test_012_accounting_journal import (
     _manager_alembic,
     _pool_epoch,
+    _reconcile,
     accounting_journal_pg,  # noqa: F401
 )
+from tests.accounting.test_capital_transfers_atomic import _fixed_allocation
 from tests.accounting.test_015_nui_pnl_misattribution import (
     INIT_55,
     INIT_55_HASH,
@@ -127,6 +130,87 @@ def test_manager_reservation_health_is_bounded_execute_only_projection() -> None
     assert "where pool.pool_kind = 'futures'" not in manager_health
     assert "order by pool.updated_at desc limit 1" not in manager_health
     assert "order by pool.pool_key collate \"c\"" in manager_health
+
+
+def test_manager_reservation_health_blocks_every_degraded_authority_input() -> None:
+    compact = _compact()
+    health = compact.split(
+        "create or replace function public.read_capital_reservation_health", 1
+    )[1].split("alter function public.read_capital_reservation_health", 1)[0]
+    for reason in (
+        "reconciliation is not healthy",
+        "authoritative balance snapshot is stale or incomplete",
+        "reconciliation source timestamp is missing",
+        "authoritative balance source timestamp is missing",
+        "reconciliation source timestamp does not match snapshot",
+        "authoritative balance snapshot is stale",
+        "authoritative balance source event is stale",
+        "authoritative balance snapshot timestamp is in the future",
+        "authoritative balance source event timestamp is in the future",
+        "house reserve floor is missing or invalid",
+        "house reserve is below required floor",
+        "max deployable is unavailable",
+        "capital strategy health is unavailable",
+    ):
+        assert reason in health
+    for condition in (
+        "lr.status is distinct from 'healthy'",
+        "v.id is null or v.freshness_state is distinct from 'fresh'",
+        "lr.source_fresh_at is null",
+        "v.fetched_at is null or v.source_event_time is null",
+        "lr.source_fresh_at is distinct from v.fetched_at",
+        "v.fetched_at<clock_timestamp()-interval '30 seconds'",
+        "v.source_event_time<clock_timestamp()-interval '30 seconds'",
+        "v.fetched_at>clock_timestamp()+interval '1 second'",
+        "v.source_event_time>clock_timestamp()+interval '1 second'",
+        "is not true then 'house reserve floor is missing or invalid'",
+        "h.house_balance<(pe.tie_out_evidence",
+        "else v.spot_free end) is null",
+    ):
+        assert condition in health
+    assert "where s.block_reason is not null" in health
+    assert "or s.max_deployable is null" in health
+
+
+def test_present_reservation_health_blocks_when_max_deployable_is_unavailable(
+    accounting_journal_pg,  # noqa: F811
+) -> None:
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(
+            cursor, f"health-degraded-{uuid.uuid4().hex[:8]}",
+        )
+        _fixed_allocation(cursor, pool_id, epoch_id)
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        cursor.execute(
+            "INSERT INTO venue_account_snapshots("
+            "pool_id,epoch_id,source_endpoint,source_event_time,fetched_at,"
+            "coordinator_revision,raw_payload_hash,account_mode,position_mode,"
+            "freshness_state,asset,wallet_balance,total_margin_balance,"
+            "total_unrealized_profit,available_balance,raw_payload) VALUES("
+            "%s,%s,'schema-test',%s,%s,'schema-test',%s,"
+            "'SINGLE_ASSET','HEDGE','FRESH','USDT',500,500,0,NULL,'{}') "
+            "RETURNING id",
+            (
+                pool_id, epoch_id, fresh_at, fresh_at,
+                f"snapshot-health-degraded-{uuid.uuid4().hex}",
+            ),
+        )
+        snapshot_id = cursor.fetchone()[0]
+        _reconcile(
+            cursor, epoch_id, snapshot_id,
+            expected="500", observed="500", source_fresh_at=fresh_at,
+        )
+        cursor.execute(
+            "SELECT public.read_capital_reservation_health(%s)",
+            (pool_id,),
+        )
+        health = cursor.fetchone()[0]
+
+    assert health["strategies"]
+    assert health["block_reason"] == "max deployable is unavailable"
+    assert health["strategies"][0]["block_reason"] == "max deployable is unavailable"
+    assert health["strategies"][0]["max_deployable"] is None
 
 
 def test_manager_orphan_recovery_is_pool_bound_actor_bound_and_audited() -> None:

@@ -717,19 +717,28 @@
     const reservationHealthAsOf = Date.parse(reservationHealth && reservationHealth.source_fresh_at || "");
     const reservationMaxAgeSeconds = Number(strategyAccounting.display_max_age_seconds);
     const reservationHealthAgeMs = Date.now() - reservationHealthAsOf;
+    const reservationStrategiesValid = !!reservationHealth
+      && Array.isArray(reservationHealth.strategies);
     const reservationHealthFresh = !!reservationHealth
+      && reservationStrategiesValid
       && Number.isFinite(reservationHealthAsOf)
       && Number.isInteger(reservationMaxAgeSeconds)
       && reservationMaxAgeSeconds >= 1 && reservationMaxAgeSeconds <= 30
       && reservationHealthAgeMs >= -1000
       && reservationHealthAgeMs <= reservationMaxAgeSeconds * 1000;
-    const capitalRows = reservationHealth && Array.isArray(reservationHealth.strategies)
+    const capitalRows = reservationStrategiesValid
       ? reservationHealth.strategies : [];
+    const exactMaxDeployable = value => /^(0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(
+      String(value == null ? "" : value)
+    );
+    const capitalRowsReady = capitalRows.length > 0 && capitalRows.every(row =>
+      row && row.block_reason == null && exactMaxDeployable(row.max_deployable)
+    );
     const capitalOperationsReady = accountingFresh
       && !!capitalPoolId
       && reservationHealthFresh
       && !reservationHealth.block_reason
-      && capitalRows.length > 0;
+      && capitalRowsReady;
     const recoveryActionsReady = capitalOperationsReady && reservationMode === "enforce";
     const reservationRows = capitalRows.reduce((rows, strategy) => rows.concat(
       (Array.isArray(strategy.reservations) ? strategy.reservations : []).map(reservation =>

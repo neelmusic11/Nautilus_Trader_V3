@@ -844,9 +844,11 @@ for (const failure of [
 
 test("held committed and recovery-blocked reservation health stays bounded", async ({page}) => {
   const response = displayResponse();
+  response.strategy_accounting.reservation_health.strategies[0].block_reason = "max deployable is unavailable";
+  response.strategy_accounting.reservation_health.strategies[0].max_deployable = null;
   response.strategy_accounting.reservation_health.strategies[0].reservations = [{
     reservation_id:"cccccccc-cccc-4ccc-8ccc-cccccccccccc",state:"SUBMITTED",
-    held:"100.000",committed:"25.000",orphan_recovery_candidate:false,
+    held:"100.000",committed:"25.000",orphan_recovery_candidate:true,
   }];
   response.strategies[0].reservation_health = response.strategy_accounting.reservation_health.strategies[0].reservations;
   await verifyWalletFlow(page, response, "task45_reservation_recovery_blocked", async shot => {
@@ -856,8 +858,12 @@ test("held committed and recovery-blocked reservation health stays bounded", asy
     const health = page.getByTestId("reservation-health");
     await expect(health).toContainText("SUBMITTED");
     await expect(health).toContainText("RECOVERY BLOCKED");
-    await expect(page.getByTestId("capital-adjustment-controls")).toContainText("100.000");
-    await expect(page.getByTestId("capital-adjustment-controls")).toContainText("25.000");
+    const controls = page.getByTestId("capital-adjustment-controls");
+    await expect(controls).toContainText("100.000");
+    await expect(controls).toContainText("25.000");
+    await expect(controls.getByRole("button", {name:"Preview capital targets"})).toBeDisabled();
+    await expect(controls.getByRole("button", {name:"Recover proven orphan"})).toHaveCount(0);
+    await expect(controls.locator("tbody tr").first().locator("td").last()).toHaveText("—");
     await shot("after_reservation_health_review");
   });
 });
@@ -866,7 +872,13 @@ for (const reservationMode of ["off", "observe", "enforce"]) {
   test(`${reservationMode} reservation mode labels unavailable health and disables reservation actions`, async ({page}) => {
     const response = displayResponse();
     response.strategy_accounting.reservation_mode = reservationMode;
-    response.strategy_accounting.reservation_health = null;
+    if (reservationMode === "off") {
+      response.strategy_accounting.reservation_health = null;
+    } else if (reservationMode === "observe") {
+      delete response.strategy_accounting.reservation_health.strategies;
+    } else {
+      response.strategy_accounting.reservation_health.strategies = {};
+    }
     response.strategies.forEach(row => { row.reservation_health = null; });
     await verifyWalletFlow(page, response, `task45_${reservationMode}_reservation_health_unavailable`, async shot => {
       await shot("before_click_health");

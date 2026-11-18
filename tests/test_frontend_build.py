@@ -261,6 +261,17 @@ class TestSourceFiles:
         assert "_capitalAdjustmentAction" in app
         assert "_reservationRecoveryAction" in app
 
+    def test_task45_capital_operations_require_every_health_row_to_be_actionable(self):
+        ext_path = os.path.join(SRC_DIR, "components", "v3_ext.jsx")
+        with open(ext_path) as f:
+            ext = f.read()
+
+        assert "capitalRows.every(row =>" in ext
+        assert "reservationStrategiesValid" in ext
+        assert "capitalRows.length > 0" in ext
+        assert "row.block_reason == null" in ext
+        assert "exactMaxDeployable(row.max_deployable)" in ext
+
     def test_task45_db_ui_fixture_pins_bounded_reservation_contract(self):
         fixture_path = os.path.join(REPO_ROOT, "tests", "ui", "manager_db_fixture_server.py")
         spec_path = os.path.join(REPO_ROOT, "tests", "ui", "accounting_strategy_wallets_manager.spec.js")

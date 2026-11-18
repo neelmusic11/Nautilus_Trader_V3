@@ -4759,7 +4759,10 @@ WITH pool_epoch AS (
   COALESCE(t.trading_contribution,0) trading_contribution,
   COALESCE(rs.held,0) held,COALESCE(rs.committed,0) committed,
   COALESCE(rs.reservation_health,'[]'::jsonb) reservation_health,
-  CASE WHEN lr.status='HEALTHY' AND v.freshness_state='FRESH'
+  CASE WHEN lr.status='HEALTHY' AND v.id IS NOT NULL
+    AND v.freshness_state='FRESH'
+    AND lr.source_fresh_at IS NOT NULL
+    AND v.fetched_at IS NOT NULL AND v.source_event_time IS NOT NULL
     AND lr.source_fresh_at IS NOT DISTINCT FROM v.fetched_at
     AND v.fetched_at>=clock_timestamp()-interval '30 seconds'
     AND v.source_event_time>=clock_timestamp()-interval '30 seconds'
@@ -4769,6 +4772,8 @@ WITH pool_epoch AS (
         ~'^(0|[1-9][0-9]*)(\.[0-9]+)?$'
     AND h.house_balance>=(pe.tie_out_evidence->'capital_risk_policy'->>
                           'house_reserve_floor')::numeric
+    AND (CASE pe.pool_kind WHEN 'FUTURES' THEN v.available_balance
+                          ELSE v.spot_free END) IS NOT NULL
    THEN greatest(0,least(
     a.opening_allocation+a.approved_capital_transfers+
       COALESCE(t.trading_contribution,0)+least(COALESCE(v.total_unrealized_profit,0),0)-
@@ -4780,8 +4785,32 @@ WITH pool_epoch AS (
       pr.unreflected)) END max_deployable,
   CASE WHEN lr.status IS DISTINCT FROM 'HEALTHY'
        THEN 'reconciliation is not healthy'
-       WHEN v.freshness_state IS DISTINCT FROM 'FRESH'
-       THEN 'authoritative balance snapshot is stale or incomplete' END block_reason,
+       WHEN v.id IS NULL OR v.freshness_state IS DISTINCT FROM 'FRESH'
+       THEN 'authoritative balance snapshot is stale or incomplete'
+       WHEN lr.source_fresh_at IS NULL
+       THEN 'reconciliation source timestamp is missing'
+       WHEN v.fetched_at IS NULL OR v.source_event_time IS NULL
+       THEN 'authoritative balance source timestamp is missing'
+       WHEN lr.source_fresh_at IS DISTINCT FROM v.fetched_at
+       THEN 'reconciliation source timestamp does not match snapshot'
+       WHEN v.fetched_at<clock_timestamp()-interval '30 seconds'
+       THEN 'authoritative balance snapshot is stale'
+       WHEN v.source_event_time<clock_timestamp()-interval '30 seconds'
+       THEN 'authoritative balance source event is stale'
+       WHEN v.fetched_at>clock_timestamp()+interval '1 second'
+       THEN 'authoritative balance snapshot timestamp is in the future'
+       WHEN v.source_event_time>clock_timestamp()+interval '1 second'
+       THEN 'authoritative balance source event timestamp is in the future'
+       WHEN (pe.tie_out_evidence->'capital_risk_policy'->>'house_reserve_floor'
+             ~'^(0|[1-9][0-9]*)(\.[0-9]+)?$') IS NOT TRUE
+       THEN 'HOUSE reserve floor is missing or invalid'
+       WHEN h.house_balance<(pe.tie_out_evidence->'capital_risk_policy'->>
+                             'house_reserve_floor')::numeric
+       THEN 'HOUSE reserve is below required floor'
+       WHEN (CASE pe.pool_kind WHEN 'FUTURES' THEN v.available_balance
+                               ELSE v.spot_free END) IS NULL
+       THEN 'max deployable is unavailable'
+       END block_reason,
   least(COALESCE(v.total_unrealized_profit,0),0) downside_unrealized_pnl
  FROM pool_epoch pe
  JOIN public.strategy_capital_allocations a
@@ -4800,8 +4829,13 @@ SELECT jsonb_build_object(
  'capital_version',pe.capital_adjustment_version,
  'capital_hash',pe.capital_adjustment_hash,
  'source_fresh_at',lr.source_fresh_at,
- 'block_reason',CASE WHEN lr.status IS DISTINCT FROM 'HEALTHY'
-                     THEN 'reconciliation is not healthy' END,
+ 'block_reason',COALESCE((SELECT COALESCE(
+    s.block_reason,'max deployable is unavailable')
+   FROM strategies s
+   WHERE s.block_reason IS NOT NULL OR s.max_deployable IS NULL
+   ORDER BY s.strategy_id COLLATE "C" LIMIT 1),
+   CASE WHEN NOT EXISTS(SELECT 1 FROM strategies)
+        THEN 'capital strategy health is unavailable' END),
  'strategies',COALESCE((SELECT jsonb_agg(jsonb_build_object(
    'strategy_id',s.strategy_id,
    'opening_allocation',s.opening_allocation::text,
