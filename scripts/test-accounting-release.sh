@@ -310,7 +310,7 @@ PHASE4_TASK46_NT_BUILD_INPUT_SHA256=(
   "nui/manager/static/v3/package-lock.json=8af32064ab363e5538fa9daf2451c66e70ef11f5f223a646a32b7f841d4b7377"
   "nui/manager/static/v3/.babelrc.json=da49b2f14c2e3c1c4724968d2db920861557065ab7f76c7db947659a9684773c"
   "ops/telegram-relay/Dockerfile=7da52970abe72216ddefab39f426d8955aded87474e8d8b18c3bc5c5951894d0"
-  "ops/telegram-relay/requirements.txt=804c3fd485abddb4287aadc189d5c644d3d709f9da7e8eee24027284063ab41f"
+  "ops/telegram-relay/requirements.txt=fe9e7f0e6fcb2f9051e0813c8beb2e1f4878c665d497826dcbc8d97414a7850c"
 )
 
 PHASE4_OPERATOR_OVERLAY_CHECKPOINTS=(
@@ -357,6 +357,7 @@ verify_nt_release_source() {
       case "$relative" in
         docs/sys_docs/_forensics/accounting/phase3/*.md | \
         docs/sys_docs/_forensics/accounting/phase4/*.md | \
+        docs/sys_docs/_forensics/accounting/phase4/task46-local-verification/* | \
         test-results/*)
           continue
           ;;
@@ -631,6 +632,8 @@ list_phase4() {
     --entrypoint python \
     nt-v3-accounting-task46-telegram-relay:current-NT-short-head \
     -c 'import bot_handler, queries; assert bot_handler._fmt_usdt("0") == "$+0.00"; print(queries.__file__)'
+  echo "phase4-task46-component-runtime-smokes (offline startup/import/dependency closure)"
+  print_command verify_task46_component_runtime
   echo "phase4-task44-source-manifest (Task 4.4 NT-V3 immutable source identities)"
   for checkpoint in "${PHASE4_TASK44_NT_SOURCE_SHA256[@]}"; do
     printf '  sha256: %s\n' "$checkpoint"
@@ -908,6 +911,11 @@ MANAGER_IMAGE="not-participating"
 MANAGER_IMAGE_ID="not-participating"
 RELAY_IMAGE="not-participating"
 RELAY_IMAGE_ID="not-participating"
+MANAGER_RUNTIME_SMOKE_IMAGE_ID="not-participating"
+RELAY_RUNTIME_SMOKE_IMAGE_ID="not-participating"
+MANAGER_PIP_FREEZE_SHA256="not-participating"
+MANAGER_DPKG_QUERY_SHA256="not-participating"
+RELAY_PIP_FREEZE_SHA256="not-participating"
 
 mkdir -p "$EVIDENCE_DIR"
 {
@@ -1004,6 +1012,11 @@ finish_evidence() {
       echo "- Manager image ID: \`$MANAGER_IMAGE_ID\`"
       echo "- Telegram relay image: \`$RELAY_IMAGE\`"
       echo "- Telegram relay image ID: \`$RELAY_IMAGE_ID\`"
+      echo "- Manager runtime-smoke image ID: \`$MANAGER_RUNTIME_SMOKE_IMAGE_ID\`"
+      echo "- Manager pip-freeze SHA-256: \`$MANAGER_PIP_FREEZE_SHA256\`"
+      echo "- Manager dpkg-query SHA-256: \`$MANAGER_DPKG_QUERY_SHA256\`"
+      echo "- Telegram relay runtime-smoke image ID: \`$RELAY_RUNTIME_SMOKE_IMAGE_ID\`"
+      echo "- Telegram relay pip-freeze SHA-256: \`$RELAY_PIP_FREEZE_SHA256\`"
     fi
     echo "- Core release provenance: \`$CORE_RELEASE_RESULT\`"
     echo "- Image revision: \`$IMAGE_REVISION\`"
@@ -1181,6 +1194,166 @@ assert bot_handler._fmt_usdt("0") == "$+0.00"
 print(bot_handler.__file__)
 print(queries.__file__)
 '
+}
+
+verify_task46_component_runtime() {
+  local manager_before manager_after relay_before relay_after
+  local manager_pip manager_dpkg relay_pip digest_output
+  local manager_runtime_script relay_runtime_script
+
+  manager_before="$(docker image inspect --format \
+    '{{.Id}}|{{ index .Config.Labels "org.opencontainers.image.source" }}|{{ index .Config.Labels "org.opencontainers.image.revision" }}|{{ index .Config.Labels "ntv3.build.input_tree_sha256" }}|{{ index .Config.Labels "ntv3.release.component" }}' \
+    "$MANAGER_IMAGE")"
+  relay_before="$(docker image inspect --format \
+    '{{.Id}}|{{ index .Config.Labels "org.opencontainers.image.source" }}|{{ index .Config.Labels "org.opencontainers.image.revision" }}|{{ index .Config.Labels "ntv3.build.input_tree_sha256" }}|{{ index .Config.Labels "ntv3.release.component" }}' \
+    "$RELAY_IMAGE")"
+  echo "manager runtime smoke image before: $manager_before"
+  echo "relay runtime smoke image before: $relay_before"
+
+  manager_runtime_script='
+import hashlib
+import importlib.util
+from pathlib import Path
+
+import nui.manager.accounting_admin as accounting_admin
+import nui.manager.manager as manager
+import nui.manager.routers.accounting as accounting_router
+import nui.manager.routers.reports as reports_router
+import nui.sdk.settings as settings
+
+assert manager.app is not None
+paths = {route.path for route in manager.app.routes}
+assert "/api/v1/accounting/pools/{pool_id}/capital-adjustments/preview" in paths
+assert "/api/v1/reports/capital-summary" in paths
+assert accounting_admin.AccountingAdminService is not None
+assert accounting_router.router is not None
+assert callable(reports_router.get_capital_summary)
+snapshot = settings.get_settings()
+assert (snapshot.accounting_mode, snapshot.strategy_accounting_mode, snapshot.capital_reservation_mode) == ("off", "off", "off")
+
+revision_path = Path("/app/alembic/versions/016_fixed_capital_reservations.py")
+spec = importlib.util.spec_from_file_location("task46_rev016", revision_path)
+revision = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(revision)
+assert revision.revision == "016_fixed_capital_reservations"
+assert revision.down_revision == "015_fix_nui_pnl_misattribution"
+
+assets = (
+    revision_path,
+    Path("/app/nui/manager/accounting_admin.py"),
+    Path("/app/nui/manager/routers/accounting.py"),
+    Path("/app/nui/manager/routers/reports.py"),
+    Path("/app/nui/sdk/settings.py"),
+    Path("/app/nui/manager/static/v3/data/nt_data.js"),
+    Path("/app/nui/manager/static/v3/components/v3_app.jsx"),
+    Path("/app/nui/manager/static/v3/components/v3_ext.jsx"),
+    Path("/app/nui/manager/static/v3/dist/v3_app.js"),
+    Path("/app/nui/manager/static/v3/dist/v3_ext.js"),
+)
+for asset in assets:
+    assert asset.is_file(), asset
+    print("ASSET", asset, hashlib.sha256(asset.read_bytes()).hexdigest())
+for module in (settings, accounting_admin, accounting_router, reports_router, manager):
+    print("IMPORT", module.__name__, module.__file__)
+print("MANAGER_OFFLINE_SMOKE=PASS")
+'
+  docker run --pull=never --rm --network none --read-only \
+    --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+    --env PYTHONDONTWRITEBYTECODE=1 \
+    --env NAUTILUS_UI_SECRET=offline-task46-smoke-secret \
+    --env NAUTILUS_UI_PASSWORD=offline-task46-smoke-password \
+    --env ACCOUNTING_MODE=off --env STRATEGY_ACCOUNTING_MODE=off \
+    --env CAPITAL_RESERVATION_MODE=off --env RISK_TIMEZONE=UTC \
+    --entrypoint python "$MANAGER_IMAGE" -c "$manager_runtime_script"
+
+  manager_pip="$RELEASE_CONTEXT/task46-manager-pip-freeze.txt"
+  docker run --pull=never --rm --network none --read-only \
+    --tmpfs /tmp:rw,noexec,nosuid,size=8m --entrypoint /bin/sh \
+    "$MANAGER_IMAGE" -c \
+    'python --version 2>&1; python -m pip freeze --all | LC_ALL=C sort' \
+    > "$manager_pip"
+  echo "manager Python/pip closure:"
+  cat "$manager_pip"
+  digest_output="$(sha256sum -- "$manager_pip")"
+  MANAGER_PIP_FREEZE_SHA256="${digest_output%% *}"
+
+  manager_dpkg="$RELEASE_CONTEXT/task46-manager-dpkg-query.txt"
+  docker run --pull=never --rm --network none --read-only \
+    --tmpfs /tmp:rw,noexec,nosuid,size=8m --entrypoint /bin/sh \
+    "$MANAGER_IMAGE" -c \
+    "dpkg-query -W -f='\${binary:Package}\\t\${Version}\\n' | LC_ALL=C sort" \
+    > "$manager_dpkg"
+  echo "manager dpkg closure:"
+  cat "$manager_dpkg"
+  digest_output="$(sha256sum -- "$manager_dpkg")"
+  MANAGER_DPKG_QUERY_SHA256="${digest_output%% *}"
+
+  relay_runtime_script='
+import bot_handler
+import formatter
+import queries
+import relay
+import nui.sdk.settings as settings
+
+instance = relay.Relay()
+assert instance._settings.accounting_mode == "off"
+assert instance._settings.strategy_accounting_mode == "off"
+assert instance._settings.capital_reservation_mode == "off"
+assert instance._token == ""
+assert instance._trading_ops_dsn == ""
+assert instance._handler.get_token() == ""
+instance._executor.shutdown(wait=True)
+assert callable(queries.get_pnl_statement)
+assert bot_handler._fmt_usdt("0") == "$+0.00"
+message = formatter.format_event("ONLINE", {"strategy_id": "S1", "name": "S1", "mode": "demo", "equity": 1, "open_positions": 0, "regime": "1"})
+assert isinstance(message, str) and "S1" in message
+for module in (relay, bot_handler, queries, formatter, settings):
+    print("IMPORT", module.__name__, module.__file__)
+print("FORMATTER", message.replace("\\n", " | "))
+print("RELAY_OFFLINE_SMOKE=PASS")
+'
+  docker run --pull=never --rm --network none --read-only \
+    --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+    --env PYTHONDONTWRITEBYTECODE=1 --env TELEGRAM_BOT_TOKEN= \
+    --env TELEGRAM_BOT_TOKEN_FILE= --env TRADING_OPS_DSN= \
+    --env TRADING_OPS_DSN_FILE= --env POSTGRES_DSN= \
+    --env POSTGRES_DSN_FILE= \
+    --env TELEGRAM_CHAT_ID_WRITE_PATH=/tmp/task46-offline-chat-id \
+    --env ACCOUNTING_MODE=off --env STRATEGY_ACCOUNTING_MODE=off \
+    --env CAPITAL_RESERVATION_MODE=off --env RISK_TIMEZONE=UTC \
+    --entrypoint python "$RELAY_IMAGE" -c "$relay_runtime_script"
+
+  relay_pip="$RELEASE_CONTEXT/task46-relay-pip-freeze.txt"
+  docker run --pull=never --rm --network none --read-only \
+    --tmpfs /tmp:rw,noexec,nosuid,size=8m --entrypoint /bin/sh \
+    "$RELAY_IMAGE" -c \
+    'python --version 2>&1; python -m pip freeze --all | LC_ALL=C sort' \
+    > "$relay_pip"
+  echo "relay Python/pip closure:"
+  cat "$relay_pip"
+  digest_output="$(sha256sum -- "$relay_pip")"
+  RELAY_PIP_FREEZE_SHA256="${digest_output%% *}"
+
+  manager_after="$(docker image inspect --format \
+    '{{.Id}}|{{ index .Config.Labels "org.opencontainers.image.source" }}|{{ index .Config.Labels "org.opencontainers.image.revision" }}|{{ index .Config.Labels "ntv3.build.input_tree_sha256" }}|{{ index .Config.Labels "ntv3.release.component" }}' \
+    "$MANAGER_IMAGE")"
+  relay_after="$(docker image inspect --format \
+    '{{.Id}}|{{ index .Config.Labels "org.opencontainers.image.source" }}|{{ index .Config.Labels "org.opencontainers.image.revision" }}|{{ index .Config.Labels "ntv3.build.input_tree_sha256" }}|{{ index .Config.Labels "ntv3.release.component" }}' \
+    "$RELAY_IMAGE")"
+  [[ "$manager_after" == "$manager_before" ]] || return 6
+  [[ "$relay_after" == "$relay_before" ]] || return 6
+  MANAGER_RUNTIME_SMOKE_IMAGE_ID="${manager_after%%|*}"
+  RELAY_RUNTIME_SMOKE_IMAGE_ID="${relay_after%%|*}"
+  [[ "$MANAGER_RUNTIME_SMOKE_IMAGE_ID" == "$MANAGER_IMAGE_ID" ]] || return 6
+  [[ "$RELAY_RUNTIME_SMOKE_IMAGE_ID" == "$RELAY_IMAGE_ID" ]] || return 6
+  [[ -z "$(docker ps -aq --filter ancestor="$MANAGER_IMAGE")" ]] || return 6
+  [[ -z "$(docker ps -aq --filter ancestor="$RELAY_IMAGE")" ]] || return 6
+  echo "manager runtime smoke image after: $manager_after"
+  echo "relay runtime smoke image after: $relay_after"
+  echo "manager pip-freeze sha256: $MANAGER_PIP_FREEZE_SHA256"
+  echo "manager dpkg-query sha256: $MANAGER_DPKG_QUERY_SHA256"
+  echo "relay pip-freeze sha256: $RELAY_PIP_FREEZE_SHA256"
+  echo "Task 4.6 component runtime container references: manager=0 relay=0"
 }
 
 if [[ "$PHASE" == "phase4" ]]; then
@@ -1425,6 +1598,9 @@ exec python -m pytest -q -p no:cacheprovider --import-mode=importlib \
   verify_nt_release_source "$NT_COMMIT"
   run_child phase4-task46-component-content \
     verify_task46_component_content
+
+  run_child phase4-task46-component-runtime-smokes \
+    verify_task46_component_runtime
 
   exit 0
 fi

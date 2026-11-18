@@ -494,6 +494,79 @@ def test_phase4_task46_manifest_records_every_image_build_input(
         assert f"sha256: {relative}={digest}" in result.stdout
 
 
+def test_task46_relay_runtime_requirements_pin_settings_dependency(
+    repo_root: Path,
+) -> None:
+    requirements = (
+        repo_root / "ops/telegram-relay/requirements.txt"
+    ).read_text().splitlines()
+    declared = [
+        line.split("#", 1)[0].strip()
+        for line in requirements
+        if line.split("#", 1)[0].strip()
+    ]
+
+    assert declared.count("pydantic==2.14.3") == 1
+    assert sum(item.lower().startswith("pydantic") for item in declared) == 1
+
+
+def test_phase4_task46_runs_offline_component_runtime_and_closure_proof(
+    repo_root: Path,
+) -> None:
+    lane = (repo_root / "scripts/test-accounting-release.sh").read_text()
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--list", "phase4"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "phase4-task46-component-runtime-smokes" in result.stdout
+    assert "verify_task46_component_runtime" in lane
+    runtime = lane.split("verify_task46_component_runtime()", 1)[1].split(
+        '\nif [[ "$PHASE" == "phase4" ]]', 1
+    )[0]
+    assert runtime.count("--pull=never") >= 5
+    assert runtime.count("--rm") >= 5
+    assert runtime.count("--network none") >= 5
+    for manager_contract in (
+        "nui.manager.manager",
+        "nui.manager.accounting_admin",
+        "nui.manager.routers.accounting",
+        "nui.manager.routers.reports",
+        "016_fixed_capital_reservations.py",
+        "/api/v1/accounting/pools/{pool_id}/capital-adjustments/preview",
+        "/api/v1/reports/capital-summary",
+        "MANAGER_OFFLINE_SMOKE=PASS",
+    ):
+        assert manager_contract in runtime
+    for relay_contract in (
+        "import relay",
+        "import bot_handler",
+        "import queries",
+        "import formatter",
+        "import nui.sdk.settings",
+        "relay.Relay()",
+        "queries.get_pnl_statement",
+        "bot_handler._fmt_usdt",
+        "RELAY_OFFLINE_SMOKE=PASS",
+    ):
+        assert relay_contract in runtime
+    assert "python -m pip freeze --all | LC_ALL=C sort" in runtime
+    assert runtime.count("python -m pip freeze --all | LC_ALL=C sort") == 2
+    assert "dpkg-query -W" in runtime
+    for evidence_binding in (
+        "MANAGER_PIP_FREEZE_SHA256",
+        "MANAGER_DPKG_QUERY_SHA256",
+        "RELAY_PIP_FREEZE_SHA256",
+        "MANAGER_RUNTIME_SMOKE_IMAGE_ID",
+        "RELAY_RUNTIME_SMOKE_IMAGE_ID",
+    ):
+        assert evidence_binding in lane
+
+
 def test_phase4_task46_runs_every_preartifact_boundary_before_single_builds(
     repo_root: Path,
 ) -> None:
@@ -774,6 +847,13 @@ def test_phase4_nt_build_gate_allows_only_forensics_and_reports_tree(
     forensic = fixture / "docs/sys_docs/_forensics/accounting/phase4/run.md"
     forensic.parent.mkdir(parents=True)
     forensic.write_text("preserved\n")
+    durable_bundle = (
+        fixture
+        / "docs/sys_docs/_forensics/accounting/phase4"
+        / "task46-local-verification/invalid-attempt.log"
+    )
+    durable_bundle.parent.mkdir(parents=True)
+    durable_bundle.write_text("preserved invalid attempt\n")
     test_result = fixture / "test-results/.last-run.json"
     test_result.parent.mkdir()
     test_result.write_text("{}\n")
