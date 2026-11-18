@@ -74,4 +74,4 @@ The release image was built exactly once from the final product/test head and wa
 
 ## Handoff status
 
-Task 4.4E is review-ready at NT-V3 product/test head `8c07a124c6c05d79308b55753fb74df0ec81ece4` and Strategies head `ce0fbe1493e8d48c902c8fb8a63047376f696900`, with final evidence refresh pending a docs-only commit. Sequential specification review and then quality/security review remain required. Nothing in this proof authorizes deployment or any live accounting/trading action.
+Task 4.4E is review-ready at NT-V3 product/test head `8c07a124c6c05d79308b55753fb74df0ec81ece4` and Strategies head `ce0fbe1493e8d48c902c8fb8a63047376f696900`, with the final evidence refresh committed separately from product/test provenance. Sequential specification review and then quality/security review remain required. Nothing in this proof authorizes deployment or any live accounting/trading action.
