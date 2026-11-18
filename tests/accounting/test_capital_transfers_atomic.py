@@ -72,7 +72,7 @@ def test_manager_rejects_noncanonical_input_order():
 def _fixed_allocation(
     cursor, pool_id, epoch_id, strategy_id: str = "S3", *,
     safety_buffer_pct: str = "0.00", capital_policy_hash: str = "b" * 64,
-    house_reserve_floor: str = "0.000",
+    house_reserve_floor: str = "0.000", activation_state: str = "ACTIVE",
 ):
     cursor.execute("SELECT pool_key FROM accounting_pools WHERE id=%s", (pool_id,))
     pool_key = cursor.fetchone()[0]
@@ -111,11 +111,11 @@ def _fixed_allocation(
         "activation_journal_event_id,opening_allocation,approved_capital_transfers,"
         "frozen_safety_buffer_pct,capital_policy_hash,"
         "effective_at,activated_at,actor,reason,audit_identity) VALUES("
-        "%s,%s,%s,%s,NULL,1,%s,'FIXED_AMOUNT','ACTIVE',%s,100,0,"
+        "%s,%s,%s,%s,NULL,1,%s,'FIXED_AMOUNT',%s,%s,100,0,"
         "%s,%s,clock_timestamp(),clock_timestamp(),'operator','fixed reset',%s)",
         (
             pool_id, epoch_id, pool_key, strategy_id, "a" * 64,
-            opening, Decimal(safety_buffer_pct), capital_policy_hash,
+            activation_state, opening, Decimal(safety_buffer_pct), capital_policy_hash,
             f"fixed:{uuid.uuid4()}",
         ),
     )

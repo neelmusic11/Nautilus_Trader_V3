@@ -1748,6 +1748,18 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
                     source_fresh_at=signed_at.isoformat(),
                 )
             cursor.execute(
+                "SELECT public.read_capital_reservation_health(%s)",
+                (pool_id,),
+            )
+            health = cursor.fetchone()[0]
+            candidates = [
+                reservation["orphan_recovery_candidate"]
+                for strategy in health["strategies"]
+                for reservation in strategy["reservations"]
+                if str(reservation["reservation_id"]) == str(reservation_id)
+            ]
+            assert candidates == [scenario == "exact_success"]
+            cursor.execute(
                 "SELECT count(*) FROM nui_audit_log "
                 "WHERE action='reservation_orphan_recovered' "
                 "AND payload::jsonb->>'reservation_id'=%s",

@@ -13,6 +13,7 @@ from tests.accounting.test_012_accounting_journal import (
     _manager_alembic,
     _pool_epoch,
     _reconcile,
+    _snapshot,
     accounting_journal_pg,  # noqa: F401
 )
 from tests.accounting.test_capital_transfers_atomic import _fixed_allocation
@@ -138,6 +139,12 @@ def test_manager_reservation_health_blocks_every_degraded_authority_input() -> N
         "create or replace function public.read_capital_reservation_health", 1
     )[1].split("alter function public.read_capital_reservation_health", 1)[0]
     for reason in (
+        "accounting epoch is not active",
+        "accounting pool is not eligible",
+        "active fixed allocation authority is missing",
+        "capital risk policy evidence is missing or invalid",
+        "frozen strategy capital policy is missing or invalid",
+        "fresh entry-authorizing reconciliation is missing",
         "reconciliation is not healthy",
         "authoritative balance snapshot is stale or incomplete",
         "reconciliation source timestamp is missing",
@@ -154,6 +161,14 @@ def test_manager_reservation_health_blocks_every_degraded_authority_input() -> N
     ):
         assert reason in health
     for condition in (
+        "pe.epoch_state is distinct from 'active'",
+        "pe.eligibility_state is distinct from 'eligible'",
+        "a.activation_state='active'",
+        "a.allocation_basis is distinct from 'fixed_amount'",
+        "a.frozen_safety_buffer_pct is null",
+        "a.capital_policy_hash !~ '^[0-9a-f]{64}$'",
+        "not coalesce(lr.entry_authorization_enabled,false)",
+        "jsonb_object_keys(pe.tie_out_evidence->'capital_risk_policy')",
         "lr.status is distinct from 'healthy'",
         "v.id is null or v.freshness_state is distinct from 'fresh'",
         "lr.source_fresh_at is null",
@@ -211,6 +226,78 @@ def test_present_reservation_health_blocks_when_max_deployable_is_unavailable(
     assert health["block_reason"] == "max deployable is unavailable"
     assert health["strategies"][0]["block_reason"] == "max deployable is unavailable"
     assert health["strategies"][0]["max_deployable"] is None
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected_reason"),
+    (
+        ("inactive_epoch", "accounting epoch is not ACTIVE"),
+        ("ineligible_pool", "accounting pool is not ELIGIBLE"),
+        ("shadow_allocation", "active fixed allocation authority is missing"),
+        ("entry_authorization_disabled", "fresh entry-authorizing reconciliation is missing"),
+        ("invalid_policy", "capital risk policy evidence is missing or invalid"),
+        ("insufficient_house", "HOUSE reserve is below required floor"),
+    ),
+)
+def test_reservation_health_requires_the_same_fixed_capital_authority(
+    accounting_journal_pg, scenario, expected_reason,  # noqa: F811
+) -> None:
+    _, connection = accounting_journal_pg
+    with connection.cursor() as cursor:
+        pool_id, epoch_id = _pool_epoch(
+            cursor, f"health-authority-{scenario}-{uuid.uuid4().hex[:8]}",
+        )
+        _fixed_allocation(
+            cursor, pool_id, epoch_id,
+            activation_state="SHADOW" if scenario == "shadow_allocation" else "ACTIVE",
+        )
+        fresh_at = datetime.now(timezone.utc).isoformat()
+        snapshot_id = _snapshot(
+            cursor, pool_id, epoch_id, f"health-authority-{scenario}",
+            wallet="500", fetched_at=fresh_at,
+        )
+        _reconcile(
+            cursor, epoch_id, snapshot_id,
+            expected="500", observed="500", source_fresh_at=fresh_at,
+            entry_authorization=scenario != "entry_authorization_disabled",
+        )
+        if scenario == "inactive_epoch":
+            cursor.execute(
+                "UPDATE accounting_epochs SET state='BLOCKED' WHERE id=%s",
+                (epoch_id,),
+            )
+        elif scenario == "ineligible_pool":
+            cursor.execute(
+                "UPDATE accounting_pools SET eligibility_state='STALE' WHERE id=%s",
+                (pool_id,),
+            )
+        elif scenario == "invalid_policy":
+            cursor.execute(
+                "UPDATE accounting_epochs SET tie_out_evidence="
+                "jsonb_set(tie_out_evidence,'{capital_risk_policy}',"
+                "'{\"house_reserve_floor\":\"0.000\"}'::jsonb) WHERE id=%s",
+                (epoch_id,),
+            )
+        elif scenario == "insufficient_house":
+            cursor.execute(
+                "UPDATE accounting_epochs SET tie_out_evidence="
+                "jsonb_set(tie_out_evidence,'{capital_risk_policy,house_reserve_floor}',"
+                "'\"450.000\"'::jsonb) WHERE id=%s",
+                (epoch_id,),
+            )
+        cursor.execute(
+            "SELECT public.read_capital_reservation_health(%s)",
+            (pool_id,),
+        )
+        health = cursor.fetchone()[0]
+
+    assert health["block_reason"] == expected_reason
+    if scenario == "shadow_allocation":
+        assert health["strategies"] == []
+    else:
+        assert health["strategies"]
+        assert health["strategies"][0]["block_reason"] == expected_reason
+        assert health["strategies"][0]["max_deployable"] is None
 
 
 def test_manager_orphan_recovery_is_pool_bound_actor_bound_and_audited() -> None:

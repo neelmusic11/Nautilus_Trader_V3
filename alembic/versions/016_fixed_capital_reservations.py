@@ -4771,7 +4771,20 @@ WITH pool_epoch AS (
   COALESCE(t.trading_contribution,0) trading_contribution,
   COALESCE(rs.held,0) held,COALESCE(rs.committed,0) committed,
   COALESCE(rs.reservation_health,'[]'::jsonb) reservation_health,
-  CASE WHEN lr.status='HEALTHY' AND v.id IS NOT NULL
+  CASE WHEN pe.epoch_state='ACTIVE' AND pe.eligibility_state='ELIGIBLE'
+    AND a.allocation_basis='FIXED_AMOUNT'
+    AND a.frozen_safety_buffer_pct BETWEEN 0 AND 100
+    AND a.capital_policy_hash~'^[0-9a-f]{64}$'
+    AND jsonb_typeof(pe.tie_out_evidence->'capital_risk_policy')='object'
+    AND (SELECT array_agg(key ORDER BY key)
+         FROM jsonb_object_keys(pe.tie_out_evidence->'capital_risk_policy') key)
+        =ARRAY['freshness_max_age_ms','house_reserve_floor',
+               'metadata_max_age_ms','pool_safety_buffer']::text[]
+    AND pe.tie_out_evidence->'capital_risk_policy'->>'freshness_max_age_ms'='30000'
+    AND pe.tie_out_evidence->'capital_risk_policy'->>'metadata_max_age_ms'='900000'
+    AND pe.tie_out_evidence->'capital_risk_policy'->>'pool_safety_buffer'='0.000'
+    AND lr.status='HEALTHY' AND COALESCE(lr.entry_authorization_enabled,false)
+    AND v.id IS NOT NULL
     AND v.freshness_state='FRESH'
     AND lr.source_fresh_at IS NOT NULL
     AND v.fetched_at IS NOT NULL AND v.source_event_time IS NOT NULL
@@ -4784,6 +4797,7 @@ WITH pool_epoch AS (
         ~'^(0|[1-9][0-9]*)(\.[0-9]+)?$'
     AND h.house_balance>=(pe.tie_out_evidence->'capital_risk_policy'->>
                           'house_reserve_floor')::numeric
+    AND h.house_balance>=0
     AND (CASE pe.pool_kind WHEN 'FUTURES' THEN v.available_balance
                           ELSE v.spot_free END) IS NOT NULL
    THEN greatest(0,least(
@@ -4795,8 +4809,34 @@ WITH pool_epoch AS (
     (CASE pe.pool_kind WHEN 'FUTURES' THEN v.available_balance ELSE v.spot_free END)-
       (pe.tie_out_evidence->'capital_risk_policy'->>'house_reserve_floor')::numeric-
       pr.unreflected)) END max_deployable,
-  CASE WHEN lr.status IS DISTINCT FROM 'HEALTHY'
+  CASE WHEN pe.epoch_state IS DISTINCT FROM 'ACTIVE'
+       THEN 'accounting epoch is not ACTIVE'
+       WHEN pe.eligibility_state IS DISTINCT FROM 'ELIGIBLE'
+       THEN 'accounting pool is not ELIGIBLE'
+       WHEN a.allocation_basis IS DISTINCT FROM 'FIXED_AMOUNT'
+       THEN 'active fixed allocation authority is missing'
+       WHEN jsonb_typeof(pe.tie_out_evidence->'capital_risk_policy')
+              IS DISTINCT FROM 'object'
+         OR (SELECT array_agg(key ORDER BY key)
+             FROM jsonb_object_keys(pe.tie_out_evidence->'capital_risk_policy') key)
+              IS DISTINCT FROM ARRAY[
+                'freshness_max_age_ms','house_reserve_floor',
+                'metadata_max_age_ms','pool_safety_buffer']::text[]
+         OR pe.tie_out_evidence->'capital_risk_policy'->>'freshness_max_age_ms'
+              IS DISTINCT FROM '30000'
+         OR pe.tie_out_evidence->'capital_risk_policy'->>'metadata_max_age_ms'
+              IS DISTINCT FROM '900000'
+         OR pe.tie_out_evidence->'capital_risk_policy'->>'pool_safety_buffer'
+              IS DISTINCT FROM '0.000'
+       THEN 'capital risk policy evidence is missing or invalid'
+       WHEN a.frozen_safety_buffer_pct IS NULL
+         OR a.frozen_safety_buffer_pct<0 OR a.frozen_safety_buffer_pct>100
+         OR a.capital_policy_hash !~ '^[0-9a-f]{64}$'
+       THEN 'frozen strategy capital policy is missing or invalid'
+       WHEN lr.status IS DISTINCT FROM 'HEALTHY'
        THEN 'reconciliation is not healthy'
+       WHEN NOT COALESCE(lr.entry_authorization_enabled,false)
+       THEN 'fresh entry-authorizing reconciliation is missing'
        WHEN v.id IS NULL OR v.freshness_state IS DISTINCT FROM 'FRESH'
        THEN 'authoritative balance snapshot is stale or incomplete'
        WHEN lr.source_fresh_at IS NULL
@@ -4818,6 +4858,7 @@ WITH pool_epoch AS (
        THEN 'HOUSE reserve floor is missing or invalid'
        WHEN h.house_balance<(pe.tie_out_evidence->'capital_risk_policy'->>
                              'house_reserve_floor')::numeric
+         OR h.house_balance<0
        THEN 'HOUSE reserve is below required floor'
        WHEN (CASE pe.pool_kind WHEN 'FUTURES' THEN v.available_balance
                                ELSE v.spot_free END) IS NULL
@@ -4827,7 +4868,7 @@ WITH pool_epoch AS (
  FROM pool_epoch pe
  JOIN public.strategy_capital_allocations a
   ON a.pool_id=pe.pool_id AND a.epoch_id=pe.epoch_id
-  AND a.activation_state IN('ACTIVE','SHADOW')
+  AND a.activation_state='ACTIVE'
  LEFT JOIN trading t ON t.strategy_id=a.strategy_id
  LEFT JOIN reservations rs ON rs.strategy_id=a.strategy_id
  LEFT JOIN latest_reconciliation lr ON true
@@ -4841,13 +4882,24 @@ SELECT jsonb_build_object(
  'capital_version',pe.capital_adjustment_version,
  'capital_hash',pe.capital_adjustment_hash,
  'source_fresh_at',lr.source_fresh_at,
- 'block_reason',COALESCE((SELECT COALESCE(
-    s.block_reason,'max deployable is unavailable')
-   FROM strategies s
-   WHERE s.block_reason IS NOT NULL OR s.max_deployable IS NULL
-   ORDER BY s.strategy_id COLLATE "C" LIMIT 1),
-   CASE WHEN NOT EXISTS(SELECT 1 FROM strategies)
-        THEN 'capital strategy health is unavailable' END),
+ 'block_reason',CASE
+   WHEN pe.epoch_state IS DISTINCT FROM 'ACTIVE'
+    THEN 'accounting epoch is not ACTIVE'
+   WHEN pe.eligibility_state IS DISTINCT FROM 'ELIGIBLE'
+    THEN 'accounting pool is not ELIGIBLE'
+   WHEN NOT EXISTS(
+    SELECT 1 FROM public.strategy_capital_allocations active
+     WHERE active.pool_id=pe.pool_id AND active.epoch_id=pe.epoch_id
+      AND active.activation_state='ACTIVE'
+      AND active.allocation_basis='FIXED_AMOUNT')
+    THEN 'active fixed allocation authority is missing'
+   ELSE COALESCE((SELECT COALESCE(
+      s.block_reason,'max deployable is unavailable')
+     FROM strategies s
+     WHERE s.block_reason IS NOT NULL OR s.max_deployable IS NULL
+     ORDER BY s.strategy_id COLLATE "C" LIMIT 1),
+     CASE WHEN NOT EXISTS(SELECT 1 FROM strategies)
+          THEN 'capital strategy health is unavailable' END) END,
  'strategies',COALESCE((SELECT jsonb_agg(jsonb_build_object(
    'strategy_id',s.strategy_id,
    'opening_allocation',s.opening_allocation::text,
