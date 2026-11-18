@@ -515,7 +515,7 @@ test("present capital response without legacy summary fails closed instead of fa
 });
 
 test("unavailable legacy diagnostics mask present money and preserve unknown coverage", async ({page}) => {
-  await verifyWalletFlow(page, contradictoryUnavailableLegacyResponse(), "legacy_conflict_masks_money", async () => {
+  await verifyWalletFlow(page, contradictoryUnavailableLegacyResponse(), "legacy_unavailable_diagnostics_masks_money", async () => {
     const unavailable = page.getByTestId("legacy-pnl-unavailable");
     await expect(unavailable).toBeVisible();
     await expect(unavailable.getByText("UNAVAILABLE", {exact:true})).toBeVisible();

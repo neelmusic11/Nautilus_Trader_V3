@@ -283,7 +283,7 @@ PHASE4_TASK45_NT_SOURCE_SHA256=(
   "tests/test_frontend_build.py=9af16bd3fbe1e9dc2eae30c47d396528e28b6833f021509e006ebd7ddbb79ed4"
   "tests/test_p1_05_role_separation_grants.py=610ddf29d010568f75d69b4754b719b93d154425c3af6faaa2215f8c0a1a8a13"
   "tests/test_sdk_settings.py=685bf59a4e06fd288adbc413af2988ae369f90c345c3d4ce247ad1c51e6fd71c"
-  "tests/ui/accounting_strategy_wallets_manager.spec.js=37f4abdb8b79ab12b0a89fcb5346bf39aa16b4f0aeeb582f33806571bdad7c93"
+  "tests/ui/accounting_strategy_wallets_manager.spec.js=759b8d55134468c92a1d33d095bacf417bb076b4ebcb443d88199175b2194683"
   "tests/ui/manager_db_fixture_server.py=179951d949eea3cb5db716a1ac1d80fbb9b815779d8b4a5afa09cf199d564a15"
 )
 
