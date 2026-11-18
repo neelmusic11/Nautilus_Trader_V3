@@ -543,6 +543,7 @@ list_phase4() {
   echo "phase4-task44-installed-wheel (Task 4.3B collected; Task 4.4E final /tmp importlib origin proof)"
   print_command docker run --rm --user 0 \
     --volume "${ROOT_DIR}/nautilus_core/tests:/opt/ntv3-venv/lib/python3.12/site-packages/tests:ro" \
+    --volume "${ROOT_DIR}/nui:/release-test-deps/nui:ro" \
     --workdir /tmp --entrypoint /bin/sh \
     nt-v3-accounting-task44:current-NT-short-head \
     -c 'python -c "import nautilus_trader.adapters.binance.config; import nautilus_trader.adapters.binance.execution; import nautilus_trader.adapters.binance.futures.execution; import nautilus_trader.execution.messages" && python -m pytest -q -p no:cacheprovider --import-mode=importlib /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_config_validation.py /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_futures.py /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_futures_margin_type.py /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_spot.py'
@@ -1153,6 +1154,7 @@ if [[ "$PHASE" == "phase4" ]]; then
   CORE_RELEASE_RESULT="BUILT (Task 4.4 release wheel/image)"
 
   PHASE4_INSTALLED_WHEEL_SCRIPT='
+export PYTHONPATH=/release-test-deps
 python -m pip install --quiet "pytest>=7.4.4,<8.0.0" pytest-asyncio==0.23.8 pytest-timeout "pytest-mock>=3.15.1,<4.0.0" "aiohttp>=3.13.3,<4.0.0" "pytest-aiohttp>=1.1.0,<2.0.0"
 python - <<"PY"
 import nautilus_trader.adapters.binance.config as config
@@ -1182,6 +1184,7 @@ exec python -m pytest -q -p no:cacheprovider --import-mode=importlib \
   run_child phase4-task44-installed-wheel \
     docker run --rm --user 0 \
       --volume "$ROOT_DIR/nautilus_core/tests:/opt/ntv3-venv/lib/python3.12/site-packages/tests:ro" \
+      --volume "$ROOT_DIR/nui:/release-test-deps/nui:ro" \
       --workdir /tmp \
       --entrypoint /bin/sh \
       "$CORE_IMAGE" \
@@ -1280,10 +1283,11 @@ if [[ "$PHASE" == "phase3" ]]; then
   run_child phase3-core-tests \
     docker run --rm --user 0 \
       --volume "$ROOT_DIR/nautilus_core/tests:/opt/ntv3-venv/lib/python3.12/site-packages/tests:ro" \
+      --volume "$ROOT_DIR/nui:/release-test-deps/nui:ro" \
       --workdir /tmp \
       --entrypoint /bin/sh \
       "$CORE_IMAGE" \
-      -c 'python -m pip install --quiet "pytest>=7.4.4,<8.0.0" pytest-asyncio==0.23.8 pytest-timeout "pytest-mock>=3.15.1,<4.0.0" "aiohttp>=3.13.3,<4.0.0" "pytest-aiohttp>=1.1.0,<2.0.0" && exec python -m pytest -q -p no:cacheprovider --import-mode=importlib "$@"' \
+      -c 'export PYTHONPATH=/release-test-deps && python -m pip install --quiet "pytest>=7.4.4,<8.0.0" pytest-asyncio==0.23.8 pytest-timeout "pytest-mock>=3.15.1,<4.0.0" "aiohttp>=3.13.3,<4.0.0" "pytest-aiohttp>=1.1.0,<2.0.0" && exec python -m pytest -q -p no:cacheprovider --import-mode=importlib "$@"' \
       accounting-phase3-core-tests "${PHASE3_CORE_PATHS[@]}"
 
   if [[ -n "${STRATEGIES_REPO:-}" ]]; then

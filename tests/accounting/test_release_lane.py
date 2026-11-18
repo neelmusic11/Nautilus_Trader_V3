@@ -486,6 +486,38 @@ def test_phase3_reuses_exact_task44_release_before_standalone_fallback(
     assert "Phase 3 found Task 4.4 image with invalid provenance" in lane
 
 
+def test_task44_image_tests_mount_only_nui_as_read_only_test_dependency(
+    repo_root: Path,
+) -> None:
+    lane = (repo_root / "scripts/test-accounting-release.sh").read_text()
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--list", "phase4"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert f"{repo_root}/nui:/release-test-deps/nui:ro" in result.stdout
+    assert lane.count(
+        '--volume "$ROOT_DIR/nui:/release-test-deps/nui:ro"'
+    ) == 2
+    assert lane.count("export PYTHONPATH=/release-test-deps") == 2
+    phase4_image_test = lane.split("run_child phase4-task44-installed-wheel", 1)[1]
+    phase4_image_test = phase4_image_test.split("exit 0", 1)[0]
+    phase3_image_test = lane.split("run_child phase3-core-tests", 1)[1]
+    phase3_image_test = phase3_image_test.split('if [[ -n "${STRATEGIES_REPO:-}" ]]', 1)[0]
+    assert '--volume "$ROOT_DIR:/work:ro"' not in phase4_image_test
+    assert '--volume "$ROOT_DIR:/work:ro"' not in phase3_image_test
+    for origin_contract in (
+        'assert "/site-packages/" in module.__file__',
+        'assert "/work/" not in module.__file__',
+        'assert messages.__file__.endswith(".so")',
+    ):
+        assert origin_contract in lane
+
+
 def test_phase4_task44_checkpoint_accepts_final_source_manifests(
     repo_root: Path,
 ) -> None:
