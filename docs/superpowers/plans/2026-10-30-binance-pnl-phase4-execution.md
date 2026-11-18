@@ -556,11 +556,16 @@ unprovable strategy values unavailable rather than zero.
   guessed historical total or claiming the account is healthy without a fresh
   signed observation.
 - [x] Commit `feat(accounting): manage fixed strategy capital`.
-- [ ] Complete specification and quality review.
+- [x] Complete specification and quality review.
 
 ## Chunk 6: Verification and deployment gates
 
 ### Task 4.6: Complete local verification and stop before runtime mutation
+
+**Status (2026-11-18):** Offline verification is in progress from reviewed
+NT-V3 head `4b2888b20749ed25a7ee32435a9519082bb11d50` and reviewed Strategies
+head `ce0fbe1493e8d48c902c8fb8a63047376f696900`. Task 4.7 and every
+runtime mutation remain stopped.
 
 - [ ] Run and retain exact output:
 

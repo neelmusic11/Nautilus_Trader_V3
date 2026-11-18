@@ -15,10 +15,12 @@
 - Risk level: `critical`
 - NT-V3 Task 4.4 review/evidence head: `c24f35ad3b77839238eb115a87561ce78f9b2963`
 - NT-V3 Task 4.4 product/test provenance: `8c07a124c6c05d79308b55753fb74df0ec81ece4`
+- NT-V3 Task 4.5 reviewed integration head: `4b2888b20749ed25a7ee32435a9519082bb11d50`
 - Strategies reviewed integration head: `ce0fbe1493e8d48c902c8fb8a63047376f696900`
 - Repo state: tracked-clean isolated integration worktrees; protected untracked verification/forensic evidence retained
 - Selected workflow: authoritative Phase 4 plan -> TDD task execution -> sequential specification review -> sequential quality/security review -> full release verification -> separately gated runtime rollout
-- Implementation allowed: `yes` for Task 4.5 in isolated/default-off development
+- Implementation allowed: `yes` for Task 4.6 offline release verification in
+  isolated/default-off development
 - Runtime mutation allowed only after its individual evidence gate passes; operator pre-approval is recorded but is not an evidence waiver
 
 ## Operator Pre-Approvals Recorded
@@ -48,15 +50,14 @@
 
 ## Scope and Stop Conditions
 
-- Tasks 4.3 and 4.4 are complete with their required sequential reviews and
-  retained release evidence. Immediate scope is Task 4.5 fixed-capital
-  manager/NUI/Telegram development only, followed by its sequential reviews.
+- Tasks 4.3, 4.4 and 4.5 are complete with their required sequential reviews;
+  Task 4.4 retains its exact-image release evidence. Immediate scope is Task
+  4.6 offline release verification only.
 - Task 4.5 uses the reviewed bounded revision-016 reservation-health/recovery
   amendment: fixed-search-path `SECURITY DEFINER` functions, execute-only role
   grants and no broad table `SELECT`; settings and Telegram scope are frozen in
   the authoritative plan.
-- Task 4.6 release verification remains a later gate. Task 4.7 and Phase 5 are
-  outside the current development scope.
+- Task 4.7 and Phase 5 remain outside the current development scope.
 - No signed read is consumed during development; preserve the single authorized fresh signed read for the final flat/orderless reset/baseline gate.
 - Stop on unexplained source, fixture, dependency, runtime, database, image, mode or container drift.
 - Stop before migration/deployment until exact pools/targets, a reviewed maintenance window, backup evidence and all prerequisite verification are present.
@@ -64,5 +65,8 @@
 
 ## Immediate Next Step
 
-- Execute the reviewed Task 4.3 TDD plan in this worktree, default off, without runtime mutation.
-- Owner: primary implementation session using one implementer at a time and sequential independent reviews.
+- Execute Task 4.6 offline release verification from NT-V3
+  `4b2888b20749ed25a7ee32435a9519082bb11d50` and Strategies
+  `ce0fbe1493e8d48c902c8fb8a63047376f696900`, without runtime mutation.
+- Owner: primary implementation session using one implementer at a time and
+  sequential independent reviews.

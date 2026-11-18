@@ -29,10 +29,11 @@
   sequential specification and quality/security reviews
 - [x] Task 4.4 six-path integration and exact-image release evidence completed
   with sequential specification and quality/security reviews
-- [x] Task 4.5 bounded amendment recorded: undeployed revision-016
-  reservation-health/recovery functions, execute-only role grants with no broad
-  table `SELECT`, immutable display-age setting, actual Telegram
-  `bot_handler.py` formatter scope and release-manifest coverage
+- [x] Task 4.5 fixed-capital manager/NUI/Telegram work completed at NT-V3
+  `4b2888b20749ed25a7ee32435a9519082bb11d50` and Strategies
+  `ce0fbe1493e8d48c902c8fb8a63047376f696900`, including the bounded
+  undeployed revision-016 amendment and sequential specification and
+  quality/security reviews
 - [x] Operator pre-approvals recorded for staged backup/migration/deployment,
   signed baseline read, restart, observe and S3 canary actions; each remains
   conditional on its fresh hard-gate evidence
@@ -42,15 +43,11 @@
 
 ## Immediate next step
 
-Execute Task 4.3 SDK and compiled Binance boundary development in the isolated
-integration worktrees, default off, under the 2026-11-09 Task 4.3 TDD plan.
-Runtime deployment remains stopped: exact pool/targets are absent; the
-coordinator is exited; the pool is STALE; the epoch is RECONSTRUCTING; no
-reconciliation exists; current orders/positions prevent reset; and 24 hours of
-healthy shadow evidence is not proven. Preserve the authorized signed read for
-the final flat/orderless reset gate. Do not migrate, deploy, restart or change
-modes until Tasks 4.3–4.7 and all runtime gates are freshly verified.
-
-Immediate next work is Task 4.5 offline TDD in the isolated worktrees. Do not
-migrate, deploy, restart, consume a signed read, change modes, build a Docker
-image, submit/cancel orders, close positions, begin Task 4.7 or enter Phase 5.
+Execute Task 4.6 offline release verification from the exact reviewed heads in
+the isolated integration worktrees. Task 4.7 and runtime deployment remain
+stopped: exact pool/targets are absent; the coordinator is exited; the pool is
+STALE; the epoch is RECONSTRUCTING; no reconciliation exists; current
+orders/positions prevent reset; and 24 hours of healthy shadow evidence is not
+proven. Preserve the authorized signed read for the final flat/orderless reset
+gate. Do not migrate, deploy, restart, consume a signed read, change modes,
+submit/cancel orders, close positions, begin Task 4.7 or enter Phase 5.
