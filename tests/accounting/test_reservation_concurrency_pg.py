@@ -6007,6 +6007,23 @@ def test_live_reservation_oversubscription_and_lease_fencing_fail_closed(
             "1700000000000000006,1700000000000000007,%s,%s,'LONG')",
             (pool_id, epoch_id),
         )
+        unknown_recovery_at = datetime.now(timezone.utc).isoformat()
+        unknown_recovery_snapshot = _snapshot(
+            cursor, pool_id, epoch_id, "unknown-recovery-flat", wallet="500",
+            fetched_at=unknown_recovery_at,
+            raw_payload={
+                "open_orders": [],
+                "positions": [{
+                    "symbol": "ETHUSDT", "positionSide": "LONG",
+                    "positionAmt": "0",
+                }],
+            },
+        )
+        _reconcile(
+            cursor, epoch_id, unknown_recovery_snapshot,
+            expected="500", observed="500",
+            source_fresh_at=unknown_recovery_at,
+        )
         cursor.execute("SET ROLE accounting_manager")
         cursor.execute(
             "SELECT public.recover_orphaned_capital_reservation("
