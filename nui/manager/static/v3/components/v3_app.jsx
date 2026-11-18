@@ -591,7 +591,7 @@ function AggKpi({compact=false}){
   const legacySummary = cap.legacy_diagnostics && cap.legacy_diagnostics.summary;
   const hasLegacySummary = legacySummary != null;
   const missingLegacySummary = hasCapitalSummary && !hasLegacySummary;
-  const allowLegacyStoreFallback = !hasCapitalSummary;
+  const allowLegacyStoreFallback = !hasCapitalSummary && NTStore.capitalSummaryLoading === false;
   const strategyMode = String(strategyAccounting.mode || "off").toLowerCase();
   // These cards remain the explicitly labelled legacy diagnostic surface.
   // Never coerce the authoritative strategy projection's Decimal strings to

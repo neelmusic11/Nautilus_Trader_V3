@@ -228,6 +228,23 @@ function numericLegacyResponseWithUnavailableSignal(signal) {
   return response;
 }
 
+function completeKnownZeroLegacyResponse() {
+  const response = numericLegacyResponseWithUnavailableSignal(null);
+  Object.assign(response.legacy_diagnostics.summary, {
+    allocated_capital: 0,
+    capital_deployed: 0,
+    capital_available: 0,
+    realized_pnl: 0,
+    known_realized_pnl: 0,
+    unrealized_pnl: 0,
+    net_pnl: 0,
+    pnl_7d: 0,
+    current_capital: 0,
+    marked_equity: 0,
+  });
+  return response;
+}
+
 function invalidJsonCoverageTypesLegacyResponse() {
   const response = numericLegacyResponseWithUnavailableSignal(null);
   response.legacy_diagnostics.summary.coverage = {
@@ -297,7 +314,7 @@ function missingSummarySelectionResponse() {
   return response;
 }
 
-async function verifyWalletFlow(page, response, flowName, assertion) {
+async function verifyWalletFlow(page, response, flowName, assertion, options={}) {
   test.setTimeout(120000);
   page.setDefaultTimeout(15000);
   const shots = path.join(repo, "tmp/screenshots/AccountingStrategyWallets", flowName);
@@ -323,6 +340,7 @@ async function verifyWalletFlow(page, response, flowName, assertion) {
     await shot("after_visit_root");
     await page.getByPlaceholder("Password").fill("db-gate-password");
     await shot("after_fill_password");
+    if (options.beforeUnlock) await options.beforeUnlock();
     await shot("before_click_button_unlock");
     await page.getByRole("button", {name:"Unlock"}).click();
     await shot("after_click_button_unlock");
@@ -479,6 +497,22 @@ for (const signal of ["conflict", "reason"]) {
   });
 }
 
+test("complete diagnostic zeros remain known zero after loading settles", async ({page}) => {
+  await verifyWalletFlow(page, completeKnownZeroLegacyResponse(), "complete_diagnostic_known_zero", async () => {
+    const expected = new Map([
+      ["Allocated equity", "$0"],
+      ["Allocated free", "$0"],
+      ["Capital deployed", "$0"],
+      ["7d rolling PnL", "+$0"],
+      ["Realized PnL", "+$0"],
+      ["Unrealized PnL", "+$0"],
+    ]);
+    for (const [label, value] of expected) {
+      await expect(page.locator(".kpi").filter({hasText:label}).first().locator(".k-v")).toHaveText(value);
+    }
+  });
+});
+
 test("JSON arrays and objects cannot become numeric coverage counts", async ({page}) => {
   await verifyWalletFlow(page, invalidJsonCoverageTypesLegacyResponse(), "invalid_json_coverage_types", async () => {
     const unavailable = page.getByTestId("legacy-pnl-unavailable");
@@ -605,41 +639,65 @@ test("disposable DB incident fixture preserves unknown PnL and independent accou
 test("incomplete shared-core PnL fails closed across Portfolio and Account", async ({page, request}) => {
   const seeded = await request.post(`${base}/__fixture/accounting/stale`);
   expect(seeded.ok()).toBeTruthy();
-  await verifyWalletFlow(
-    page,
-    null,
-    "incomplete_shared_core_pnl_fails_closed",
-    async shot => {
-      const unavailable = page.getByTestId("legacy-pnl-unavailable");
-      await expect(unavailable).toBeVisible();
-      await expect(unavailable.getByText("UNAVAILABLE", {exact:true})).toBeVisible();
-      await expect(unavailable).toContainText("unscoped core unrealized PnL or exposure contradicts zero strategy-owned open trades");
-      await expect(unavailable).toContainText("Closed PnL coverage 1/2 verified/total");
-      await expect(unavailable).toContainText("1 unknown closed");
-      await expect(unavailable).toContainText("1 unknown in rolling 7d");
-      await expect(unavailable).toContainText("Known realized subtotal -$17");
+  let releaseCapitalSummary;
+  const capitalSummaryRelease = new Promise(resolve => { releaseCapitalSummary = resolve; });
+  try {
+    await verifyWalletFlow(
+      page,
+      null,
+      "incomplete_shared_core_pnl_fails_closed",
+      async shot => {
+        for (const label of [
+          "Allocated equity", "Allocated free", "Capital deployed",
+          "7d rolling PnL", "Realized PnL", "Unrealized PnL",
+        ]) {
+          const firstPaint = await page.locator(".kpi").filter({hasText:label}).first().locator(".k-v").textContent();
+          expect(firstPaint.trim(), `${label} first post-click paint`).not.toMatch(/[+-]?\$0(?:\D|$)/);
+          expect(firstPaint.trim(), `${label} first post-click paint`).toBe("—");
+        }
+        releaseCapitalSummary();
 
-      for (const label of [
-        "Allocated free", "Capital deployed", "7d rolling PnL",
-        "Realized PnL", "Unrealized PnL",
-      ]) {
-        const card = page.locator(".kpi").filter({hasText:label}).first();
-        await expect(card).toContainText("—");
-        await expect(card).not.toContainText("$0");
-      }
-      await expect(page.locator("body")).not.toContainText("-1229");
-      await expect(page.locator("body")).not.toContainText("-$1,229");
+        const unavailable = page.getByTestId("legacy-pnl-unavailable");
+        await expect(unavailable).toBeVisible();
+        await expect(unavailable.getByText("UNAVAILABLE", {exact:true})).toBeVisible();
+        await expect(unavailable).toContainText("unscoped core unrealized PnL or exposure contradicts zero strategy-owned open trades");
+        await expect(unavailable).toContainText("Closed PnL coverage 1/2 verified/total");
+        await expect(unavailable).toContainText("1 unknown closed");
+        await expect(unavailable).toContainText("1 unknown in rolling 7d");
+        await expect(unavailable).toContainText("Known realized subtotal -$17");
 
-      await shot("before_click_logs_and_reports");
-      await page.getByText("Logs & Reports", {exact:true}).first().click();
-      await shot("after_click_logs_and_reports");
-      await shot("before_click_account");
-      await page.getByRole("button", {name:"Account", exact:true}).click();
-      await shot("after_click_account");
-      const authority = page.getByTestId("account-authority-state");
-      await expect(authority.getByText("STALE", {exact:true})).toBeVisible();
-      await expect(authority).toContainText("source binance_futures_signed_account");
-      await expect(page.getByTestId("account-wallet-balance")).toContainText("—");
-    },
-  );
+        for (const label of [
+          "Allocated free", "Capital deployed", "7d rolling PnL",
+          "Realized PnL", "Unrealized PnL",
+        ]) {
+          const card = page.locator(".kpi").filter({hasText:label}).first();
+          await expect(card).toContainText("—");
+          await expect(card).not.toContainText("$0");
+        }
+        await expect(page.locator("body")).not.toContainText("-1229");
+        await expect(page.locator("body")).not.toContainText("-$1,229");
+        await shot("after_capital_summary_settled");
+
+        await shot("before_click_logs_and_reports");
+        await page.getByText("Logs & Reports", {exact:true}).first().click();
+        await shot("after_click_logs_and_reports");
+        await shot("before_click_account");
+        await page.getByRole("button", {name:"Account", exact:true}).click();
+        await shot("after_click_account");
+        const authority = page.getByTestId("account-authority-state");
+        await expect(authority.getByText("STALE", {exact:true})).toBeVisible();
+        await expect(authority).toContainText("source binance_futures_signed_account");
+        await expect(page.getByTestId("account-wallet-balance")).toContainText("—");
+      },
+      {beforeUnlock: async () => {
+        await page.route("**/api/v1/reports/capital-summary*", async route => {
+          const response = await route.fetch();
+          await capitalSummaryRelease;
+          await route.fulfill({response});
+        });
+      }},
+    );
+  } finally {
+    releaseCapitalSummary();
+  }
 });

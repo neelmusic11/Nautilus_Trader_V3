@@ -133,16 +133,31 @@ class TestSourceFiles:
         assert "strategyWallet" not in data
         assert 'apiFetch("/api/v1/reports/capital-summary")' in data
 
-    def test_capital_summary_null_exclusively_means_no_server_response(self):
+    def test_capital_summary_loading_fails_closed_before_legacy_fallback(self):
+        app_path = os.path.join(SRC_DIR, "components", "v3_app.jsx")
+        dist_path = os.path.join(DIST_DIR, "v3_app.js")
         data_path = os.path.join(SRC_DIR, "data", "nt_data.js")
+        with open(app_path) as f:
+            app = f.read()
+        with open(dist_path) as f:
+            dist = f.read()
         with open(data_path) as f:
             data = f.read()
 
         assert "capitalSummary: null" in data
-        assert "Null exclusively means no capital-summary response was received" in data
-        assert "if (!d) { window.NTStore.capitalSummary = null; return; }" in data
+        assert "Null means no capital-summary response object is retained" in data
+        assert "fallback also requires capitalSummaryLoading=false" in data
+        assert "capitalSummaryLoading: true" in data
+        assert "if (window.NTStore.capitalSummary == null)" in data
+        assert data.count("window.NTStore.capitalSummaryLoading = false;") >= 3
         assert "window.NTStore.capitalSummary = null;" in data
         assert "[NTData] capital-summary:" in data
+        fallback_gate = (
+            "const allowLegacyStoreFallback = !hasCapitalSummary "
+            "&& NTStore.capitalSummaryLoading === false;"
+        )
+        assert fallback_gate in app
+        assert fallback_gate in dist
 
     def test_legacy_diagnostics_fail_closed_independently_of_api_normalization(self):
         app_path = os.path.join(SRC_DIR, "components", "v3_app.jsx")

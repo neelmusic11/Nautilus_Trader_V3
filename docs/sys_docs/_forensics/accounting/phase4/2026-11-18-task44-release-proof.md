@@ -21,7 +21,15 @@ The invalidated runs remain preserved as forensic evidence in:
 - `docs/sys_docs/_forensics/accounting/phase4/2026-11-18T04-38-09Z-bae8d6b20163.md`
 - `docs/sys_docs/_forensics/accounting/phase4/2026-11-18T05-02-15Z-b34f950b3cef.md`
 
-## Final release artifact
+## P1 quality-review correction
+
+- Post-release visual review of frame 006 found that the first Portfolio paint rendered clean store defaults as `$0`/`+$0` while the DB-backed capital summary was still pending. The `3d0667a` artifact is therefore disqualified from final release qualification and must be replaced; its earlier PASS does not override this UI defect.
+- RED held the real capital-summary response and failed synchronously on `Allocated equity first post-click paint`, received `$0`. GREEN uses endpoint-specific `capitalSummaryLoading` state so legacy fallback is permitted only after the capital-summary request settles.
+- The focused unknown-PnL flow passed `1/1` in 9.6 seconds. Frame `006_after_click_link_portfolio.png` now shows em dashes for all six dependent cards and has SHA-256 `cb4cec37fcd7c9ff2b1c0f946b871ddb5bfe786aa326504edaddfc32f134b1cf`.
+- A complete-response contract preserves genuine zero values, and the explicit HTTP 503 contract preserves intentional legacy fallback. The full corrected UI spec passed `17/17` in 29.6 seconds; the UI contract lane passed `55 passed, 1 skipped`.
+- No replacement wheel or image may be built until this source, deterministic dist, tests, manifest, and evidence wording share one clean committed head.
+
+## Prior release artifact — disqualified pending replacement
 
 - Canonical Phase 4 command: `STRATEGIES_REPO=/home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/binance-accounting-phase4-integration bash scripts/test-accounting-release.sh phase4`
 - Successful generated evidence: `docs/sys_docs/_forensics/accounting/phase4/2026-11-18T05-25-41Z-3d0667af9708.md`
@@ -33,7 +41,7 @@ The invalidated runs remain preserved as forensic evidence in:
 - Materials SHA-256: `1a4773e4c3780274888ef1fec64d785ef11f9057271769b1332470923352c4b8`
 - Wheel SHA-256: `c123c853b7a8500478b37b982d6e08dd53a81424a1d73be472563dd0f2cc8bf9`
 - Runtime imports resolved from `/opt/ntv3-venv/lib/python3.12/site-packages`; compiled messages resolved to the installed `.so`, with tests executed from `/tmp`.
-- The release artifact is intentionally tied to product/release commit `3d0667a`. Later commits `b1d0516` and `ea594dc` affect tests only and did not trigger a second wheel/image build.
+- This prior artifact is tied to commit `3d0667a`. It was not rebuilt for later test-only corrections, and the P1 finding above now requires its invalidation and replacement from the corrected clean head.
 
 Phase 4 results: settings/release contract `125 passed`; reuse contract `1 passed`; Task 4.4P migration/grant/concurrency lane `138 passed`; SDK `168 passed`; Strategies shared/fill/risk/six-path lane `578 passed`; Task 8 identity `228 passed`; installed-wheel core `486 passed, 1 skipped`.
 
@@ -50,12 +58,12 @@ Phase 4 results: settings/release contract `125 passed`; reuse contract `1 passe
 ## UI and cleanup proof
 
 - The corrected DB-backed unknown-PnL flow preserves separate account truth: Portfolio unknown values remain em dashes, then Account reports its independent stale signed-account authority and an unknown wallet balance rather than zero or an unscoped core snapshot.
-- Final screenshots: `tmp/screenshots/AccountingStrategyWallets/incomplete_shared_core_pnl_fails_closed/001_after_visit_root.png` through `010_after_click_account.png`. Portfolio is captured before/after at 005/006; Logs & Reports at 007/008; Account at 009/010.
-- Full UI inventory: 93 PNG files and zero `_error_` frames. The targeted critical flow passed `1/1` in 9.6 seconds; the complete spec passed `16/16` in 27.7 seconds.
+- Corrected screenshots: `tmp/screenshots/AccountingStrategyWallets/incomplete_shared_core_pnl_fails_closed/001_after_visit_root.png` through `011_after_click_account.png`. Portfolio is captured before/after at 005/006; the settled DB state at 007; Logs & Reports at 008/009; Account at 010/011.
+- Full corrected UI inventory: 100 PNG files and zero `_error_` frames. The targeted critical flow passed `1/1` in 9.6 seconds; the complete spec passed `17/17` in 29.6 seconds.
 - The exact private `@playwright/test@1.65.0` bootstrap and its four-link root shim were validated, used only for the UI rerun, then removed. The pre-existing frontend `node_modules` remains intact.
 - No disposable test container remained. Protected generated evidence, screenshots, and test results were preserved and not staged.
 - Failed-candidate builder cache was pruned to zero before the final build. After all release and UI verification completed, the remaining unused builder cache was pruned from 12.14 GB to 0 B; dangling-image pruning reclaimed 0 B. The tagged final release image and every operational image retained the same IDs, and no old candidate tag remains.
 
 ## Handoff status
 
-Both repositories are tracked/index clean before this evidence file is added. The final release image and evidence are review-ready only. Nothing in this proof authorizes deployment or any live accounting/trading action.
+The corrected source/test/dist/manifest/evidence head is a pre-build candidate only. The disqualified `3d0667a` image must be invalidated before one fresh canonical Phase 4 build and exact Phase 3 reuse run. Nothing in this proof authorizes deployment or any live accounting/trading action.

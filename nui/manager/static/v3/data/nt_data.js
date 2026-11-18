@@ -60,10 +60,11 @@ window.NTStore = {
 
   // ── Aggregates (derived from strategies on every fetchAllData cycle) ───
   summary: { aggEquity: 0, aggPnlToday: 0, aggPnl7d: 0, aggOpenPos: 0 },
-  // Null exclusively means no capital-summary response was received and is
-  // the only state that permits legacy strategy/position store fallback.
-  // Any response object is authoritative for availability and must fail closed.
+  // Null means no capital-summary response object is retained. Legacy store
+  // fallback also requires capitalSummaryLoading=false, so initial/in-flight
+  // state stays unknown. Any response object must fail closed on availability.
   capitalSummary: null,
+  capitalSummaryLoading: true,
   portfolioPnl: {
     range: "All", period: "day", realized_only: true, currency: "USDT", conversion_applied: false,
     points: [],
@@ -2171,6 +2172,9 @@ window.NTDecimal = (function () {
   // ─── Fetch all data from backend ──────────────────────────────────────────
   function fetchAllData() {
     var identityRepairListSeq = ++_identityRepairListSeq;
+    if (window.NTStore.capitalSummary == null) {
+      window.NTStore.capitalSummaryLoading = true;
+    }
     var jobs = [
       apiFetch("/api/v1/portfolio").then(function (r) { return r.json(); })
         .then(_applyPortfolio)
@@ -2245,7 +2249,11 @@ window.NTDecimal = (function () {
 
       apiFetch("/api/v1/reports/capital-summary").then(function (r) { return r.json(); })
         .then(function (d) {
-          if (!d) { window.NTStore.capitalSummary = null; return; }
+          if (!d) {
+            window.NTStore.capitalSummary = null;
+            window.NTStore.capitalSummaryLoading = false;
+            return;
+          }
           var summary = d.summary || {};
           var strategies = Array.isArray(d.strategies) ? d.strategies : [];
           var strategyAccounting = d.strategy_accounting || {
@@ -2262,10 +2270,12 @@ window.NTDecimal = (function () {
             strategy_accounting: strategyAccounting,
             legacy_diagnostics: d.legacy_diagnostics || null,
           });
+          window.NTStore.capitalSummaryLoading = false;
           NTData._capitalSummaryByStrategy = strategies;
         })
         .catch(function (e) {
           window.NTStore.capitalSummary = null;
+          window.NTStore.capitalSummaryLoading = false;
           console.warn("[NTData] capital-summary:", e.message);
         }),
 
