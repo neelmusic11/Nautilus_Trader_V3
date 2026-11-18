@@ -1,0 +1,45 @@
+TASK46_COMMAND_STARTED_AT_UTC=2026-11-18T18:02:25Z
+TASK46_HEAD=6eb28f132373e1d9c852b7c3396bf427b121a3f1
+SECTION_RELEASE_CONTRACT
+........................................................................ [ 77%]
+.....................                                                    [100%]
+93 passed in 13.23s
+SECTION_TASK45_MANAGER_BACKEND
+........................................................................ [ 53%]
+...............................................................          [100%]
+=============================== warnings summary ===============================
+tests/accounting/test_strategy_wallet_api.py::test_daily_summary_marks_cross_pool_strategy_unavailable
+  /home/neelesh/.config/superpowers/worktrees/NT-V3/binance-accounting-phase4-integration/ops/telegram-relay/daily_summary.py:47: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    today = datetime.datetime.utcnow().strftime("%Y-%m-%d")
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+135 passed, 1 warning in 0.77s
+SECTION_TASK8_IDENTITY
+........................................................................ [ 31%]
+........................................................................ [ 63%]
+........................................................................ [ 94%]
+............                                                             [100%]
+228 passed in 5.56s
+SECTION_FRONTEND_BUILD
+
+> nautilus-ui-v3@3.0.0 build
+> babel components --out-dir dist --presets=@babel/preset-react --source-maps=false --retain-lines
+
+Successfully compiled 2 files with Babel (529ms).
+SECTION_FRONTEND_CONTRACT
+..........s............................................................. [ 62%]
+............................................                             [100%]
+115 passed, 1 skipped in 0.46s
+SECTION_STRATEGIES_TASK44
+........................................................................ [ 12%]
+........................................................................ [ 24%]
+........................................................................ [ 37%]
+........................................................................ [ 49%]
+........................................................................ [ 62%]
+........................................................................ [ 74%]
+........................................................................ [ 87%]
+........................................................................ [ 99%]
+..                                                                       [100%]
+578 passed in 1.51s
+TASK46_COMMAND_COMPLETED_AT_UTC=2026-11-18T18:02:50Z
+TASK46_COMMAND_EXIT=0

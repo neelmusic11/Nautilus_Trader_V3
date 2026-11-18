@@ -562,12 +562,17 @@ unprovable strategy values unavailable rather than zero.
 
 ### Task 4.6: Complete local verification and stop before runtime mutation
 
-**Status (2026-11-18):** Offline verification is in progress from reviewed
-NT-V3 head `4b2888b20749ed25a7ee32435a9519082bb11d50` and reviewed Strategies
-head `ce0fbe1493e8d48c902c8fb8a63047376f696900`. Task 4.7 and every
-runtime mutation remain stopped.
+**Status (2026-11-18):** Offline verification is complete and review-ready at
+NT-V3 head `6eb28f132373e1d9c852b7c3396bf427b121a3f1` and Strategies head
+`ce0fbe1493e8d48c902c8fb8a63047376f696900`. The sole final Phase 4
+artifact run and the exact-image Phase 3 reuse run both passed. Durable raw
+logs, invalid-attempt chronology and cleanup proof are retained under
+`docs/sys_docs/_forensics/accounting/phase4/task46-local-verification/`.
+Task 4.7 and every runtime mutation remain stopped. Fresh sequential
+specification and quality/security reviews are clean; the scoped
+verification-only documentation commit closes Task 4.6.
 
-- [ ] Run and retain exact output:
+- [x] Run and retain exact output:
 
   ```bash
   ./scripts/test-accounting-release.sh phase4
@@ -578,24 +583,24 @@ runtime mutation remain stopped.
     tests/test_capital_summary_core_projection.py tests/test_sdk_settings.py
   ```
 
-- [ ] Run full Phase 1–3 reset/reconciliation/calendar regressions, the exact
+- [x] Run full Phase 1–3 reset/reconciliation/calendar regressions, the exact
   identity/terminal command, disposable-PG upgrade/grant/concurrency/downgrade,
   exact compiled wheel/image suites, all six strategy paths and all mandatory
   Playwright flows.
-- [ ] Re-run the NUI incident fixture and its Playwright flows. Prove null,
+- [x] Re-run the NUI incident fixture and its Playwright flows. Prove null,
   unknown, stale and fetch-failure states never fall back to per-runner PnL or
   zero, while an authoritative zero remains visibly distinct from unavailable.
-- [ ] Property-test journal conservation, target-vector replay, transfers mixed
+- [x] Property-test journal conservation, target-vector replay, transfers mixed
   with deposits/withdrawals, and rebuild equivalence.
-- [ ] Prove a capital transfer changes capital basis and HOUSE but not absolute
+- [x] Prove a capital transfer changes capital basis and HOUSE but not absolute
   strategy PnL, account PnL or historical event ownership.
-- [ ] Prove core compatibility: off-mode compiled behavior, order model/event
+- [x] Prove core compatibility: off-mode compiled behavior, order model/event
   serialization and existing exits are unchanged; allocation logic never calls
   core Portfolio authority.
-- [ ] Run `git diff --check`, scoped status and reuse/do-not-create audits in
+- [x] Run `git diff --check`, scoped status and reuse/do-not-create audits in
   both repositories.
-- [ ] Obtain final cross-repository specification and quality/security review.
-- [ ] Commit one scoped verification/documentation update only after both are
+- [x] Obtain final cross-repository specification and quality/security review.
+- [x] Commit one scoped verification/documentation update only after both are
   ready.
 
 ### Task 4.7: Deploy only after the operator/runtime gate passes

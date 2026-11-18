@@ -1,0 +1,28 @@
+started_at_utc=2026-11-18T17:39:36Z
+Untagged: nt-v3-accounting-task46-runner:0cc25df3c097
+Deleted: sha256:930568ecfa94b6517f48b5851750e9322b059bef0164f8d7b3f70aca08616ced
+Untagged: nt-v3-accounting-task46-manager:0cc25df3c097
+Deleted: sha256:040f5dbba86d8924a6bf0ec8efb43aae564b40461cc7a9ebfb4e766750d8685b
+Untagged: nt-v3-accounting-task46-telegram-relay:0cc25df3c097
+Deleted: sha256:9f714cb22a4619c68fed688c7e19f6daf30e502f517761cf573388c14281dc26
+TAGS_AND_IDS_ABSENT
+ABSENT=nt-v3-accounting-task46-runner:0cc25df3c097
+ABSENT=nt-v3-accounting-task46-manager:0cc25df3c097
+ABSENT=nt-v3-accounting-task46-telegram-relay:0cc25df3c097
+ID_ABSENT=sha256:930568ecfa94b6517f48b5851750e9322b059bef0164f8d7b3f70aca08616ced
+ID_ABSENT=sha256:040f5dbba86d8924a6bf0ec8efb43aae564b40461cc7a9ebfb4e766750d8685b
+ID_ABSENT=sha256:9f714cb22a4619c68fed688c7e19f6daf30e502f517761cf573388c14281dc26
+BUILDER_PRUNE
+Total:	0B
+DANGLING_IMAGE_PRUNE
+Total reclaimed space: 0B
+BUILDER_CACHE_AFTER
+ID        RECLAIMABLE   SIZE      LAST ACCESSED
+Reclaimable:	0B
+Total:		0B
+PRESERVED_IMAGES_AFTER
+sha256:f141d04939103934bc2198c91a11d51a562cde95416b0a59da6541788963005d|[nt-v3-accounting-task44:8c07a124c6c0]
+sha256:3fdcf7ab80359cb51f319524646c696017ccf022e482b33bed355416e8446925|[nt-v3-nautilus-runner:latest]
+sha256:a0ab4e818341f21ccc22c877137eea0364bb5b87cda0ed3ea675f6a61920eda3|[nt-v3-manager:latest]
+sha256:904caf1bae6e76aa4cc037359b83eecbe0f630f049317aaf195b30700f5f3504|[nt-v3-telegram-relay:latest]
+completed_at_utc=2026-11-18T17:39:36Z

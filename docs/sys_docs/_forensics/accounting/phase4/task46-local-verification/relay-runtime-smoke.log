@@ -1,0 +1,17 @@
+started_at_utc=2026-11-18T17:32:52Z
+command=docker run --pull=never --rm --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --entrypoint python nt-v3-accounting-task46-telegram-relay:0cc25df3c097 -c <offline relay startup/import/formatter probe>
+BEFORE_IMAGE
+sha256:9f714cb22a4619c68fed688c7e19f6daf30e502f517761cf573388c14281dc26|[nt-v3-accounting-task46-telegram-relay@sha256:9f714cb22a4619c68fed688c7e19f6daf30e502f517761cf573388c14281dc26]|revision=0cc25df3c09706ef8dc39ac6a21017c5a33afefb|source=accounting-phase4-task46|tree=f30ad77d15bd9abc3099a2e515731b035b941350ac2dcbc1f82e09643fb13c9f|component=telegram-relay
+before_refs=0
+Traceback (most recent call last):
+  File "<string>", line 7, in <module>
+  File "/app/relay.py", line 43, in <module>
+    from nui.sdk.settings import get_settings
+  File "/app/nui/sdk/settings.py", line 86, in <module>
+    from pydantic import BaseModel, ConfigDict, Field, field_validator
+ModuleNotFoundError: No module named 'pydantic'
+docker_exit=1
+AFTER_IMAGE
+sha256:9f714cb22a4619c68fed688c7e19f6daf30e502f517761cf573388c14281dc26|[nt-v3-accounting-task46-telegram-relay@sha256:9f714cb22a4619c68fed688c7e19f6daf30e502f517761cf573388c14281dc26]|revision=0cc25df3c09706ef8dc39ac6a21017c5a33afefb|source=accounting-phase4-task46|tree=f30ad77d15bd9abc3099a2e515731b035b941350ac2dcbc1f82e09643fb13c9f|component=telegram-relay
+after_refs=0
+completed_at_utc=2026-11-18T17:32:52Z

@@ -1,0 +1,57 @@
+TASK46_DOCUMENTATION_INTEGRITY_STARTED_AT_UTC=2026-11-18T18:55:37Z
+NT_HEAD=6eb28f132373e1d9c852b7c3396bf427b121a3f1
+NT_TREE=e7a8db239129d7248d332e0996184d085aaba6f8
+STRATEGIES_HEAD=ce0fbe1493e8d48c902c8fb8a63047376f696900
+STRATEGIES_TREE=115abab17721ec1fa3dfcc35b53eb5e03d67fab7
+JSON_PARSE=PASS
+BUNDLE_DIRECT_FILES=38
+NON_INDEX_BUNDLE_FILES=37
+INDEX_UNIQUE_LOCAL_FILES=37
+INDEX_DUPLICATE_LOCAL_FILE_REFERENCES=1 file=phase4-canonical-pass.log purpose=historical_0cc_phase4_and_installed_wheel_reference
+NON_INDEX_BUNDLE_COVERAGE=PASS covered=37 expected=37 unindexed=0
+INDEXED_LOCAL_FILE_SIZE_SHA=PASS files=37
+INTEGRITY_SELF_BINDING=index.json records this finalized log byte count and SHA256; the verification command runs after index finalization
+HISTORICAL_0CC_CLASSIFICATION_BEGIN
+invalid-0cc-plan-diff.patch=historical invalid-attempt plan snapshot; not final release proof
+invalid-0cc-state-snapshot.txt=historical invalid-attempt state snapshot; not final release proof
+manager-dpkg-query.txt=invalid 0cc manager closure; final 6eb closure is in phase4-canonical-final-6eb28f1.log
+manager-python-freeze.txt=invalid 0cc manager closure; final 6eb closure is in phase4-canonical-final-6eb28f1.log
+manager-runtime-smoke-preflight-fail.log=invalid 0cc failed probe iteration
+manager-runtime-smoke-revision-preflight-fail.log=invalid 0cc failed probe iteration
+manager-runtime-smoke-asset-preflight-fail.log=invalid 0cc failed probe iteration
+manager-runtime-smoke.log=invalid 0cc passing manager probe; entire component set later rejected
+relay-python-freeze.txt=invalid 0cc relay closure proving missing Pydantic; final 6eb closure is in phase4-canonical-final-6eb28f1.log
+HISTORICAL_0CC_CLASSIFICATION_END
+IMMUTABLE_SHA256
+17ff8bd3145c6ac1465c5c02d72ad18d2f5b3e9f25c2ca74aaffc701a1c79312  alembic/versions/014_extend_strategy_accounting.py
+3bbed4b45e9c41bf0b77653a2303194fcfeca49001a3cfe620f0a3c648fa79e2  postgres/init/55_strategy_capital_pnl_summary.sql
+GENERATED_EVIDENCE_SHA256
+2718fc8668d403d7271693e2f60a21cf089b1d43795f9e2b59087874471324fd  docs/sys_docs/_forensics/accounting/phase4/2026-11-18T18-08-14Z-6eb28f132373.md
+ee0da506416557e4fa78c260a72b3c8396a5d965207ad44a041ce865c04b0d46  docs/sys_docs/_forensics/accounting/phase3/2026-11-18T18-31-43Z-6eb28f132373.md
+FINAL_IMAGES
+sha256:b02b9b6cf0997cb59703315043a36b1d9ff9291f9c5e93726078a72278771280|revision=6eb28f132373e1d9c852b7c3396bf427b121a3f1|source=accounting-phase4-task46|tree=184a194dd4c93cfe4d72d13c0347406d3db34c291d8814ec3c110b492e71713d|component=runner
+sha256:e87562cfbf0d0ff8605e839b94c97aaf37eee9a3b65135f14d1ca783cb398000|revision=6eb28f132373e1d9c852b7c3396bf427b121a3f1|source=accounting-phase4-task46|tree=184a194dd4c93cfe4d72d13c0347406d3db34c291d8814ec3c110b492e71713d|component=manager
+sha256:2fa05521af1346066776b2f6c17526078494823d67f3747da1707d05c9f910c3|revision=6eb28f132373e1d9c852b7c3396bf427b121a3f1|source=accounting-phase4-task46|tree=184a194dd4c93cfe4d72d13c0347406d3db34c291d8814ec3c110b492e71713d|component=telegram-relay
+TASK46_CONTAINER_REFS
+sha256:b02b9b6cf0997cb59703315043a36b1d9ff9291f9c5e93726078a72278771280=0
+sha256:e87562cfbf0d0ff8605e839b94c97aaf37eee9a3b65135f14d1ca783cb398000=0
+sha256:2fa05521af1346066776b2f6c17526078494823d67f3747da1707d05c9f910c3=0
+BUILDER_CACHE=0B
+DANGLING_IMAGES=0
+RELEASE_CONTEXTS=0
+PW_TEMP_RUNTIMES=0
+ROOT_PW_SHIM=absent
+FRONTEND_NODE_MODULES=preserved
+UI_FLOW_DIRS=42
+UI_PNGS=349
+UI_ERROR_FRAMES=2
+CRITICAL_FRAME_SHA256=160aaa65dcd9744be4298519287eee9b6dd0be8f1c80a52553ccae17c113e360
+DIFF_CHECKS=PASS
+STAGED_FILES=0
+TRACKED_STATUS_BEGIN
+ M docs/superpowers/plans/2026-10-30-binance-pnl-phase4-execution.md
+TRACKED_STATUS_END
+STRATEGIES_STATUS_BEGIN
+STRATEGIES_STATUS_END
+TASK46_DOCUMENTATION_INTEGRITY_COMPLETED_AT_UTC=2026-11-18T18:55:37Z
+TASK46_DOCUMENTATION_INTEGRITY_EXIT=0
