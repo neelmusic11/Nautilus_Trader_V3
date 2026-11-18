@@ -609,7 +609,7 @@ test("incomplete shared-core PnL fails closed across Portfolio and Account", asy
     page,
     null,
     "incomplete_shared_core_pnl_fails_closed",
-    async () => {
+    async shot => {
       const unavailable = page.getByTestId("legacy-pnl-unavailable");
       await expect(unavailable).toBeVisible();
       await expect(unavailable.getByText("UNAVAILABLE", {exact:true})).toBeVisible();
@@ -630,8 +630,12 @@ test("incomplete shared-core PnL fails closed across Portfolio and Account", asy
       await expect(page.locator("body")).not.toContainText("-1229");
       await expect(page.locator("body")).not.toContainText("-$1,229");
 
+      await shot("before_click_logs_and_reports");
       await page.getByText("Logs & Reports", {exact:true}).first().click();
+      await shot("after_click_logs_and_reports");
+      await shot("before_click_account");
       await page.getByRole("button", {name:"Account", exact:true}).click();
+      await shot("after_click_account");
       const authority = page.getByTestId("account-authority-state");
       await expect(authority.getByText("STALE", {exact:true})).toBeVisible();
       await expect(authority).toContainText("source binance_futures_signed_account");
