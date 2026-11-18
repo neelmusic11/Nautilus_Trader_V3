@@ -683,6 +683,44 @@ test("stale projection-expiry timer cannot revoke a newer accepted generation", 
   });
 });
 
+test("in-flight refresh cannot suspend expiry of the rendered accepted summary", async ({page}) => {
+  let holdRefresh = false;
+  let markRefreshStarted;
+  let releaseRefresh;
+  const refreshStarted = new Promise(resolve => { markRefreshStarted = resolve; });
+  const refreshRelease = new Promise(resolve => { releaseRefresh = resolve; });
+  await page.route("**/api/v1/reports/capital-summary*", async route => {
+    const response = displayResponse();
+    response.strategy_accounting.display_max_age_seconds = holdRefresh ? 5 : 3;
+    if (holdRefresh) {
+      markRefreshStarted();
+      await refreshRelease;
+    }
+    return route.fulfill({
+      status:200, contentType:"application/json", body:JSON.stringify(response),
+    });
+  });
+  await verifyWalletFlow(page, null, "task45_inflight_refresh_preserves_expiry", async shot => {
+    const allocated = page.locator(".kpi").filter({hasText:"Allocated equity"}).first();
+    await expect(allocated).toContainText("$2,957");
+    await page.waitForTimeout(1500);
+    holdRefresh = true;
+    await page.evaluate(() => { NTBus.refreshData(); });
+    await refreshStarted;
+    await shot("after_refresh_started_before_old_expiry");
+    try {
+      await expect.poll(
+        () => page.evaluate(() => NTStore.capitalSummaryUnavailableReason),
+        {timeout:5000},
+      ).toContain("aged past its display threshold");
+      await expect(allocated).toContainText("—");
+      await shot("after_old_summary_expires_while_refresh_stalls");
+    } finally {
+      releaseRefresh();
+    }
+  });
+});
+
 test("never-resolving capital-summary request times out and clears authority", async ({page}) => {
   test.setTimeout(30000);
   await page.route("**/api/v1/reports/capital-summary*", async route => {

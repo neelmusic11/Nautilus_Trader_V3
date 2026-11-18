@@ -2239,14 +2239,14 @@ window.NTDecimal = (function () {
     var accounting = capitalSummary && capitalSummary.strategy_accounting;
     var asOfMs = Date.parse(accounting && accounting.projection_as_of || "");
     var maxAgeSeconds = Number(accounting && accounting.display_max_age_seconds);
-    if (requestGeneration !== _capitalSummaryRequestGeneration ||
+    if (window.NTStore.capitalSummaryGeneration !== requestGeneration ||
+        window.NTStore.capitalSummary !== capitalSummary ||
         !Number.isFinite(asOfMs) || !Number.isInteger(maxAgeSeconds) ||
         maxAgeSeconds < 1 || maxAgeSeconds > 30) return;
     var delayMs = Math.max(0, asOfMs + maxAgeSeconds * 1000 - Date.now() + 1);
     _capitalSummaryExpiryTimer = setTimeout(function () {
       _capitalSummaryExpiryTimer = null;
-      if (requestGeneration !== _capitalSummaryRequestGeneration ||
-          window.NTStore.capitalSummaryGeneration !== requestGeneration ||
+      if (window.NTStore.capitalSummaryGeneration !== requestGeneration ||
           window.NTStore.capitalSummary !== capitalSummary) return;
       if (_capitalSummaryIsFresh(capitalSummary)) {
         _armCapitalSummaryExpiryTimer(capitalSummary, requestGeneration);
@@ -2254,14 +2254,20 @@ window.NTDecimal = (function () {
       }
       _markCapitalSummaryUnavailable(
         "Strategy accounting projection aged past its display threshold",
-        requestGeneration
+        requestGeneration,
+        capitalSummary
       );
     }, delayMs);
   }
 
-  function _markCapitalSummaryUnavailable(reason, requestGeneration) {
-    if (requestGeneration !== _capitalSummaryRequestGeneration) return;
+  function _markCapitalSummaryUnavailable(reason, requestGeneration, acceptedCapitalSummary) {
+    var expiringAccepted = acceptedCapitalSummary != null;
+    if (expiringAccepted) {
+      if (window.NTStore.capitalSummaryGeneration !== requestGeneration ||
+          window.NTStore.capitalSummary !== acceptedCapitalSummary) return;
+    } else if (requestGeneration !== _capitalSummaryRequestGeneration) return;
     _clearCapitalSummaryExpiryTimer();
+    var preserveLoading = expiringAccepted && window.NTStore.capitalSummaryLoading === true;
     var previous = window.NTStore.capitalSummary || {};
     var previousAccounting = previous.strategy_accounting || {};
     window.NTStore.capitalSummary = {
@@ -2281,7 +2287,7 @@ window.NTDecimal = (function () {
       },
       legacy_diagnostics: previous.legacy_diagnostics || null,
     };
-    window.NTStore.capitalSummaryLoading = false;
+    window.NTStore.capitalSummaryLoading = preserveLoading;
     window.NTStore.capitalSummaryGeneration = requestGeneration;
     window.NTStore.capitalSummaryReceivedAt = null;
     window.NTStore.capitalSummaryUnavailableReason = reason;
@@ -2309,8 +2315,6 @@ window.NTDecimal = (function () {
 
   function _fetchCapitalSummary() {
     var requestGeneration = ++_capitalSummaryRequestGeneration;
-    _clearCapitalSummaryExpiryTimer();
-    window.NTStore.capitalSummaryGeneration = requestGeneration;
     window.NTStore.capitalSummaryLoading = true;
     if (window._ntForceUpdate) window._ntForceUpdate();
     return _fetchCapitalSummaryPayload(10000)

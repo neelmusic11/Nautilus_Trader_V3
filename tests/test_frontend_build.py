@@ -149,7 +149,8 @@ class TestSourceFiles:
         assert "Strategy-money cards never use legacy store fallback" in data
         assert "capitalSummaryLoading: true" in data
         assert "window.NTStore.capitalSummaryLoading = true;" in data
-        assert data.count("window.NTStore.capitalSummaryLoading = false;") >= 2
+        assert data.count("window.NTStore.capitalSummaryLoading = false;") >= 1
+        assert "window.NTStore.capitalSummaryLoading = preserveLoading;" in data
         assert "_markCapitalSummaryUnavailable" in data
         assert "[NTData] capital-summary:" in data
         assert "allowLegacyStoreFallback" not in app
@@ -187,6 +188,12 @@ class TestSourceFiles:
         assert "capitalSummaryGeneration = requestGeneration" in data
         assert 'window.addEventListener("pagehide", _clearCapitalSummaryExpiryTimer)' in data
         assert "window.NTStore.capitalSummary !== capitalSummary" in data
+        assert "window.NTStore.capitalSummary !== acceptedCapitalSummary" in data
+        assert "var preserveLoading = expiringAccepted" in data
+        fetch_start = data[data.index("function _fetchCapitalSummary()"):
+                           data.index("return _fetchCapitalSummaryPayload(10000)")]
+        assert "_clearCapitalSummaryExpiryTimer()" not in fetch_start
+        assert "capitalSummaryGeneration = requestGeneration" not in fetch_start
         assert "setInterval(_capitalSummary" not in data
         assert "Promise.race([request, timeout])" in data
         assert "timeout: 0" in data
