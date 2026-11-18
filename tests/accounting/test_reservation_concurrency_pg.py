@@ -1657,10 +1657,18 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
         "futures_open_orders_null",
         "futures_open_orders_object",
         "futures_open_orders_string",
+        "futures_open_orders_primitive_element",
+        "futures_open_orders_missing_identity",
+        "futures_open_orders_malformed_position_side",
+        "futures_open_orders_mixed",
         "futures_positions_missing",
         "futures_positions_null",
         "futures_positions_object",
         "futures_positions_string",
+        "futures_positions_primitive_element",
+        "futures_positions_missing_field",
+        "futures_positions_malformed_numeric",
+        "futures_positions_mixed",
         "spot_open_orders_missing",
         "spot_open_orders_null",
         "spot_open_orders_object",
@@ -1669,6 +1677,10 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
         "spot_inventory_null",
         "spot_inventory_object",
         "spot_inventory_string",
+        "spot_inventory_primitive_element",
+        "spot_inventory_missing_field",
+        "spot_inventory_malformed_numeric",
+        "spot_inventory_mixed",
         "spot_quote_inventory_missing",
         "spot_quote_inventory_null",
         "spot_quote_inventory_object",
@@ -1762,7 +1774,9 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
                         or scenario.startswith("spot_quote_inventory_")
                         else None
                     )
-                    if malformed_key is not None:
+                    if malformed_key is not None and scenario.rsplit("_", 1)[1] in {
+                        "missing", "null", "object", "string",
+                    }:
                         malformed_kind = scenario.rsplit("_", 1)[1]
                         if malformed_kind == "missing":
                             raw_payload.pop(malformed_key)
@@ -1772,6 +1786,19 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
                             raw_payload[malformed_key] = {}
                         else:
                             raw_payload[malformed_key] = "malformed"
+                    if scenario == "spot_inventory_primitive_element":
+                        raw_payload["inventory"] = ["malformed"]
+                    elif scenario == "spot_inventory_missing_field":
+                        raw_payload["inventory"] = [{"asset": "BTC", "locked": "0"}]
+                    elif scenario == "spot_inventory_malformed_numeric":
+                        raw_payload["inventory"] = [{
+                            "asset": "BTC", "free": "unknown", "locked": "0",
+                        }]
+                    elif scenario == "spot_inventory_mixed":
+                        raw_payload["inventory"] = [
+                            {"asset": "BTC", "free": "0", "locked": "0"},
+                            {"asset": "ETH", "free": "1", "locked": "unknown"},
+                        ]
                     snapshot_id = _snapshot(
                         cursor, pool_id, epoch_id, scenario,
                         wallet=None, spot_free="500",
@@ -1803,7 +1830,9 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
                         if scenario.startswith("futures_positions_")
                         else None
                     )
-                    if malformed_key is not None:
+                    if malformed_key is not None and scenario.rsplit("_", 1)[1] in {
+                        "missing", "null", "object", "string",
+                    }:
                         malformed_kind = scenario.rsplit("_", 1)[1]
                         if malformed_kind == "missing":
                             raw_payload.pop(malformed_key)
@@ -1813,6 +1842,54 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
                             raw_payload[malformed_key] = {}
                         else:
                             raw_payload[malformed_key] = "malformed"
+                    if scenario == "futures_open_orders_primitive_element":
+                        raw_payload["open_orders"] = ["malformed"]
+                    elif scenario == "futures_open_orders_missing_identity":
+                        raw_payload["open_orders"] = [{
+                            "symbol": "BTCUSDT", "position_side": "LONG",
+                        }]
+                    elif scenario == "futures_open_orders_malformed_position_side":
+                        raw_payload["open_orders"] = [{
+                            "symbol": "BTCUSDT", "client_order_id": client_order_id,
+                            "venue_order_id": venue_order_id,
+                            "position_side": "SIDEWAYS",
+                        }]
+                    elif scenario == "futures_open_orders_mixed":
+                        raw_payload["open_orders"] = [
+                            {
+                                "symbol": "BTCUSDT",
+                                "client_order_id": client_order_id,
+                                "venue_order_id": venue_order_id,
+                                "position_side": "LONG",
+                            },
+                            {
+                                "symbol": "ETHUSDT",
+                                "client_order_id": "unrelated-client",
+                                "position_side": "SHORT",
+                            },
+                        ]
+                    elif scenario == "futures_positions_primitive_element":
+                        raw_payload["positions"] = ["malformed"]
+                    elif scenario == "futures_positions_missing_field":
+                        raw_payload["positions"] = [{
+                            "symbol": "BTCUSDT", "position_side": "LONG",
+                        }]
+                    elif scenario == "futures_positions_malformed_numeric":
+                        raw_payload["positions"] = [{
+                            "symbol": "BTCUSDT", "position_side": "LONG",
+                            "quantity": "unknown",
+                        }]
+                    elif scenario == "futures_positions_mixed":
+                        raw_payload["positions"] = [
+                            {
+                                "symbol": "BTCUSDT", "position_side": "LONG",
+                                "quantity": "0",
+                            },
+                            {
+                                "symbol": "ETHUSDT", "position_side": "SHORT",
+                                "quantity": "unknown",
+                            },
+                        ]
                     snapshot_id = _snapshot(
                         cursor, pool_id, epoch_id, scenario, wallet="500",
                         fetched_at=signed_at.isoformat(), raw_payload=raw_payload,
@@ -1918,7 +1995,7 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
                 [] if scenario == "shadow_allocation"
                 else [scenario == "exact_success"]
             )
-            assert candidates == expected_candidates
+            assert candidates == expected_candidates, scenario
             cursor.execute(
                 "SELECT count(*) FROM nui_audit_log "
                 "WHERE action='reservation_orphan_recovered' "

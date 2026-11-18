@@ -2605,6 +2605,7 @@ DECLARE r public.capital_reservations%ROWTYPE;
  fresh public.account_reconciliation_runs%ROWTYPE;
  snapshot public.venue_account_snapshots%ROWTYPE;
  evidence_fresh boolean:=false; collections_valid boolean:=false;
+ signed_rows_valid boolean:=false;
  open_orders_valid boolean:=false; positions_valid boolean:=false;
  inventory_valid boolean:=false; open_order boolean:=false;
  nonzero_position boolean:=false; flat_position boolean:=false;
@@ -2638,6 +2639,115 @@ BEGIN
        AND NOT (r.order_class='ENTRY_INCREASE' AND r.side='BUY'))
    OR jsonb_typeof(snapshot.raw_payload->'inventory')='array';
  collections_valid:=open_orders_valid AND positions_valid AND inventory_valid;
+ IF collections_valid THEN
+  open_rows:=snapshot.raw_payload->'open_orders';
+  IF pool.pool_kind='FUTURES' THEN
+   position_rows:=snapshot.raw_payload->'positions';
+  ELSIF jsonb_typeof(snapshot.raw_payload->'inventory')='array' THEN
+   inventory_rows:=snapshot.raw_payload->'inventory';
+  END IF;
+  -- These collections are account-wide signed evidence.  Reject every
+  -- malformed row, including an apparently unrelated extra row, rather than
+  -- allowing ambiguous input to prove that the reservation exposure is clear.
+  signed_rows_valid:=NOT EXISTS(
+   SELECT 1 FROM jsonb_array_elements(open_rows) evidence
+    WHERE jsonb_typeof(evidence) IS DISTINCT FROM 'object'
+      OR NOT (evidence?'instrument_id' OR evidence?'symbol')
+      OR jsonb_typeof(COALESCE(
+           evidence->'instrument_id',evidence->'symbol')) IS DISTINCT FROM 'string'
+      OR btrim(COALESCE(
+           evidence->>'instrument_id',evidence->>'symbol',''))=''
+      OR COALESCE(evidence->>'instrument_id',evidence->>'symbol','')
+           IS DISTINCT FROM btrim(COALESCE(
+             evidence->>'instrument_id',evidence->>'symbol',''))
+      OR COALESCE(evidence->>'instrument_id',evidence->>'symbol','')
+           !~ '^[A-Za-z0-9][A-Za-z0-9_.-]*$'
+      OR (evidence?'instrument_id' AND evidence?'symbol'
+       AND upper(evidence->>'instrument_id')<>upper(evidence->>'symbol'))
+      OR NOT (evidence?'client_order_id' OR evidence?'clientOrderId')
+      OR jsonb_typeof(COALESCE(
+           evidence->'client_order_id',evidence->'clientOrderId'))
+           IS DISTINCT FROM 'string'
+      OR btrim(COALESCE(
+           evidence->>'client_order_id',evidence->>'clientOrderId',''))=''
+      OR COALESCE(evidence->>'client_order_id',evidence->>'clientOrderId','')
+           IS DISTINCT FROM btrim(COALESCE(
+             evidence->>'client_order_id',evidence->>'clientOrderId',''))
+      OR (evidence?'client_order_id' AND evidence?'clientOrderId'
+       AND evidence->>'client_order_id' IS DISTINCT FROM evidence->>'clientOrderId')
+      OR NOT (evidence?'venue_order_id' OR evidence?'orderId')
+      OR jsonb_typeof(COALESCE(
+           evidence->'venue_order_id',evidence->'orderId')) IS DISTINCT FROM 'string'
+      OR btrim(COALESCE(
+           evidence->>'venue_order_id',evidence->>'orderId',''))=''
+      OR COALESCE(evidence->>'venue_order_id',evidence->>'orderId','')
+           IS DISTINCT FROM btrim(COALESCE(
+             evidence->>'venue_order_id',evidence->>'orderId',''))
+      OR (evidence?'venue_order_id' AND evidence?'orderId'
+       AND evidence->>'venue_order_id' IS DISTINCT FROM evidence->>'orderId')
+      OR NOT (evidence?'position_side' OR evidence?'positionSide')
+      OR jsonb_typeof(COALESCE(
+           evidence->'position_side',evidence->'positionSide'))
+           IS DISTINCT FROM 'string'
+      OR upper(COALESCE(
+           evidence->>'position_side',evidence->>'positionSide',''))
+           NOT IN('LONG','SHORT','BOTH')
+      OR (evidence?'position_side' AND evidence?'positionSide'
+       AND upper(evidence->>'position_side')<>upper(evidence->>'positionSide'))
+  ) AND (pool.pool_kind<>'FUTURES' OR NOT EXISTS(
+   SELECT 1 FROM jsonb_array_elements(position_rows) evidence
+    WHERE jsonb_typeof(evidence) IS DISTINCT FROM 'object'
+      OR NOT (evidence?'instrument_id' OR evidence?'symbol')
+      OR jsonb_typeof(COALESCE(
+           evidence->'instrument_id',evidence->'symbol')) IS DISTINCT FROM 'string'
+      OR btrim(COALESCE(
+           evidence->>'instrument_id',evidence->>'symbol',''))=''
+      OR COALESCE(evidence->>'instrument_id',evidence->>'symbol','')
+           IS DISTINCT FROM btrim(COALESCE(
+             evidence->>'instrument_id',evidence->>'symbol',''))
+      OR COALESCE(evidence->>'instrument_id',evidence->>'symbol','')
+           !~ '^[A-Za-z0-9][A-Za-z0-9_.-]*$'
+      OR (evidence?'instrument_id' AND evidence?'symbol'
+       AND upper(evidence->>'instrument_id')<>upper(evidence->>'symbol'))
+      OR NOT (evidence?'position_side' OR evidence?'positionSide')
+      OR jsonb_typeof(COALESCE(
+           evidence->'position_side',evidence->'positionSide'))
+           IS DISTINCT FROM 'string'
+      OR upper(COALESCE(
+           evidence->>'position_side',evidence->>'positionSide',''))
+           NOT IN('LONG','SHORT','BOTH')
+      OR (evidence?'position_side' AND evidence?'positionSide'
+       AND upper(evidence->>'position_side')<>upper(evidence->>'positionSide'))
+      OR NOT (evidence?'quantity' OR evidence?'positionAmt')
+      OR jsonb_typeof(COALESCE(evidence->'quantity',evidence->'positionAmt'))
+           IS DISTINCT FROM 'string'
+      OR COALESCE(evidence->>'quantity',evidence->>'positionAmt','')
+           !~ '^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$'
+      OR (evidence?'quantity' AND evidence?'positionAmt'
+       AND evidence->>'quantity' IS DISTINCT FROM evidence->>'positionAmt')
+  )) AND (
+   pool.pool_kind<>'SPOT'
+   OR (r.reservation_asset=pool.asset
+       AND NOT (r.order_class='ENTRY_INCREASE' AND r.side='BUY'))
+   OR NOT EXISTS(
+    SELECT 1 FROM jsonb_array_elements(inventory_rows) evidence
+     WHERE jsonb_typeof(evidence) IS DISTINCT FROM 'object'
+       OR NOT evidence?'asset'
+       OR jsonb_typeof(evidence->'asset') IS DISTINCT FROM 'string'
+       OR btrim(COALESCE(evidence->>'asset',''))=''
+       OR evidence->>'asset' IS DISTINCT FROM btrim(evidence->>'asset')
+       OR evidence->>'asset' !~ '^[A-Za-z0-9][A-Za-z0-9_.-]*$'
+       OR NOT evidence?'free'
+       OR jsonb_typeof(evidence->'free') IS DISTINCT FROM 'string'
+       OR COALESCE(evidence->>'free','')
+            !~ '^(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$'
+       OR NOT evidence?'locked'
+       OR jsonb_typeof(evidence->'locked') IS DISTINCT FROM 'string'
+       OR COALESCE(evidence->>'locked','')
+            !~ '^(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$'
+   )
+  );
+ END IF;
  evidence_fresh:=fresh.status IS NOT DISTINCT FROM 'HEALTHY'
     AND snapshot.id IS NOT NULL AND snapshot.freshness_state IS NOT DISTINCT FROM 'FRESH'
     AND fresh.source_fresh_at IS NOT DISTINCT FROM snapshot.fetched_at
@@ -2645,14 +2755,9 @@ BEGIN
     AND snapshot.source_event_time>=clock_timestamp()-interval '30 seconds'
     AND snapshot.fetched_at<=clock_timestamp()+interval '1 second'
     AND snapshot.source_event_time<=clock_timestamp()+interval '1 second'
-    AND collections_valid;
+    AND collections_valid
+    AND signed_rows_valid;
  IF evidence_fresh THEN
-  open_rows:=snapshot.raw_payload->'open_orders';
-  IF pool.pool_kind='FUTURES' THEN
-   position_rows:=snapshot.raw_payload->'positions';
-  ELSIF jsonb_typeof(snapshot.raw_payload->'inventory')='array' THEN
-   inventory_rows:=snapshot.raw_payload->'inventory';
-  END IF;
   SELECT EXISTS(
    SELECT 1 FROM jsonb_array_elements(open_rows) row
     WHERE COALESCE(row->>'instrument_id',row->>'symbol') IN(
@@ -2819,6 +2924,7 @@ BEGIN
  -- fill may release only its obsolete held remainder here.
  RETURN jsonb_build_object(
   'fresh',evidence_fresh,'collections_valid',collections_valid,
+  'signed_rows_valid',signed_rows_valid,
   'reflected_at',snapshot.fetched_at,
   'open_order',open_order,
   'reflection_ready',evidence_fresh AND (

@@ -426,6 +426,27 @@ def test_signed_reconciliation_proof_rejects_malformed_required_collections() ->
         "case when jsonb_typeof(snapshot.raw_payload->'inventory')='array'"
         not in proof
     )
+    # Signed arrays are account-wide evidence.  Every row in a required array
+    # must satisfy the persisted normalized schema; an ambiguous extra row is
+    # not safely unrelated evidence.
+    assert "signed_rows_valid boolean:=false" in proof
+    assert "jsonb_typeof(evidence) is distinct from 'object'" in proof
+    for marker in (
+        "evidence?'client_order_id'",
+        "evidence?'clientorderid'",
+        "evidence?'venue_order_id'",
+        "evidence?'orderid'",
+        "evidence?'position_side'",
+        "evidence?'positionside'",
+        "evidence?'quantity'",
+        "evidence?'positionamt'",
+        "evidence?'asset'",
+        "evidence?'free'",
+        "evidence?'locked'",
+        "and signed_rows_valid",
+        "'signed_rows_valid',signed_rows_valid",
+    ):
+        assert marker in proof
 
 
 def test_capital_adjustment_preview_contains_complete_economic_vector() -> None:
