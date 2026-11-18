@@ -347,6 +347,9 @@ async function verifyWalletFlow(page, response, flowName, assertion, options={})
     await expect(page.getByText("Portfolio", {exact:true}).first()).toBeVisible();
     await shot("before_click_link_portfolio");
     await page.getByText("Portfolio", {exact:true}).first().click();
+    if (options.afterPortfolioClickBeforeAfterShot) {
+      await options.afterPortfolioClickBeforeAfterShot();
+    }
     await shot("after_click_link_portfolio");
     await assertion(shot);
     expect(fs.readdirSync(shots).filter(name => name.includes("_error_")).length).toBe(0);
@@ -640,21 +643,26 @@ test("incomplete shared-core PnL fails closed across Portfolio and Account", asy
   const seeded = await request.post(`${base}/__fixture/accounting/stale`);
   expect(seeded.ok()).toBeTruthy();
   let releaseCapitalSummary;
+  let pendingCardsAsserted = false;
   const capitalSummaryRelease = new Promise(resolve => { releaseCapitalSummary = resolve; });
+  const assertPendingCardsAreUnknown = async () => {
+    for (const label of [
+      "Allocated equity", "Allocated free", "Capital deployed",
+      "7d rolling PnL", "Realized PnL", "Unrealized PnL",
+    ]) {
+      const firstPaint = await page.locator(".kpi").filter({hasText:label}).first().locator(".k-v").textContent();
+      expect(firstPaint.trim(), `${label} first post-click paint`).not.toMatch(/[+-]?\$0(?:\D|$)/);
+      expect(firstPaint.trim(), `${label} first post-click paint`).toBe("—");
+    }
+    pendingCardsAsserted = true;
+  };
   try {
     await verifyWalletFlow(
       page,
       null,
       "incomplete_shared_core_pnl_fails_closed",
       async shot => {
-        for (const label of [
-          "Allocated equity", "Allocated free", "Capital deployed",
-          "7d rolling PnL", "Realized PnL", "Unrealized PnL",
-        ]) {
-          const firstPaint = await page.locator(".kpi").filter({hasText:label}).first().locator(".k-v").textContent();
-          expect(firstPaint.trim(), `${label} first post-click paint`).not.toMatch(/[+-]?\$0(?:\D|$)/);
-          expect(firstPaint.trim(), `${label} first post-click paint`).toBe("—");
-        }
+        expect(pendingCardsAsserted, "pending cards asserted before frame 006").toBeTruthy();
         releaseCapitalSummary();
 
         const unavailable = page.getByTestId("legacy-pnl-unavailable");
@@ -689,13 +697,16 @@ test("incomplete shared-core PnL fails closed across Portfolio and Account", asy
         await expect(authority).toContainText("source binance_futures_signed_account");
         await expect(page.getByTestId("account-wallet-balance")).toContainText("—");
       },
-      {beforeUnlock: async () => {
-        await page.route("**/api/v1/reports/capital-summary*", async route => {
-          const response = await route.fetch();
-          await capitalSummaryRelease;
-          await route.fulfill({response});
-        });
-      }},
+      {
+        beforeUnlock: async () => {
+          await page.route("**/api/v1/reports/capital-summary*", async route => {
+            const response = await route.fetch();
+            await capitalSummaryRelease;
+            await route.fulfill({response});
+          });
+        },
+        afterPortfolioClickBeforeAfterShot: assertPendingCardsAreUnknown,
+      },
     );
   } finally {
     releaseCapitalSummary();

@@ -2,7 +2,7 @@
 
 ## Classification and boundaries
 
-- Final evidence was assembled at `2026-11-18T07:53:44Z` from the isolated NT-V3 worktree on `codex/binance-accounting-phase4-integration` at `a7a0a63f5ad12b8d4dac3668e9d011ec80b4803c` and the isolated Strategies worktree at `ce0fbe1493e8d48c902c8fb8a63047376f696900`.
+- The last completed artifact evidence was assembled at `2026-11-18T07:53:44Z` from the isolated NT-V3 worktree on `codex/binance-accounting-phase4-integration` at `a7a0a63f5ad12b8d4dac3668e9d011ec80b4803c` and the isolated Strategies worktree at `ce0fbe1493e8d48c902c8fb8a63047376f696900`. The protocol correction below reopens final qualification and requires a replacement artifact from its next clean committed head.
 - The first canonical Phase 4 attempt at `cc90827cb4100f36af17d084ec5232858a1db6b4` ended normally through the release lane's failure trap with `FAIL (exit 1)` during wheel export because the destination reported `no space left on device`; it was invalidated and is not counted.
 - The host reboot occurred independently more than an hour later and was adopted as external runtime drift. No runtime restart was initiated by this task, and no live container was restarted, replaced, or altered by it.
 - Runtime remained outside the release lane: deployed database revision 014, accounting modes off, and no deployment, migration, signed Binance read, accounting reset, allocation/baseline change, order action, position action, or display-mode enablement occurred.
@@ -15,6 +15,7 @@
 3. `3d0667af9708cd81aea71e4111bde6411c609943` constructs the future timestamp at test execution. `b1d051609241d71369820945a0a7071418d22785` aligned the risk-calendar reset test contract, and `ea594dc56e06de4e083dafc315656ba36e87e345` completed the Account screenshot chain. The resulting `3d0667a` image passed its automated lanes but was later disqualified by visual review: first Portfolio paint transiently rendered unknown capital/PnL as zero. Its metadata was recorded, it was confirmed unused by containers, and it was removed before replacement.
 4. RED at the final source line held the real capital-summary response and failed synchronously on `Allocated equity first post-click paint`, receiving `$0`. GREEN at `a7a0a63f5ad12b8d4dac3668e9d011ec80b4803c` uses endpoint-specific `capitalSummaryLoading` state so legacy fallback is permitted only after the capital-summary request settles. Complete known zero and settled HTTP 503 fallback each remain covered and passed.
 5. Only after source, deterministic dist, tests, manifest, and evidence wording were committed together at clean head `a7a0a63` was the disqualified `3d0667a` image removed and one replacement Phase 4 wheel/image built. Canonical Phase 3 then reused that exact image and did not rebuild.
+6. Specification re-review found that the held-response assertions ran after frame 006 was captured. RED added a required `afterPortfolioClickBeforeAfterShot` option and failed `pending cards asserted before frame 006`, received `false`. GREEN invokes the hook after the Portfolio click and immediately before the after-click screenshot; it asserts all six dependent values are em dashes while the capital-summary response remains held. The response is released only in the subsequent assertion callback. Because this manifested test changes clean-source provenance, the `a7a0a63` artifact is disqualified pending one replacement build from the protocol-qualified committed head.
 
 The two failed pre-final candidates remain preserved as forensic evidence in:
 
@@ -23,7 +24,7 @@ The two failed pre-final candidates remain preserved as forensic evidence in:
 
 The disqualified `3d0667a` successful-run evidence remains at `docs/sys_docs/_forensics/accounting/phase4/2026-11-18T05-25-41Z-3d0667af9708.md`; it is retained for chronology and is not final release proof.
 
-## Final Phase 4 artifact
+## Prior Phase 4 artifact — disqualified pending protocol-qualified replacement
 
 - Canonical command: `STRATEGIES_REPO=/home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/binance-accounting-phase4-integration bash scripts/test-accounting-release.sh phase4`
 - Successful generated evidence: `docs/sys_docs/_forensics/accounting/phase4/2026-11-18T07-03-34Z-a7a0a63f5ad1.md`
@@ -38,6 +39,8 @@ The disqualified `3d0667a` successful-run evidence remains at `docs/sys_docs/_fo
 - Runtime imports resolved from `/opt/ntv3-venv/lib/python3.12/site-packages`; compiled messages resolved to `/opt/ntv3-venv/lib/python3.12/site-packages/nautilus_trader/execution/messages.cpython-312-x86_64-linux-gnu.so`. Tests executed from `/tmp` with importlib.
 
 Phase 4 results: settings/release contract `125 passed`; reuse contract `1 passed`; Task 4.4P migration/grant/concurrency `138 passed`; SDK `168 passed`; Strategies shared/fill/risk/six-path `578 passed`; Task 8 identity `228 passed`; installed-wheel core `486 passed, 1 skipped`.
+
+These results remain valid historical evidence, but the image is no longer the final artifact because its source manifest predates the deterministic pre-frame-006 assertion hook.
 
 ## Canonical Phase 3 reuse and remaining boundaries
 
@@ -55,12 +58,13 @@ Phase 4 results: settings/release contract `125 passed`; reuse contract `1 passe
 
 - The DB-backed unknown-PnL flow preserves separate account truth: Portfolio unknown values remain em dashes, then Account reports its independent stale signed-account authority and unknown wallet balance rather than zero or an unscoped core snapshot.
 - The corrected critical chain contains `001_after_visit_root.png` through `011_after_click_account.png` under `tmp/screenshots/AccountingStrategyWallets/incomplete_shared_core_pnl_fails_closed/`: Portfolio before/after at 005/006, settled capital summary at 007, Logs & Reports before/after at 008/009, and Account before/after at 010/011.
-- Final retained frame `006_after_click_link_portfolio.png` shows em dashes for all six dependent cards and no false `$0`; its SHA-256 is `1a31aaf399f0d3c233cafd6ca3762ab06d9b0e52a6f01f444b4f3914d372cf47`.
-- The focused pending-state flow passed `1/1`; complete known-zero and settled HTTP 503 fallback each passed `1/1`. Pre-build full UI passed `17/17`; canonical Phase 3 Playwright passed `17/17` in 31.2 seconds. Final UI inventory is 100 PNG files and zero error frames.
+- Protocol-qualified frame `006_after_click_link_portfolio.png` was captured only after the held-response hook asserted em dashes for all six dependent cards and no false `$0`; its post-full-run SHA-256 is `a0d53eacc240a83915d9da20a5302a55eef14a5f03b88c7727d50be0b24fbd5f`.
+- The protocol-correction focused flow passed `1/1` in 9.2 seconds, and the full UI spec passed `17/17` in 46.1 seconds. Complete known-zero and settled HTTP 503 fallback remain in the passing full lane. Current UI inventory is 100 PNG files and zero error frames.
+- The Task 4.4 source-manifest checkpoint first failed on the intentionally changed UI spec, then passed `2/2` after the manifest was advanced to test SHA-256 `19e3a3a76ec985f908670d1480162fb9e2147e59b99705eb2b1462862eb2cbe5`.
 - The exact private `@playwright/test@1.65.0` bootstrap and its four-link root shim were validated, used for canonical Phase 3, then removed. The pre-existing frontend `node_modules` remains intact.
 - No disposable test container or container referencing the final image remained. Protected generated evidence, screenshots, and test results were preserved and not staged.
 - After all builds and tests, `docker builder prune -af` reclaimed `12.14GB`, leaving builder cache at `0B`; dangling-image pruning reclaimed `0B`. The tagged final release image retained its exact ID, digest, and labels.
 
 ## Handoff status
 
-Task 4.4E is review-ready at exact product/test head `a7a0a63f5ad12b8d4dac3668e9d011ec80b4803c`, Strategies head `ce0fbe1493e8d48c902c8fb8a63047376f696900`, and final image digest `sha256:bd4a42d8de98db160ef03a1138f04d95b562269880939d7470c9eff1ce5176aa`. Sequential specification review and then quality/security review remain required. Nothing in this proof authorizes deployment or any live accounting/trading action.
+Task 4.4E is reopened at a protocol-qualified pre-build candidate with Strategies head `ce0fbe1493e8d48c902c8fb8a63047376f696900`. After this source/test/manifest/proof state is committed, the disqualified `a7a0a63` image digest `sha256:bd4a42d8de98db160ef03a1138f04d95b562269880939d7470c9eff1ce5176aa` must be recorded, confirmed unused, and removed before exactly one replacement Phase 4 build and exact Phase 3 reuse. Nothing in this proof authorizes deployment or any live accounting/trading action.
