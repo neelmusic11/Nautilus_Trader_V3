@@ -4536,6 +4536,122 @@ ALTER FUNCTION public.recover_symbol_risk_configuration(uuid,bigint,timestamptz,
 REVOKE ALL ON FUNCTION public.recover_symbol_risk_configuration(uuid,bigint,timestamptz,text)
  FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION public._capital_reservation_recovery_authority(
+ p_reservation_id uuid
+) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE r public.capital_reservations%ROWTYPE;
+ pool public.accounting_pools%ROWTYPE;
+ epoch public.accounting_epochs%ROWTYPE;
+ alloc public.strategy_capital_allocations%ROWTYPE;
+ fresh public.account_reconciliation_runs%ROWTYPE;
+ snapshot public.venue_account_snapshots%ROWTYPE;
+ policy jsonb; house_balance numeric; house_reserve_floor numeric;
+ physical_available numeric;
+BEGIN
+ SELECT * INTO r FROM public.capital_reservations
+  WHERE reservation_id=p_reservation_id;
+ IF NOT FOUND THEN
+  RETURN jsonb_build_object('eligible',false,'block_reason','reservation is missing');
+ END IF;
+ SELECT * INTO pool FROM public.accounting_pools WHERE id=r.pool_id;
+ SELECT * INTO epoch FROM public.accounting_epochs
+  WHERE id=r.epoch_id AND pool_id=r.pool_id;
+ SELECT * INTO alloc FROM public.strategy_capital_allocations
+  WHERE pool_id=r.pool_id AND epoch_id=r.epoch_id AND strategy_id=r.strategy_id;
+ SELECT * INTO fresh FROM public.account_reconciliation_runs
+  WHERE pool_id=r.pool_id AND epoch_id=r.epoch_id
+   AND operation_kind='RECONCILIATION'
+  ORDER BY created_at DESC LIMIT 1;
+ SELECT * INTO snapshot FROM public.venue_account_snapshots
+  WHERE id=fresh.source_snapshot_id AND pool_id=r.pool_id AND epoch_id=r.epoch_id;
+ policy:=epoch.tie_out_evidence->'capital_risk_policy';
+ SELECT COALESCE(sum(amount),0) INTO house_balance
+  FROM public.accounting_postings
+  WHERE pool_id=r.pool_id AND epoch_id=r.epoch_id
+   AND account_scope='HOUSE' AND account_key='HOUSE/RESERVE'
+   AND asset=pool.asset;
+ physical_available:=CASE pool.pool_kind WHEN 'FUTURES'
+  THEN snapshot.available_balance ELSE snapshot.spot_free END;
+ IF epoch.state IS DISTINCT FROM 'ACTIVE' THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','accounting epoch is not ACTIVE');
+ ELSIF pool.eligibility_state IS DISTINCT FROM 'ELIGIBLE' THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','accounting pool is not ELIGIBLE');
+ ELSIF alloc.allocation_id IS NULL
+   OR alloc.activation_state IS DISTINCT FROM 'ACTIVE'
+   OR alloc.allocation_basis IS DISTINCT FROM 'FIXED_AMOUNT' THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','active fixed allocation authority is missing');
+ ELSIF policy IS NULL OR jsonb_typeof(policy)<>'object'
+   OR (SELECT array_agg(key ORDER BY key) FROM jsonb_object_keys(policy) key)
+      IS DISTINCT FROM ARRAY[
+       'freshness_max_age_ms','house_reserve_floor',
+       'metadata_max_age_ms','pool_safety_buffer']::text[]
+   OR policy->>'freshness_max_age_ms' IS DISTINCT FROM '30000'
+   OR policy->>'metadata_max_age_ms' IS DISTINCT FROM '900000'
+   OR policy->>'pool_safety_buffer' IS DISTINCT FROM '0.000' THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','capital risk policy evidence is missing or invalid');
+ ELSIF alloc.frozen_safety_buffer_pct IS NULL
+   OR alloc.frozen_safety_buffer_pct<0 OR alloc.frozen_safety_buffer_pct>100
+   OR alloc.capital_policy_hash !~ '^[0-9a-f]{64}$' THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','frozen strategy capital policy is missing or invalid');
+ ELSIF fresh.status IS DISTINCT FROM 'HEALTHY' THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','reconciliation is not healthy');
+ ELSIF NOT COALESCE(fresh.entry_authorization_enabled,false) THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','fresh entry-authorizing reconciliation is missing');
+ ELSIF snapshot.id IS NULL OR snapshot.freshness_state IS DISTINCT FROM 'FRESH' THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','authoritative balance snapshot is stale or incomplete');
+ ELSIF fresh.source_fresh_at IS NULL THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','reconciliation source timestamp is missing');
+ ELSIF snapshot.fetched_at IS NULL OR snapshot.source_event_time IS NULL THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','authoritative balance source timestamp is missing');
+ ELSIF fresh.source_fresh_at IS DISTINCT FROM snapshot.fetched_at THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','reconciliation source timestamp does not match snapshot');
+ ELSIF snapshot.fetched_at<clock_timestamp()-interval '30 seconds' THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','authoritative balance snapshot is stale');
+ ELSIF snapshot.source_event_time<clock_timestamp()-interval '30 seconds' THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','authoritative balance source event is stale');
+ ELSIF snapshot.fetched_at>clock_timestamp()+interval '1 second' THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','authoritative balance snapshot timestamp is in the future');
+ ELSIF snapshot.source_event_time>clock_timestamp()+interval '1 second' THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','authoritative balance source event timestamp is in the future');
+ ELSIF (policy->>'house_reserve_floor'
+   ~ '^(0|[1-9][0-9]*)(\.[0-9]+)?$') IS NOT TRUE THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','HOUSE reserve floor is missing or invalid');
+ END IF;
+ house_reserve_floor:=(policy->>'house_reserve_floor')::numeric;
+ IF house_balance<house_reserve_floor OR house_balance<0 THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','HOUSE reserve is below required floor');
+ ELSIF physical_available IS NULL THEN
+  RETURN jsonb_build_object('eligible',false,
+   'block_reason','max deployable is unavailable');
+ END IF;
+ RETURN jsonb_build_object('eligible',true,'block_reason',NULL,
+  'pool_id',r.pool_id,'epoch_id',r.epoch_id,'strategy_id',r.strategy_id);
+END
+$function$;
+ALTER FUNCTION public._capital_reservation_recovery_authority(uuid)
+ OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public._capital_reservation_recovery_authority(uuid)
+ FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION public.recover_orphaned_capital_reservation(
  p_pool_id uuid,p_reservation_id uuid,p_operator_identity text,p_reason text
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
@@ -4543,7 +4659,7 @@ SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE r public.capital_reservations%ROWTYPE;
         c public.strategy_instrument_claims%ROWTYPE;
-        proof jsonb;
+        authority jsonb; proof jsonb;
         linked_remaining bigint:=0;
         proven_surviving bigint:=0;
 BEGIN SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_reservation_id;
@@ -4595,6 +4711,12 @@ BEGIN SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_re
          AND fill.event_type='FILLED') THEN
  RAISE EXCEPTION 'terminal venue order evidence is missing or exposure remains'
    USING ERRCODE='23514'; END IF;
+ authority:=public._capital_reservation_recovery_authority(p_reservation_id);
+ IF NOT COALESCE((authority->>'eligible')::boolean,false) THEN
+  RAISE EXCEPTION 'bounded capital reservation authority is unavailable: %',
+   COALESCE(authority->>'block_reason','unknown authority failure')
+   USING ERRCODE='23514';
+ END IF;
  proof:=public._capital_reservation_reconciliation_proof(p_reservation_id);
  IF NOT COALESCE((proof->>'fresh')::boolean,false)
     OR NOT COALESCE((proof->>'finalization_ready')::boolean,false)
@@ -4753,6 +4875,7 @@ WITH pool_epoch AS (
      AND c.strategy_id IS NOT DISTINCT FROM r.strategy_id
      AND upper(c.instrument_id) IS NOT DISTINCT FROM upper(r.instrument_id)
      AND c.position_side IS NOT DISTINCT FROM r.position_side
+     AND COALESCE((authority.value->>'eligible')::boolean,false)
      AND COALESCE((proof.value->>'fresh')::boolean,false)
      AND COALESCE((proof.value->>'finalization_ready')::boolean,false)
      AND COALESCE((proof.value->>'no_fill_terminal')::boolean,false)
@@ -4764,6 +4887,8 @@ WITH pool_epoch AS (
  LEFT JOIN public.strategy_instrument_claims c ON c.claim_id=r.claim_id
  CROSS JOIN LATERAL (SELECT public._capital_reservation_reconciliation_proof(
    r.reservation_id) AS value) proof
+ CROSS JOIN LATERAL (SELECT public._capital_reservation_recovery_authority(
+   r.reservation_id) AS value) authority
  GROUP BY r.strategy_id
 ), strategies AS (
  SELECT a.strategy_id,a.opening_allocation,a.approved_capital_transfers,
@@ -5276,6 +5401,7 @@ DROP FUNCTION public.finalize_strategy_reservation_terminal(uuid);
 DROP FUNCTION public.reflect_strategy_reservation_from_reconciliation(uuid);
 DROP FUNCTION public._capital_reservation_reconciliation_proof(uuid);
 DROP FUNCTION public.recover_orphaned_capital_reservation(uuid,uuid,text,text);
+DROP FUNCTION public._capital_reservation_recovery_authority(uuid);
 DROP FUNCTION public.recover_symbol_risk_configuration(uuid,bigint,timestamptz,text);
 DROP FUNCTION public.read_symbol_risk_configuration_release_candidates(
  uuid,uuid,timestamptz);

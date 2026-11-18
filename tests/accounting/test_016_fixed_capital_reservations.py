@@ -187,6 +187,46 @@ def test_manager_reservation_health_blocks_every_degraded_authority_input() -> N
     assert "or s.max_deployable is null" in health
 
 
+def test_orphan_recovery_and_health_share_bounded_authority_gate() -> None:
+    compact = _compact()
+    helper_name = "public._capital_reservation_recovery_authority"
+    assert f"create or replace function {helper_name}" in compact
+    helper = compact.split(
+        f"create or replace function {helper_name}", 1
+    )[1].split(f"alter function {helper_name}", 1)[0]
+    for condition in (
+        "epoch.state is distinct from 'active'",
+        "pool.eligibility_state is distinct from 'eligible'",
+        "alloc.activation_state is distinct from 'active'",
+        "alloc.allocation_basis is distinct from 'fixed_amount'",
+        "fresh.status is distinct from 'healthy'",
+        "not coalesce(fresh.entry_authorization_enabled,false)",
+        "jsonb_object_keys(policy)",
+        "alloc.frozen_safety_buffer_pct is null",
+        "alloc.capital_policy_hash !~ '^[0-9a-f]{64}$'",
+        "snapshot.freshness_state is distinct from 'fresh'",
+        "fresh.source_fresh_at is distinct from snapshot.fetched_at",
+        "snapshot.fetched_at<clock_timestamp()-interval '30 seconds'",
+        "snapshot.source_event_time<clock_timestamp()-interval '30 seconds'",
+        "snapshot.fetched_at>clock_timestamp()+interval '1 second'",
+        "snapshot.source_event_time>clock_timestamp()+interval '1 second'",
+        "house_balance<house_reserve_floor",
+        "house_balance<0",
+    ):
+        assert condition in helper
+    recovery = compact.split(
+        "create or replace function public.recover_orphaned_capital_reservation", 1
+    )[1].split(
+        "alter function public.recover_orphaned_capital_reservation", 1
+    )[0]
+    health = compact.split(
+        "create or replace function public.read_capital_reservation_health", 1
+    )[1].split("alter function public.read_capital_reservation_health", 1)[0]
+    assert "authority:=public._capital_reservation_recovery_authority" in recovery
+    assert "bounded capital reservation authority is unavailable" in recovery
+    assert "public._capital_reservation_recovery_authority" in health
+
+
 def test_present_reservation_health_blocks_when_max_deployable_is_unavailable(
     accounting_journal_pg,  # noqa: F811
 ) -> None:

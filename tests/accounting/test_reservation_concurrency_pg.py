@@ -1644,6 +1644,15 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
     scenarios = (
         "missing_reconciliation",
         "stale_snapshot",
+        "inactive_epoch",
+        "ineligible_pool",
+        "shadow_allocation",
+        "unhealthy_reconciliation",
+        "entry_authorization_disabled",
+        "invalid_policy",
+        "invalid_frozen_policy",
+        "insufficient_house",
+        "source_timestamp_mismatch",
         "open_order",
         "nonflat_position",
         "spot_commitment",
@@ -1656,7 +1665,12 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
             pool_id, epoch_id = _pool_epoch(
                 cursor, pool_key, "SPOT" if is_spot else "FUTURES",
             )
-            _fixed_allocation(cursor, pool_id, epoch_id)
+            _fixed_allocation(
+                cursor, pool_id, epoch_id,
+                activation_state=(
+                    "SHADOW" if scenario == "shadow_allocation" else "ACTIVE"
+                ),
+            )
             instrument = (
                 "BTCUSDT.BINANCE" if is_spot else "BTCUSDT-PERP.BINANCE"
             )
@@ -1746,6 +1760,82 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
                     expected="501" if is_spot else "500",
                     observed="501" if is_spot else "500",
                     source_fresh_at=signed_at.isoformat(),
+                    status=(
+                        "STALE" if scenario == "unhealthy_reconciliation"
+                        else "HEALTHY"
+                    ),
+                    entry_authorization=(
+                        scenario not in (
+                            "unhealthy_reconciliation",
+                            "entry_authorization_disabled",
+                        )
+                    ),
+                )
+                if scenario == "source_timestamp_mismatch":
+                    cursor.execute(
+                        "DROP TRIGGER trg_protect_account_reconciliation_run "
+                        "ON account_reconciliation_runs",
+                    )
+                    cursor.execute(
+                        "DROP TRIGGER trg_validate_account_reconciliation_run "
+                        "ON account_reconciliation_runs",
+                    )
+                    cursor.execute(
+                        "INSERT INTO account_reconciliation_runs("
+                        "pool_id,epoch_id,operation_kind,status,currency,asset,"
+                        "source_snapshot_id,expected_amount,observed_amount,difference,"
+                        "source_fresh_at,evidence_watermark,entry_authorization_enabled) "
+                        "SELECT %s,%s,'RECONCILIATION','HEALTHY','USDT','USDT',"
+                        "%s,500,500,0,%s::timestamptz-interval '1 second',"
+                        "raw_payload_hash,true FROM venue_account_snapshots WHERE id=%s",
+                        (
+                            pool_id, epoch_id, snapshot_id,
+                            signed_at.isoformat(), snapshot_id,
+                        ),
+                    )
+            if scenario == "inactive_epoch":
+                cursor.execute(
+                    "UPDATE accounting_epochs SET state='BLOCKED' WHERE id=%s",
+                    (epoch_id,),
+                )
+            elif scenario == "ineligible_pool":
+                cursor.execute(
+                    "UPDATE accounting_pools SET eligibility_state='STALE' WHERE id=%s",
+                    (pool_id,),
+                )
+            elif scenario == "invalid_policy":
+                cursor.execute(
+                    "UPDATE accounting_epochs SET tie_out_evidence="
+                    "jsonb_set(tie_out_evidence,'{capital_risk_policy}',"
+                    "'{\"house_reserve_floor\":\"0.000\"}'::jsonb) WHERE id=%s",
+                    (epoch_id,),
+                )
+            elif scenario == "invalid_frozen_policy":
+                cursor.execute(
+                    "ALTER TABLE strategy_capital_allocations DROP CONSTRAINT "
+                    "ck_strategy_allocation_capital_policy",
+                )
+                cursor.execute(
+                    "DROP TRIGGER trg_validate_strategy_capital_allocation "
+                    "ON strategy_capital_allocations",
+                )
+                cursor.execute(
+                    "UPDATE strategy_capital_allocations SET capital_policy_hash='bad' "
+                    "WHERE pool_id=%s AND epoch_id=%s AND strategy_id='S3'",
+                    (pool_id, epoch_id),
+                )
+            elif scenario == "insufficient_house":
+                _append(
+                    cursor, epoch_id, None, "CAPITAL_TRANSFER", "0",
+                    [
+                        _posting(
+                            "HOUSE", "HOUSE/RESERVE", "CAPITAL_TRANSFER", "-401",
+                        ),
+                        _posting(
+                            "HOUSE", "HOUSE/UNATTRIBUTED", "CAPITAL_TRANSFER", "401",
+                        ),
+                    ],
+                    key=f"orphan-house-floor-{uuid.uuid4()}",
                 )
             cursor.execute(
                 "SELECT public.read_capital_reservation_health(%s)",
@@ -1758,7 +1848,11 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
                 for reservation in strategy["reservations"]
                 if str(reservation["reservation_id"]) == str(reservation_id)
             ]
-            assert candidates == [scenario == "exact_success"]
+            expected_candidates = (
+                [] if scenario == "shadow_allocation"
+                else [scenario == "exact_success"]
+            )
+            assert candidates == expected_candidates
             cursor.execute(
                 "SELECT count(*) FROM nui_audit_log "
                 "WHERE action='reservation_orphan_recovered' "
@@ -1776,7 +1870,11 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
                 assert cursor.fetchone()[0]["state"] == "RELEASED"
             else:
                 with pytest.raises(
-                    Exception, match="authoritative signed recovery proof",
+                    Exception,
+                    match=(
+                        "bounded capital reservation authority|"
+                        "authoritative signed recovery proof"
+                    ),
                 ):
                     cursor.execute(
                         "SELECT public.recover_orphaned_capital_reservation("
