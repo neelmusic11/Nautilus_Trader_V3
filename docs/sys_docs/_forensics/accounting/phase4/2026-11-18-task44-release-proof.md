@@ -3,7 +3,8 @@
 ## Classification and boundaries
 
 - Final evidence assembled at `2026-11-18T06:33:11Z` from the isolated NT-V3 worktree on `codex/binance-accounting-phase4-integration` and the isolated Strategies worktree at `ce0fbe1493e8d48c902c8fb8a63047376f696900`.
-- The first canonical Phase 4 attempt at `cc90827cb4100f36af17d084ec5232858a1db6b4` was interrupted by the host reboot and is not counted. The reboot/runtime restart was classified as external baseline drift; no live container was restarted, replaced, or altered by this task.
+- The first canonical Phase 4 attempt at `cc90827cb4100f36af17d084ec5232858a1db6b4` ended normally through the release lane's failure trap with `FAIL (exit 1)` during wheel export because the destination reported `no space left on device`; it was invalidated and is not counted.
+- The host reboot occurred independently more than an hour later and was adopted as external runtime drift. No runtime restart was initiated by this task, and no live container was restarted, replaced, or altered by it.
 - Runtime remained outside the release lane: deployed database revision 014, accounting modes off, and no deployment, migration, signed Binance read, accounting reset, allocation/baseline change, order action, position action, or display-mode enablement occurred.
 - Deployed revision 014 and frozen init migration 55 were not modified. Their Git object hashes are `b0435d02eaaa342c4d9f142be551a86600712fab` and `6189002137c9a714b94a6194fdb2e3f0919f03b3`; SHA-256 values are `17ff8bd3145c6ac1465c5c02d72ad18d2f5b3e9f25c2ca74aaffc701a1c79312` and `3bbed4b45e9c41bf0b77653a2303194fcfeca49001a3cfe620f0a3c648fa79e2`.
 
