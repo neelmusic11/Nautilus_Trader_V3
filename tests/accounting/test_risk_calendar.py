@@ -221,13 +221,16 @@ def test_reset_preview_and_activation_bind_the_validated_timezone(monkeypatch):
         pool_id=POOL_ID,
         actor="admin",
         request=_reset_execution(
+            reason="calendar-bound reset",
             preview_id=UUID(preview["preview_id"]),
             preview_token=preview["preview_token"],
             payload_hash=preview["payload_hash"],
             source_hash=preview["source_hash"],
         ),
     )
-    activation = next(value for name, value in transport.calls if name == "activate_reset")
+    activation = next(
+        value for name, value in transport.calls if name == "activate_fixed_reset"
+    )
     assert activation["risk_timezone"] == "Asia/Dubai"
 
 
