@@ -1669,6 +1669,10 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
         "spot_inventory_null",
         "spot_inventory_object",
         "spot_inventory_string",
+        "spot_quote_inventory_missing",
+        "spot_quote_inventory_null",
+        "spot_quote_inventory_object",
+        "spot_quote_inventory_string",
         "open_order",
         "nonflat_position",
         "spot_commitment",
@@ -1753,7 +1757,10 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
                     }
                     malformed_key = (
                         "open_orders" if scenario.startswith("spot_open_orders_")
-                        else "inventory" if requires_inventory else None
+                        else "inventory"
+                        if requires_inventory
+                        or scenario.startswith("spot_quote_inventory_")
+                        else None
                     )
                     if malformed_key is not None:
                         malformed_kind = scenario.rsplit("_", 1)[1]

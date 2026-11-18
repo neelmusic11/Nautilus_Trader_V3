@@ -2633,7 +2633,9 @@ BEGIN
  open_orders_valid:=jsonb_typeof(snapshot.raw_payload->'open_orders')='array';
  positions_valid:=pool.pool_kind<>'FUTURES'
    OR jsonb_typeof(snapshot.raw_payload->'positions')='array';
- inventory_valid:=pool.pool_kind<>'SPOT' OR r.reservation_asset=pool.asset
+ inventory_valid:=pool.pool_kind<>'SPOT'
+   OR (r.reservation_asset=pool.asset
+       AND NOT (r.order_class='ENTRY_INCREASE' AND r.side='BUY'))
    OR jsonb_typeof(snapshot.raw_payload->'inventory')='array';
  collections_valid:=open_orders_valid AND positions_valid AND inventory_valid;
  evidence_fresh:=fresh.status IS NOT DISTINCT FROM 'HEALTHY'
@@ -2648,7 +2650,7 @@ BEGIN
   open_rows:=snapshot.raw_payload->'open_orders';
   IF pool.pool_kind='FUTURES' THEN
    position_rows:=snapshot.raw_payload->'positions';
-  ELSIF r.reservation_asset<>pool.asset THEN
+  ELSIF jsonb_typeof(snapshot.raw_payload->'inventory')='array' THEN
    inventory_rows:=snapshot.raw_payload->'inventory';
   END IF;
   SELECT EXISTS(

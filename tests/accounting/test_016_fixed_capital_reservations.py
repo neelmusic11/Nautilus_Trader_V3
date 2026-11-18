@@ -381,7 +381,7 @@ def test_signed_reconciliation_proof_rejects_malformed_required_collections() ->
     for condition in (
         "jsonb_typeof(snapshot.raw_payload->'open_orders')='array'",
         "pool.pool_kind<>'futures' or jsonb_typeof(snapshot.raw_payload->'positions')='array'",
-        "r.reservation_asset=pool.asset or jsonb_typeof(snapshot.raw_payload->'inventory')='array'",
+        "(r.reservation_asset=pool.asset and not (r.order_class='entry_increase' and r.side='buy')) or jsonb_typeof(snapshot.raw_payload->'inventory')='array'",
     ):
         assert condition in proof
     assert "'collections_valid',collections_valid" in proof
