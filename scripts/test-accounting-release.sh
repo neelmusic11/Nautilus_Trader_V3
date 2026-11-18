@@ -441,6 +441,9 @@ list_phase3() {
   print_command python3 -m pytest -q "${PHASE3_RESET_TESTS[@]}"
   echo "phase3-core (Task 3.1 collected; runner build: NT_CORE_BUILD_MODE=release-wheel)"
   printf '  path: %s\n' "${PHASE3_CORE_TESTS[@]}"
+  echo "phase3-task44-core-reuse (same HEAD and validated provenance labels)"
+  print_command docker image inspect nt-v3-accounting-task44:current-NT-short-head
+  echo "  standalone fallback only when the exact Task 4.4 image is absent"
   print_command ./scripts/build-nautilus-wheel.sh
   print_command docker build --build-arg NT_CORE_BUILD_MODE=release-wheel \
     -f runner/Dockerfile .
@@ -798,6 +801,7 @@ WHEEL_SHA256="not-participating"
 BUILD_INPUT_TREE_SHA256="${BUILD_INPUT_TREE_SHA256:-not-participating}"
 BUILD_MATERIALS_SHA256="not-participating"
 RELEASE_CONTEXT=""
+CORE_RELEASE_RESULT="not-participating"
 
 mkdir -p "$EVIDENCE_DIR"
 {
@@ -890,6 +894,7 @@ finish_evidence() {
       echo "- Build materials SHA-256: \`$BUILD_MATERIALS_SHA256\`"
       echo "- Image source label: \`$IMAGE_SOURCE\`"
     fi
+    echo "- Core release provenance: \`$CORE_RELEASE_RESULT\`"
     echo "- Image revision: \`$IMAGE_REVISION\`"
   } >> "$EVIDENCE_FILE"
   echo "accounting release evidence: $EVIDENCE_FILE"
@@ -960,6 +965,57 @@ run_phase4_task44_strategies() {
     return "$STRATEGY_TEST_STATUS"
   fi
   STRATEGY_SECTION_RESULT="PASSED (Phase 4 Task 4.4; clean stable checkout)"
+}
+
+reuse_phase4_task44_image() {
+  local candidate="nt-v3-accounting-task44:$SHORT_COMMIT"
+  local inspect_output expected_tree
+  local image_id image_source image_commit image_mode image_tree
+  local image_materials image_wheel
+
+  if ! inspect_output="$(docker image inspect --format \
+    '{{.Id}}|{{ index .Config.Labels "org.opencontainers.image.source" }}|{{ index .Config.Labels "org.opencontainers.image.revision" }}|{{ index .Config.Labels "ntv3.nt_core.build_mode" }}|{{ index .Config.Labels "ntv3.build.input_tree_sha256" }}|{{ index .Config.Labels "ntv3.build.materials_sha256" }}|{{ index .Config.Labels "ntv3.build.wheel_sha256" }}' \
+    "$candidate" 2>&1)"; then
+    if [[ "$inspect_output" == *"No such image"* ]]; then
+      return 1
+    fi
+    echo "Unable to inspect candidate Task 4.4 image $candidate: $inspect_output" >&2
+    return 6
+  fi
+
+  IFS='|' read -r image_id image_source image_commit image_mode image_tree \
+    image_materials image_wheel <<< "$inspect_output"
+  expected_tree="$(release_tree_sha256)"
+  if [[ ! "$expected_tree" =~ ^[a-f0-9]{64}$ ]]; then
+    echo "Unable to calculate the Phase 3 input tree for Task 4.4 image reuse" >&2
+    return 6
+  fi
+  if [[ ! "$image_id" =~ ^sha256:[a-f0-9]{64}$ \
+     || "$image_source" != "accounting-phase4-task44" \
+     || "$image_commit" != "$NT_COMMIT" \
+     || "$image_mode" != "release-wheel" \
+     || "$image_tree" != "$expected_tree" \
+     || ! "$image_materials" =~ ^[a-f0-9]{64}$ \
+     || ! "$image_wheel" =~ ^[a-f0-9]{64}$ ]]; then
+    echo "Phase 3 found Task 4.4 image with invalid provenance: image=$candidate id=$image_id source=$image_source commit=$image_commit mode=$image_mode tree=$image_tree expected_tree=$expected_tree materials=$image_materials wheel=$image_wheel" >&2
+    return 6
+  fi
+
+  CORE_IMAGE="$candidate"
+  IMAGE_REVISION="$image_id"
+  IMAGE_SOURCE="$image_source"
+  BUILD_INPUT_TREE_SHA256="$image_tree"
+  BUILD_MATERIALS_SHA256="$image_materials"
+  WHEEL_SHA256="$image_wheel"
+  CORE_RELEASE_RESULT="REUSED (validated Task 4.4 release image)"
+  echo "reused release image: $CORE_IMAGE"
+  echo "reused release image digest: $IMAGE_REVISION"
+  echo "reused release image source: $IMAGE_SOURCE"
+  echo "reused release image commit: $image_commit"
+  echo "reused release image core mode: $image_mode"
+  echo "reused release image input tree sha256: $BUILD_INPUT_TREE_SHA256"
+  echo "reused release image materials sha256: $BUILD_MATERIALS_SHA256"
+  echo "reused release image wheel sha256: $WHEEL_SHA256"
 }
 
 if [[ "$PHASE" == "phase4" ]]; then
@@ -1094,6 +1150,7 @@ if [[ "$PHASE" == "phase4" ]]; then
   echo "release image input tree sha256: $IMAGE_INPUT_TREE"
   echo "release image materials sha256: $IMAGE_MATERIALS"
   echo "release image wheel sha256: $IMAGE_WHEEL"
+  CORE_RELEASE_RESULT="BUILT (Task 4.4 release wheel/image)"
 
   PHASE4_INSTALLED_WHEEL_SCRIPT='
 python -m pip install --quiet "pytest>=7.4.4,<8.0.0" pytest-asyncio==0.23.8 pytest-timeout "pytest-mock>=3.15.1,<4.0.0" "aiohttp>=3.13.3,<4.0.0" "pytest-aiohttp>=1.1.0,<2.0.0"
@@ -1181,20 +1238,38 @@ if [[ "$PHASE" == "phase3" ]]; then
     npx playwright test --config tests/ui/playwright.config.js \
       "${PHASE3_UI_TESTS[@]}"
 
-  run_child phase3-core-wheel \
-    ./scripts/build-nautilus-wheel.sh
+  echo
+  echo "== phase3-task44-core-reuse =="
+  print_command docker image inspect "nt-v3-accounting-task44:$SHORT_COMMIT"
+  if reuse_phase4_task44_image; then
+    PHASE3_REUSED_TASK44=1
+  else
+    PHASE3_REUSE_STATUS=$?
+    if [[ "$PHASE3_REUSE_STATUS" -ne 1 ]]; then
+      exit "$PHASE3_REUSE_STATUS"
+    fi
+    PHASE3_REUSED_TASK44=0
+    echo "exact Task 4.4 image is absent; using standalone Phase 3 fallback"
+  fi
 
-  CORE_IMAGE="nt-v3-accounting-phase3-core:$SHORT_COMMIT"
-  run_child phase3-core-image \
-    docker build \
-      --build-arg NT_CORE_BUILD_MODE=release-wheel \
-      --build-arg NTV3_BUILD_COMMIT="$NT_COMMIT" \
-      --build-arg NTV3_BUILD_DATE="$RUN_UTC" \
-      --build-arg NTV3_BUILD_SOURCE=accounting-phase3 \
-      --tag "$CORE_IMAGE" \
-      --file runner/Dockerfile \
-      .
-  IMAGE_REVISION="$(docker image inspect --format '{{.Id}}' "$CORE_IMAGE")"
+  if [[ "$PHASE3_REUSED_TASK44" -eq 0 ]]; then
+    run_child phase3-core-wheel \
+      ./scripts/build-nautilus-wheel.sh
+
+    CORE_IMAGE="nt-v3-accounting-phase3-core:$SHORT_COMMIT"
+    run_child phase3-core-image \
+      docker build \
+        --build-arg NT_CORE_BUILD_MODE=release-wheel \
+        --build-arg NTV3_BUILD_COMMIT="$NT_COMMIT" \
+        --build-arg NTV3_BUILD_DATE="$RUN_UTC" \
+        --build-arg NTV3_BUILD_SOURCE=accounting-phase3 \
+        --tag "$CORE_IMAGE" \
+        --file runner/Dockerfile \
+        .
+    IMAGE_REVISION="$(docker image inspect --format '{{.Id}}' "$CORE_IMAGE")"
+    IMAGE_SOURCE="accounting-phase3"
+    CORE_RELEASE_RESULT="BUILT (standalone Phase 3 fallback)"
+  fi
 
   PHASE3_CORE_PATHS=()
   for test_path in "${PHASE3_CORE_TESTS[@]}"; do
@@ -1204,7 +1279,6 @@ if [[ "$PHASE" == "phase3" ]]; then
   done
   run_child phase3-core-tests \
     docker run --rm --user 0 \
-      --volume "$ROOT_DIR:/work:ro" \
       --volume "$ROOT_DIR/nautilus_core/tests:/opt/ntv3-venv/lib/python3.12/site-packages/tests:ro" \
       --workdir /tmp \
       --entrypoint /bin/sh \

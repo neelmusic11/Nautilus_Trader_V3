@@ -448,6 +448,44 @@ def test_phase4_task44_runs_real_strategy_boundaries_before_single_build(
     assert "Task 4.4+ checkpoint" not in result.stdout
 
 
+def test_phase3_reuses_exact_task44_release_before_standalone_fallback(
+    repo_root: Path,
+) -> None:
+    lane = (repo_root / "scripts/test-accounting-release.sh").read_text()
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--list", "phase3"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    for marker in (
+        "phase3-task44-core-reuse",
+        "nt-v3-accounting-task44:current-NT-short-head",
+        "same HEAD and validated provenance labels",
+        "standalone fallback only when the exact Task 4.4 image is absent",
+    ):
+        assert marker in result.stdout
+    for marker in (
+        "reuse_phase4_task44_image",
+        "org.opencontainers.image.revision",
+        "ntv3.nt_core.build_mode",
+        "ntv3.build.input_tree_sha256",
+        "ntv3.build.materials_sha256",
+        "ntv3.build.wheel_sha256",
+        "accounting-phase4-task44",
+        "REUSED (validated Task 4.4 release image)",
+    ):
+        assert marker in lane
+    phase3 = lane.split('if [[ "$PHASE" == "phase3" ]]', 2)[-1]
+    assert phase3.index("reuse_phase4_task44_image") < phase3.index(
+        "phase3-core-wheel"
+    )
+    assert "Phase 3 found Task 4.4 image with invalid provenance" in lane
+
+
 def test_phase4_task44_checkpoint_accepts_final_source_manifests(
     repo_root: Path,
 ) -> None:
