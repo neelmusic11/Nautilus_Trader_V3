@@ -426,6 +426,12 @@ unprovable strategy values unavailable rather than zero.
 
 **Files:**
 
+- Modify: undeployed `alembic/versions/016_fixed_capital_reservations.py`
+- Modify: `scripts/role-separation-grants.sql`
+- Extend: revision-016, PostgreSQL concurrency and role-grant tests under
+  `tests/accounting/` and `tests/test_p1_05_role_separation_grants.py`
+- Modify: `nui/sdk/settings.py`
+- Extend: `tests/test_sdk_settings.py`
 - Modify: `nui/manager/accounting_admin.py`
 - Modify: `nui/manager/routers/accounting.py`
 - Modify: existing `nui/manager/routers/reports.py` capital-summary response
@@ -439,7 +445,35 @@ unprovable strategy values unavailable rather than zero.
 - Modify: `tests/ui/manager_db_fixture_server.py`
 - Create/extend: Phase 4 manager and existing strategy-wallet Playwright
   specifications
-- Modify: existing Telegram wallet/reservation queries and formatter tests
+- Modify: existing Telegram wallet/reservation query in
+  `ops/telegram-relay/queries.py`, wallet formatter in
+  `ops/telegram-relay/bot_handler.py`, and their tests
+- Modify: `scripts/test-accounting-release.sh` and
+  `tests/accounting/test_release_lane.py` only to manifest Task 4.5 inputs
+
+**Reviewed Task 4.5 amendment (2026-11-18):**
+
+- [ ] Add one manager-readable `SECURITY DEFINER`
+  `read_capital_reservation_health(pool_id)` seam in undeployed revision 016,
+  with a fixed search path and a bounded projection: active pool/epoch,
+  per-strategy fixed-capital economics, freshness/block reason and reservation
+  health/proven-orphan candidates. Grant only `EXECUTE` to
+  `accounting_manager` and `relay_rw`; do not grant broad table `SELECT`.
+- [ ] Bind the protected recovery call to pool, reservation, server-derived
+  actor and required reason. Re-prove terminal/no-fill orphan state under locks
+  and append `nui_audit_log` atomically in the same database function. Grant
+  recovery only to `accounting_manager`.
+- [ ] Add immutable setting
+  `strategy_accounting_display_max_age_seconds` from
+  `STRATEGY_ACCOUNTING_DISPLAY_MAX_AGE_SECONDS`, default `30`, constrained to
+  integer `1..30`. Carry it with `projection_as_of` on the existing capital
+  summary; add no endpoint, store or poller.
+- [ ] Extend the actual Telegram formatter in `bot_handler.py` rather than the
+  unrelated generic formatter module. Keep wallet/reservation query access on
+  the bounded function contract.
+- [ ] Keep deployed revision 014 and frozen init migration 55 byte-identical.
+  Revision 016 remains undeployed, so this bounded correction belongs only in
+  revision 016 and its grants/tests.
 
 - [ ] Extend the existing accounting router/service with strict
   `extra='forbid'` preview/execute models. Reuse local auth, CSRF and
