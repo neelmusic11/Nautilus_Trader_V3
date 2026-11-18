@@ -2289,14 +2289,31 @@ window.NTDecimal = (function () {
     if (window._ntForceUpdate) window._ntForceUpdate();
   }
 
+  function _fetchCapitalSummaryPayload(timeoutMs) {
+    var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    var timer = null;
+    var timeout = new Promise(function (_resolve, reject) {
+      timer = setTimeout(function () {
+        reject(new Error("timeout " + timeoutMs + "ms: /api/v1/reports/capital-summary"));
+        if (ctrl) { try { ctrl.abort(); } catch (_e) {} }
+      }, timeoutMs);
+    });
+    var request = apiFetch("/api/v1/reports/capital-summary", {
+      timeout: 0,
+      signal: ctrl ? ctrl.signal : undefined,
+    }).then(function (r) { return r.json(); });
+    return Promise.race([request, timeout]).finally(function () {
+      if (timer) { clearTimeout(timer); timer = null; }
+    });
+  }
+
   function _fetchCapitalSummary() {
     var requestGeneration = ++_capitalSummaryRequestGeneration;
     _clearCapitalSummaryExpiryTimer();
     window.NTStore.capitalSummaryGeneration = requestGeneration;
     window.NTStore.capitalSummaryLoading = true;
     if (window._ntForceUpdate) window._ntForceUpdate();
-    return apiFetch("/api/v1/reports/capital-summary", {timeout: 10000})
-      .then(function (r) { return r.json(); })
+    return _fetchCapitalSummaryPayload(10000)
       .then(function (d) {
         if (requestGeneration !== _capitalSummaryRequestGeneration) return null;
         if (!d) {

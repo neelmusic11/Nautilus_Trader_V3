@@ -131,7 +131,7 @@ class TestSourceFiles:
         assert "Capital summary diagnostic payload is unavailable" in app
         assert "Known realized subtotal" in app
         assert "strategyWallet" not in data
-        assert 'apiFetch("/api/v1/reports/capital-summary", {timeout: 10000})' in data
+        assert "_fetchCapitalSummaryPayload(10000)" in data
 
     def test_capital_summary_loading_and_failure_never_enable_legacy_fallback(self):
         app_path = os.path.join(SRC_DIR, "components", "v3_app.jsx")
@@ -175,9 +175,10 @@ class TestSourceFiles:
             "_capitalSummaryExpiryTimer",
             "_clearCapitalSummaryExpiryTimer",
             "_armCapitalSummaryExpiryTimer",
+            "_fetchCapitalSummaryPayload",
             "_capitalSummaryIsFresh",
             "_markCapitalSummaryUnavailable",
-            "timeout: 10000",
+            "_fetchCapitalSummaryPayload(10000)",
             "projection_as_of",
             "display_max_age_seconds",
         ):
@@ -187,6 +188,9 @@ class TestSourceFiles:
         assert 'window.addEventListener("pagehide", _clearCapitalSummaryExpiryTimer)' in data
         assert "window.NTStore.capitalSummary !== capitalSummary" in data
         assert "setInterval(_capitalSummary" not in data
+        assert "Promise.race([request, timeout])" in data
+        assert "timeout: 0" in data
+        assert "signal: ctrl ? ctrl.signal : undefined" in data
         assert "window._ntForceUpdate" in data
         assert "NTData._capitalSummaryIsFresh = _capitalSummaryIsFresh" in data
 

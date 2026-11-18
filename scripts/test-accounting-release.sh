@@ -267,7 +267,7 @@ PHASE4_TASK45_NT_SOURCE_SHA256=(
   "nui/manager/accounting_admin.py=ee1f2f98323b8756c52b685ab43b6c3d9917c52a4409c8a9b8dfcc34a8f8ef16"
   "nui/manager/routers/accounting.py=d52daffdca8dd96bcd1104ad788855eb2034dca916161877dbc2f1950544e828"
   "nui/manager/routers/reports.py=692d13353e3e1382003d4b886838dfae75353a3eb2364dce334f5935f2bf129a"
-  "nui/manager/static/v3/data/nt_data.js=3dd7b696ba85f346060bbe3c8959c517fb6169771c7b9aaaf3cde2c5f3622012"
+  "nui/manager/static/v3/data/nt_data.js=c86e5497c7887ee6fc46bde0a5a1a3527063f26c98d9662daf447416e79c0f70"
   "nui/manager/static/v3/components/v3_app.jsx=d3e66f0a0a9a8b03dddf2a884a770304bc654350d4ce834dbf92e0457b34c1a0"
   "nui/manager/static/v3/components/v3_ext.jsx=38607ef79b9538fbdbe87f779f6c754829a61390eca46c6dd05c4eb5b53516c8"
   "nui/manager/static/v3/dist/v3_app.js=ea78ec31ff53bc7e977cabff36dde47104171df97cf8bba881c32aa8b83f8e51"
@@ -280,10 +280,10 @@ PHASE4_TASK45_NT_SOURCE_SHA256=(
   "tests/accounting/test_reservation_concurrency_pg.py=49d5d2ceca41d59356d302b039a61b92fad5d9934006228c297f69253ca014ea"
   "tests/accounting/test_strategy_wallet_api.py=473671a6b97e9b0213cd66f3b4ee5f7e862c0ef220e86d6244459bb607f4744c"
   "tests/test_capital_summary_core_projection.py=ad8e1bf4f29f0ca7f96db9af3a9ea6741d88e163ba2331841a615b2a958ca34b"
-  "tests/test_frontend_build.py=5f0826de54351213bc45c077885c927b011ddf414a17baf6d7870f541382023d"
+  "tests/test_frontend_build.py=9af16bd3fbe1e9dc2eae30c47d396528e28b6833f021509e006ebd7ddbb79ed4"
   "tests/test_p1_05_role_separation_grants.py=610ddf29d010568f75d69b4754b719b93d154425c3af6faaa2215f8c0a1a8a13"
   "tests/test_sdk_settings.py=685bf59a4e06fd288adbc413af2988ae369f90c345c3d4ce247ad1c51e6fd71c"
-  "tests/ui/accounting_strategy_wallets_manager.spec.js=a9c5be72bab9311cf15d723c97cffd5f3c4333670bfbbab8eb3215132bbf54eb"
+  "tests/ui/accounting_strategy_wallets_manager.spec.js=37f4abdb8b79ab12b0a89fcb5346bf39aa16b4f0aeeb582f33806571bdad7c93"
   "tests/ui/manager_db_fixture_server.py=179951d949eea3cb5db716a1ac1d80fbb9b815779d8b4a5afa09cf199d564a15"
 )
 

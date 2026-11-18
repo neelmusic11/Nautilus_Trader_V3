@@ -699,6 +699,66 @@ test("never-resolving capital-summary request times out and clears authority", a
   });
 });
 
+test("capital-summary timeout covers a response body that never finishes", async ({page}) => {
+  test.setTimeout(30000);
+  await verifyWalletFlow(
+    page, null, "task45_partial_body_timeout", async shot => {
+      await expect.poll(
+        () => page.evaluate(() => NTStore.capitalSummaryUnavailableReason),
+        {timeout:15000},
+      ).toContain("timeout 10000ms");
+      await expect(page.locator(".kpi").filter({hasText:"Allocated equity"}).first()).toContainText("—");
+      await shot("after_partial_body_timeout_clears_authority");
+    }, {
+      beforeUnlock: async () => page.evaluate(() => {
+        const nativeFetch = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+          if (String(url).includes("/api/v1/reports/capital-summary")) {
+            return Promise.resolve({
+              status: 200,
+              ok: true,
+              json: () => new Promise(() => {}),
+            });
+          }
+          return nativeFetch(url, options);
+        };
+      }),
+    },
+  );
+});
+
+test("capital-summary timeout covers a stalled auth refresh before replay", async ({page}) => {
+  test.setTimeout(30000);
+  await verifyWalletFlow(
+    page, null, "task45_auth_replay_timeout", async shot => {
+      await expect.poll(
+        () => page.evaluate(() => NTStore.capitalSummaryUnavailableReason),
+        {timeout:15000},
+      ).toContain("timeout 10000ms");
+      await expect(page.locator(".kpi").filter({hasText:"Allocated equity"}).first()).toContainText("—");
+      await shot("after_auth_replay_timeout_clears_authority");
+    }, {
+      beforeUnlock: async () => page.evaluate(() => {
+        const nativeFetch = window.fetch.bind(window);
+        let capitalSummaryAttempts = 0;
+        window.fetch = (url, options) => {
+          const target = String(url);
+          if (target.includes("/api/v1/reports/capital-summary")) {
+            capitalSummaryAttempts += 1;
+            if (capitalSummaryAttempts === 1) {
+              return Promise.resolve(new Response("{}", {status:401}));
+            }
+          }
+          if (target.includes("/api/v1/token/refresh")) {
+            return new Promise(() => {});
+          }
+          return nativeFetch(url, options);
+        };
+      }),
+    },
+  );
+});
+
 test("older capital-summary success cannot overwrite a newer failure", async ({page}) => {
   let requestCount = 0;
   let releaseOlder;
