@@ -1966,6 +1966,242 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
             assert cursor.fetchone() == (expected_audit,)
 
 
+def _recoverable_orphan_authority_case(cursor, label):
+    pool_key = f"orphan-authority-{label}-{uuid.uuid4().hex[:8]}"
+    pool_id, epoch_id = _pool_epoch(cursor, pool_key)
+    _fixed_allocation(cursor, pool_id, epoch_id)
+    instrument = "BTCUSDT-PERP.BINANCE"
+    request_id = f"orphan-authority-{label}-{uuid.uuid4().hex[:8]}"
+    client_order_id = f"{request_id}-client"
+    venue_order_id = f"{request_id}-venue"
+    claim_id = str(uuid.uuid4())
+    cursor.execute("BEGIN")
+    cursor.execute(
+        "INSERT INTO capital_reservations("
+        "claim_id,pool_id,epoch_id,pool_key,strategy_id,request_id,"
+        "instrument_id,position_side,order_class,side,reservation_asset,"
+        "requested_quantity,approved_quantity,held_quantity,"
+        "committed_quantity,risk_valuation_usdt,risk_valuation_at,state,"
+        "expires_at,client_order_id,venue_order_id,block_reason) VALUES("
+        "%s,%s,%s,%s,'S3',%s,%s,'LONG','ENTRY_INCREASE','BUY','USDT',"
+        "10,10,10,0,10,clock_timestamp(),'EXPIRED_BLOCKED',"
+        "clock_timestamp()-interval '1 second',%s,%s,"
+        "'unknown submission outcome requires venue recovery') "
+        "RETURNING reservation_id",
+        (
+            claim_id, pool_id, epoch_id, pool_key, request_id,
+            instrument, client_order_id, venue_order_id,
+        ),
+    )
+    reservation_id = cursor.fetchone()[0]
+    cursor.execute(
+        "INSERT INTO strategy_instrument_claims("
+        "claim_id,strategy_id,instrument_id,account_type,venue,source,active,"
+        "updated_at,note,request_id,pool_key,epoch_id,position_side,"
+        "venue_position_id,reservation_id,lifecycle_state,created_at) VALUES("
+        "%s,'S3',%s,'futures','BINANCE','test',true,clock_timestamp(),"
+        "'orphan authority concurrency',%s,%s,%s,'LONG',%s,%s,"
+        "'RECOVERY_REQUIRED',clock_timestamp())",
+        (
+            claim_id, instrument, request_id, pool_key, epoch_id,
+            f"{instrument}-LONG", reservation_id,
+        ),
+    )
+    cursor.execute("COMMIT")
+    cursor.execute(
+        "INSERT INTO order_events("
+        "event_type,trader_id,strategy_id,instrument_id,client_order_id,"
+        "venue_order_id,ts_event,ts_init,pool_id,epoch_id,position_side) "
+        "VALUES('DENIED','TRADER','S3',%s,%s,%s,%s,%s,%s,%s,'LONG')",
+        (
+            instrument, client_order_id, venue_order_id,
+            1700000000003000000, 1700000000003000001, pool_id, epoch_id,
+        ),
+    )
+    signed_at = datetime.now(timezone.utc).isoformat()
+    snapshot_id = _snapshot(
+        cursor, pool_id, epoch_id, f"{label}-healthy", wallet="500",
+        fetched_at=signed_at,
+        raw_payload={
+            "open_orders": [],
+            "positions": [{
+                "symbol": "BTCUSDT", "positionSide": "LONG",
+                "positionAmt": "0",
+            }],
+        },
+    )
+    _reconcile(
+        cursor, epoch_id, snapshot_id, expected="500", observed="500",
+        source_fresh_at=signed_at,
+    )
+    writer_at = datetime.now(timezone.utc).isoformat()
+    writer_snapshot_id = _snapshot(
+        cursor, pool_id, epoch_id, f"{label}-writer", wallet="500",
+        fetched_at=writer_at,
+        raw_payload={
+            "open_orders": [],
+            "positions": [{
+                "symbol": "BTCUSDT", "positionSide": "LONG",
+                "positionAmt": "0",
+            }],
+        },
+    )
+    return {
+        "pool_id": pool_id,
+        "epoch_id": epoch_id,
+        "reservation_id": reservation_id,
+        "writer_snapshot_id": writer_snapshot_id,
+        "writer_at": writer_at,
+    }
+
+
+def _write_orphan_recovery_authority(cursor, writer, case):
+    if writer == "reconciliation":
+        _reconcile(
+            cursor, case["epoch_id"], case["writer_snapshot_id"],
+            expected="500", observed="500", source_fresh_at=case["writer_at"],
+            status="STALE", entry_authorization=False,
+        )
+    elif writer == "pool":
+        cursor.execute(
+            "UPDATE accounting_pools SET eligibility_state='STALE' WHERE id=%s",
+            (case["pool_id"],),
+        )
+    else:
+        cursor.execute(
+            "UPDATE accounting_epochs SET state='BLOCKED' WHERE id=%s",
+            (case["epoch_id"],),
+        )
+
+
+def _wait_for_application_lock(cursor, application_name):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        cursor.execute(
+            "SELECT wait_event_type FROM pg_stat_activity "
+            "WHERE application_name=%s",
+            (application_name,),
+        )
+        row = cursor.fetchone()
+        if row == ("Lock",):
+            return
+        time.sleep(0.01)
+    raise AssertionError(f"{application_name} did not reach a lock wait")
+
+
+@pytest.mark.parametrize("writer", ("reconciliation", "pool", "epoch"))
+def test_orphan_recovery_serializes_authority_writers_in_both_orders(
+    accounting_journal_pg, writer,  # noqa: F811
+):
+    psycopg2 = pytest.importorskip("psycopg2")
+    name, connection = accounting_journal_pg
+    dsn = (
+        "postgresql://nt_trading_ops:accounting-schema-gate@127.0.0.1:"
+        f"{_mapped_port(name)}/nt_trading"
+    )
+
+    with connection.cursor() as cursor:
+        forward = _recoverable_orphan_authority_case(cursor, f"forward-{writer}")
+    recovery = psycopg2.connect(dsn, connect_timeout=10)
+    recovery.autocommit = False
+    writer_application = f"orphan-writer-{writer}-{uuid.uuid4().hex[:8]}"
+    try:
+        with recovery.cursor() as cursor:
+            cursor.execute("SET ROLE accounting_manager")
+            cursor.execute(
+                "SELECT public.recover_orphaned_capital_reservation("
+                "%s,%s,'manager-test','serialized recovery')",
+                (forward["pool_id"], forward["reservation_id"]),
+            )
+            assert cursor.fetchone()[0]["state"] == "RELEASED"
+
+        def write_after_recovery():
+            worker = psycopg2.connect(
+                dsn, connect_timeout=10, application_name=writer_application,
+            )
+            worker.autocommit = True
+            try:
+                with worker.cursor() as cursor:
+                    _write_orphan_recovery_authority(cursor, writer, forward)
+                return True
+            finally:
+                worker.close()
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(write_after_recovery)
+            with connection.cursor() as cursor:
+                _wait_for_application_lock(cursor, writer_application)
+            assert future.done() is False
+            recovery.commit()
+            assert future.result(timeout=10) is True
+    finally:
+        recovery.rollback()
+        recovery.close()
+
+    with connection.cursor() as cursor:
+        reverse = _recoverable_orphan_authority_case(cursor, f"reverse-{writer}")
+        cursor.execute(
+            "SELECT count(*) FROM nui_audit_log "
+            "WHERE action='reservation_orphan_recovered' "
+            "AND payload::jsonb->>'reservation_id'=%s",
+            (str(reverse["reservation_id"]),),
+        )
+        before_audit = cursor.fetchone()[0]
+    authority_writer = psycopg2.connect(dsn, connect_timeout=10)
+    authority_writer.autocommit = False
+    recovery_application = f"orphan-recovery-{writer}-{uuid.uuid4().hex[:8]}"
+    try:
+        with authority_writer.cursor() as cursor:
+            _write_orphan_recovery_authority(cursor, writer, reverse)
+
+        def recover_after_writer():
+            worker = psycopg2.connect(
+                dsn, connect_timeout=10, application_name=recovery_application,
+            )
+            worker.autocommit = True
+            try:
+                with worker.cursor() as cursor:
+                    cursor.execute("SET ROLE accounting_manager")
+                    try:
+                        cursor.execute(
+                            "SELECT public.recover_orphaned_capital_reservation("
+                            "%s,%s,'manager-test','must observe newer authority')",
+                            (reverse["pool_id"], reverse["reservation_id"]),
+                        )
+                        return ("result", cursor.fetchone()[0])
+                    except Exception as exc:
+                        return ("error", str(exc))
+            finally:
+                worker.close()
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(recover_after_writer)
+            with connection.cursor() as cursor:
+                _wait_for_application_lock(cursor, recovery_application)
+            assert future.done() is False
+            authority_writer.commit()
+            outcome, detail = future.result(timeout=10)
+        assert outcome == "error"
+        assert "bounded capital reservation authority is unavailable" in detail
+    finally:
+        authority_writer.rollback()
+        authority_writer.close()
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT state FROM capital_reservations WHERE reservation_id=%s",
+            (reverse["reservation_id"],),
+        )
+        assert cursor.fetchone() == ("EXPIRED_BLOCKED",)
+        cursor.execute(
+            "SELECT count(*) FROM nui_audit_log "
+            "WHERE action='reservation_orphan_recovered' "
+            "AND payload::jsonb->>'reservation_id'=%s",
+            (str(reverse["reservation_id"]),),
+        )
+        assert cursor.fetchone() == (before_audit,)
+
+
 def test_live_claim_release_rechecks_linked_reservations_and_pending_orders(
     accounting_journal_pg,  # noqa: F811
 ):

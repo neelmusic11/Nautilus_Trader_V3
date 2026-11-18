@@ -411,7 +411,7 @@ CREATE TRIGGER trg_lock_accounting_journal_pool_epoch
 BEFORE INSERT ON public.accounting_journal_events
 FOR EACH ROW EXECUTE FUNCTION public.lock_accounting_economic_insert();
 CREATE TRIGGER trg_lock_reconciliation_pool_epoch
-BEFORE INSERT ON public.account_reconciliation_runs
+BEFORE INSERT OR UPDATE ON public.account_reconciliation_runs
 FOR EACH ROW EXECUTE FUNCTION public.lock_accounting_economic_insert();
 -- The journal trigger is the shared serialization point for every protected
 -- append_accounting_journal_event, append_strategy_attribution_event, and
@@ -4685,6 +4685,10 @@ BEGIN SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_re
   RAISE EXCEPTION 'reservation recovery identity is invalid' USING ERRCODE='23514';
  END IF;
  PERFORM public.lock_accounting_pool_epoch(r.pool_id,r.epoch_id);
+ PERFORM 1 FROM public.accounting_pools
+  WHERE id=r.pool_id FOR UPDATE;
+ PERFORM 1 FROM public.accounting_epochs
+  WHERE id=r.epoch_id AND pool_id=r.pool_id FOR UPDATE;
  SELECT * INTO c FROM public.strategy_instrument_claims WHERE claim_id=r.claim_id FOR UPDATE;
  PERFORM 1 FROM public.capital_reservations linked
   WHERE linked.claim_id=r.claim_id

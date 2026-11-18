@@ -227,6 +227,35 @@ def test_orphan_recovery_and_health_share_bounded_authority_gate() -> None:
     assert "public._capital_reservation_recovery_authority" in health
 
 
+def test_orphan_recovery_serializes_every_authority_writer_before_claim_rows() -> None:
+    compact = _compact()
+    assert (
+        "create trigger trg_lock_reconciliation_pool_epoch before insert or update "
+        "on public.account_reconciliation_runs"
+    ) in compact
+    recovery = compact.split(
+        "create or replace function public.recover_orphaned_capital_reservation", 1
+    )[1].split(
+        "alter function public.recover_orphaned_capital_reservation", 1
+    )[0]
+    advisory = recovery.index("lock_accounting_pool_epoch")
+    pool_row = recovery.index(
+        "from public.accounting_pools where id=r.pool_id for update"
+    )
+    epoch_row = recovery.index(
+        "from public.accounting_epochs where id=r.epoch_id and pool_id=r.pool_id "
+        "for update"
+    )
+    claim_row = recovery.index(
+        "from public.strategy_instrument_claims where claim_id=r.claim_id for update"
+    )
+    assert advisory < pool_row < epoch_row < claim_row
+    assert (
+        "drop trigger trg_lock_reconciliation_pool_epoch "
+        "on public.account_reconciliation_runs"
+    ) in compact
+
+
 def test_present_reservation_health_blocks_when_max_deployable_is_unavailable(
     accounting_journal_pg,  # noqa: F811
 ) -> None:
