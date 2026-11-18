@@ -371,6 +371,34 @@ def test_manager_orphan_recovery_is_pool_bound_actor_bound_and_audited() -> None
     assert "relay_rw" not in grant
 
 
+def test_signed_reconciliation_proof_rejects_malformed_required_collections() -> None:
+    compact = _compact()
+    proof = compact.split(
+        "create or replace function public._capital_reservation_reconciliation_proof", 1
+    )[1].split(
+        "alter function public._capital_reservation_reconciliation_proof", 1
+    )[0]
+    for condition in (
+        "jsonb_typeof(snapshot.raw_payload->'open_orders')='array'",
+        "pool.pool_kind<>'futures' or jsonb_typeof(snapshot.raw_payload->'positions')='array'",
+        "r.reservation_asset=pool.asset or jsonb_typeof(snapshot.raw_payload->'inventory')='array'",
+    ):
+        assert condition in proof
+    assert "'collections_valid',collections_valid" in proof
+    assert (
+        "case when jsonb_typeof(snapshot.raw_payload->'open_orders')='array'"
+        not in proof
+    )
+    assert (
+        "case when jsonb_typeof(snapshot.raw_payload->'positions')='array'"
+        not in proof
+    )
+    assert (
+        "case when jsonb_typeof(snapshot.raw_payload->'inventory')='array'"
+        not in proof
+    )
+
+
 def test_capital_adjustment_preview_contains_complete_economic_vector() -> None:
     compact = _compact()
     preview = compact.split(

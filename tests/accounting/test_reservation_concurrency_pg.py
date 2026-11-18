@@ -1653,6 +1653,22 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
         "invalid_frozen_policy",
         "insufficient_house",
         "source_timestamp_mismatch",
+        "futures_open_orders_missing",
+        "futures_open_orders_null",
+        "futures_open_orders_object",
+        "futures_open_orders_string",
+        "futures_positions_missing",
+        "futures_positions_null",
+        "futures_positions_object",
+        "futures_positions_string",
+        "spot_open_orders_missing",
+        "spot_open_orders_null",
+        "spot_open_orders_object",
+        "spot_open_orders_string",
+        "spot_inventory_missing",
+        "spot_inventory_null",
+        "spot_inventory_object",
+        "spot_inventory_string",
         "open_order",
         "nonflat_position",
         "spot_commitment",
@@ -1660,7 +1676,8 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
     )
     with connection.cursor() as cursor:
         for index, scenario in enumerate(scenarios, start=1):
-            is_spot = scenario == "spot_commitment"
+            is_spot = scenario == "spot_commitment" or scenario.startswith("spot_")
+            requires_inventory = scenario.startswith("spot_inventory_")
             pool_key = f"orphan-proof-{scenario}-{uuid.uuid4().hex[:8]}"
             pool_id, epoch_id = _pool_epoch(
                 cursor, pool_key, "SPOT" if is_spot else "FUTURES",
@@ -1686,14 +1703,15 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
                 "requested_quantity,approved_quantity,held_quantity,"
                 "committed_quantity,risk_valuation_usdt,risk_valuation_at,state,"
                 "expires_at,client_order_id,venue_order_id,block_reason) VALUES("
-                "%s,%s,%s,%s,'S3',%s,%s,'LONG','ENTRY_INCREASE','BUY','USDT',"
+                "%s,%s,%s,%s,'S3',%s,%s,'LONG','ENTRY_INCREASE','BUY',%s,"
                 "10,10,10,0,10,clock_timestamp(),'EXPIRED_BLOCKED',"
                 "clock_timestamp()-interval '1 second',%s,%s,"
                 "'unknown submission outcome requires venue recovery') "
                 "RETURNING reservation_id",
                 (
                     claim_id, pool_id, epoch_id, pool_key, request_id,
-                    instrument, client_order_id, venue_order_id,
+                    instrument, "BTC" if requires_inventory else "USDT",
+                    client_order_id, venue_order_id,
                 ),
             )
             reservation_id = cursor.fetchone()[0]
@@ -1729,11 +1747,31 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
                 if scenario == "stale_snapshot":
                     signed_at -= timedelta(seconds=31)
                 if is_spot:
-                    raw_payload = {"open_orders": [], "inventory": []}
+                    raw_payload = {
+                        "open_orders": [],
+                        "inventory": [{"asset": "BTC", "locked": "0"}],
+                    }
+                    malformed_key = (
+                        "open_orders" if scenario.startswith("spot_open_orders_")
+                        else "inventory" if requires_inventory else None
+                    )
+                    if malformed_key is not None:
+                        malformed_kind = scenario.rsplit("_", 1)[1]
+                        if malformed_kind == "missing":
+                            raw_payload.pop(malformed_key)
+                        elif malformed_kind == "null":
+                            raw_payload[malformed_key] = None
+                        elif malformed_kind == "object":
+                            raw_payload[malformed_key] = {}
+                        else:
+                            raw_payload[malformed_key] = "malformed"
                     snapshot_id = _snapshot(
                         cursor, pool_id, epoch_id, scenario,
                         wallet=None, spot_free="500",
-                        spot_locked="1", fetched_at=signed_at.isoformat(),
+                        spot_locked=(
+                            "1" if scenario == "spot_commitment" else "0"
+                        ),
+                        fetched_at=signed_at.isoformat(),
                         raw_payload=raw_payload,
                     )
                 else:
@@ -1751,14 +1789,35 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
                             ),
                         }],
                     }
+                    malformed_key = (
+                        "open_orders"
+                        if scenario.startswith("futures_open_orders_")
+                        else "positions"
+                        if scenario.startswith("futures_positions_")
+                        else None
+                    )
+                    if malformed_key is not None:
+                        malformed_kind = scenario.rsplit("_", 1)[1]
+                        if malformed_kind == "missing":
+                            raw_payload.pop(malformed_key)
+                        elif malformed_kind == "null":
+                            raw_payload[malformed_key] = None
+                        elif malformed_kind == "object":
+                            raw_payload[malformed_key] = {}
+                        else:
+                            raw_payload[malformed_key] = "malformed"
                     snapshot_id = _snapshot(
                         cursor, pool_id, epoch_id, scenario, wallet="500",
                         fetched_at=signed_at.isoformat(), raw_payload=raw_payload,
                     )
                 _reconcile(
                     cursor, epoch_id, snapshot_id,
-                    expected="501" if is_spot else "500",
-                    observed="501" if is_spot else "500",
+                    expected=(
+                        "501" if scenario == "spot_commitment" else "500"
+                    ),
+                    observed=(
+                        "501" if scenario == "spot_commitment" else "500"
+                    ),
                     source_fresh_at=signed_at.isoformat(),
                     status=(
                         "STALE" if scenario == "unhealthy_reconciliation"

@@ -2604,7 +2604,9 @@ DECLARE r public.capital_reservations%ROWTYPE;
  pool public.accounting_pools%ROWTYPE;
  fresh public.account_reconciliation_runs%ROWTYPE;
  snapshot public.venue_account_snapshots%ROWTYPE;
- evidence_fresh boolean:=false; open_order boolean:=false;
+ evidence_fresh boolean:=false; collections_valid boolean:=false;
+ open_orders_valid boolean:=false; positions_valid boolean:=false;
+ inventory_valid boolean:=false; open_order boolean:=false;
  nonzero_position boolean:=false; flat_position boolean:=false;
  matched_position_count bigint:=0; nonzero_position_count bigint:=0;
  flat_position_count bigint:=0;
@@ -2628,20 +2630,27 @@ BEGIN
    AND operation_kind='RECONCILIATION' ORDER BY created_at DESC LIMIT 1;
  SELECT * INTO snapshot FROM public.venue_account_snapshots
   WHERE id=fresh.source_snapshot_id AND pool_id=r.pool_id AND epoch_id=r.epoch_id;
+ open_orders_valid:=jsonb_typeof(snapshot.raw_payload->'open_orders')='array';
+ positions_valid:=pool.pool_kind<>'FUTURES'
+   OR jsonb_typeof(snapshot.raw_payload->'positions')='array';
+ inventory_valid:=pool.pool_kind<>'SPOT' OR r.reservation_asset=pool.asset
+   OR jsonb_typeof(snapshot.raw_payload->'inventory')='array';
+ collections_valid:=open_orders_valid AND positions_valid AND inventory_valid;
  evidence_fresh:=fresh.status IS NOT DISTINCT FROM 'HEALTHY'
     AND snapshot.id IS NOT NULL AND snapshot.freshness_state IS NOT DISTINCT FROM 'FRESH'
     AND fresh.source_fresh_at IS NOT DISTINCT FROM snapshot.fetched_at
     AND snapshot.fetched_at>=clock_timestamp()-interval '30 seconds'
     AND snapshot.source_event_time>=clock_timestamp()-interval '30 seconds'
     AND snapshot.fetched_at<=clock_timestamp()+interval '1 second'
-    AND snapshot.source_event_time<=clock_timestamp()+interval '1 second';
+    AND snapshot.source_event_time<=clock_timestamp()+interval '1 second'
+    AND collections_valid;
  IF evidence_fresh THEN
-  open_rows:=CASE WHEN jsonb_typeof(snapshot.raw_payload->'open_orders')='array'
-                  THEN snapshot.raw_payload->'open_orders' ELSE '[]'::jsonb END;
-  position_rows:=CASE WHEN jsonb_typeof(snapshot.raw_payload->'positions')='array'
-                      THEN snapshot.raw_payload->'positions' ELSE '[]'::jsonb END;
-  inventory_rows:=CASE WHEN jsonb_typeof(snapshot.raw_payload->'inventory')='array'
-                       THEN snapshot.raw_payload->'inventory' ELSE '[]'::jsonb END;
+  open_rows:=snapshot.raw_payload->'open_orders';
+  IF pool.pool_kind='FUTURES' THEN
+   position_rows:=snapshot.raw_payload->'positions';
+  ELSIF r.reservation_asset<>pool.asset THEN
+   inventory_rows:=snapshot.raw_payload->'inventory';
+  END IF;
   SELECT EXISTS(
    SELECT 1 FROM jsonb_array_elements(open_rows) row
     WHERE COALESCE(row->>'instrument_id',row->>'symbol') IN(
@@ -2807,7 +2816,8 @@ BEGIN
  -- inventory-lot chain proves an exact linked reduction.  A terminal partial
  -- fill may release only its obsolete held remainder here.
  RETURN jsonb_build_object(
-  'fresh',evidence_fresh,'reflected_at',snapshot.fetched_at,
+  'fresh',evidence_fresh,'collections_valid',collections_valid,
+  'reflected_at',snapshot.fetched_at,
   'open_order',open_order,
   'reflection_ready',evidence_fresh AND (
     open_order OR (pool.pool_kind='FUTURES'
