@@ -1,5 +1,6 @@
 from pathlib import Path
 from decimal import Decimal
+from datetime import datetime, timezone
 import json
 
 import pytest
@@ -91,6 +92,38 @@ def test_capital_summary_keeps_legacy_and_strategy_authority_pools_separate():
     assert "with _mgr._pg_conn.connection()" in handler
     assert "with _mgr._pg_accounting_conn.connection()" in handler
     assert "account and allocation truth never share" in handler
+
+
+@pytest.mark.parametrize("reservation_mode", ["off", "observe", "enforce"])
+def test_task45_reservation_mode_never_elevates_strategy_display_authority(
+    reservation_mode,
+):
+    from nui.manager.routers.reports import _build_strategy_accounting_payload
+
+    payload = _build_strategy_accounting_payload(
+        [{
+            "row_kind": "STRATEGY",
+            "strategy_id": "S3",
+            "strategy_name": "S3",
+            "pool_key": "binance_usdtm_futures",
+            "pool_kind": "FUTURES",
+            "epoch_id": "epoch-1",
+            "epoch_state": "ACTIVE",
+            "pool_eligibility": "ELIGIBLE",
+            "coverage_status": "COMPLETE",
+            "projection_display_ready": True,
+            "projection_as_of": datetime.now(timezone.utc).isoformat(),
+        }],
+        strategy_accounting_mode="shadow",
+        capital_reservation_mode=reservation_mode,
+    )
+
+    accounting = payload["strategy_accounting"]
+    assert accounting["reservation_mode"] == reservation_mode
+    assert accounting["mode"] == "shadow"
+    assert accounting["authoritative"] is False
+    assert accounting["display_ready"] is False
+    assert payload["summary"]["realized_wallet"] is None
 
 
 def test_capital_summary_trade_date_override_remains_strategy_owned_and_fail_closed():

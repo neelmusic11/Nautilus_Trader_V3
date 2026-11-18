@@ -60,11 +60,14 @@ window.NTStore = {
 
   // ── Aggregates (derived from strategies on every fetchAllData cycle) ───
   summary: { aggEquity: 0, aggPnlToday: 0, aggPnl7d: 0, aggOpenPos: 0 },
-  // Null means no capital-summary response object is retained. Legacy store
-  // fallback also requires capitalSummaryLoading=false, so initial/in-flight
-  // state stays unknown. Any response object must fail closed on availability.
+  // Null means no capital-summary response object is retained. Initial and
+  // in-flight state stays unknown; settled failure stores an explicit
+  // unavailable object. Strategy-money cards never use legacy store fallback.
   capitalSummary: null,
   capitalSummaryLoading: true,
+  capitalSummaryGeneration: 0,
+  capitalSummaryReceivedAt: null,
+  capitalSummaryUnavailableReason: "Capital summary has not loaded",
   portfolioPnl: {
     range: "All", period: "day", realized_only: true, currency: "USDT", conversion_applied: false,
     points: [],
@@ -1418,6 +1421,45 @@ window.NTDecimal = (function () {
       });
     },
 
+    previewCapitalAdjustment: function (poolId, reason, targets) {
+      return apiFetch("/api/v1/accounting/pools/" + encodeURIComponent(poolId) + "/capital-adjustments/preview", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({reason: reason, targets: targets}),
+      }).then(function (r) { return r.json(); });
+    },
+
+    executeCapitalAdjustment: function (action) {
+      var poolId = action && action._accountingPoolId;
+      var preview = action && action._capitalAdjustmentPreview;
+      if (!poolId || !preview) return Promise.reject(new Error("Capital adjustment preview is missing"));
+      return apiFetch("/api/v1/accounting/pools/" + encodeURIComponent(poolId) + "/capital-adjustments/execute", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          preview_id: preview.preview_id,
+          preview_token: preview.preview_token,
+          reason: action._capitalAdjustmentReason,
+          targets: action._capitalAdjustmentTargets,
+        }),
+      }).then(function (r) { return r.json(); }).then(function (result) {
+        _toast("Capital adjustment complete", "Fixed-capital transfer recorded; HOUSE and strategy basis refreshed", "info", 30000);
+        return fetchAllData().then(function () { return result; });
+      });
+    },
+
+    recoverCapitalReservation: function (poolId, reservationId, reason) {
+      return apiFetch("/api/v1/accounting/pools/" + encodeURIComponent(poolId) +
+        "/reservations/" + encodeURIComponent(reservationId) + "/recover", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({reason: reason}),
+      }).then(function (r) { return r.json(); }).then(function (result) {
+        _toast("Reservation recovered", "Proven orphan released with an atomic audit record", "info", 30000);
+        return fetchAllData().then(function () { return result; });
+      });
+    },
+
     // Strategy lifecycle
     startStrategy: function (sid)  { return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/start",  {method: "POST"}).then(_afterCmd(sid, "start")); },
     stopStrategy:  function (sid)  { return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/stop",   {method: "POST"}).then(_afterCmd(sid, "stop")); },
@@ -2169,14 +2211,106 @@ window.NTDecimal = (function () {
     }).catch(function () {});
   }
 
+  var _capitalSummaryRequestGeneration = 0;
+
+  function _capitalSummaryIsFresh(capitalSummary, nowMs) {
+    var accounting = capitalSummary && capitalSummary.strategy_accounting;
+    if (!accounting || accounting.authoritative !== true || accounting.display_ready !== true) return false;
+    if (String(accounting.mode || "").toLowerCase() !== "display" ||
+        String(accounting.status || "").toLowerCase() !== "available") return false;
+    var asOfMs = Date.parse(accounting.projection_as_of || "");
+    var maxAgeSeconds = Number(accounting.display_max_age_seconds);
+    if (!Number.isFinite(asOfMs) || !Number.isInteger(maxAgeSeconds) || maxAgeSeconds < 1 || maxAgeSeconds > 30) return false;
+    var ageMs = (nowMs == null ? Date.now() : nowMs) - asOfMs;
+    return ageMs >= -1000 && ageMs <= maxAgeSeconds * 1000;
+  }
+  NTData._capitalSummaryIsFresh = _capitalSummaryIsFresh;
+
+  function _markCapitalSummaryUnavailable(reason, requestGeneration) {
+    if (requestGeneration !== _capitalSummaryRequestGeneration) return;
+    var previous = window.NTStore.capitalSummary || {};
+    var previousAccounting = previous.strategy_accounting || {};
+    window.NTStore.capitalSummary = {
+      strategies: [],
+      strategy_accounting: {
+        mode: previousAccounting.mode || "off",
+        status: "unavailable",
+        reason: reason,
+        display_ready: false,
+        authoritative: false,
+        pool: previousAccounting.pool || null,
+        epoch: previousAccounting.epoch || null,
+        coverage_status: "unavailable",
+        projection_as_of: null,
+        display_max_age_seconds: previousAccounting.display_max_age_seconds || 30,
+        reservation_health: null,
+      },
+      legacy_diagnostics: previous.legacy_diagnostics || null,
+    };
+    window.NTStore.capitalSummaryLoading = false;
+    window.NTStore.capitalSummaryGeneration = requestGeneration;
+    window.NTStore.capitalSummaryReceivedAt = null;
+    window.NTStore.capitalSummaryUnavailableReason = reason;
+    NTData._capitalSummaryByStrategy = [];
+    if (window._ntForceUpdate) window._ntForceUpdate();
+  }
+
+  function _fetchCapitalSummary() {
+    var requestGeneration = ++_capitalSummaryRequestGeneration;
+    window.NTStore.capitalSummaryGeneration = requestGeneration;
+    window.NTStore.capitalSummaryLoading = true;
+    if (window._ntForceUpdate) window._ntForceUpdate();
+    return apiFetch("/api/v1/reports/capital-summary", {timeout: 10000})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (requestGeneration !== _capitalSummaryRequestGeneration) return null;
+        if (!d) {
+          _markCapitalSummaryUnavailable("Capital summary response is empty", requestGeneration);
+          return null;
+        }
+        var summary = d.summary || {};
+        var strategies = Array.isArray(d.strategies) ? d.strategies : [];
+        var strategyAccounting = d.strategy_accounting || {
+          mode: "off", status: "off", reason: "strategy accounting is off",
+          display_ready: false, authoritative: false, pool: null, epoch: null,
+          coverage_status: "unavailable", unattributed_balance: null,
+          rounding_balance: null, projection_as_of: null,
+          display_max_age_seconds: 30, reservation_health: null,
+        };
+        window.NTStore.capitalSummary = Object.assign({}, summary, {
+          strategies: strategies,
+          strategy_accounting: strategyAccounting,
+          legacy_diagnostics: d.legacy_diagnostics || null,
+        });
+        window.NTStore.capitalSummaryLoading = false;
+        window.NTStore.capitalSummaryGeneration = requestGeneration;
+        window.NTStore.capitalSummaryReceivedAt = Date.now();
+        window.NTStore.capitalSummaryUnavailableReason = _capitalSummaryIsFresh(window.NTStore.capitalSummary)
+          ? null
+          : String(strategyAccounting.reason || "Strategy accounting projection is unavailable or stale");
+        NTData._capitalSummaryByStrategy = strategies;
+        if (window._ntForceUpdate) window._ntForceUpdate();
+        return d;
+      })
+      .catch(function (e) {
+        if (requestGeneration !== _capitalSummaryRequestGeneration) return null;
+        _markCapitalSummaryUnavailable(
+          "Capital summary request failed: " + String(e && e.message || "unavailable"),
+          requestGeneration
+        );
+        console.warn("[NTData] capital-summary:", e.message);
+        return null;
+      });
+  }
+
   // ─── Fetch all data from backend ──────────────────────────────────────────
   function fetchAllData() {
     var identityRepairListSeq = ++_identityRepairListSeq;
-    if (window.NTStore.capitalSummary == null &&
-        window.NTStore.capitalSummaryLoading === false) {
-      window.NTStore.capitalSummaryLoading = true;
-      if (window._ntForceUpdate) window._ntForceUpdate();
+    if (window.NTStore.capitalSummary != null &&
+        !_capitalSummaryIsFresh(window.NTStore.capitalSummary)) {
+      window.NTStore.capitalSummaryUnavailableReason = "Strategy accounting projection aged past its display threshold";
     }
+    var capitalSummaryJob = _fetchCapitalSummary();
     var jobs = [
       apiFetch("/api/v1/portfolio").then(function (r) { return r.json(); })
         .then(_applyPortfolio)
@@ -2249,37 +2383,7 @@ window.NTDecimal = (function () {
       NTBus.refreshAccountState()
         .catch(function (e) { console.warn("[NTData] account-state:", e.message); }),
 
-      apiFetch("/api/v1/reports/capital-summary").then(function (r) { return r.json(); })
-        .then(function (d) {
-          if (!d) {
-            window.NTStore.capitalSummary = null;
-            window.NTStore.capitalSummaryLoading = false;
-            return;
-          }
-          var summary = d.summary || {};
-          var strategies = Array.isArray(d.strategies) ? d.strategies : [];
-          var strategyAccounting = d.strategy_accounting || {
-            mode: "off", status: "off", reason: "strategy accounting is off",
-            display_ready: false, authoritative: false, pool: null, epoch: null,
-            coverage_status: "unavailable", unattributed_balance: null,
-            rounding_balance: null,
-          };
-          // Keep the established capitalSummary store. Phase 3 augments it with
-          // the server-owned projection and availability vocabulary; it does not
-          // introduce a second wallet store or client-side accounting model.
-          window.NTStore.capitalSummary = Object.assign({}, summary, {
-            strategies: strategies,
-            strategy_accounting: strategyAccounting,
-            legacy_diagnostics: d.legacy_diagnostics || null,
-          });
-          window.NTStore.capitalSummaryLoading = false;
-          NTData._capitalSummaryByStrategy = strategies;
-        })
-        .catch(function (e) {
-          window.NTStore.capitalSummary = null;
-          window.NTStore.capitalSummaryLoading = false;
-          console.warn("[NTData] capital-summary:", e.message);
-        }),
+      capitalSummaryJob,
 
       apiFetch("/api/v1/reports/portfolio-realized-pnl?range=All&period=day").then(function (r) { return r.json(); })
         .then(function (d) {

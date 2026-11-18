@@ -307,7 +307,7 @@ def test_phase4_plan_collects_task44_and_checkpoints_later_tasks(
     assert "Task 4.3P collected" in result.stdout
     assert "Task 4.3A collected" in result.stdout
     assert "Task 4.3B collected" in result.stdout
-    assert "Task 4.5+ checkpoint" in result.stdout
+    assert "Task 4.5 collected" in result.stdout
     assert "CAPITAL_RESERVATION_MODE" in result.stdout
     assert "NT_CORE_BUILD_MODE=release-wheel" in result.stdout
     assert "NTV3_BUILD_SOURCE=accounting-phase4-task44" in result.stdout
@@ -410,6 +410,46 @@ def test_phase4_task44_manifest_records_every_changed_source(
     for relative in strategy_sources:
         digest = hashlib.sha256((strategies_repo / relative).read_bytes()).hexdigest()
         assert f"sha256: Nautilus_Strategies/{relative}={digest}" in result.stdout
+
+
+def test_phase4_task45_manifest_records_every_changed_input(repo_root: Path) -> None:
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--list", "phase4"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "phase4-task45-source-manifest (Task 4.5 collected)" in result.stdout
+    for relative in (
+        "alembic/versions/016_fixed_capital_reservations.py",
+        "scripts/role-separation-grants.sql",
+        "nui/sdk/settings.py",
+        "nui/manager/accounting_admin.py",
+        "nui/manager/routers/accounting.py",
+        "nui/manager/routers/reports.py",
+        "nui/manager/static/v3/data/nt_data.js",
+        "nui/manager/static/v3/components/v3_app.jsx",
+        "nui/manager/static/v3/components/v3_ext.jsx",
+        "nui/manager/static/v3/dist/v3_app.js",
+        "nui/manager/static/v3/dist/v3_ext.js",
+        "ops/telegram-relay/queries.py",
+        "ops/telegram-relay/bot_handler.py",
+        "tests/accounting/test_016_fixed_capital_reservations.py",
+        "tests/accounting/test_capital_adjustment_api.py",
+        "tests/accounting/test_reservation_concurrency_pg.py",
+        "tests/accounting/test_strategy_wallet_api.py",
+        "tests/test_capital_summary_core_projection.py",
+        "tests/test_frontend_build.py",
+        "tests/test_p1_05_role_separation_grants.py",
+        "tests/test_sdk_settings.py",
+        "tests/ui/accounting_strategy_wallets_manager.spec.js",
+        "tests/ui/manager_db_fixture_server.py",
+    ):
+        digest = hashlib.sha256((repo_root / relative).read_bytes()).hexdigest()
+        assert f"sha256: {relative}={digest}" in result.stdout
 
 
 def test_phase4_task44_runs_real_strategy_boundaries_before_single_build(
@@ -971,13 +1011,14 @@ def test_phase4_manifest_names_every_explicit_later_task_artifact(
         "nui/manager/routers/reports.py",
         "nui/manager/static/v3/data/nt_data.js",
         "nui/manager/static/v3/components/v3_app.jsx",
+        "nui/manager/static/v3/components/v3_ext.jsx",
         "nui/manager/static/v3/dist/v3_app.js",
         "nui/manager/static/v3/dist/v3_ext.js",
         "tests/test_frontend_build.py",
         "tests/test_capital_summary_core_projection.py",
         "tests/ui/manager_db_fixture_server.py",
         "ops/telegram-relay/queries.py",
-        "ops/telegram-relay/formatter.py",
+        "ops/telegram-relay/bot_handler.py",
     ):
         assert relative in result.stdout, relative
 

@@ -75,6 +75,7 @@ from nui.manager.ui_assets import _get_dashboard_html  # noqa: E402
 from nui.sdk.identity_repair_observation import (  # noqa: E402
     record_identity_repair_observation,
 )
+from nui.sdk.settings import get_settings  # noqa: E402
 from nui.sdk.accounting_types import (  # noqa: E402
     FuturesAccountObservation,
     SpotAccountObservation,
@@ -165,6 +166,19 @@ class _FixturePool:
             raise
         finally:
             connection.close()
+
+
+class _FixtureRevocationStore:
+    """Process-local revocation semantics for this disposable UI fixture."""
+
+    def __init__(self):
+        self._revoked: set[str] = set()
+
+    def exists(self, key: str) -> bool:
+        return key in self._revoked
+
+    def setex(self, key: str, _ttl: int, _value: str) -> None:
+        self._revoked.add(key)
 
 
 def _insert_accounting_scenario(admin, scenario: str):
@@ -539,10 +553,21 @@ def _build_app(admin, admin_dsn: str, manager_dsn: str, accounting_dsn: str, rep
     app.include_router(reports_router.router)
     manager_module._pg_conn = _FixturePool(admin_dsn)
     manager_module._pg_accounting_conn = _FixturePool(accounting_dsn)
+    manager_module._redis_revoke = _FixtureRevocationStore()
+    manager_module._revoke_degraded_since = None
+    manager_module._revoke_healthy_since = None
+    manager_module._revoke_degraded_alerted = False
 
     @app.get("/__fixture/identity")
     def fixture_identity():
-        return {"fixture_token": FIXTURE_TOKEN}
+        settings = get_settings()
+        return {
+            "fixture_token": FIXTURE_TOKEN,
+            "capital_reservation_mode": settings.capital_reservation_mode,
+            "strategy_accounting_display_max_age_seconds": (
+                settings.strategy_accounting_display_max_age_seconds
+            ),
+        }
 
     @app.get("/", response_class=HTMLResponse)
     def dashboard():
@@ -690,6 +715,10 @@ def main() -> int:
     finally:
         identity_router.set_identity_repair_transport_for_tests(None)
         accounting_router.set_accounting_service_for_tests(None)
+        manager_module._redis_revoke = None
+        manager_module._revoke_degraded_since = None
+        manager_module._revoke_healthy_since = None
+        manager_module._revoke_degraded_alerted = False
         if admin is not None:
             try:
                 with admin.cursor() as cursor:

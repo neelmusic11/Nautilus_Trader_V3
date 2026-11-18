@@ -155,6 +155,20 @@ def test_marketdata_writer_topups():
     assert "grant select, insert, update on initial_backfill_log to marketdata_writer" in NSQL
 
 
+def test_task45_manager_and_relay_receive_only_bounded_reservation_capabilities():
+    assert (
+        "grant execute on function public.read_capital_reservation_health(uuid) "
+        "to accounting_manager, relay_rw" in NSQL
+    )
+    assert (
+        "grant execute on function public.recover_orphaned_capital_reservation( "
+        "uuid,uuid,text,text ) to accounting_manager" in NSQL
+    )
+    assert "grant select on capital_reservations to accounting_manager" not in NSQL
+    assert "grant select on capital_reservations to relay_rw" not in NSQL
+    assert "grant select on strategy_capital_allocations to accounting_manager" not in NSQL
+
+
 def test_relay_rw_created_guarded():
     # created NOLOGIN (LOGIN+password come from provision-db-credentials.sh)
     assert "relay_rw" in NSQL

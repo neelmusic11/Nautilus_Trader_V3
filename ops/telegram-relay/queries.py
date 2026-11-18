@@ -977,6 +977,22 @@ def get_pnl_statement(days: int = 1, **_legacy) -> dict[str, dict]:
             statement: dict[str, dict] = {}
             with _pg() as conn:
                 with _dict_cursor(conn) as cur:
+                    cur.execute("SELECT * FROM public.read_accounting_manager_health()")
+                    health_by_pool: dict[str, dict] = {}
+                    for manager_health in [dict(row) for row in cur.fetchall()]:
+                        if not manager_health.get("pool_id"):
+                            continue
+                        cur.execute(
+                            "SELECT public.read_capital_reservation_health(%s::uuid)",
+                            (manager_health["pool_id"],),
+                        )
+                        result = cur.fetchone()
+                        health = (
+                            dict(result).get("read_capital_reservation_health")
+                            if result else None
+                        )
+                        if isinstance(health, dict) and health.get("pool_key"):
+                            health_by_pool[str(health["pool_key"])] = health
                     for pool_key in pool_keys:
                         cur.execute(
                             "SELECT * FROM public.strategy_capital_pnl_summary(%s,%s,%s,true)",
@@ -987,13 +1003,43 @@ def get_pnl_statement(days: int = 1, **_legacy) -> dict[str, dict]:
                             (row for row in rows if row.get("row_kind") == "POOL_STATUS"),
                             {},
                         )
+                        reservation_health = health_by_pool.get(str(pool_key))
+                        projection_as_of = (
+                            reservation_health.get("source_fresh_at")
+                            if reservation_health else None
+                        )
+                        raw_max_age = os.environ.get(
+                            "STRATEGY_ACCOUNTING_DISPLAY_MAX_AGE_SECONDS", "30"
+                        )
+                        max_age = (
+                            int(raw_max_age)
+                            if re.fullmatch(r"(?:[1-9]|[12][0-9]|30)", raw_max_age)
+                            else None
+                        )
+                        try:
+                            projected_at = datetime.datetime.fromisoformat(
+                                str(projection_as_of).replace("Z", "+00:00")
+                            )
+                            if projected_at.tzinfo is None:
+                                projected_at = projected_at.replace(
+                                    tzinfo=datetime.timezone.utc
+                                )
+                            projection_age = (
+                                datetime.datetime.now(datetime.timezone.utc)-projected_at
+                            ).total_seconds()
+                        except (TypeError, ValueError):
+                            projection_age = None
+                        projection_fresh = (
+                            max_age is not None and projection_age is not None
+                            and -1 <= projection_age <= max_age
+                        )
                         coverage_status = metadata.get("coverage_status")
                         coverage_ready = coverage_status not in {
                             None, "UNREALIZED_AND_DEPLOYED_UNAVAILABLE"
                         }
                         database_ready = (
                             bool(metadata.get("projection_display_ready"))
-                            and coverage_ready
+                            and coverage_ready and projection_fresh
                         )
                         unavailable_reason = metadata.get(
                             "projection_unavailable_reason"
@@ -1002,6 +1048,12 @@ def get_pnl_statement(days: int = 1, **_legacy) -> dict[str, dict]:
                             unavailable_reason = (
                                 "unrealized and deployed capital sources are not authoritative"
                             )
+                        elif projection_as_of is None:
+                            unavailable_reason = (
+                                "strategy accounting projection timestamp is unavailable"
+                            )
+                        elif not projection_fresh:
+                            unavailable_reason = "strategy accounting projection is stale"
                         projection_status = (
                             "shadow" if strategy_mode == "shadow" else
                             "available" if database_ready else "unavailable"
@@ -1010,6 +1062,12 @@ def get_pnl_statement(days: int = 1, **_legacy) -> dict[str, dict]:
                             if row.get("row_kind") != "STRATEGY" or not row.get("strategy_id"):
                                 continue
                             sid = str(row["strategy_id"])
+                            strategy_health = next((
+                                item for item in (reservation_health or {}).get(
+                                    "strategies", []
+                                )
+                                if str(item.get("strategy_id")) == sid
+                            ), None)
                             wallet_row = {
                                 "strategy_id": sid,
                                 "realized_pnl": _decimal_string(row.get("loss_contribution")),
@@ -1033,6 +1091,9 @@ def get_pnl_statement(days: int = 1, **_legacy) -> dict[str, dict]:
                                     strategy_mode == "display" and database_ready
                                 ),
                                 "strategy_accounting_reason": unavailable_reason,
+                                "projection_as_of": projection_as_of,
+                                "display_max_age_seconds": max_age,
+                                "reservation_health": strategy_health,
                             }
                             if sid in statement:
                                 previous = statement.pop(sid)

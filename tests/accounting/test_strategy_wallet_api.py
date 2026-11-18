@@ -1,6 +1,7 @@
 """Phase-3 strategy-wallet projection/API/Telegram contracts."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import importlib
 from pathlib import Path
@@ -51,6 +52,7 @@ def _projection_row(**overrides):
         "coverage_status": "COMPLETE",
         "projection_display_ready": True,
         "projection_unavailable_reason": None,
+        "projection_as_of": datetime.now(timezone.utc).isoformat(),
         "report_currency": "USDT",
     }
     row.update(overrides)
@@ -61,11 +63,14 @@ def test_payload_keeps_account_truth_separate_and_money_decimal_exact():
     from nui.manager.routers.reports import _build_strategy_accounting_payload
 
     payload = _build_strategy_accounting_payload(
-        [_projection_row()], strategy_accounting_mode="display"
+        [_projection_row()],
+        strategy_accounting_mode="display",
+        capital_reservation_mode="observe",
     )
 
     assert payload["strategy_accounting"] == {
         "mode": "display",
+        "reservation_mode": "observe",
         "status": "available",
         "reason": None,
         "display_ready": True,
@@ -79,6 +84,9 @@ def test_payload_keeps_account_truth_separate_and_money_decimal_exact():
         "coverage_status": "COMPLETE",
         "unattributed_balance": "0.000000000000000000",
         "rounding_balance": "0.000400000000000000",
+        "projection_as_of": payload["strategy_accounting"]["projection_as_of"],
+        "display_max_age_seconds": 30,
+        "reservation_health": None,
     }
     strategy = payload["strategies"][0]
     assert strategy["opening_allocation"] == "600.000000000000000000"
@@ -90,6 +98,84 @@ def test_payload_keeps_account_truth_separate_and_money_decimal_exact():
     assert strategy["capital_available"] is None
     assert payload["summary"]["realized_wallet"] == "598.030000000000000000"
     assert "account_headline" not in payload
+
+
+def test_missing_or_stale_projection_timestamp_fails_closed() -> None:
+    from nui.manager.routers.reports import _build_strategy_accounting_payload
+
+    now = datetime(2026, 11, 18, 12, 0, tzinfo=timezone.utc)
+    for projection_as_of, expected_reason in (
+        (None, "strategy accounting projection timestamp is unavailable"),
+        (
+            (now - timedelta(seconds=31)).isoformat(),
+            "strategy accounting projection is stale",
+        ),
+    ):
+        payload = _build_strategy_accounting_payload(
+            [_projection_row(projection_as_of=projection_as_of)],
+            strategy_accounting_mode="display",
+            display_max_age_seconds=30,
+            now=now,
+        )
+        authority = payload["strategy_accounting"]
+        assert authority["authoritative"] is False
+        assert authority["display_ready"] is False
+        assert authority["reason"] == expected_reason
+        assert payload["summary"]["realized_wallet"] is None
+
+
+def test_fresh_projection_carries_bounded_reservation_health_without_float() -> None:
+    from nui.manager.routers.reports import _build_strategy_accounting_payload
+
+    now = datetime(2026, 11, 18, 12, 0, tzinfo=timezone.utc)
+    health = {
+        "source_fresh_at": now.isoformat(),
+        "strategies": [{
+            "strategy_id": "S3", "opening_allocation": "600.000",
+            "net_transfers": "10.000", "net_contributed_capital": "610.000",
+            "trading_contribution": "-11.970", "realized_wallet": "598.030",
+            "downside_unrealized_pnl": "-2.000", "held": "3.000",
+            "committed": "4.000", "max_deployable": "500.000",
+            "block_reason": None, "reservations": [],
+        }],
+    }
+    payload = _build_strategy_accounting_payload(
+        [_projection_row(projection_as_of=now.isoformat())],
+        strategy_accounting_mode="display",
+        display_max_age_seconds=30,
+        reservation_health=health,
+        now=now,
+    )
+    row = payload["strategies"][0]
+    assert payload["strategy_accounting"]["reservation_health"] == health
+    assert row["held_capital"] == "3.000"
+    assert row["committed_capital"] == "4.000"
+    assert row["max_deployable"] == "500.000"
+
+
+def test_capital_summary_reads_projection_clock_and_health_through_named_capabilities() -> None:
+    source = REPORTS.read_text(encoding="utf-8")
+    handler = source[source.index("def get_capital_summary("):]
+    assert "read_accounting_manager_health()" in handler
+    assert "read_capital_reservation_health(%s::uuid)" in handler
+    assert 'getattr(settings, "capital_reservation_mode", "off")' in handler
+
+
+def test_telegram_query_and_formatter_expose_bounded_reservation_health() -> None:
+    queries = TELEGRAM_QUERIES.read_text(encoding="utf-8")
+    handler = TELEGRAM_HANDLER.read_text(encoding="utf-8")
+    statement_query = queries[queries.index("def get_pnl_statement("):]
+    assert "read_accounting_manager_health()" in statement_query
+    assert "read_capital_reservation_health" in statement_query
+    assert '"reservation_health"' in statement_query
+    formatter = handler[handler.index("def _build_pnl_statement_message("):]
+    for marker in (
+        "Opening", "Net contributed", "Trading contribution",
+        "Held", "Committed", "Max deployable", "Recovery blocked",
+    ):
+        assert marker in formatter
+    assert "strategy_accounting_display_max_age_seconds" in handler
+    assert "SELECT * FROM public.accounting_pools" not in handler
 
 
 def test_shadow_never_claims_display_authority_even_with_ready_projection():
@@ -407,11 +493,16 @@ def test_telegram_wallet_query_retains_same_strategy_in_both_pools(monkeypatch):
 
     class _Cursor:
         pool_key = None
+        statement = ""
 
-        def execute(self, _sql, params):
-            self.pool_key = params[2]
+        def execute(self, sql, params=None):
+            self.statement = sql
+            if "strategy_capital_pnl_summary" in sql:
+                self.pool_key = params[2]
 
         def fetchall(self):
+            if "read_accounting_manager_health" in self.statement:
+                return []
             return [
                 {
                     "row_kind": "POOL_STATUS",

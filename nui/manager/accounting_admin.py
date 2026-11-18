@@ -42,6 +42,12 @@ _APPLICATION_NAME = "ntv3-accounting-manager"
 _MAX_BIGINT = 9223372036854775807
 _ALLOCATION_STRATEGY_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _MAX_SOURCE_AGE = timedelta(seconds=30)
+_CAPITAL_ADJUSTMENT_RESPONSE_FIELDS = frozenset({
+    "preview_id", "preview_token", "pool_id", "epoch_id", "capital_version",
+    "capital_hash", "expected_version", "expected_hash", "next_version",
+    "targets", "reason", "expires_at", "operator_identity", "economics",
+    "journal_event_id", "replayed",
+})
 
 
 class AccountingAdminError(RuntimeError):
@@ -142,6 +148,15 @@ def _hash(value: object) -> str:
         _canonical(value), sort_keys=True, separators=(",", ":"), ensure_ascii=True
     ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _bounded_capital_adjustment_result(result: object) -> dict[str, Any]:
+    if type(result) is not dict:
+        raise AccountingUnavailable("capital adjustment response is malformed")
+    return {
+        key: value for key, value in result.items()
+        if key in _CAPITAL_ADJUSTMENT_RESPONSE_FIELDS
+    }
 
 
 def canonical_capital_target_vector(
@@ -526,6 +541,17 @@ class AccountingAdminTransport:
             ), write=True,
         ))
 
+    def recover_orphaned_reservation(self, **kwargs) -> dict[str, Any]:
+        return self._call(
+            "SELECT public.recover_orphaned_capital_reservation(%s,%s,%s,%s)",
+            (
+                kwargs["pool_id"], kwargs["reservation_id"],
+                kwargs["operator_identity"], kwargs["reason"],
+            ),
+            write=True,
+            expect_json=True,
+        )
+
 
 class AccountingAdminService:
     """Two-read reset lifecycle with no database transaction around Binance I/O."""
@@ -891,7 +917,10 @@ class AccountingAdminService:
         )
         if type(result) is not dict or "preview_id" not in result:
             raise AccountingUnavailable("capital adjustment preview is malformed")
-        return {**result, "preview_token": token}
+        return {
+            **_bounded_capital_adjustment_result(result),
+            "preview_token": token,
+        }
 
     def execute_capital_adjustment(
         self, *, pool_id: str, actor: str, reason: str,
@@ -907,9 +936,11 @@ class AccountingAdminService:
         )["targets"]
         token_hash = _hash(preview_token)
         try:
-            return self.transport.execute_capital_adjustment(
+            return _bounded_capital_adjustment_result(
+                self.transport.execute_capital_adjustment(
                 pool_id=pool_id, preview_id=str(preview_id), operator_identity=actor,
                 preview_token_hash=token_hash, reason=reason, targets=checked,
+                )
             )
         except Exception as exc:
             self.transport.fail_capital_adjustment(
@@ -921,6 +952,23 @@ class AccountingAdminService:
                 ),
             )
             raise
+
+    def recover_orphaned_reservation(
+        self, *, pool_id: str, reservation_id: UUID, actor: str, reason: str,
+    ) -> dict[str, Any]:
+        UUID(str(pool_id))
+        UUID(str(reservation_id))
+        _bounded_text(actor, "actor", maximum=128)
+        _bounded_text(reason, "reason", maximum=256)
+        result = self.transport.recover_orphaned_reservation(
+            pool_id=pool_id,
+            reservation_id=str(reservation_id),
+            operator_identity=actor,
+            reason=reason,
+        )
+        if type(result) is not dict:
+            raise AccountingUnavailable("reservation recovery result is malformed")
+        return result
 
 
 _default_service = AccountingAdminService(transport=AccountingAdminTransport())

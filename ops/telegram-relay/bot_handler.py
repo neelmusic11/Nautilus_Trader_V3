@@ -2434,6 +2434,27 @@ def _build_pnl_statement_message(
             f"  <b>{display}</b>\n"
             f"    Realized: {_fmt_usdt(realized)}  · {pnl_text}{quality}"
         )
+        reservation = row.get("reservation_health")
+        if isinstance(reservation, dict):
+            def _known_money(name: str) -> str:
+                value = reservation.get(name)
+                return "unknown" if value is None else _fmt_usdt(value)
+            lines.append(
+                "    Opening: " + _known_money("opening_allocation")
+                + " · Net contributed: " + _known_money("net_contributed_capital")
+                + " · Trading contribution: " + _known_money("trading_contribution")
+                + " · Wallet: " + _known_money("realized_wallet")
+                + "\n    Held: " + _known_money("held")
+                + " · Committed: " + _known_money("committed")
+                + " · Max deployable: " + _known_money("max_deployable")
+            )
+            if reservation.get("block_reason"):
+                lines.append(
+                    "    Recovery blocked: "
+                    + _html.escape(str(reservation["block_reason"]))
+                )
+            # strategy_accounting_display_max_age_seconds is carried by the
+            # query result; the formatter never extends its authority lifetime.
         evidence = evidence_by_strategy.get(strategy_id) or {}
         lifetime = evidence.get("lifetime_high_water") or {}
         operator = evidence.get("operator_approval") or {}

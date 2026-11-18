@@ -193,9 +193,51 @@ class ReconciliationResponse(StrictResponse):
     evidence_watermark: Optional[Annotated[str, StringConstraints(max_length=256)]]
 
 
-class CapitalAdjustmentResponse(BaseModel):
-    model_config = ConfigDict(extra="allow", strict=True)
+class CapitalAdjustmentEconomics(StrictResponse):
+    strategy_id: StrategyId
+    opening_allocation: DecimalText
+    net_transfers: DecimalText
+    net_contributed_capital: DecimalText
+    trading_contribution: DecimalText
+    current_realized_wallet: DecimalText
+    requested_target: DecimalText
+    computed_delta: DecimalText
+    strategy_free_capital: Optional[DecimalText]
+    resulting_house: DecimalText
+    free_capital_check: bool
+
+
+class CapitalAdjustmentResponse(StrictResponse):
     preview_id: UUIDText
+    preview_token: Optional[Token] = None
+    pool_id: Optional[UUIDText] = None
+    epoch_id: Optional[UUIDText] = None
+    capital_version: Optional[Annotated[int, Field(strict=True, ge=1)]] = None
+    capital_hash: Optional[Digest] = None
+    expected_version: Optional[Annotated[int, Field(strict=True, ge=0)]] = None
+    expected_hash: Optional[Digest] = None
+    next_version: Optional[Annotated[int, Field(strict=True, ge=1)]] = None
+    targets: Optional[Annotated[list[CapitalTarget], Field(min_length=1, max_length=256)]] = None
+    reason: Optional[TrimmedReason] = None
+    expires_at: Optional[Annotated[str, StringConstraints(min_length=20, max_length=64)]] = None
+    operator_identity: Optional[BoundedText] = None
+    economics: Optional[
+        Annotated[list[CapitalAdjustmentEconomics], Field(min_length=1, max_length=256)]
+    ] = None
+    journal_event_id: Optional[UUIDText] = None
+    replayed: Optional[bool] = None
+
+
+class ReservationRecoveryBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    reason: TrimmedReason
+
+
+class ReservationRecoveryResponse(StrictResponse):
+    pool_id: UUIDText
+    reservation_id: UUIDText
+    state: Literal["RELEASED"]
+    replayed: bool
 
 
 def _require_authed_local(
@@ -340,6 +382,28 @@ def execute_capital_adjustment(
             pool_id=str(pool_id), actor=_actor(_auth), reason=body.reason,
             preview_id=UUID(body.preview_id), preview_token=body.preview_token,
             targets=[row.model_dump() for row in body.targets],
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _map_failure(exc) from exc
+
+
+@router.post(
+    "/pools/{pool_id}/reservations/{reservation_id}/recover",
+    response_model=ReservationRecoveryResponse,
+)
+def recover_orphaned_reservation(
+    pool_id: UUID,
+    reservation_id: UUID,
+    body: ReservationRecoveryBody,
+    _auth: dict = Depends(_require_authed_local),
+    _csrf: None = Depends(require_csrf_token),
+):
+    try:
+        return _service.recover_orphaned_reservation(
+            pool_id=str(pool_id), reservation_id=reservation_id,
+            actor=_actor(_auth), reason=body.reason,
         )
     except HTTPException:
         raise

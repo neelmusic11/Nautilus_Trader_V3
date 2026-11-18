@@ -291,6 +291,13 @@ FROM PUBLIC, strategy_user, accounting_manager, accounting_coordinator,
   accounting_ingest, accounting_reader;
 GRANT EXECUTE ON FUNCTION public.read_strategy_reservation_bootstrap(text,text)
 TO strategy_user;
+GRANT EXECUTE ON FUNCTION public.read_capital_reservation_health(uuid)
+TO accounting_manager, relay_rw;
+GRANT EXECUTE ON FUNCTION public.read_accounting_manager_health()
+TO relay_rw;
+GRANT EXECUTE ON FUNCTION public.recover_orphaned_capital_reservation(
+  uuid,uuid,text,text
+) TO accounting_manager;
 GRANT EXECUTE ON FUNCTION public.create_capital_adjustment_preview(
   uuid,text,text,jsonb,text,timestamptz
 ) TO accounting_manager;
@@ -301,8 +308,6 @@ GRANT EXECUTE ON FUNCTION public.fail_capital_adjustment_preview(
   uuid,uuid,text,text,text
 ) TO accounting_manager;
 GRANT EXECUTE ON FUNCTION public.read_capital_adjustment_preview(uuid)
-  TO accounting_manager;
-GRANT EXECUTE ON FUNCTION public.recover_orphaned_capital_reservation(uuid,text)
   TO accounting_manager;
 GRANT EXECUTE ON FUNCTION public.recover_symbol_risk_configuration(
   uuid,bigint,timestamptz,text

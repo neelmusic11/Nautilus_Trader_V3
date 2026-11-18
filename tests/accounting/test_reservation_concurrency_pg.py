@@ -1294,8 +1294,9 @@ def test_live_reused_reservation_persists_claim_and_recovers_only_reused_hold(
         cursor.execute("SET ROLE accounting_manager")
         with pytest.raises(Exception, match="terminal venue order evidence is missing"):
             cursor.execute(
-                "SELECT public.recover_orphaned_capital_reservation(%s,'unknown')",
-                (reused["reservation_id"],),
+                "SELECT public.recover_orphaned_capital_reservation("
+                "%s,%s,'manager-test','unknown')",
+                (pool_id, reused["reservation_id"]),
             )
         cursor.execute("RESET ROLE")
         cursor.execute(
@@ -1308,8 +1309,9 @@ def test_live_reused_reservation_persists_claim_and_recovers_only_reused_hold(
         )
         cursor.execute("SET ROLE accounting_manager")
         cursor.execute(
-            "SELECT public.recover_orphaned_capital_reservation(%s,'proven no-submit')",
-            (reused["reservation_id"],),
+            "SELECT public.recover_orphaned_capital_reservation("
+            "%s,%s,'manager-test','proven no-submit')",
+            (pool_id, reused["reservation_id"]),
         )
         assert cursor.fetchone()[0]["state"] == "RELEASED"
         cursor.execute("RESET ROLE")
@@ -1394,8 +1396,9 @@ def test_live_claim_recovery_is_closed_over_every_linked_reservation(
         first, second = recovery_order
         cursor.execute("SET ROLE accounting_manager")
         cursor.execute(
-            "SELECT public.recover_orphaned_capital_reservation(%s,%s)",
-            (reservations[first]["reservation_id"], f"recover {first}"),
+            "SELECT public.recover_orphaned_capital_reservation("
+            "%s,%s,'manager-test',%s)",
+            (pool_id, reservations[first]["reservation_id"], f"recover {first}"),
         )
         assert cursor.fetchone()[0]["state"] == "RELEASED"
         cursor.execute("RESET ROLE")
@@ -1419,8 +1422,9 @@ def test_live_claim_recovery_is_closed_over_every_linked_reservation(
         cursor.execute("RESET ROLE")
         cursor.execute("SET ROLE accounting_manager")
         cursor.execute(
-            "SELECT public.recover_orphaned_capital_reservation(%s,%s)",
-            (reservations[second]["reservation_id"], f"recover {second}"),
+            "SELECT public.recover_orphaned_capital_reservation("
+            "%s,%s,'manager-test',%s)",
+            (pool_id, reservations[second]["reservation_id"], f"recover {second}"),
         )
         assert cursor.fetchone()[0]["state"] == "RELEASED"
         cursor.execute("RESET ROLE")
@@ -1505,8 +1509,9 @@ def test_live_claim_recovery_is_closed_over_every_linked_reservation(
         )
         cursor.execute("SET ROLE accounting_manager")
         cursor.execute(
-            "SELECT public.recover_orphaned_capital_reservation(%s,'origin no-submit')",
-            (surviving["origin"]["reservation_id"],),
+            "SELECT public.recover_orphaned_capital_reservation("
+            "%s,%s,'manager-test','origin no-submit')",
+            (pool_id, surviving["origin"]["reservation_id"]),
         )
         assert cursor.fetchone()[0]["state"] == "RELEASED"
         cursor.execute("RESET ROLE")
@@ -1569,8 +1574,9 @@ def test_live_claim_recovery_is_closed_over_every_linked_reservation(
         )
         cursor.execute("SET ROLE accounting_manager")
         cursor.execute(
-            "SELECT public.recover_orphaned_capital_reservation(%s,'origin no-submit')",
-            (pending["origin"]["reservation_id"],),
+            "SELECT public.recover_orphaned_capital_reservation("
+            "%s,%s,'manager-test','origin no-submit')",
+            (pool_id, pending["origin"]["reservation_id"]),
         )
         assert cursor.fetchone()[0]["state"] == "RELEASED"
         cursor.execute("RESET ROLE")
@@ -5773,8 +5779,9 @@ def test_live_reservation_oversubscription_and_lease_fencing_fail_closed(
         cursor.execute("SET ROLE accounting_manager")
         with pytest.raises(Exception, match="terminal venue order evidence is missing"):
             cursor.execute(
-                "SELECT public.recover_orphaned_capital_reservation(%s,'no proof')",
-                (unknown["reservation_id"],),
+                "SELECT public.recover_orphaned_capital_reservation("
+                "%s,%s,'manager-test','no proof')",
+                (pool_id, unknown["reservation_id"]),
             )
         cursor.execute("RESET ROLE")
         cursor.execute(
@@ -5787,8 +5794,9 @@ def test_live_reservation_oversubscription_and_lease_fencing_fail_closed(
         )
         cursor.execute("SET ROLE accounting_manager")
         cursor.execute(
-            "SELECT public.recover_orphaned_capital_reservation(%s,'persisted reject')",
-            (unknown["reservation_id"],),
+            "SELECT public.recover_orphaned_capital_reservation("
+            "%s,%s,'manager-test','persisted reject')",
+            (pool_id, unknown["reservation_id"]),
         )
         assert cursor.fetchone()[0]["state"] == "RELEASED"
         cursor.execute("RESET ROLE")

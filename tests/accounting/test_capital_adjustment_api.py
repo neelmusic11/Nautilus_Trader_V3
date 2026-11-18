@@ -42,6 +42,66 @@ def test_request_accepts_only_targets_reason_and_bound_execution_evidence():
     assert "actor" not in execute.model_dump()
     assert "postings" not in execute.model_dump()
     assert "journal_id" not in execute.model_dump()
+    with pytest.raises(ValueError):
+        accounting.CapitalAdjustmentResponse.model_validate({
+            "preview_id": str(uuid4()), "unexpected": "authority leak",
+        })
+    with pytest.raises(ValueError):
+        accounting.CapitalAdjustmentResponse.model_validate({
+            "preview_id": str(uuid4()),
+            "economics": [{
+                "strategy_id": "S3", "opening_allocation": "100.000",
+                "net_transfers": "0.000", "net_contributed_capital": "100.000",
+                "trading_contribution": "0.000", "current_realized_wallet": "100.000",
+                "requested_target": "100.000", "computed_delta": "0.000",
+                "strategy_free_capital": None, "resulting_house": "50.000",
+                "free_capital_check": True, "unexpected": "authority leak",
+            }],
+        })
+
+
+def test_execute_response_strips_internal_preview_watermarks():
+    class Transport:
+        def execute_capital_adjustment(self, **kwargs):
+            return {
+                "preview_id": kwargs["preview_id"],
+                "capital_version": 2,
+                "capital_hash": "a" * 64,
+                "targets": kwargs["targets"],
+                "operator_identity": kwargs["operator_identity"],
+                "reason": kwargs["reason"],
+                "journal_event_id": str(uuid4()),
+                "replayed": False,
+                "journal_watermark": "internal",
+                "reconciliation_watermark": "internal",
+                "evidence_watermark": "internal",
+            }
+
+    service = AccountingAdminService(transport=Transport())
+    result = service.execute_capital_adjustment(
+        pool_id=str(uuid4()), actor="operator-a", reason="rebalance",
+        preview_id=uuid4(), preview_token="opaque",
+        targets=[{"strategy_id": "S3", "target_realized_wallet": "100.000"}],
+    )
+    assert "journal_watermark" not in result
+    assert "reconciliation_watermark" not in result
+    assert "evidence_watermark" not in result
+
+
+def test_protected_orphan_recovery_route_owns_actor_and_pool_scope():
+    routes = {
+        (route.path, tuple(sorted(route.methods or []))): route
+        for route in accounting.router.routes if isinstance(route, APIRoute)
+    }
+    recovery = routes[(
+        "/api/v1/accounting/pools/{pool_id}/reservations/{reservation_id}/recover",
+        ("POST",),
+    )]
+    assert recovery.response_model is accounting.ReservationRecoveryResponse
+    with pytest.raises(ValueError):
+        accounting.ReservationRecoveryBody.model_validate({
+            "reason": "terminal venue evidence confirmed", "actor": "spoofed",
+        })
 
 
 def test_execute_failure_is_recorded_through_protected_transport():

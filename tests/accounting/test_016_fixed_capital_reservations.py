@@ -87,6 +87,87 @@ def test_revision_016_chains_from_current_nui_projection_revision() -> None:
     assert "015_fix_strategy_pnl_provenance" not in source
 
 
+def test_manager_reservation_health_is_bounded_execute_only_projection() -> None:
+    compact = _compact()
+    assert "create or replace function public.read_capital_reservation_health" in compact
+    health = compact.split(
+        "create or replace function public.read_capital_reservation_health", 1
+    )[1].split("alter function public.read_capital_reservation_health", 1)[0]
+    assert "security definer" in health
+    assert "set search_path = pg_catalog, public, pg_temp" in health
+    for field in (
+        "opening_allocation",
+        "net_transfers",
+        "net_contributed_capital",
+        "trading_contribution",
+        "realized_wallet",
+        "downside_unrealized_pnl",
+        "held",
+        "committed",
+        "max_deployable",
+        "source_fresh_at",
+        "block_reason",
+        "orphan_recovery_candidate",
+    ):
+        assert field in health
+    assert (
+        "grant execute on function public.read_capital_reservation_health(uuid) "
+        "to accounting_manager" in compact
+    )
+    assert "from pg_catalog.pg_roles where rolname='relay_rw'" in compact
+    assert (
+        "grant execute on function public.read_capital_reservation_health(uuid) "
+        "to relay_rw" in compact
+    )
+    assert "grant select on public.capital_reservations to accounting_manager" not in compact
+    assert "grant select on capital_reservations to accounting_manager" not in compact
+    manager_health = compact.split(
+        "create or replace function public.read_accounting_manager_health()", 1
+    )[1].split("alter function public.read_accounting_manager_health()", 1)[0]
+    assert "where pool.pool_kind = 'futures'" not in manager_health
+    assert "order by pool.updated_at desc limit 1" not in manager_health
+    assert "order by pool.pool_key collate \"c\"" in manager_health
+
+
+def test_manager_orphan_recovery_is_pool_bound_actor_bound_and_audited() -> None:
+    compact = _compact()
+    signature = "recover_orphaned_capital_reservation(uuid,uuid,text,text)"
+    recovery = compact.split(
+        "create or replace function public.recover_orphaned_capital_reservation", 1
+    )[1].split("alter function public.recover_orphaned_capital_reservation", 1)[0]
+    assert "p_pool_id uuid" in recovery
+    assert "p_operator_identity text" in recovery
+    assert "r.pool_id is distinct from p_pool_id" in recovery
+    assert "from public.order_events terminal" in recovery
+    assert "from public.order_events fill" in recovery
+    assert "insert into public.nui_audit_log" in recovery
+    assert "reservation_orphan_recovered" in recovery
+    assert f"alter function public.{signature}" in compact
+    assert f"grant execute on function public.{signature} to accounting_manager" in compact
+    grant = compact.split(f"grant execute on function public.{signature}", 1)[1].split(";", 1)[0]
+    assert "relay_rw" not in grant
+
+
+def test_capital_adjustment_preview_contains_complete_economic_vector() -> None:
+    compact = _compact()
+    preview = compact.split(
+        "create or replace function public.create_capital_adjustment_preview", 1
+    )[1].split("alter function public.create_capital_adjustment_preview", 1)[0]
+    for field in (
+        "opening_allocation",
+        "net_transfers",
+        "net_contributed_capital",
+        "trading_contribution",
+        "current_realized_wallet",
+        "requested_target",
+        "computed_delta",
+        "resulting_house",
+        "free_capital_check",
+    ):
+        assert field in preview
+    assert "'operator_identity',p_operator_identity" in preview
+
+
 def test_empty_downgrade_restores_exact_015_unknown_semantics_then_reupgrades(
     request,
 ) -> None:

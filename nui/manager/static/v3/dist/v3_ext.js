@@ -702,14 +702,53 @@
   function ReconPanel({ onAction }) {
     const recon = NTStore.systemHealth.recon;
     const accountingPool = NTStore.account && NTStore.account.pool;
-    const accountingPoolId = accountingPool && accountingPool.id;
+    const accountingResetPoolId = accountingPool && accountingPool.id;
     const accountingRecon = NTStore.accountingReconciliation;
+    const capitalSummary = NTStore.capitalSummary || {};
+    const strategyAccounting = capitalSummary.strategy_accounting || {};
+    const reservationHealth = strategyAccounting.reservation_health || null;
+    const capitalPoolId = reservationHealth && reservationHealth.pool_id;
+    const capitalPanelPoolId = capitalPoolId || accountingResetPoolId ||
+    strategyAccounting.pool && strategyAccounting.pool.key;
+    const reservationMode = ["off", "observe", "enforce"].includes(String(strategyAccounting.reservation_mode || "off").toLowerCase()) ?
+    String(strategyAccounting.reservation_mode || "off").toLowerCase() : "off";
+    const accountingFresh = !!(window.NTData && NTData._capitalSummaryIsFresh &&
+    NTData._capitalSummaryIsFresh(capitalSummary));
+    const reservationHealthAsOf = Date.parse(reservationHealth && reservationHealth.source_fresh_at || "");
+    const reservationMaxAgeSeconds = Number(strategyAccounting.display_max_age_seconds);
+    const reservationHealthAgeMs = Date.now() - reservationHealthAsOf;
+    const reservationHealthFresh = !!reservationHealth &&
+    Number.isFinite(reservationHealthAsOf) &&
+    Number.isInteger(reservationMaxAgeSeconds) &&
+    reservationMaxAgeSeconds >= 1 && reservationMaxAgeSeconds <= 30 &&
+    reservationHealthAgeMs >= -1000 &&
+    reservationHealthAgeMs <= reservationMaxAgeSeconds * 1000;
+    const capitalRows = reservationHealth && Array.isArray(reservationHealth.strategies) ?
+    reservationHealth.strategies : [];
+    const capitalOperationsReady = accountingFresh &&
+    !!capitalPoolId &&
+    reservationHealthFresh &&
+    !reservationHealth.block_reason &&
+    capitalRows.length > 0;
+    const recoveryActionsReady = capitalOperationsReady && reservationMode === "enforce";
+    const reservationRows = capitalRows.reduce((rows, strategy) => rows.concat(
+      (Array.isArray(strategy.reservations) ? strategy.reservations : []).map((reservation) =>
+      Object.assign({ strategy_id: strategy.strategy_id }, reservation)
+      )
+    ), []);
+    const fixed3 = (value) => {
+      const match = /^(0|[1-9][0-9]*)(?:\.([0-9]+))?$/.exec(String(value == null ? "" : value));
+      if (!match) return "";
+      const fraction = (match[2] || "").padEnd(3, "0");
+      if (/[^0]/.test(fraction.slice(3))) return "";
+      return match[1] + "." + fraction.slice(0, 3);
+    };
     useEffect(() => {
-      if (!accountingPoolId || !window.NTBus || !NTBus.refreshAccountingReconciliation) return;
-      NTBus.refreshAccountingReconciliation(accountingPoolId).catch(function (error) {
+      if (!accountingResetPoolId || !window.NTBus || !NTBus.refreshAccountingReconciliation) return;
+      NTBus.refreshAccountingReconciliation(accountingResetPoolId).catch(function (error) {
         NTBus.toast("Accounting reconciliation unavailable", String(error && error.message || error), "warn");
       });
-    }, [accountingPoolId]);
+    }, [accountingResetPoolId]);
     const perStrat = NTStore.strategies.map((s) => ({
       code: s.code, name: s.name, r: s.reconcile
     }));
@@ -723,14 +762,14 @@
     React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "State"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { textTransform: "capitalize" } }, recon.state), /*#__PURE__*/React.createElement("div", { className: "h-s" }, recon.detail))
     ),
 
-    accountingPoolId && /*#__PURE__*/React.createElement("div", { "data-testid": "accounting-reset-controls", style: { border: "1px solid var(--line)", background: "var(--bg-2)", marginTop: 14, padding: 14 } }, /*#__PURE__*/
+    accountingResetPoolId && /*#__PURE__*/React.createElement("div", { "data-testid": "accounting-reset-controls", style: { border: "1px solid var(--line)", background: "var(--bg-2)", marginTop: 14, padding: 14 } }, /*#__PURE__*/
     React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" } }, /*#__PURE__*/
     React.createElement("div", null, /*#__PURE__*/
     React.createElement("div", { className: "uc dim mb" }, "Accounting pool reset \xB7 explicit signed proof"), /*#__PURE__*/
     React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } }, /*#__PURE__*/
     React.createElement("span", { className: "chip info" }, accountingRecon ? accountingRecon.status : "LOADING"),
     accountingRecon && accountingRecon.epoch_state && /*#__PURE__*/React.createElement("span", { className: "chip pos" }, accountingRecon.epoch_state), /*#__PURE__*/
-    React.createElement("span", { className: "mono dim", style: { fontSize: 11 } }, accountingPoolId)
+    React.createElement("span", { className: "mono dim", style: { fontSize: 11 } }, accountingResetPoolId)
     ), /*#__PURE__*/
     React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 6 } },
     accountingRecon && accountingRecon.entry_authorization_enabled ?
@@ -740,15 +779,83 @@
     ), /*#__PURE__*/
     React.createElement("button", { className: "btn danger", onClick: () => onAction({
         title: "Fetch signed reset preview",
-        scope: "Accounting pool · " + accountingPoolId,
+        scope: "Accounting pool · " + accountingResetPoolId,
         severity: "med",
         description: "Fetch fresh signed Binance account, position, and open-order evidence. This step does not mutate an epoch.",
         effects: ["Require fresh, flat, orderless signed evidence", "Create a short-lived immutable preview", "Write an operator audit record"],
         confirmLabel: "Fetch signed preview",
         _accountingAction: "preview",
-        _accountingPoolId: accountingPoolId,
+        _accountingPoolId: accountingResetPoolId,
         _accountingReason: "operator-requested reset"
       }) }, "Preview accounting reset")
+    )
+    ),
+
+    capitalPanelPoolId && /*#__PURE__*/React.createElement("div", { "data-testid": "capital-adjustment-controls", style: { border: "1px solid var(--line)", background: "var(--bg-2)", marginTop: 14, padding: 14 } }, /*#__PURE__*/
+    React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" } }, /*#__PURE__*/
+    React.createElement("div", null, /*#__PURE__*/
+    React.createElement("div", { className: "uc dim mb" }, "Fixed-capital operations \xB7 complete absolute targets"), /*#__PURE__*/
+    React.createElement("div", { className: "dim", style: { fontSize: 11, maxWidth: 760 } }, "Deposits and withdrawals remain HOUSE cash movements. A strategy reduction can Prepare HOUSE capital; the actual manual external withdrawal appears only after signed venue ingestion."
+
+    )
+    ), /*#__PURE__*/
+    React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } }, /*#__PURE__*/
+    React.createElement("span", { className: "chip " + (reservationMode === "enforce" ? "pos" : "info") }, "RESERVATION ", reservationMode.toUpperCase()), /*#__PURE__*/
+    React.createElement("button", { className: "btn primary", disabled: !capitalOperationsReady, onClick: () => onAction({
+        title: "Preview fixed-capital adjustment",
+        scope: "Accounting pool · " + capitalPanelPoolId,
+        severity: "med",
+        description: "Submit one complete absolute target-realized-wallet vector. This preview is immutable, short-lived, and does not write capital transfers.",
+        inputs: [{
+          key: "reason", kind: "text", label: "Required reason", default: "", required: true, mono: false,
+          placeholder: "Operational reason for this capital adjustment"
+        }].concat(capitalRows.map((row) => ({
+          key: "target:" + row.strategy_id, kind: "text", label: row.strategy_id + " target realized wallet",
+          testId: "capital-target-" + row.strategy_id,
+          default: fixed3(row.realized_wallet), required: true, pattern: "^(?:0|[1-9][0-9]*)\\.[0-9]{3}$",
+          placeholder: "0.000"
+        }))),
+        effects: ["Validate the complete sorted strategy vector", "Preview exact deltas and resulting HOUSE capital", "No raw delta write or external withdrawal"],
+        confirmLabel: "Create preview",
+        _capitalAdjustmentAction: "preview",
+        _accountingPoolId: capitalPoolId,
+        _capitalAdjustmentStrategyIds: capitalRows.map((row) => row.strategy_id).sort()
+      }) }, "Preview capital targets")
+    )
+    ),
+    !reservationHealthFresh && /*#__PURE__*/React.createElement("div", { className: "chip neg", style: { marginTop: 10 } }, "Reservation health unavailable"),
+    reservationHealth && reservationHealth.block_reason && /*#__PURE__*/React.createElement("div", { className: "chip neg", style: { marginTop: 10 } }, "BLOCKED \xB7 ", reservationHealth.block_reason), /*#__PURE__*/
+    React.createElement("div", { style: { overflow: "auto", marginTop: 12 } }, /*#__PURE__*/
+    React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Strategy"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Fixed opening"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Net contributed"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Trading contribution"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Realized wallet"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Downside uPnL"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Held"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Committed"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Max deployable"))), /*#__PURE__*/
+    React.createElement("tbody", null, capitalRows.length ? capitalRows.map((row) => /*#__PURE__*/React.createElement("tr", { key: row.strategy_id }, /*#__PURE__*/
+    React.createElement("td", { className: "mono" }, row.strategy_id), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, row.opening_allocation == null ? "—" : row.opening_allocation), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, row.net_contributed_capital == null ? "—" : row.net_contributed_capital), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, row.trading_contribution == null ? "—" : row.trading_contribution), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, row.realized_wallet == null ? "—" : row.realized_wallet), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, row.downside_unrealized_pnl == null ? "—" : row.downside_unrealized_pnl), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, row.held == null ? "—" : row.held), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, row.committed == null ? "—" : row.committed), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, row.max_deployable == null ? "—" : row.max_deployable)
+    )) : /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("td", { colSpan: "9", className: "dim", style: { padding: 12 } }, "Bounded reservation health is unavailable.")))
+    )
+    ), /*#__PURE__*/
+    React.createElement("div", { "data-testid": "reservation-health", style: { marginTop: 12 } }, /*#__PURE__*/
+    React.createElement("div", { className: "uc dim mb" }, "Reservation health"),
+    reservationRows.length ? reservationRows.map((reservation) => /*#__PURE__*/React.createElement("div", { key: reservation.reservation_id, style: { borderTop: "1px solid var(--line)", padding: "8px 0", display: "flex", justifyContent: "space-between", gap: 10, alignItems: "center", flexWrap: "wrap" } }, /*#__PURE__*/
+    React.createElement("div", { className: "mono", style: { fontSize: 11 } }, reservation.strategy_id, " \xB7 ", reservation.reservation_id, " \xB7 ", reservation.state || "UNKNOWN"),
+    reservation.orphan_recovery_candidate === true && recoveryActionsReady ? /*#__PURE__*/
+    React.createElement("button", { className: "ibtn warn", onClick: () => onAction({
+        title: "Recover proven orphan reservation", scope: reservation.strategy_id + " · " + reservation.reservation_id, severity: "high",
+        description: "The database will re-prove terminal/no-fill orphan state under locks and append the audit record atomically.",
+        inputs: [{ key: "reason", kind: "text", label: "Required recovery reason", default: "", required: true, mono: false }],
+        effects: ["Re-prove the orphan invariant", "Release only this reservation", "Append one atomic audit event"],
+        confirmWord: "RECOVER", confirmLabel: "Recover reservation",
+        _reservationRecoveryAction: true, _accountingPoolId: capitalPoolId, _capitalReservationId: reservation.reservation_id
+      }) }, "Recover proven orphan") : /*#__PURE__*/
+    React.createElement("span", { className: "chip info" }, reservation.orphan_recovery_candidate === true && reservationMode !== "enforce" ? "RECOVERY REQUIRES ENFORCE" : "RECOVERY BLOCKED")
+    )) : /*#__PURE__*/React.createElement("div", { className: "dim", style: { fontSize: 11 } }, "No active or recoverable reservations.")
     )
     ), /*#__PURE__*/
 

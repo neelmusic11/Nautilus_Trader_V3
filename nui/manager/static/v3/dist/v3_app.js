@@ -53,7 +53,7 @@ function Spark({ values, w = 100, h = 22, color }) {
 }
 
 // ===== Confirm dialog =====
-// Supports optional `inputs: [{key,kind,label,...}]` — kinds: "slider-pct", "radio", "number"
+// Supports optional `inputs: [{key,kind,label,...}]` — kinds: "slider-pct", "radio", "number", "text"
 // Inputs feed the confirmation; computed values are merged back into `action` on confirm.
 function ConfirmDialog({ action, onConfirm, onCancel }) {
   const [typed, setTyped] = useState("");
@@ -74,7 +74,13 @@ function ConfirmDialog({ action, onConfirm, onCancel }) {
   const missingLimit = (action.inputs || []).some((inp) =>
   inp.kind === "number" && inp.key === "limitPrice" && vals.orderType === "limit" && (vals.limitPrice == null || vals.limitPrice === "" || isNaN(+vals.limitPrice))
   );
-  const disabled = needs && typed.trim().toUpperCase() !== word || missingLimit;
+  const missingRequired = (action.inputs || []).some((inp) => {
+    if (!inp.required) return false;
+    const value = vals[inp.key];
+    if (typeof value !== "string" || value.trim() === "") return true;
+    return inp.pattern && !new RegExp(inp.pattern).test(value);
+  });
+  const disabled = needs && typed.trim().toUpperCase() !== word || missingLimit || missingRequired;
   const setV = (k, v) => setVals((p) => ({ ...p, [k]: v }));
   return (/*#__PURE__*/
     React.createElement("div", { style: { position: "fixed", inset: 0, background: "rgba(0,0,0,0.55)", zIndex: 300, display: "grid", placeItems: "center", padding: 16 }, onClick: onCancel }, /*#__PURE__*/
@@ -147,6 +153,22 @@ function ConfirmDialog({ action, onConfirm, onCancel }) {
             value: v == null ? "" : v, placeholder: inp.placeholder || "",
             onChange: (e) => setV(inp.key, e.target.value === "" ? null : +e.target.value),
             style: { width: "100%", fontFamily: "var(--font-mono)" } }),
+          inp.hint && /*#__PURE__*/React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 6 } },
+          typeof inp.hint === "function" ? inp.hint(v, vals) : inp.hint
+          )
+          ));
+
+      }
+      if (inp.kind === "text") {
+        const v = vals[inp.key];
+        return (/*#__PURE__*/
+          React.createElement("div", { key: inp.key, style: { padding: 12, background: "var(--bg-3)", border: "1px solid var(--line)", marginBottom: 10 } }, /*#__PURE__*/
+          React.createElement("div", { className: "uc dim mb", style: { fontSize: 10 } }, inp.label), /*#__PURE__*/
+          React.createElement("input", { className: "input", type: "text", value: v == null ? "" : v,
+            "data-testid": inp.testId || undefined,
+            placeholder: inp.placeholder || "",
+            onChange: (e) => setV(inp.key, e.target.value),
+            style: { width: "100%", fontFamily: inp.mono === false ? "inherit" : "var(--font-mono)" } }),
           inp.hint && /*#__PURE__*/React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 6 } },
           typeof inp.hint === "function" ? inp.hint(v, vals) : inp.hint
           )
@@ -583,31 +605,50 @@ function MarketTickerBillboard() {
 
 }
 
+function _capitalSummaryIsFresh(capitalSummary, nowMs = Date.now()) {
+  const accounting = capitalSummary && capitalSummary.strategy_accounting;
+  if (!accounting || accounting.authoritative !== true || accounting.display_ready !== true) return false;
+  if (String(accounting.mode || "").toLowerCase() !== "display" ||
+  String(accounting.status || "").toLowerCase() !== "available") return false;
+  const projectionMs = Date.parse(accounting.projection_as_of || "");
+  const maxAgeSeconds = Number(accounting.display_max_age_seconds);
+  if (!Number.isFinite(projectionMs) || !Number.isInteger(maxAgeSeconds) ||
+  maxAgeSeconds < 1 || maxAgeSeconds > 30) return false;
+  const ageMs = nowMs - projectionMs;
+  return ageMs >= -1000 && ageMs <= maxAgeSeconds * 1000;
+}
+
 function AggKpi({ compact = false }) {
   const agg = NTStore.summary;
   const hasCapitalSummary = NTStore.capitalSummary != null;
   const cap = hasCapitalSummary ? NTStore.capitalSummary : {};
   const strategyAccounting = cap.strategy_accounting || {};
+  const selectedPool = strategyAccounting.pool || null;
+  const selectedEpoch = strategyAccounting.epoch || null;
+  const strategyCardsAvailable = _capitalSummaryIsFresh(cap) &&
+  selectedEpoch && selectedEpoch.state === "ACTIVE" &&
+  cap.pool_key === selectedPool.key &&
+  cap.epoch_id === selectedEpoch.id &&
+  String(strategyAccounting.coverage_status || "").toUpperCase() === "COMPLETE";
   const legacySummary = cap.legacy_diagnostics && cap.legacy_diagnostics.summary;
   const hasLegacySummary = legacySummary != null;
   const missingLegacySummary = hasCapitalSummary && !hasLegacySummary;
-  const allowLegacyStoreFallback = !hasCapitalSummary && NTStore.capitalSummaryLoading === false;
-  const strategyMode = String(strategyAccounting.mode || "off").toLowerCase();
   // These cards remain the explicitly labelled legacy diagnostic surface.
   // Never coerce the authoritative strategy projection's Decimal strings to
   // Number; the exact wallet table below owns that display.
-  const diagnosticCap = hasLegacySummary ? legacySummary : allowLegacyStoreFallback && strategyMode === "off" ? cap : {};
-  const capNum = (k) => diagnosticCap[k] != null && Number.isFinite(Number(diagnosticCap[k])) ? Number(diagnosticCap[k]) : null;
+  const diagnosticCap = hasLegacySummary ? legacySummary : {};
+  const diagnosticNum = (k) => diagnosticCap[k] != null && Number.isFinite(Number(diagnosticCap[k])) ? Number(diagnosticCap[k]) : null;
+  const capNum = (k) => strategyCardsAvailable && cap[k] != null && Number.isFinite(Number(cap[k])) ? Number(cap[k]) : null;
   const signedMoneyOrDash = (value) => value == null ? "—" : $fmt.signedUsd(value, 0);
   const moneyOrDash = (value) => value == null ? "—" : $fmt.usd(value, 0);
   const capUnreal = capNum("unrealized_pnl");
   const capReal = capNum("realized_pnl");
   const capPnl7d = capNum("pnl_7d");
   const capNet = capNum("net_pnl");
-  const candidateUnreal = allowLegacyStoreFallback ? capUnreal != null ? capUnreal : NTStore.strategies.reduce((a, s) => a + s.pnlUnrealised, 0) : capUnreal;
-  const candidateReal = allowLegacyStoreFallback ? capReal != null ? capReal : NTStore.strategies.reduce((a, s) => a + s.pnlRealisedToday, 0) : capReal;
-  const candidatePnl7d = allowLegacyStoreFallback ? capPnl7d != null ? capPnl7d : agg.aggPnl7d : capPnl7d;
-  const candidateNetPnl = allowLegacyStoreFallback ? capNet != null ? capNet : candidateReal + candidateUnreal : capNet;
+  const candidateUnreal = capUnreal;
+  const candidateReal = capReal;
+  const candidatePnl7d = capPnl7d;
+  const candidateNetPnl = capNet;
   const coverage = diagnosticCap.coverage || {};
   const coverageCountOrNull = (value) => {
     if (typeof value !== "number" && typeof value !== "string") return null;
@@ -631,19 +672,18 @@ function AggKpi({ compact = false }) {
   const unavailableReason = missingLegacySummary ?
   "Capital summary diagnostic payload is unavailable" :
   diagnosticCap.projection_unavailable_reason || null;
-  const knownRealized = capNum("known_realized_pnl");
+  const knownRealized = diagnosticNum("known_realized_pnl");
   const diagnosticUnavailable = missingLegacySummary || hasLegacySummary && (
   diagnosticStatus === "unavailable" || coverageStatus !== "COMPLETE" ||
   attributionConflict || unavailableReason != null || coverageCountsUnknown ||
   candidateReal == null || candidateUnreal == null ||
-  candidatePnl7d == null || capNum("capital_deployed") == null ||
-  capNum("capital_available") == null);
+  candidatePnl7d == null || diagnosticNum("capital_deployed") == null ||
+  diagnosticNum("capital_available") == null);
 
-  const displayedDiagnosticNum = (value) => diagnosticUnavailable ? null : value;
-  const unreal = displayedDiagnosticNum(candidateUnreal);
-  const real = displayedDiagnosticNum(candidateReal);
-  const pnl7d = displayedDiagnosticNum(candidatePnl7d);
-  const netPnl = displayedDiagnosticNum(candidateNetPnl);
+  const unreal = candidateUnreal;
+  const real = candidateReal;
+  const pnl7d = candidatePnl7d;
+  const netPnl = candidateNetPnl;
   const diagnosticStatusLabel = diagnosticUnavailable ? "UNAVAILABLE" : "DEGRADED";
   const runningN = NTStore.strategies.filter((s) => s.status === "running").length;
   const openN = NTStore.positions.length;
@@ -654,33 +694,17 @@ function AggKpi({ compact = false }) {
   // Use the sum of per-strategy slices instead — that matches the operator's
   // mental model and reconciles to the wallet at the account-summary level.
   const capAllocated = capNum("allocated_capital");
-  const allocatedCapital = allowLegacyStoreFallback ?
-  capAllocated != null ? capAllocated : NTStore.strategies.reduce((a, s) => a + (s.initEquity || 0), 0) :
-  capAllocated;
+  const allocatedCapital = capAllocated;
   // CAPITAL-MODEL 2026-04-26: compute Free/Used from actual position notional
   // per strategy so the three top tiles are internally consistent (Total =
   // Free + Used). Prior version mixed slice math (Total) with futures-wallet
   // truth (Free/Used), so $4,633 + $185 ≠ $7,593 — the operator caught it.
   // Per-strategy used = sum of |qty × ltp| for that strategy's open legs.
   // Per-strategy free = max(0, slice − used). Aggregated across strategies.
-  const usedByStrat = {};
-  (NTStore.positions || []).forEach((p) => {
-    const notional = Math.abs((Number(p.qty) || 0) * (Number(p.ltp) || Number(p.entry) || 0));
-    usedByStrat[p.strat] = (usedByStrat[p.strat] || 0) + notional;
-  });
   const capUsed = capNum("capital_deployed");
-  const capFree = displayedDiagnosticNum(capNum("capital_available"));
-  let legacyUsed = 0,legacyFree = 0;
-  if (allowLegacyStoreFallback && (capUsed == null || capFree == null)) {
-    NTStore.strategies.forEach((s) => {
-      const slice = s.initEquity || 0;
-      const used = usedByStrat[s.code] || 0;
-      legacyUsed += used;
-      legacyFree += Math.max(0, slice - used);
-    });
-  }
-  const allocUsed = allowLegacyStoreFallback ? capUsed != null ? capUsed : legacyUsed : capUsed;
-  const allocFree = allowLegacyStoreFallback ? capFree != null ? capFree : legacyFree : capFree;
+  const capFree = capNum("capital_available");
+  const allocUsed = capUsed;
+  const allocFree = capFree;
   // Canonical venue values remain decimal strings. Do not derive a ratio via
   // IEEE-754; surface the exact signed margin balance instead.
   const account = NTStore.account || {};
@@ -694,7 +718,7 @@ function AggKpi({ compact = false }) {
   ),
   diagnosticUnavailable && /*#__PURE__*/React.createElement("div", { "data-testid": "legacy-pnl-unavailable", style: { border: "1px solid var(--warn)", borderBottom: "none", background: "var(--bg-2)", padding: "8px 10px", fontSize: 11 } }, /*#__PURE__*/
   React.createElement("span", { className: "chip warn", style: { marginRight: 8 } }, diagnosticStatusLabel), /*#__PURE__*/
-  React.createElement("span", null, unavailableReason || "Strategy-owned PnL coverage is incomplete"), /*#__PURE__*/
+  React.createElement("span", null, unavailableReason || NTStore.capitalSummaryUnavailableReason || "Strategy-owned PnL coverage is incomplete"), /*#__PURE__*/
   React.createElement("span", { className: "dim" }, " \xB7 ", coverageText, " \xB7 ", unknownText, " \xB7 ", pnl7dUnknownText, " \xB7 Known realized subtotal ", signedMoneyOrDash(knownRealized))
   ), /*#__PURE__*/
   React.createElement("div", { className: "kpi-strip" + (compact ? " compact" : ""), style: { gridTemplateColumns: "repeat(7, minmax(118px, 1fr))", overflowX: "auto" }, "aria-live": "polite", "aria-atomic": "false" },
@@ -756,10 +780,13 @@ function StrategyWalletsPanel() {
   const singleEpoch = epochIds.length <= 1;
   const selectedPoolMatches = !pool || !pool.key || poolKeys.length === 0 || poolKeys[0] === pool.key;
   const selectedEpochMatches = !epoch || !epoch.id || epochIds.length === 0 || epochIds[0] === epoch.id;
-  const available = mode === "display" &&
+  const available = _capitalSummaryIsFresh(cap) &&
+  mode === "display" &&
   accounting.authoritative === true &&
   accounting.display_ready === true &&
   status === "available" &&
+  String(epoch && epoch.state || "").toUpperCase() === "ACTIVE" &&
+  String(accounting.coverage_status || "").toUpperCase() === "COMPLETE" &&
   selectionMatchesSummary &&
   hasScopedRows &&
   singlePool &&
@@ -772,7 +799,9 @@ function StrategyWalletsPanel() {
   status === "shadow" ? "SHADOW" :
   status === "off" ? "OFF" :
   "UNAVAILABLE";
-  const reason = status === "available" && !hasSelectedScope ?
+  const reason = !_capitalSummaryIsFresh(cap) ?
+  String(NTStore.capitalSummaryUnavailableReason || accounting.reason || "Strategy accounting projection is stale") :
+  status === "available" && !hasSelectedScope ?
   "Strategy wallet display requires an explicit pool and epoch selection." :
   status === "available" && !selectionMatchesSummary ?
   "Selected pool and epoch do not match the top-level strategy summary." :
@@ -831,14 +860,15 @@ function StrategyWalletsPanel() {
     React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "auto" } }, /*#__PURE__*/
     React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
     React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/
-    React.createElement("th", { className: "r" }, "Loss rank"), /*#__PURE__*/React.createElement("th", null, "Strategy"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Opening"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Allocation"), /*#__PURE__*/
-    React.createElement("th", { className: "r" }, "Transfers"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Trade PnL"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Fees"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Funding"), /*#__PURE__*/
-    React.createElement("th", { className: "r" }, "Corrections"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Loss contribution"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Realized wallet"), /*#__PURE__*/
-    React.createElement("th", { className: "r" }, "uPnL"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Capital state")
+    React.createElement("th", { className: "r" }, "Loss rank"), /*#__PURE__*/React.createElement("th", null, "Strategy"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Opening"), /*#__PURE__*/
+    React.createElement("th", { className: "r" }, "Net contributed"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Trading contribution"), /*#__PURE__*/
+    React.createElement("th", { className: "r" }, "Realized wallet"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Downside uPnL"), /*#__PURE__*/
+    React.createElement("th", { className: "r" }, "Held"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Committed"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Max deployable"), /*#__PURE__*/
+    React.createElement("th", { className: "r" }, "Reservation health")
     )), /*#__PURE__*/
     React.createElement("tbody", null,
     rows.length === 0 ? /*#__PURE__*/
-    React.createElement("tr", null, /*#__PURE__*/React.createElement("td", { colSpan: "13", className: "dim", style: { padding: 14 } }, "No strategy allocations are available for the selected pool and epoch.")) :
+    React.createElement("tr", null, /*#__PURE__*/React.createElement("td", { colSpan: "11", className: "dim", style: { padding: 14 } }, "No strategy allocations are available for the selected pool and epoch.")) :
     rows.map((row) => /*#__PURE__*/
     React.createElement("tr", { key: (row.pool_key || "") + "|" + (row.epoch_id || "") + "|" + row.strategy_id }, /*#__PURE__*/
     React.createElement("td", { "data-label": "Loss rank", className: "r mono" }, row.loss_contribution_rank == null ? "—" : "#" + row.loss_contribution_rank), /*#__PURE__*/
@@ -849,19 +879,17 @@ function StrategyWalletsPanel() {
     row.availability_reason && /*#__PURE__*/React.createElement("div", { className: "dim", style: { fontSize: 10, marginTop: 3 } }, row.availability_reason)
     ), /*#__PURE__*/
     React.createElement("td", { "data-label": "Opening", className: "r mono" }, money(row.opening_allocation)), /*#__PURE__*/
-    React.createElement("td", { "data-label": "Allocation", className: "r mono" }, pct(row.allocation_pct)), /*#__PURE__*/
-    React.createElement("td", { "data-label": "Transfers", className: "r mono", style: { color: tone(row.capital_transfers) } }, money(row.capital_transfers)), /*#__PURE__*/
-    React.createElement("td", { "data-label": "Trade PnL", className: "r mono", style: { color: tone(row.trade_realized_pnl) } }, money(row.trade_realized_pnl)), /*#__PURE__*/
-    React.createElement("td", { "data-label": "Fees", className: "r mono", style: { color: tone(row.fee_pnl) } }, money(row.fee_pnl)), /*#__PURE__*/
-    React.createElement("td", { "data-label": "Funding", className: "r mono", style: { color: tone(row.funding_pnl) } }, money(row.funding_pnl)), /*#__PURE__*/
-    React.createElement("td", { "data-label": "Corrections", className: "r mono", style: { color: tone(row.correction_pnl) } }, money(row.correction_pnl)), /*#__PURE__*/
-    React.createElement("td", { "data-label": "Loss contribution", className: "r mono", style: { color: tone(row.loss_contribution) } }, money(row.loss_contribution)), /*#__PURE__*/
+    React.createElement("td", { "data-label": "Net contributed", className: "r mono", style: { color: tone(row.net_contributed_capital) } }, money(row.net_contributed_capital)), /*#__PURE__*/
+    React.createElement("td", { "data-label": "Trading contribution", className: "r mono", style: { color: tone(row.trading_contribution) } }, money(row.trading_contribution)), /*#__PURE__*/
     React.createElement("td", { "data-label": "Realized wallet", className: "r mono", style: { color: tone(row.realized_wallet) } }, money(row.realized_wallet)), /*#__PURE__*/
-    React.createElement("td", { "data-label": "uPnL", className: "r mono", style: { color: tone(row.unrealized_pnl) } }, money(row.unrealized_pnl)), /*#__PURE__*/
-    React.createElement("td", { "data-label": "Capital state", "data-testid": "strategy-wallet-capital-state", className: "r mono", style: { fontSize: 10, lineHeight: 1.65 } }, /*#__PURE__*/
-    React.createElement("div", { style: { color: tone(row.marked_equity) } }, "Marked ", money(row.marked_equity)), /*#__PURE__*/
-    React.createElement("div", null, "Deployed ", money(row.capital_deployed)), /*#__PURE__*/
-    React.createElement("div", null, "Available ", money(row.capital_available))
+    React.createElement("td", { "data-label": "Downside uPnL", className: "r mono", style: { color: tone(row.downside_unrealized_pnl) } }, money(row.downside_unrealized_pnl)), /*#__PURE__*/
+    React.createElement("td", { "data-label": "Held", className: "r mono" }, money(row.held_capital)), /*#__PURE__*/
+    React.createElement("td", { "data-label": "Committed", className: "r mono" }, money(row.committed_capital)), /*#__PURE__*/
+    React.createElement("td", { "data-label": "Max deployable", className: "r mono" }, money(row.max_deployable)), /*#__PURE__*/
+    React.createElement("td", { "data-label": "Reservation health", "data-testid": "strategy-wallet-capital-state", className: "r mono", style: { fontSize: 10, lineHeight: 1.65 } },
+    Array.isArray(row.reservation_health) && row.reservation_health.length ?
+    row.reservation_health.map((item) => /*#__PURE__*/React.createElement("div", { key: item.reservation_id }, item.state || "UNKNOWN")) : /*#__PURE__*/
+    React.createElement("span", { className: "dim" }, "none")
     )
     )
     )
@@ -3293,6 +3321,38 @@ function _accountingExecutionAction(preview, prior) {
   };
 }
 
+function _capitalAdjustmentTargetsFromAction(action) {
+  return (action._capitalAdjustmentStrategyIds || []).map((strategyId) => ({
+    strategy_id: strategyId,
+    target_realized_wallet: String((action.values || {})["target:" + strategyId] || "")
+  }));
+}
+
+function _capitalAdjustmentExecutionAction(preview, prior) {
+  const economics = Array.isArray(preview.economics) ? preview.economics : [];
+  return {
+    title: "Execute fixed-capital adjustment",
+    scope: "Accounting pool · " + prior._accountingPoolId,
+    severity: "high",
+    description: "Execute only this matching, unexpired preview. Capital basis moves between strategies and HOUSE; no Binance withdrawal is initiated.",
+    effects: economics.map((row) =>
+    String(row.strategy_id) + ": " + String(row.current_realized_wallet) + " → " + String(row.requested_target) +
+    " · delta " + String(row.computed_delta) + " · HOUSE " + String(row.resulting_house)
+    ).concat([
+    "Append the fixed-capital transfer and bind version/hash atomically",
+    "Prepare HOUSE capital only; any external withdrawal remains manual"]
+    ),
+    confirmWord: "ADJUST",
+    confirmLabel: "Execute adjustment",
+    _capitalAdjustmentAction: "execute",
+    _accountingPoolId: prior._accountingPoolId,
+    _capitalAdjustmentReason: prior._capitalAdjustmentReason,
+    _capitalAdjustmentTargets: prior._capitalAdjustmentTargets,
+    _capitalAdjustmentStrategyIds: prior._capitalAdjustmentStrategyIds,
+    _capitalAdjustmentPreview: preview
+  };
+}
+
 function _dispatchAction(action) {
   if (!action || !window.NTBus) return;
   const title = String(action.title || "").toLowerCase().trim();
@@ -3318,6 +3378,23 @@ function _dispatchAction(action) {
     }
     if (action._accountingAction === "execute") {
       return NTBus.executeAccountingReset(action);
+    }
+    if (action._capitalAdjustmentAction === "preview") {
+      const reason = String((action.values || {}).reason || "");
+      const targets = _capitalAdjustmentTargetsFromAction(action);
+      action._capitalAdjustmentReason = reason;
+      action._capitalAdjustmentTargets = targets;
+      return NTBus.previewCapitalAdjustment(action._accountingPoolId, reason, targets);
+    }
+    if (action._capitalAdjustmentAction === "execute") {
+      return NTBus.executeCapitalAdjustment(action);
+    }
+    if (action._reservationRecoveryAction === true) {
+      return NTBus.recoverCapitalReservation(
+        action._accountingPoolId,
+        action._capitalReservationId,
+        String((action.values || {}).reason || "")
+      );
     }
 
     // ── Strategy lifecycle ───────────────────────────────────────────────
@@ -3683,6 +3760,38 @@ function App() {
         NTBus.toast("Accounting reset failed", String(error && error.message || error), "neg");
       }).catch((error) => {
         NTBus.toast("Accounting preview refresh failed", String(error && error.message || error), "neg");
+      });
+      return;
+    }
+    if (action._capitalAdjustmentAction === "preview") {
+      Promise.resolve(dispatched).then((preview) => {
+        setPending(_capitalAdjustmentExecutionAction(preview, action));
+      }).catch((error) => {
+        NTBus.toast("Capital adjustment preview failed", String(error && error.message || error), "neg");
+      });
+      return;
+    }
+    if (action._capitalAdjustmentAction === "execute") {
+      Promise.resolve(dispatched).catch((error) => {
+        if (error && error.status === 409) {
+          return NTBus.previewCapitalAdjustment(
+            action._accountingPoolId,
+            action._capitalAdjustmentReason,
+            action._capitalAdjustmentTargets
+          ).then((preview) => {
+            NTBus.toast("Capital preview refreshed", "The prior preview was stale; review the replacement economics", "warn");
+            setPending(_capitalAdjustmentExecutionAction(preview, action));
+          });
+        }
+        NTBus.toast("Capital adjustment failed", String(error && error.message || error), "neg");
+      }).catch((error) => {
+        NTBus.toast("Capital preview refresh failed", String(error && error.message || error), "neg");
+      });
+      return;
+    }
+    if (action._reservationRecoveryAction === true) {
+      Promise.resolve(dispatched).catch((error) => {
+        NTBus.toast("Reservation recovery failed", String(error && error.message || error), "neg");
       });
     }
   };

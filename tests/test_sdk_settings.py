@@ -68,6 +68,7 @@ def test_from_env_defaults_when_unset(monkeypatch) -> None:
     for key in (
         "BINANCE_MODE", "STRATEGY_MODE", "ACCOUNTING_MODE",
         "ACCOUNTING_LEDGER_MODE", "STRATEGY_ACCOUNTING_MODE",
+        "STRATEGY_ACCOUNTING_DISPLAY_MAX_AGE_SECONDS",
         "CAPITAL_RESERVATION_MODE",
         "ACCOUNTING_POOL_KIND",
         "ACCOUNTING_SPOT_MARKETS", "INSTRUMENT_PROVIDER_URL",
@@ -83,6 +84,7 @@ def test_from_env_defaults_when_unset(monkeypatch) -> None:
     assert s.accounting_mode == "off"
     assert s.accounting_ledger_mode == "shadow"
     assert s.strategy_accounting_mode == "off"
+    assert s.strategy_accounting_display_max_age_seconds == 30
     assert s.capital_reservation_mode == "off"
     assert s.accounting_pool_kind == "futures"
     assert s.instrument_provider_url == ""
@@ -189,6 +191,23 @@ def test_phase3_strategy_accounting_mode_rejects_unsupported_values(
 ) -> None:
     monkeypatch.setenv("STRATEGY_ACCOUNTING_MODE", mode)
     with pytest.raises(ValidationError):
+        Settings.from_env()
+
+
+@pytest.mark.parametrize("value", ["1", "15", "30"])
+def test_task45_display_max_age_accepts_only_bounded_integer_seconds(
+    monkeypatch, value: str,
+) -> None:
+    monkeypatch.setenv("STRATEGY_ACCOUNTING_DISPLAY_MAX_AGE_SECONDS", value)
+    assert Settings.from_env().strategy_accounting_display_max_age_seconds == int(value)
+
+
+@pytest.mark.parametrize("value", ["", "0", "31", "1.5", "seconds", " 3 "])
+def test_task45_display_max_age_rejects_empty_out_of_range_or_noncanonical(
+    monkeypatch, value: str,
+) -> None:
+    monkeypatch.setenv("STRATEGY_ACCOUNTING_DISPLAY_MAX_AGE_SECONDS", value)
+    with pytest.raises((ValidationError, ValueError)):
         Settings.from_env()
 
 

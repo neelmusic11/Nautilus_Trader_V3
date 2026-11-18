@@ -207,18 +207,8 @@ PHASE4_TASK43_CORE_TESTS=(
 )
 
 PHASE4_TASK44_NT_SOURCE_SHA256=(
-  "alembic/versions/016_fixed_capital_reservations.py=1f73e3550b96779281ba7006e4cc3e65b88e98a65c08d0d954fb00b09fafb933"
-  "scripts/role-separation-grants.sql=ff5134c46e7275f297b9ac71b197a7e26447b36a2c30adacb42d85ca5af4c0aa"
-  "tests/accounting/test_016_fixed_capital_reservations.py=d00c3ffac75d3210cb6801b76e1e1284a209fa235e6ef2cd1172b1553254f462"
-  "tests/accounting/test_reservation_concurrency_pg.py=cc490db1b73514a5cd005c524e161277ff177cd843cec62ad06807f0a5e605c1"
-  "tests/test_p1_05_role_separation_grants.py=5cacd9b6d54be50d9f47dca8b1a9162eb78f6a9dd5d577916332df7b853a32f5"
   "nui/sdk/client.py=e1bac4f628b47766c3979aed38ddd94637adb1b6cbac1a442dc9bbd6dd49427f"
   "tests/accounting/test_strategy_accounting_client.py=6254c942b22f14b01d6579969a04306493b5663079b4ac6b3fc80f2202f0f8d7"
-  "nui/manager/static/v3/data/nt_data.js=90835fdf6479a99511647deea20dd9f102463ffcd83ad516c822041ee3727ab1"
-  "nui/manager/static/v3/components/v3_app.jsx=801dff62ec332719a4e098ed8703053da218badb1864379765441607130ec6da"
-  "nui/manager/static/v3/dist/v3_app.js=0e6aaeb97816328bfea1a8c440903b2ad082b946d54f3df82782e2091ae1ef3e"
-  "tests/test_frontend_build.py=df58ee9c348847d09b74ed39211d9d4fb43e2494fd6f80fd45333e2c4a67e93f"
-  "tests/ui/accounting_strategy_wallets_manager.spec.js=3c5ce80defaff7c634736d2bf377e8a9ba423d1f1c7c026fc957580cdfa0f932"
   "nautilus_core/nautilus_trader/adapters/binance/config.py=3bffc78ea74b6713d58f81a888d4c598390da4c243994a13c679c21b09efa778"
   "nautilus_core/nautilus_trader/adapters/binance/execution.py=de8205c493814d86d8599310de7474b42d9c8d797461c6c5dbfe2d1533f14c7f"
   "nautilus_core/nautilus_trader/adapters/binance/futures/execution.py=7c6bd0a2d8ce4d5501c69ab5fdaff4b68240ae5866d2682b8246cf58d5b65132"
@@ -270,13 +260,30 @@ PHASE4_TASK44_STRATEGIES_SOURCE_SHA256=(
 
 PHASE4_CHECKPOINT_ABSENT=()
 
-PHASE4_CHECKPOINT_EXISTING_SHA256=(
-  "nui/manager/routers/reports.py=50cbfc373d32c49afcc860c1c812c3eaa4c830b9a07b1e242fc4a7f416f5bc7f"
-  "nui/manager/static/v3/dist/v3_ext.js=297f27c0ea93a8edc4d6fdc8030ebd755ef33ceca29b8861842be69076de5615"
-  "tests/test_capital_summary_core_projection.py=b5e9ebfdfffd58160055a1902290cb1cca73f6035e0d0b4ca7f831df4a2b079d"
-  "tests/ui/manager_db_fixture_server.py=7beac8ab96f9310ef79fe0c6e64a8ba969b547c6934b786d931dfa6f9ed3ff27"
-  "ops/telegram-relay/queries.py=537ccb8df03bdab17ab32dbb2c80f819e96fdb1dad9add293d87c3423cac7eb7"
-  "ops/telegram-relay/formatter.py=a1671ef4ac8c221f742ef8876df12658bfb02d2a9dda68d1f468bd1d80e62673"
+PHASE4_TASK45_NT_SOURCE_SHA256=(
+  "alembic/versions/016_fixed_capital_reservations.py=da25dc9b74eb3cb5d58cfd1789788d710d5b1d57b9dce317fc3eee8dcefc3850"
+  "scripts/role-separation-grants.sql=ed86d7a5d4b269cb909c451931a692f8fd80eb6ed1af86817123e21f1955ead8"
+  "nui/sdk/settings.py=cd100fcfd35e998474ba51e1d5a8dd3f385f7bc5da66da3d961f9f3f587f481c"
+  "nui/manager/accounting_admin.py=6333fb4ec051337f6e5e3f7e16d84e24134c56ea23095c913bdbd2f58a6c66fe"
+  "nui/manager/routers/accounting.py=d52daffdca8dd96bcd1104ad788855eb2034dca916161877dbc2f1950544e828"
+  "nui/manager/routers/reports.py=692d13353e3e1382003d4b886838dfae75353a3eb2364dce334f5935f2bf129a"
+  "nui/manager/static/v3/data/nt_data.js=7a5b4231e033ee6437c9d903de9f50b3ff7b592dd7e9dc4fd4b97d9ee69fec24"
+  "nui/manager/static/v3/components/v3_app.jsx=d3e66f0a0a9a8b03dddf2a884a770304bc654350d4ce834dbf92e0457b34c1a0"
+  "nui/manager/static/v3/components/v3_ext.jsx=8f751c4ac2aad78c5f8545494956e2c5899f48a16a0f21be8c057d781b13fe5b"
+  "nui/manager/static/v3/dist/v3_app.js=ea78ec31ff53bc7e977cabff36dde47104171df97cf8bba881c32aa8b83f8e51"
+  "nui/manager/static/v3/dist/v3_ext.js=3aa875a866b4b82c407ab4cf11737aed4a77f182f4eb2dbefa7882421d60d501"
+  "ops/telegram-relay/queries.py=021f0fe813867df61c92b34beca907004f6b5d882ab1effdb88b4d01a411e736"
+  "ops/telegram-relay/bot_handler.py=79cabdc9a3ebb91d9a33c219fb4d958aadcf473d6cfe4b57421a44ffb29c8296"
+  "tests/accounting/test_016_fixed_capital_reservations.py=b6020367be2c438504b0cf39405d769082d41b80f11376a6ba6e52e165504f0c"
+  "tests/accounting/test_capital_adjustment_api.py=5150208626b42f8607a9edfc3136c8671ca14403ff4bb9e2947668c20eb80b98"
+  "tests/accounting/test_reservation_concurrency_pg.py=c60478b995ef50d372c478f75ef46016c985b07228cbdb1ef5a64b9634e32f2d"
+  "tests/accounting/test_strategy_wallet_api.py=473671a6b97e9b0213cd66f3b4ee5f7e862c0ef220e86d6244459bb607f4744c"
+  "tests/test_capital_summary_core_projection.py=ad8e1bf4f29f0ca7f96db9af3a9ea6741d88e163ba2331841a615b2a958ca34b"
+  "tests/test_frontend_build.py=2041815440e44257c03778c354940ceedad21da0feada591d2daac4055c29704"
+  "tests/test_p1_05_role_separation_grants.py=610ddf29d010568f75d69b4754b719b93d154425c3af6faaa2215f8c0a1a8a13"
+  "tests/test_sdk_settings.py=685bf59a4e06fd288adbc413af2988ae369f90c345c3d4ce247ad1c51e6fd71c"
+  "tests/ui/accounting_strategy_wallets_manager.spec.js=cfa014224d301b1e02359e6c3828191b242d819b98b57273260bbf3e97bbcdb9"
+  "tests/ui/manager_db_fixture_server.py=179951d949eea3cb5db716a1ac1d80fbb9b815779d8b4a5afa09cf199d564a15"
 )
 
 PHASE4_OPERATOR_OVERLAY_CHECKPOINTS=(
@@ -556,14 +563,15 @@ list_phase4() {
   for checkpoint in "${PHASE4_TASK44_STRATEGIES_SOURCE_SHA256[@]}"; do
     printf '  sha256: Nautilus_Strategies/%s\n' "$checkpoint"
   done
-  echo "phase4-later-task-checkpoint (Task 4.5+ checkpoint; not collected)"
+  echo "phase4-task45-source-manifest (Task 4.5 collected)"
+  for checkpoint in "${PHASE4_TASK45_NT_SOURCE_SHA256[@]}"; do
+    printf '  sha256: %s\n' "$checkpoint"
+  done
+  echo "phase4-later-task-checkpoint (Task 4.6+ checkpoint; not collected)"
   if [[ ${#PHASE4_CHECKPOINT_ABSENT[@]} -gt 0 ]]; then
     printf '  path: %s\n' "${PHASE4_CHECKPOINT_ABSENT[@]}"
   fi
   local checkpoint
-  for checkpoint in "${PHASE4_CHECKPOINT_EXISTING_SHA256[@]}"; do
-    printf '  existing path: %s\n' "${checkpoint%%=*}"
-  done
   print_command bash scripts/test-accounting-release.sh --check-planned phase4
 }
 
@@ -661,7 +669,7 @@ check_phase4_planned_artifacts() {
     [[ "$actual" != "$expected" ]] \
       && task44_changed+=("Nautilus_Strategies/$relative")
   done
-  for checkpoint in "${PHASE4_CHECKPOINT_EXISTING_SHA256[@]}"; do
+  for checkpoint in "${PHASE4_TASK45_NT_SOURCE_SHA256[@]}"; do
     relative="${checkpoint%%=*}"
     expected="${checkpoint#*=}"
     if [[ ! -f "$ROOT_DIR/$relative" ]]; then
@@ -682,7 +690,7 @@ check_phase4_planned_artifacts() {
     printf '  %s\n' "${task44_changed[@]}" >&2
   fi
   if [[ ${#materialized[@]} -ne 0 || ${#changed[@]} -ne 0 ]]; then
-    echo "Phase 4 Task 4.5+ checkpoint is stale; integrate later-task artifacts into the lane before claiming it passes:" >&2
+    echo "Phase 4 Task 4.5 source manifest is stale; review source drift before claiming it passes:" >&2
     printf '  %s\n' "${materialized[@]}" "${changed[@]}" >&2
   fi
   return 5
@@ -845,7 +853,8 @@ mkdir -p "$EVIDENCE_DIR"
       echo "- Phase 4 Task 4.3B compiled Binance fence: \`COLLECTED\`"
       echo "- Phase 4 Task 4.3C wheel/image proof: \`COLLECTED\`"
       echo "- Phase 4 Task 4.4 entry/lifecycle/release integration: \`COLLECTED\`"
-      echo "- Phase 4 Task 4.5+: \`CHECKPOINT ONLY (not collected)\`"
+      echo "- Phase 4 Task 4.5 manager/NUI/Telegram controls: \`COLLECTED\`"
+      echo "- Phase 4 Task 4.6+: \`CHECKPOINT ONLY (not collected)\`"
     fi
   else
     echo "- Runner build mode: \`NT_CORE_BUILD_MODE=local\`"

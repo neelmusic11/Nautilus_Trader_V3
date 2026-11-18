@@ -34,7 +34,12 @@ function waitForFixture() {
         let body = "";
         response.on("data", chunk => { body += chunk; });
         response.on("end", () => {
-          try { if (JSON.parse(body).fixture_token === fixtureToken) return resolve(); } catch (_) {}
+          try {
+            const identity = JSON.parse(body);
+            if (identity.fixture_token === fixtureToken
+                && identity.capital_reservation_mode === "enforce"
+                && identity.strategy_accounting_display_max_age_seconds === 30) return resolve();
+          } catch (_) {}
           if (Date.now() >= deadline) reject(new Error("fixture identity did not match"));
           else setTimeout(probe, 250);
         });
@@ -63,6 +68,8 @@ test.beforeAll(async () => {
       MANAGER_UI_FIXTURE_TOKEN: fixtureToken,
       ACCOUNTING_MODE: "display",
       STRATEGY_ACCOUNTING_MODE: "display",
+      CAPITAL_RESERVATION_MODE: "enforce",
+      STRATEGY_ACCOUNTING_DISPLAY_MAX_AGE_SECONDS: "30",
       NUI_PNL_MISATTRIBUTION_FIXTURE: "1",
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -86,6 +93,7 @@ test.afterAll(async () => {
 });
 
 function displayResponse() {
+  const projectionAsOf = new Date().toISOString();
   const rows = [
     {
       strategy_id: "S5-ELLIOT", strategy_name: "S5 Elliot", pool_key: "binance_usdtm_futures",
@@ -98,8 +106,12 @@ function displayResponse() {
       realized_wallet: "1681.125000000000000000", unrealized_pnl: null, marked_equity: null,
       capital_deployed: null, capital_available: null, unattributed_balance: "0.000000000000000000",
       rounding_balance: "0.000456789012345678", loss_contribution: "-43.998456789012345680",
-      loss_contribution_rank: 1, coverage_status: "UNREALIZED_AND_DEPLOYED_UNAVAILABLE", availability_status: "available",
+      loss_contribution_rank: 1, coverage_status: "COMPLETE", availability_status: "available",
       availability_reason: null, authority: "strategy_accounting", authority_label: "epoch strategy ledger projection",
+      net_transfers:"0.000000000000000000", net_contributed_capital:"1725.123456789012345678",
+      trading_contribution:"-43.998456789012345680", downside_unrealized_pnl:"-9.125000000000000000",
+      held_capital:"100.000000000000000000", committed_capital:"25.000000000000000000",
+      max_deployable:"1547.000000000000000000", reservation_health:[],
     },
     {
       strategy_id: "S3-MACHETE", strategy_name: "S3 Machete", pool_key: "binance_usdtm_futures",
@@ -112,20 +124,38 @@ function displayResponse() {
       realized_wallet: "1254.106000000000000000", unrealized_pnl: null, marked_equity: null,
       capital_deployed: null, capital_available: null, unattributed_balance: "0.000000000000000000",
       rounding_balance: "0.000000000000000000", loss_contribution: "11.875000000000000000",
-      loss_contribution_rank: 2, coverage_status: "UNREALIZED_AND_DEPLOYED_UNAVAILABLE", availability_status: "available",
+      loss_contribution_rank: 2, coverage_status: "COMPLETE", availability_status: "available",
       availability_reason: null, authority: "strategy_accounting", authority_label: "epoch strategy ledger projection",
+      net_transfers:"10.000000000000000000", net_contributed_capital:"1242.231000000000000000",
+      trading_contribution:"11.875000000000000000", downside_unrealized_pnl:"0.000000000000000000",
+      held_capital:"0.000000000000000000", committed_capital:"0.000000000000000000",
+      max_deployable:"1254.106000000000000000", reservation_health:[],
     },
   ];
   return {
     currency: "USDT", conversion_applied: false, account_headline: {},
-    summary: {currency:"USDT", pool_key:"binance_usdtm_futures", epoch_id:"11111111-1111-1111-1111-111111111111"},
+    summary: {currency:"USDT", pool_key:"binance_usdtm_futures", epoch_id:"11111111-1111-1111-1111-111111111111",
+      allocated_capital:"2957.354456789012345678", capital_available:"2701.106000000000000000",
+      capital_deployed:"256.248456789012345678", realized_pnl:"-32.123456789012345678",
+      unrealized_pnl:"-9.125000000000000000", net_pnl:"-41.248456789012345678",
+      pnl_7d:"-18.000000000000000000"},
     strategies: rows,
     strategy_accounting: {
-      mode: "display", status: "available", reason: null, display_ready: true, authoritative: true,
+      mode: "display", reservation_mode: "enforce", status: "available", reason: null,
+      display_ready: true, authoritative: true,
       pool: {key:"binance_usdtm_futures", kind:"FUTURES", eligibility_state:"ELIGIBLE"},
       epoch: {id:"11111111-1111-1111-1111-111111111111", state:"ACTIVE"},
-      coverage_status: "UNREALIZED_AND_DEPLOYED_UNAVAILABLE", unattributed_balance:"0.000000000000000000",
-      rounding_balance:"0.000456789012345678",
+      coverage_status: "COMPLETE", unattributed_balance:"0.000000000000000000",
+      rounding_balance:"0.000456789012345678", projection_as_of:projectionAsOf,
+      display_max_age_seconds:30,
+      reservation_health:{pool_id:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",pool_key:"binance_usdtm_futures",
+        source_fresh_at:projectionAsOf,block_reason:null,strategies:rows.map(row=>({
+          strategy_id:row.strategy_id,opening_allocation:row.opening_allocation,
+          net_transfers:row.net_transfers,net_contributed_capital:row.net_contributed_capital,
+          trading_contribution:row.trading_contribution,realized_wallet:row.realized_wallet,
+          downside_unrealized_pnl:row.downside_unrealized_pnl,held:row.held_capital,
+          committed:row.committed_capital,max_deployable:row.max_deployable,reservations:[],
+        }))},
     },
     legacy_diagnostics: {label:"legacy journal estimate — not account authority", authority:"diagnostic_only"},
   };
@@ -229,8 +259,8 @@ function numericLegacyResponseWithUnavailableSignal(signal) {
 }
 
 function completeKnownZeroLegacyResponse() {
-  const response = numericLegacyResponseWithUnavailableSignal(null);
-  Object.assign(response.legacy_diagnostics.summary, {
+  const response = displayResponse();
+  Object.assign(response.summary, {
     allocated_capital: 0,
     capital_deployed: 0,
     capital_available: 0,
@@ -242,6 +272,16 @@ function completeKnownZeroLegacyResponse() {
     current_capital: 0,
     marked_equity: 0,
   });
+  response.legacy_diagnostics = {
+    label:"legacy journal estimate — not account authority",authority:"diagnostic_only",
+    summary:{
+      allocated_capital:0,capital_deployed:0,capital_available:0,realized_pnl:0,
+      known_realized_pnl:0,unrealized_pnl:0,net_pnl:0,pnl_7d:0,status:"ok",
+      coverage_status:"COMPLETE",projection_unavailable_reason:null,
+      coverage:{closed_total:0,closed_verified:0,closed_unknown:0,pnl_7d_unknown:0},
+      consistency:{attribution_conflict:false},
+    },strategies:[],
+  };
   return response;
 }
 
@@ -274,6 +314,16 @@ function legacyFallbackPortfolioResponse() {
       last_price: "150.000000000000000000",
       unrealized_pnl: "45.000000000000000000",
     }],
+  };
+}
+
+function capitalPreviewPayload(targets, economics, overrides={}) {
+  return {
+    preview_id:crypto.randomUUID(),preview_token:"preview-token",
+    pool_id:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",epoch_id:"11111111-1111-1111-1111-111111111111",
+    expected_version:4,expected_hash:"a".repeat(64),next_version:5,capital_version:5,capital_hash:"b".repeat(64),
+    reason:"rebalance capital",operator_identity:"fixture-operator",expires_at:new Date(Date.now()+30000).toISOString(),
+    targets,economics,...overrides,
   };
 }
 
@@ -353,7 +403,9 @@ async function verifyWalletFlow(page, response, flowName, assertion, options={})
     }
     await shot("after_click_link_portfolio");
     await assertion(shot);
-    expect(fs.readdirSync(shots).filter(name => name.includes("_error_")).length).toBe(0);
+    expect(fs.readdirSync(shots).filter(name => name.includes("_error_")).length).toBe(
+      options.expectedErrorFrames || 0,
+    );
   } catch (error) {
     await shot(`error_${String(error.message || "failure").replace(/[^A-Za-z0-9_-]+/g, "_").slice(0, 60)}`);
     throw error;
@@ -367,15 +419,13 @@ test("display mode shows one Futures epoch loss ranking with exact three-decimal
     await expect(panel.getByText("FUTURES pool", {exact:true})).toBeVisible();
     await expect(panel.getByText("S5 Elliot", {exact:true})).toBeVisible();
     await expect(panel.getByText("-$43.998", {exact:true})).toBeVisible();
-    await expect(panel.getByText("-$42.123", {exact:true})).toBeVisible();
-    await expect(panel.getByText("-$1.250", {exact:true})).toBeVisible();
-    await expect(panel.getByText("-$0.625", {exact:true})).toBeVisible();
+    await expect(panel.getByText("-$9.125", {exact:true})).toBeVisible();
+    await expect(panel.getByText("$100.000", {exact:true})).toBeVisible();
+    await expect(panel.getByText("$25.000", {exact:true})).toBeVisible();
+    await expect(panel.getByText("$1,547.000", {exact:true})).toBeVisible();
     await expect(panel.getByText("#1", {exact:true})).toBeVisible();
-    await expect(panel.getByText("—", {exact:true}).first()).toBeVisible();
-    await expect(panel.getByTestId("strategy-wallet-coverage").first()).toHaveText("UNREALIZED_AND_DEPLOYED_UNAVAILABLE");
-    await expect(panel.getByTestId("strategy-wallet-capital-state").first()).toContainText("Marked —");
-    await expect(panel.getByTestId("strategy-wallet-capital-state").first()).toContainText("Deployed —");
-    await expect(panel.getByTestId("strategy-wallet-capital-state").first()).toContainText("Available —");
+    await expect(panel.getByTestId("strategy-wallet-coverage").first()).toHaveText("COMPLETE");
+    await expect(panel.getByTestId("strategy-wallet-capital-state").first()).toContainText("none");
     await expect(page.getByTestId("strategy-wallets-unavailable")).toHaveCount(0);
   });
 });
@@ -390,8 +440,8 @@ test("shadow mode explains why wallets are unavailable without rendering money",
     await expect(unavailable).not.toContainText("14.250");
     await expect(page.getByTestId("strategy-wallets")).toHaveCount(0);
     const allocated = page.locator(".kpi").filter({hasText:"Allocated equity"}).first();
-    await expect(allocated).toContainText("$123");
-    await expect(allocated).not.toContainText("$1,000");
+    await expect(allocated).toContainText("—");
+    await expect(allocated).not.toContainText("$123");
   });
 });
 
@@ -478,8 +528,8 @@ test("unavailable legacy diagnostics mask present money and preserve unknown cov
       const card = page.locator(".kpi").filter({hasText:label}).first();
       await expect(card).toContainText("—");
     }
-    await expect(page.locator(".kpi").filter({hasText:"Allocated equity"}).first()).toContainText("$100");
-    await expect(page.locator(".kpi").filter({hasText:"Capital deployed"}).first()).toContainText("$20");
+    await expect(page.locator(".kpi").filter({hasText:"Allocated equity"}).first()).toContainText("—");
+    await expect(page.locator(".kpi").filter({hasText:"Capital deployed"}).first()).toContainText("—");
     await expect(page.locator("body")).not.toContainText("0 unknown closed");
     await expect(page.locator("body")).not.toContainText("0 unknown in rolling 7d");
     await expect(page.locator("body")).not.toContainText("no closed rows");
@@ -495,8 +545,8 @@ for (const signal of ["conflict", "reason"]) {
       for (const label of ["Allocated free", "7d rolling PnL", "Realized PnL", "Unrealized PnL"]) {
         await expect(page.locator(".kpi").filter({hasText:label}).first()).toContainText("—");
       }
-      await expect(page.locator(".kpi").filter({hasText:"Allocated equity"}).first()).toContainText("$100");
-      await expect(page.locator(".kpi").filter({hasText:"Capital deployed"}).first()).toContainText("$20");
+      await expect(page.locator(".kpi").filter({hasText:"Allocated equity"}).first()).toContainText("—");
+      await expect(page.locator(".kpi").filter({hasText:"Capital deployed"}).first()).toContainText("—");
     });
   });
 }
@@ -530,7 +580,7 @@ test("JSON arrays and objects cannot become numeric coverage counts", async ({pa
   });
 });
 
-test("failed capital summary fetch restores intentional legacy store fallback", async ({page}) => {
+test("settled capital summary failure clears authority and never restores runner fallback", async ({page}) => {
   await page.route("**/api/v1/portfolio", route => route.fulfill({
     status: 200,
     contentType: "application/json",
@@ -550,20 +600,322 @@ test("failed capital summary fetch restores intentional legacy store fallback", 
     body: JSON.stringify({detail: "capital summary unavailable"}),
   }));
 
-  await verifyWalletFlow(page, null, "failed_capital_summary_uses_legacy_fallback", async () => {
-    await expect(page.getByTestId("legacy-pnl-unavailable")).toHaveCount(0);
-    const expected = new Map([
-      ["Allocated equity", "$1,200"],
-      ["Allocated free", "$900"],
-      ["Capital deployed", "$300"],
-      ["7d rolling PnL", "+$70"],
-      ["Realized PnL", "+$25"],
-      ["Unrealized PnL", "+$45"],
-    ]);
-    for (const [label, value] of expected) {
-      await expect(page.locator(".kpi").filter({hasText:label}).first()).toContainText(value);
+  await verifyWalletFlow(page, null, "failed_capital_summary_clears_authority", async shot => {
+    await expect(page.getByTestId("legacy-pnl-unavailable")).toBeVisible();
+    for (const label of [
+      "Allocated equity", "Allocated free", "Capital deployed",
+      "7d rolling PnL", "Realized PnL", "Unrealized PnL",
+    ]) {
+      const card = page.locator(".kpi").filter({hasText:label}).first();
+      await expect(card).toContainText("—");
+      await expect(card).not.toContainText("$1,200");
+      await expect(card).not.toContainText("+$25");
     }
-    await expect.poll(() => page.evaluate(() => NTStore.capitalSummary)).toBeNull();
+    await expect.poll(() => page.evaluate(() => NTStore.capitalSummaryUnavailableReason)).toContain("request failed");
+    await shot("after_settled_failure_fails_closed");
+  });
+});
+
+for (const testCase of [
+  {name:"off", patch:{mode:"off",status:"off",authoritative:false,display_ready:false}},
+  {name:"shadow", patch:{mode:"shadow",status:"shadow",authoritative:false,display_ready:false}},
+  {name:"display_not_authoritative", patch:{mode:"display",status:"available",authoritative:false,display_ready:true}},
+  {name:"display_not_ready", patch:{mode:"display",status:"available",authoritative:true,display_ready:false}},
+  {name:"display_incomplete_coverage", patch:{mode:"display",status:"available",authoritative:true,display_ready:true,coverage_status:"INCOMPLETE"}},
+  {name:"display_inactive_epoch", patch:{mode:"display",status:"available",authoritative:true,display_ready:true}, epochState:"RECONSTRUCTING"},
+]) {
+  test(`strategy-money cards fail closed for ${testCase.name}`, async ({page}) => {
+    const response = displayResponse();
+    Object.assign(response.strategy_accounting, testCase.patch);
+    if (testCase.epochState) response.strategy_accounting.epoch.state = testCase.epochState;
+    await verifyWalletFlow(page, response, `task45_gate_${testCase.name}`, async shot => {
+      for (const label of [
+        "Allocated equity", "Allocated free", "Capital deployed",
+        "7d rolling PnL", "Realized PnL", "Unrealized PnL",
+      ]) {
+        await expect(page.locator(".kpi").filter({hasText:label}).first()).toContainText("—");
+      }
+      await expect(page.getByTestId("strategy-wallets")).toHaveCount(0);
+      await shot("after_gate_fails_closed");
+    });
+  });
+}
+
+test("client-side projection aging revokes strategy-money authority", async ({page}) => {
+  const response = displayResponse();
+  response.strategy_accounting.display_max_age_seconds = 3;
+  await verifyWalletFlow(page, response, "task45_client_side_aging", async shot => {
+    await expect(page.locator(".kpi").filter({hasText:"Allocated equity"}).first()).toContainText("$2,957");
+    await page.waitForTimeout(3250);
+    await page.evaluate(() => window._ntForceUpdate && window._ntForceUpdate());
+    for (const label of ["Allocated equity", "Allocated free", "Capital deployed", "7d rolling PnL", "Realized PnL", "Unrealized PnL"]) {
+      await expect(page.locator(".kpi").filter({hasText:label}).first()).toContainText("—");
+    }
+    await shot("after_client_age_revokes_authority");
+  });
+});
+
+test("never-resolving capital-summary request times out and clears authority", async ({page}) => {
+  test.setTimeout(30000);
+  await page.route("**/api/v1/reports/capital-summary*", async route => {
+    await new Promise(resolve => setTimeout(resolve, 11000));
+    try { await route.abort("timedout"); } catch (_) {}
+  });
+  await verifyWalletFlow(page, null, "task45_never_resolving_timeout", async shot => {
+    await expect.poll(
+      () => page.evaluate(() => NTStore.capitalSummaryUnavailableReason),
+      {timeout:15000},
+    ).toContain("request failed");
+    await expect(page.locator(".kpi").filter({hasText:"Allocated equity"}).first()).toContainText("—");
+    await shot("after_timeout_clears_authority");
+  });
+});
+
+test("older capital-summary success cannot overwrite a newer failure", async ({page}) => {
+  let requestCount = 0;
+  let releaseOlder;
+  let markOlderStarted;
+  const olderStarted = new Promise(resolve => { markOlderStarted = resolve; });
+  const olderRelease = new Promise(resolve => { releaseOlder = resolve; });
+  await page.route("**/api/v1/reports/capital-summary*", async route => {
+    requestCount += 1;
+    if (requestCount === 1) return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(displayResponse())});
+    if (requestCount === 2) {
+      markOlderStarted();
+      await olderRelease;
+      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(displayResponse())});
+    }
+    return route.fulfill({status:503,contentType:"application/json",body:JSON.stringify({detail:"newer failure"})});
+  });
+  try {
+    await verifyWalletFlow(page, null, "task45_older_success_after_newer_failure", async shot => {
+      const firstRefresh = page.evaluate(() => NTBus.refreshData());
+      await olderStarted;
+      await page.evaluate(() => NTBus.refreshData());
+      releaseOlder();
+      await firstRefresh;
+      await expect.poll(() => page.evaluate(() => NTStore.capitalSummaryUnavailableReason)).toContain("request failed");
+      await expect(page.locator(".kpi").filter({hasText:"Allocated equity"}).first()).toContainText("—");
+      await shot("after_newer_failure_wins");
+    });
+  } finally {
+    releaseOlder();
+  }
+});
+
+test("fixed-capital panel requires complete exact targets and two-step confirmation", async ({page}) => {
+  const previewRequests = [];
+  await page.route("**/api/v1/accounting/pools/*/capital-adjustments/preview", async route => {
+    previewRequests.push(route.request().postDataJSON());
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
+      preview_id:"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",preview_token:"preview-token",
+      pool_id:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",epoch_id:"11111111-1111-1111-1111-111111111111",
+      expected_version:4,expected_hash:"a".repeat(64),next_version:5,capital_version:5,capital_hash:"b".repeat(64),
+      reason:"rebalance capital",operator_identity:"fixture-operator",expires_at:new Date(Date.now()+30000).toISOString(),
+      targets:[{strategy_id:"S3-MACHETE",target_realized_wallet:"1254.106"},{strategy_id:"S5-ELLIOT",target_realized_wallet:"1681.125"}],
+      economics:[{strategy_id:"S3-MACHETE",opening_allocation:"1232.231",net_transfers:"10.000",net_contributed_capital:"1242.231",trading_contribution:"11.875",current_realized_wallet:"1254.106",requested_target:"1254.106",computed_delta:"0.000",strategy_free_capital:"1254.106",resulting_house:"100.000",free_capital_check:true}],
+    })});
+  });
+  await verifyWalletFlow(page, displayResponse(), "task45_fixed_capital_confirmation", async shot => {
+    await shot("before_click_health");
+    await page.getByText("Health", {exact:true}).first().click();
+    await shot("after_click_health");
+    const controls = page.getByTestId("capital-adjustment-controls");
+    await expect(controls).toBeVisible();
+    await shot("before_click_preview_capital_targets");
+    await controls.getByRole("button", {name:"Preview capital targets"}).click();
+    await shot("after_click_preview_capital_targets");
+    const create = page.getByRole("button", {name:"Create preview"});
+    await expect(create).toBeDisabled();
+    await page.getByPlaceholder("Operational reason for this capital adjustment").fill("rebalance capital");
+    await shot("after_fill_adjustment_reason");
+    await expect(create).toBeEnabled();
+    await shot("before_click_create_preview");
+    await create.click();
+    await shot("after_click_create_preview");
+    expect(previewRequests).toHaveLength(1);
+    expect(previewRequests[0]).toEqual({reason:"rebalance capital",targets:[
+      {strategy_id:"S3-MACHETE",target_realized_wallet:"1254.106"},
+      {strategy_id:"S5-ELLIOT",target_realized_wallet:"1681.125"},
+    ]});
+    await expect(page.getByText("Execute fixed-capital adjustment", {exact:true})).toBeVisible();
+    await expect(page.getByRole("button", {name:"Execute adjustment"})).toBeDisabled();
+  });
+});
+
+for (const scenario of [
+  {name:"allocation_increase",target:"1300.000",delta:"45.894",house:"54.106"},
+  {name:"strategy_to_house_reduction",target:"1200.000",delta:"-54.106",house:"154.106"},
+]) {
+  test(`${scenario.name} preview shows exact basis, delta, and resulting HOUSE`, async ({page}) => {
+    await page.route("**/api/v1/accounting/pools/*/capital-adjustments/preview", async route => {
+      const request = route.request().postDataJSON();
+      await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(capitalPreviewPayload(
+        request.targets,
+        [{strategy_id:"S3-MACHETE",opening_allocation:"1232.231",net_transfers:"10.000",net_contributed_capital:"1242.231",trading_contribution:"11.875",current_realized_wallet:"1254.106",requested_target:scenario.target,computed_delta:scenario.delta,strategy_free_capital:"1254.106",resulting_house:scenario.house,free_capital_check:true}],
+      ))});
+    });
+    await verifyWalletFlow(page, displayResponse(), `task45_${scenario.name}`, async shot => {
+      await shot("before_click_health");
+      await page.getByText("Health", {exact:true}).first().click();
+      await shot("after_click_health");
+      await shot("before_click_preview_capital_targets");
+      await page.getByRole("button", {name:"Preview capital targets"}).click();
+      await shot("after_click_preview_capital_targets");
+      await page.getByPlaceholder("Operational reason for this capital adjustment").fill("rebalance capital");
+      await shot("after_fill_adjustment_reason");
+      await page.getByTestId("capital-target-S3-MACHETE").fill(scenario.target);
+      await shot("after_fill_complete_target_vector");
+      await shot("before_click_create_preview");
+      await page.getByRole("button", {name:"Create preview"}).click();
+      await shot("after_click_create_preview");
+      await expect(page.getByText("Execute fixed-capital adjustment", {exact:true})).toBeVisible();
+      await expect(page.getByText(new RegExp(`delta ${scenario.delta.replace("-", "\\-")} .* HOUSE ${scenario.house}`))).toBeVisible();
+      await expect(page.getByText(/Prepare HOUSE capital only/)).toBeVisible();
+    });
+  });
+}
+
+test("stale capital preview is not executed and replacement requires review", async ({page}) => {
+  let previewCount = 0;
+  await page.route("**/api/v1/accounting/pools/*/capital-adjustments/preview", async route => {
+    previewCount += 1;
+    const request = route.request().postDataJSON();
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(capitalPreviewPayload(
+      request.targets,
+      [{strategy_id:"S3-MACHETE",opening_allocation:"1232.231",net_transfers:"10.000",net_contributed_capital:"1242.231",trading_contribution:"11.875",current_realized_wallet:"1254.106",requested_target:"1300.000",computed_delta:"45.894",strategy_free_capital:"1254.106",resulting_house:previewCount===1?"54.106":"53.106",free_capital_check:true}],
+      {next_version:previewCount===1?5:6,capital_version:previewCount===1?5:6},
+    ))});
+  });
+  await page.route("**/api/v1/accounting/pools/*/capital-adjustments/execute", route => route.fulfill({
+    status:409,contentType:"application/json",body:JSON.stringify({detail:"capital adjustment version is stale"}),
+  }));
+  await verifyWalletFlow(page, displayResponse(), "task45_stale_preview_replaced", async shot => {
+    await shot("before_click_health");
+    await page.getByText("Health", {exact:true}).first().click();
+    await shot("after_click_health");
+    await shot("before_click_preview_capital_targets");
+    await page.getByRole("button", {name:"Preview capital targets"}).click();
+    await shot("after_click_preview_capital_targets");
+    await page.getByPlaceholder("Operational reason for this capital adjustment").fill("rebalance capital");
+    await shot("after_fill_adjustment_reason");
+    await page.getByTestId("capital-target-S3-MACHETE").fill("1300.000");
+    await shot("after_fill_stale_preview_vector");
+    await shot("before_click_create_preview");
+    await page.getByRole("button", {name:"Create preview"}).click();
+    await shot("after_click_create_preview");
+    await page.getByPlaceholder("ADJUST").fill("ADJUST");
+    await shot("after_fill_adjust_confirmation");
+    await shot("before_click_execute_adjustment");
+    await page.getByRole("button", {name:"Execute adjustment"}).click();
+    await shot("after_click_execute_adjustment");
+    await expect(page.getByText("Capital preview refreshed", {exact:true})).toBeVisible();
+    await expect(page.getByText("Execute fixed-capital adjustment", {exact:true})).toBeVisible();
+    expect(previewCount).toBe(2);
+  });
+});
+
+for (const failure of [
+  {name:"insufficient_house",detail:"insufficient HOUSE reserve for requested capital increase"},
+  {name:"insufficient_strategy_free_capital",detail:"strategy free capital is below requested reduction"},
+]) {
+  test(`${failure.name} preview fails closed`, async ({page}) => {
+    await page.route("**/api/v1/accounting/pools/*/capital-adjustments/preview", route => route.fulfill({
+      status:409,contentType:"application/json",body:JSON.stringify({detail:failure.detail}),
+    }));
+    await verifyWalletFlow(page, displayResponse(), `task45_${failure.name}`, async shot => {
+      await shot("before_click_health");
+      await page.getByText("Health", {exact:true}).first().click();
+      await shot("after_click_health");
+      await shot("before_click_preview_capital_targets");
+      await page.getByRole("button", {name:"Preview capital targets"}).click();
+      await shot("after_click_preview_capital_targets");
+      await page.getByPlaceholder("Operational reason for this capital adjustment").fill("rebalance capital");
+      await shot("after_fill_rejected_vector");
+      await shot("before_click_create_preview");
+      await page.getByRole("button", {name:"Create preview"}).click();
+      await shot("after_click_create_preview");
+      await expect(page.getByText(failure.detail, {exact:true})).toBeVisible();
+      await shot(`error_${failure.name}`);
+      await expect(page.getByText("Execute fixed-capital adjustment", {exact:true})).toHaveCount(0);
+    }, {expectedErrorFrames:1});
+  });
+}
+
+test("held committed and recovery-blocked reservation health stays bounded", async ({page}) => {
+  const response = displayResponse();
+  response.strategy_accounting.reservation_health.strategies[0].reservations = [{
+    reservation_id:"cccccccc-cccc-4ccc-8ccc-cccccccccccc",state:"SUBMITTED",
+    held:"100.000",committed:"25.000",orphan_recovery_candidate:false,
+  }];
+  response.strategies[0].reservation_health = response.strategy_accounting.reservation_health.strategies[0].reservations;
+  await verifyWalletFlow(page, response, "task45_reservation_recovery_blocked", async shot => {
+    await shot("before_click_health");
+    await page.getByText("Health", {exact:true}).first().click();
+    await shot("after_click_health");
+    const health = page.getByTestId("reservation-health");
+    await expect(health).toContainText("SUBMITTED");
+    await expect(health).toContainText("RECOVERY BLOCKED");
+    await expect(page.getByTestId("capital-adjustment-controls")).toContainText("100.000");
+    await expect(page.getByTestId("capital-adjustment-controls")).toContainText("25.000");
+    await shot("after_reservation_health_review");
+  });
+});
+
+for (const reservationMode of ["off", "observe", "enforce"]) {
+  test(`${reservationMode} reservation mode labels unavailable health and disables reservation actions`, async ({page}) => {
+    const response = displayResponse();
+    response.strategy_accounting.reservation_mode = reservationMode;
+    response.strategy_accounting.reservation_health = null;
+    response.strategies.forEach(row => { row.reservation_health = null; });
+    await verifyWalletFlow(page, response, `task45_${reservationMode}_reservation_health_unavailable`, async shot => {
+      await shot("before_click_health");
+      await page.getByText("Health", {exact:true}).first().click();
+      await shot("after_click_health");
+      const controls = page.getByTestId("capital-adjustment-controls");
+      await expect(controls.getByText(`RESERVATION ${reservationMode.toUpperCase()}`, {exact:true})).toBeVisible();
+      await expect(controls.getByText("Reservation health unavailable", {exact:true})).toBeVisible();
+      await expect(controls.getByRole("button", {name:"Preview capital targets"})).toBeDisabled();
+      await expect(controls.getByRole("button", {name:"Recover proven orphan"})).toHaveCount(0);
+      await shot("after_unavailable_reservation_actions_review");
+    });
+  });
+}
+
+for (const reservationMode of ["off", "observe"]) {
+  test(`${reservationMode} reservation mode does not block a fresh fixed-capital preview`, async ({page}) => {
+    const response = displayResponse();
+    response.strategy_accounting.reservation_mode = reservationMode;
+    await verifyWalletFlow(page, response, `task45_${reservationMode}_fresh_capital_preview`, async shot => {
+      await shot("before_click_health");
+      await page.getByText("Health", {exact:true}).first().click();
+      await shot("after_click_health");
+      const controls = page.getByTestId("capital-adjustment-controls");
+      await expect(controls.getByRole("button", {name:"Preview capital targets"})).toBeEnabled();
+      await expect(controls.getByText(`RESERVATION ${reservationMode.toUpperCase()}`, {exact:true})).toBeVisible();
+    });
+  });
+}
+
+test("proven orphan recovery reuses ConfirmDialog and requires reason", async ({page}) => {
+  const response = displayResponse();
+  response.strategy_accounting.reservation_health.strategies[0].reservations = [{
+    reservation_id:"dddddddd-dddd-4ddd-8ddd-dddddddddddd",state:"ORPHANED",
+    held:"100.000",committed:"0.000",orphan_recovery_candidate:true,
+  }];
+  await verifyWalletFlow(page, response, "task45_proven_orphan_recovery_confirmation", async shot => {
+    await shot("before_click_health");
+    await page.getByText("Health", {exact:true}).first().click();
+    await shot("after_click_health");
+    await shot("before_click_recover_proven_orphan");
+    await page.getByRole("button", {name:"Recover proven orphan"}).click();
+    await shot("after_click_recover_proven_orphan");
+    await expect(page.getByRole("button", {name:"Recover reservation"})).toBeDisabled();
+    await page.getByText("Required recovery reason", {exact:true}).locator("..").locator("input").fill("terminal venue evidence confirmed");
+    await shot("after_fill_recovery_reason");
+    await page.getByPlaceholder("RECOVER").fill("RECOVER");
+    await shot("after_fill_recovery_confirmation");
+    await expect(page.getByRole("button", {name:"Recover reservation"})).toBeEnabled();
   });
 });
 
@@ -610,7 +962,9 @@ test("disposable DB incident fixture preserves unknown PnL and independent accou
   expect(login.ok()).toBeTruthy();
 
   const response = await request.get(`${base}/api/v1/reports/capital-summary`);
-  expect(response.ok()).toBeTruthy();
+  if (!response.ok()) {
+    throw new Error(`capital-summary fixture request failed: ${response.status()} ${await response.text()}`);
+  }
   const payload = await response.json();
   const summary = payload.legacy_diagnostics.summary;
 

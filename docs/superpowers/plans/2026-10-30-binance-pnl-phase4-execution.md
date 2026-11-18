@@ -438,8 +438,10 @@ unprovable strategy values unavailable rather than zero.
 - Create/modify: fixed-capital and reservation API tests under `tests/accounting/`
 - Modify: `nui/manager/static/v3/data/nt_data.js`
 - Modify: `nui/manager/static/v3/components/v3_app.jsx`, including the existing
-  Portfolio `AggKpi`, accounting/reconciliation panel and `ConfirmDialog`
-- Modify: checked-in Babel `dist`
+  Portfolio `AggKpi` and `ConfirmDialog`
+- Modify: `nui/manager/static/v3/components/v3_ext.jsx`, which owns the existing
+  accounting/reconciliation panel; create no second panel or modal
+- Modify: checked-in Babel `dist/v3_app.js` and `dist/v3_ext.js`
 - Extend: `tests/test_frontend_build.py`
 - Extend: `tests/test_capital_summary_core_projection.py`
 - Modify: `tests/ui/manager_db_fixture_server.py`
@@ -453,48 +455,54 @@ unprovable strategy values unavailable rather than zero.
 
 **Reviewed Task 4.5 amendment (2026-11-18):**
 
-- [ ] Add one manager-readable `SECURITY DEFINER`
+- [x] Add one manager-readable `SECURITY DEFINER`
   `read_capital_reservation_health(pool_id)` seam in undeployed revision 016,
   with a fixed search path and a bounded projection: active pool/epoch,
   per-strategy fixed-capital economics, freshness/block reason and reservation
   health/proven-orphan candidates. Grant only `EXECUTE` to
   `accounting_manager` and `relay_rw`; do not grant broad table `SELECT`.
-- [ ] Bind the protected recovery call to pool, reservation, server-derived
+- [x] Bind the protected recovery call to pool, reservation, server-derived
   actor and required reason. Re-prove terminal/no-fill orphan state under locks
   and append `nui_audit_log` atomically in the same database function. Grant
   recovery only to `accounting_manager`.
-- [ ] Add immutable setting
+- [x] Add immutable setting
   `strategy_accounting_display_max_age_seconds` from
   `STRATEGY_ACCOUNTING_DISPLAY_MAX_AGE_SECONDS`, default `30`, constrained to
   integer `1..30`. Carry it with `projection_as_of` on the existing capital
   summary; add no endpoint, store or poller.
-- [ ] Extend the actual Telegram formatter in `bot_handler.py` rather than the
+- [x] Carry the existing immutable `capital_reservation_mode` on that same
+  capital-summary contract as `reservation_mode=off|observe|enforce`. Keep it
+  distinct from strategy display authority: off/observe do not block an
+  otherwise fresh operator capital preview, while proven-orphan recovery is
+  available only in enforce mode with fresh bounded health and an exact
+  server-proven candidate.
+- [x] Extend the actual Telegram formatter in `bot_handler.py` rather than the
   unrelated generic formatter module. Keep wallet/reservation query access on
   the bounded function contract.
-- [ ] Keep deployed revision 014 and frozen init migration 55 byte-identical.
+- [x] Keep deployed revision 014 and frozen init migration 55 byte-identical.
   Revision 016 remains undeployed, so this bounded correction belongs only in
   revision 016 and its grants/tests.
 
-- [ ] Extend the existing accounting router/service with strict
+- [x] Extend the existing accounting router/service with strict
   `extra='forbid'` preview/execute models. Reuse local auth, CSRF and
   recovery-admin allowlist.
-- [ ] Present complete one-time absolute target-realized-wallet vectors. Show
+- [x] Present complete one-time absolute target-realized-wallet vectors. Show
   immutable opening, net contributed capital, trading contribution, current
   realized wallet, requested target, computed delta, resulting HOUSE,
   free-capital check, version/hash, server-derived actor and required reason.
-- [ ] Execute only a matching unexpired preview. Do not expose raw delta writes,
+- [x] Execute only a matching unexpired preview. Do not expose raw delta writes,
   direct ledger DML, automated deposit allocation, Binance withdrawal or bank
   controls.
-- [ ] Display deposit/withdrawal events as HOUSE cash movements. Explain that a
+- [x] Display deposit/withdrawal events as HOUSE cash movements. Explain that a
   strategy reduction prepares HOUSE capital; the actual external withdrawal is
   manual and appears only after signed venue ingestion.
-- [ ] Reuse NTStore, NTBus client, existing accounting panel and ConfirmDialog.
+- [x] Reuse NTStore, NTBus client, existing accounting panel and ConfirmDialog.
   Add no second store, poller or modal.
-- [ ] Capture a RED UI test where `/reports/capital-summary` returns null
+- [x] Capture a RED UI test where `/reports/capital-summary` returns null
   realized/uPnL with unknown provenance while per-runner strategy rows contain
   the incident-shaped duplicated negative PnL. The Portfolio cards must not
   render those runner totals.
-- [ ] Make the existing NUI PnL cards fail closed. Initialize unknown monetary
+- [x] Make the existing NUI PnL cards fail closed. Initialize unknown monetary
   fields as `null`, not zero; after the capital-summary request completes,
   render `—` plus the existing unavailable/diagnostic reason for null,
   incomplete, stale or failed data. Never fall back to
@@ -502,16 +510,16 @@ unprovable strategy values unavailable rather than zero.
   arithmetic or any runner-row sum. Apply this to allocated, available,
   deployed, realized, unrealized, net and rolling-PnL cards; keep a valid
   authoritative zero distinguishable from unavailable.
-- [ ] On capital-summary fetch failure, clear numeric authority and mark the
+- [x] On capital-summary fetch failure, clear numeric authority and mark the
   existing store unavailable/stale and render `—` plus the reason. Do not
   retain a numeric value in the cards after authority is lost.
-- [ ] Gate every strategy-money card on the existing server-owned contract:
+- [x] Gate every strategy-money card on the existing server-owned contract:
   `STRATEGY_ACCOUNTING_MODE=display`, `strategy_accounting.authoritative=true`,
   `display_ready=true`, an ACTIVE reconciled epoch, matching pool/epoch scope
   and complete coverage. Exercise the full `off|shadow|display` cross-product.
   Off/shadow may expose labelled diagnostics in drill-down only; they never
   authorize Portfolio money cards.
-- [ ] Make capital-summary updates monotonic under the existing fetch cycle.
+- [x] Make capital-summary updates monotonic under the existing fetch cycle.
   Use a latest-request generation and a bounded timeout so an older success
   cannot overwrite a newer failure/unavailable result. Bind display lifetime
   to `projection_as_of` and `display_max_age_seconds` added to the existing
@@ -519,22 +527,22 @@ unprovable strategy values unavailable rather than zero.
   evidence and immutable settings. If the source timestamp is absent, or the
   response ages past its threshold, render unavailable without waiting for
   another successful fetch. Add no endpoint or second poller.
-- [ ] Preserve revision-015 `legacy_diagnostics` only as labelled evidence.
+- [x] Preserve revision-015 `legacy_diagnostics` only as labelled evidence.
   Coverage-incomplete realized PnL, unpriced open uPnL, malformed diagnostic
   identity and cross-source disagreement remain unavailable rather than zero.
-- [ ] Display fixed opening, net transfers, net contributed capital, trading contribution,
+- [x] Display fixed opening, net transfers, net contributed capital, trading contribution,
   realized wallet, downside uPnL, held/committed and max-deployable separately.
-- [ ] Keep account truth separate from strategy capital truth. Do not display a
+- [x] Keep account truth separate from strategy capital truth. Do not display a
   return percentage after capital flows unless an existing cash-flow-aware
   result is authoritative. Only a fresh `display_authoritative=true` signed
   account model may render Account wallet, margin and uPnL.
-- [ ] Expose reservation health and one protected proven-orphan recovery action;
+- [x] Expose reservation health and one protected proven-orphan recovery action;
   the DB function must prove orphan state and write the audit atomically.
-- [ ] Rebuild Babel output, prove source/dist parity, and run revision-015,
+- [x] Rebuild Babel output, prove source/dist parity, and run revision-015,
   frontend, wallet/API, profit and Telegram contract tests. Record the reviewed
   SHA-256 of both directly served `data/nt_data.js` and compiled
   `dist/v3_app.js`; both contain authority-critical parts of the fix.
-- [ ] Run mandatory Playwright screenshot chains for fixed allocation increase,
+- [x] Run mandatory Playwright screenshot chains for fixed allocation increase,
   strategy→HOUSE reduction, stale preview, insufficient HOUSE, insufficient
   strategy free capital, off, observe, enforce unavailable, held, committed and
   recovery-blocked states. In the same chain cover incident-shaped duplicated
@@ -544,10 +552,10 @@ unprovable strategy values unavailable rather than zero.
   valid zero and valid authoritative display. Capture before/after every click,
   after every other action, and error frames on failure; compare final frames
   to existing Portfolio and Account references.
-- [ ] Prove the disproven incident total is absent without replacing it with a
+- [x] Prove the disproven incident total is absent without replacing it with a
   guessed historical total or claiming the account is healthy without a fresh
   signed observation.
-- [ ] Commit `feat(accounting): manage fixed strategy capital`.
+- [x] Commit `feat(accounting): manage fixed strategy capital`.
 - [ ] Complete specification and quality review.
 
 ## Chunk 6: Verification and deployment gates

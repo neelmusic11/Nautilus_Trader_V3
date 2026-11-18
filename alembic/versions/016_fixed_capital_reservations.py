@@ -959,7 +959,11 @@ SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE target_epoch public.accounting_epochs%ROWTYPE; target_pool public.accounting_pools%ROWTYPE;
         next_version bigint; next_hash text; vector jsonb; journal_watermark text;
-        reconciliation_watermark text; preview_id uuid;
+        reconciliation_watermark text; preview_id uuid; target jsonb;
+        opening_journal numeric; transfer_journal numeric; trading_contribution numeric;
+        current_wallet numeric; requested_target numeric; delta numeric;
+        house_balance numeric; transfer_total numeric:=0; house_reserve_floor numeric;
+        reduction_eligibility jsonb; economics jsonb:='[]'::jsonb;
 BEGIN
     IF p_operator_identity IS NULL OR p_operator_identity<>btrim(p_operator_identity)
        OR p_reason IS NULL OR p_reason<>btrim(p_reason) OR length(p_reason)>256
@@ -1011,6 +1015,59 @@ BEGIN
     SELECT COALESCE(max(created_at)::text,'none') INTO reconciliation_watermark
       FROM public.account_reconciliation_runs WHERE pool_id=p_pool_id
         AND epoch_id=target_epoch.id AND operation_kind='RECONCILIATION';
+    SELECT COALESCE(sum(amount),0) INTO house_balance
+      FROM public.accounting_postings WHERE pool_id=p_pool_id
+       AND epoch_id=target_epoch.id AND account_scope='HOUSE'
+       AND account_key='HOUSE/RESERVE' AND asset=target_pool.asset;
+    IF target_epoch.tie_out_evidence->'capital_risk_policy'->>'house_reserve_floor'
+         !~ '^(0|[1-9][0-9]*)(\.[0-9]+)?$' THEN
+      RAISE EXCEPTION 'frozen HOUSE reserve policy is missing or invalid'
+        USING ERRCODE='23514';
+    END IF;
+    house_reserve_floor:=
+      (target_epoch.tie_out_evidence->'capital_risk_policy'->>'house_reserve_floor')::numeric;
+    FOR target IN SELECT item FROM jsonb_array_elements(p_targets) item
+                  ORDER BY (item->>'strategy_id') COLLATE "C" LOOP
+      SELECT COALESCE(sum(p.amount) FILTER(WHERE p.component='OPENING_ALLOCATION'),0),
+             COALESCE(sum(p.amount) FILTER(WHERE p.component='CAPITAL_TRANSFER'),0),
+             COALESCE(sum(p.amount) FILTER(WHERE p.component IN
+               ('TRADE_REALIZED_PNL','COMMISSION','FUNDING')),0)
+        INTO opening_journal,transfer_journal,trading_contribution
+        FROM public.accounting_postings p
+       WHERE p.pool_id=p_pool_id AND p.epoch_id=target_epoch.id
+         AND p.account_scope='STRATEGY'
+         AND p.account_key=target->>'strategy_id';
+      current_wallet:=opening_journal+transfer_journal+trading_contribution;
+      requested_target:=(target->>'target_realized_wallet')::numeric;
+      delta:=requested_target-current_wallet;
+      reduction_eligibility:=CASE WHEN delta<0 THEN
+        public._strategy_reservation_eligibility(
+          target_pool.pool_key,target->>'strategy_id',0) ELSE NULL END;
+      transfer_total:=transfer_total+delta;
+      economics:=economics||jsonb_build_array(jsonb_build_object(
+        'strategy_id',target->>'strategy_id',
+        'opening_allocation',opening_journal::text,
+        'net_transfers',transfer_journal::text,
+        'net_contributed_capital',(opening_journal+transfer_journal)::text,
+        'trading_contribution',trading_contribution::text,
+        'current_realized_wallet',current_wallet::text,
+        'requested_target',requested_target::text,
+        'computed_delta',delta::text,
+        'strategy_free_capital',reduction_eligibility->>'max_deployable'));
+    END LOOP;
+    SELECT jsonb_agg(item||jsonb_build_object(
+             'resulting_house',(house_balance-transfer_total)::text,
+             'free_capital_check',CASE
+               WHEN (item->>'computed_delta')::numeric>0 THEN
+                 house_balance-transfer_total>=house_reserve_floor
+               WHEN (item->>'computed_delta')::numeric<0 THEN
+                 COALESCE((item->>'strategy_free_capital')::numeric,0)>=
+                   -(item->>'computed_delta')::numeric
+               ELSE true END)
+             ORDER BY (item->>'strategy_id') COLLATE "C")
+      INTO economics FROM jsonb_array_elements(economics) item;
+    vector:=vector||jsonb_build_object(
+      'operator_identity',p_operator_identity,'economics',economics);
     INSERT INTO public.account_reconciliation_runs(
       pool_id,epoch_id,operation_kind,status,currency,asset,
       entry_authorization_enabled,lifecycle_state,operator_identity,
@@ -4480,7 +4537,7 @@ REVOKE ALL ON FUNCTION public.recover_symbol_risk_configuration(uuid,bigint,time
  FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION public.recover_orphaned_capital_reservation(
- p_reservation_id uuid,p_reason text
+ p_pool_id uuid,p_reservation_id uuid,p_operator_identity text,p_reason text
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $function$
@@ -4490,6 +4547,14 @@ DECLARE r public.capital_reservations%ROWTYPE;
         proven_surviving bigint:=0;
 BEGIN SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_reservation_id;
  IF NOT FOUND THEN RAISE EXCEPTION 'reservation is missing' USING ERRCODE='23503'; END IF;
+ IF r.pool_id IS DISTINCT FROM p_pool_id
+    OR p_operator_identity IS NULL
+    OR p_operator_identity IS DISTINCT FROM btrim(p_operator_identity)
+    OR octet_length(p_operator_identity) NOT BETWEEN 1 AND 128
+    OR p_reason IS NULL OR p_reason IS DISTINCT FROM btrim(p_reason)
+    OR octet_length(p_reason) NOT BETWEEN 1 AND 256 THEN
+  RAISE EXCEPTION 'reservation recovery identity is invalid' USING ERRCODE='23514';
+ END IF;
  PERFORM public.lock_accounting_pool_epoch(r.pool_id,r.epoch_id);
  SELECT * INTO c FROM public.strategy_instrument_claims WHERE claim_id=r.claim_id FOR UPDATE;
  PERFORM 1 FROM public.capital_reservations linked
@@ -4582,11 +4647,179 @@ BEGIN SELECT * INTO r FROM public.capital_reservations WHERE reservation_id=p_re
    released_at=NULL,note='surviving linked ownership is unproven or mixed',
    updated_at=clock_timestamp() WHERE claim_id=r.claim_id;
  END IF;
- RETURN jsonb_build_object('reservation_id',r.reservation_id,'state',r.state);
+ INSERT INTO public.nui_audit_log(source,actor,action,payload,result,detail)
+ VALUES('accounting_manager',p_operator_identity,'reservation_orphan_recovered',
+   jsonb_build_object('pool_id',p_pool_id,'reservation_id',r.reservation_id,
+     'reason',p_reason)::text,'succeeded',r.state);
+ RETURN jsonb_build_object('pool_id',p_pool_id,'reservation_id',r.reservation_id,
+   'state',r.state,'replayed',false);
 END
 $function$;
-ALTER FUNCTION public.recover_orphaned_capital_reservation(uuid,text) OWNER TO accounting_owner;
-REVOKE ALL ON FUNCTION public.recover_orphaned_capital_reservation(uuid,text) FROM PUBLIC;
+ALTER FUNCTION public.recover_orphaned_capital_reservation(uuid,uuid,text,text) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.recover_orphaned_capital_reservation(uuid,uuid,text,text) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION public.read_accounting_manager_health()
+RETURNS TABLE(
+ pool_id text,epoch_id text,eligibility_state text,epoch_state text,
+ snapshot_fetched_at timestamptz,income_covered_through timestamptz
+) LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+ SELECT pool.id::text,epoch.id::text,pool.eligibility_state,
+        epoch.state,snapshot.fetched_at,watermark.cursor_event_time
+ FROM public.accounting_pools pool
+ LEFT JOIN LATERAL(
+  SELECT candidate.id,candidate.state FROM public.accounting_epochs candidate
+  WHERE candidate.pool_id=pool.id AND candidate.state<>'CLOSED'
+  ORDER BY candidate.created_at DESC LIMIT 1) epoch ON true
+ LEFT JOIN LATERAL(
+  SELECT evidence.fetched_at FROM public.venue_account_snapshots evidence
+  WHERE evidence.pool_id=pool.id AND evidence.epoch_id=epoch.id
+  ORDER BY evidence.fetched_at DESC,evidence.id DESC LIMIT 1) snapshot ON true
+ LEFT JOIN public.accounting_ingestion_watermarks watermark
+  ON watermark.pool_id=pool.id
+  AND watermark.source_endpoint=CASE pool.pool_kind
+   WHEN 'FUTURES' THEN 'binance_fapi_v1_income'
+   ELSE 'binance_sapi_v1_asset_dividend' END
+ WHERE pool.asset='USDT'
+ ORDER BY pool.pool_key COLLATE "C"
+$function$;
+ALTER FUNCTION public.read_accounting_manager_health() OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.read_accounting_manager_health()
+ FROM PUBLIC,strategy_user,accounting_manager,accounting_coordinator;
+
+CREATE OR REPLACE FUNCTION public.read_capital_reservation_health(p_pool_id uuid)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+WITH pool_epoch AS (
+ SELECT p.id pool_id,p.pool_key,p.pool_kind,p.asset,p.eligibility_state,e.id epoch_id,
+        e.state epoch_state,e.capital_adjustment_version,e.capital_adjustment_hash,
+        e.tie_out_evidence
+ FROM public.accounting_pools p
+ LEFT JOIN public.accounting_epochs e ON e.pool_id=p.id AND e.state<>'CLOSED'
+ WHERE p.id=p_pool_id
+ ORDER BY e.created_at DESC LIMIT 1
+), latest_reconciliation AS (
+ SELECT r.* FROM pool_epoch pe LEFT JOIN LATERAL(
+  SELECT x.* FROM public.account_reconciliation_runs x
+  WHERE x.pool_id=pe.pool_id AND x.epoch_id=pe.epoch_id
+    AND x.operation_kind='RECONCILIATION'
+  ORDER BY x.created_at DESC LIMIT 1) r ON true
+), house AS (
+ SELECT COALESCE(sum(po.amount),0) house_balance
+ FROM pool_epoch pe LEFT JOIN public.accounting_postings po
+  ON po.pool_id=pe.pool_id AND po.epoch_id=pe.epoch_id
+  AND po.account_scope='HOUSE' AND po.account_key='HOUSE/RESERVE'
+  AND po.asset=pe.asset
+), pool_reservations AS (
+ SELECT COALESCE(sum(r.held_quantity+r.committed_quantity) FILTER(
+  WHERE r.binance_reflected_at IS NULL OR r.state='EXPIRED_BLOCKED'),0) unreflected
+ FROM pool_epoch pe LEFT JOIN public.capital_reservations r
+  ON r.pool_id=pe.pool_id AND r.epoch_id=pe.epoch_id
+  AND r.state<>'RELEASED' AND r.reservation_asset='USDT'
+), trading AS (
+ SELECT po.account_key strategy_id,
+  COALESCE(sum(po.amount) FILTER(WHERE po.component IN
+    ('TRADE_REALIZED_PNL','COMMISSION','FUNDING')),0) trading_contribution
+ FROM pool_epoch pe JOIN public.accounting_postings po
+  ON po.pool_id=pe.pool_id AND po.epoch_id=pe.epoch_id
+ WHERE po.account_scope='STRATEGY' GROUP BY po.account_key
+), reservations AS (
+ SELECT r.strategy_id,COALESCE(sum(r.held_quantity),0) held,
+  COALESCE(sum(r.committed_quantity),0) committed,
+  jsonb_agg(jsonb_build_object(
+   'reservation_id',r.reservation_id,'state',r.state,
+   'held',r.held_quantity::text,'committed',r.committed_quantity::text,
+   'block_reason',r.block_reason,
+   'orphan_recovery_candidate',(
+     r.state IN('EXPIRED_BLOCKED','RELEASE_PENDING')
+     AND r.committed_quantity=0
+     AND EXISTS(SELECT 1 FROM public.order_events terminal
+       WHERE terminal.pool_id=r.pool_id AND terminal.epoch_id=r.epoch_id
+        AND terminal.strategy_id=r.strategy_id
+        AND terminal.instrument_id=r.instrument_id
+        AND terminal.client_order_id=r.client_order_id
+        AND terminal.venue_order_id IS NOT DISTINCT FROM r.venue_order_id
+        AND terminal.event_type IN
+          ('CANCELED','CANCELLED','REJECTED','DENIED','EXPIRED'))
+     AND NOT EXISTS(SELECT 1 FROM public.order_events fill
+       WHERE fill.pool_id=r.pool_id AND fill.epoch_id=r.epoch_id
+        AND fill.strategy_id=r.strategy_id
+        AND fill.instrument_id=r.instrument_id
+        AND fill.client_order_id=r.client_order_id
+        AND fill.event_type='FILLED')))
+   ORDER BY r.reservation_id) reservation_health
+ FROM pool_epoch pe JOIN public.capital_reservations r
+  ON r.pool_id=pe.pool_id AND r.epoch_id=pe.epoch_id AND r.state<>'RELEASED'
+ GROUP BY r.strategy_id
+), strategies AS (
+ SELECT a.strategy_id,a.opening_allocation,a.approved_capital_transfers,
+  a.frozen_safety_buffer_pct,
+  COALESCE(t.trading_contribution,0) trading_contribution,
+  COALESCE(rs.held,0) held,COALESCE(rs.committed,0) committed,
+  COALESCE(rs.reservation_health,'[]'::jsonb) reservation_health,
+  CASE WHEN lr.status='HEALTHY' AND v.freshness_state='FRESH'
+    AND lr.source_fresh_at IS NOT DISTINCT FROM v.fetched_at
+    AND v.fetched_at>=clock_timestamp()-interval '30 seconds'
+    AND v.source_event_time>=clock_timestamp()-interval '30 seconds'
+    AND v.fetched_at<=clock_timestamp()+interval '1 second'
+    AND v.source_event_time<=clock_timestamp()+interval '1 second'
+    AND pe.tie_out_evidence->'capital_risk_policy'->>'house_reserve_floor'
+        ~'^(0|[1-9][0-9]*)(\.[0-9]+)?$'
+    AND h.house_balance>=(pe.tie_out_evidence->'capital_risk_policy'->>
+                          'house_reserve_floor')::numeric
+   THEN greatest(0,least(
+    a.opening_allocation+a.approved_capital_transfers+
+      COALESCE(t.trading_contribution,0)+least(COALESCE(v.total_unrealized_profit,0),0)-
+      COALESCE(rs.held,0)-COALESCE(rs.committed,0)-
+      greatest(a.opening_allocation+a.approved_capital_transfers+
+               COALESCE(t.trading_contribution,0),0)*a.frozen_safety_buffer_pct/100,
+    (CASE pe.pool_kind WHEN 'FUTURES' THEN v.available_balance ELSE v.spot_free END)-
+      (pe.tie_out_evidence->'capital_risk_policy'->>'house_reserve_floor')::numeric-
+      pr.unreflected)) END max_deployable,
+  CASE WHEN lr.status IS DISTINCT FROM 'HEALTHY'
+       THEN 'reconciliation is not healthy'
+       WHEN v.freshness_state IS DISTINCT FROM 'FRESH'
+       THEN 'authoritative balance snapshot is stale or incomplete' END block_reason,
+  least(COALESCE(v.total_unrealized_profit,0),0) downside_unrealized_pnl
+ FROM pool_epoch pe
+ JOIN public.strategy_capital_allocations a
+  ON a.pool_id=pe.pool_id AND a.epoch_id=pe.epoch_id
+  AND a.activation_state IN('ACTIVE','SHADOW')
+ LEFT JOIN trading t ON t.strategy_id=a.strategy_id
+ LEFT JOIN reservations rs ON rs.strategy_id=a.strategy_id
+ LEFT JOIN latest_reconciliation lr ON true
+ LEFT JOIN public.venue_account_snapshots v
+  ON v.id=lr.source_snapshot_id AND v.pool_id=pe.pool_id AND v.epoch_id=pe.epoch_id
+ CROSS JOIN house h CROSS JOIN pool_reservations pr
+)
+SELECT jsonb_build_object(
+ 'pool_id',pe.pool_id,'pool_key',pe.pool_key,'epoch_id',pe.epoch_id,
+ 'epoch_state',pe.epoch_state,'pool_eligibility',pe.eligibility_state,
+ 'capital_version',pe.capital_adjustment_version,
+ 'capital_hash',pe.capital_adjustment_hash,
+ 'source_fresh_at',lr.source_fresh_at,
+ 'block_reason',CASE WHEN lr.status IS DISTINCT FROM 'HEALTHY'
+                     THEN 'reconciliation is not healthy' END,
+ 'strategies',COALESCE((SELECT jsonb_agg(jsonb_build_object(
+   'strategy_id',s.strategy_id,
+   'opening_allocation',s.opening_allocation::text,
+   'net_transfers',s.approved_capital_transfers::text,
+   'net_contributed_capital',(s.opening_allocation+s.approved_capital_transfers)::text,
+   'trading_contribution',s.trading_contribution::text,
+   'realized_wallet',(s.opening_allocation+s.approved_capital_transfers+
+                      s.trading_contribution)::text,
+   'downside_unrealized_pnl',s.downside_unrealized_pnl::text,
+   'held',s.held::text,'committed',s.committed::text,
+   'max_deployable',s.max_deployable::text,
+   'block_reason',s.block_reason,
+   'reservations',s.reservation_health)
+   ORDER BY s.strategy_id COLLATE "C") FROM strategies s),'[]'::jsonb))
+FROM pool_epoch pe LEFT JOIN latest_reconciliation lr ON true
+$function$;
+ALTER FUNCTION public.read_capital_reservation_health(uuid) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.read_capital_reservation_health(uuid) FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION public.read_strategy_reservation_bootstrap(
  p_pool_key text,p_strategy_id text
@@ -4837,9 +5070,20 @@ GRANT EXECUTE ON FUNCTION public.create_capital_adjustment_preview(uuid,text,tex
  public.execute_capital_adjustment(uuid,uuid,text,text,text,jsonb),
  public.fail_capital_adjustment_preview(uuid,uuid,text,text,text),
  public.read_capital_adjustment_preview(uuid),
- public.recover_orphaned_capital_reservation(uuid,text),
  public.recover_symbol_risk_configuration(uuid,bigint,timestamptz,text)
  TO accounting_manager;
+GRANT EXECUTE ON FUNCTION public.recover_orphaned_capital_reservation(uuid,uuid,text,text)
+ TO accounting_manager;
+GRANT EXECUTE ON FUNCTION public.read_capital_reservation_health(uuid)
+ TO accounting_manager;
+DO $do$
+BEGIN
+ IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='relay_rw') THEN
+  EXECUTE 'GRANT EXECUTE ON FUNCTION public.read_capital_reservation_health(uuid) TO relay_rw';
+  EXECUTE 'GRANT EXECUTE ON FUNCTION public.read_accounting_manager_health() TO relay_rw';
+ END IF;
+END
+$do$;
 """)
 
 
@@ -4900,11 +5144,40 @@ DROP TRIGGER trg_protect_strategy_entry_authority_evidence
 DROP FUNCTION public.protect_strategy_entry_authority_evidence();
 DROP FUNCTION public.read_strategy_capital_snapshot(text,text);
 DROP FUNCTION public.read_strategy_reservation_bootstrap(text,text);
+DROP FUNCTION public.read_capital_reservation_health(uuid);
+CREATE OR REPLACE FUNCTION public.read_accounting_manager_health()
+RETURNS TABLE(
+ pool_id text,epoch_id text,eligibility_state text,epoch_state text,
+ snapshot_fetched_at timestamptz,income_covered_through timestamptz
+) LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+ SELECT pool.id::text,epoch.id::text,pool.eligibility_state,
+        epoch.state AS epoch_state,snapshot.fetched_at,
+        watermark.cursor_event_time
+ FROM public.accounting_pools pool
+ LEFT JOIN LATERAL(
+  SELECT candidate.id,candidate.state FROM public.accounting_epochs candidate
+  WHERE candidate.pool_id=pool.id AND candidate.state<>'CLOSED'
+  ORDER BY candidate.created_at DESC LIMIT 1) epoch ON true
+ LEFT JOIN LATERAL(
+  SELECT evidence.fetched_at FROM public.venue_account_snapshots evidence
+  WHERE evidence.pool_id=pool.id AND evidence.epoch_id=epoch.id
+  ORDER BY evidence.fetched_at DESC,evidence.id DESC LIMIT 1) snapshot ON true
+ LEFT JOIN public.accounting_ingestion_watermarks watermark
+  ON watermark.pool_id=pool.id
+  AND watermark.source_endpoint='binance_fapi_v1_income'
+ WHERE pool.pool_kind='FUTURES' AND pool.asset='USDT'
+ ORDER BY pool.updated_at DESC LIMIT 1
+$function$;
+ALTER FUNCTION public.read_accounting_manager_health() OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.read_accounting_manager_health()
+ FROM PUBLIC,strategy_user,accounting_manager,accounting_coordinator;
 DROP FUNCTION public.read_capital_reservation_reconciliation_candidates(uuid,uuid);
 DROP FUNCTION public.finalize_strategy_reservation_terminal(uuid);
 DROP FUNCTION public.reflect_strategy_reservation_from_reconciliation(uuid);
 DROP FUNCTION public._capital_reservation_reconciliation_proof(uuid);
-DROP FUNCTION public.recover_orphaned_capital_reservation(uuid,text);
+DROP FUNCTION public.recover_orphaned_capital_reservation(uuid,uuid,text,text);
 DROP FUNCTION public.recover_symbol_risk_configuration(uuid,bigint,timestamptz,text);
 DROP FUNCTION public.read_symbol_risk_configuration_release_candidates(
  uuid,uuid,timestamptz);

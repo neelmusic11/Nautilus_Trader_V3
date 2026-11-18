@@ -138,10 +138,17 @@ def _exact_money(value) -> str | None:
 
 
 def _build_strategy_accounting_payload(
-    rows: list[dict], *, strategy_accounting_mode: str
+    rows: list[dict], *, strategy_accounting_mode: str,
+    capital_reservation_mode: str = "off",
+    display_max_age_seconds: int = 30,
+    reservation_health: dict | None = None,
+    now: datetime | None = None,
 ) -> dict:
     """Adapt the protected projection without converting authority to float."""
     mode = str(strategy_accounting_mode or "off").strip().lower()
+    reservation_mode = str(capital_reservation_mode or "off").strip().lower()
+    if reservation_mode not in {"off", "observe", "enforce"}:
+        reservation_mode = "off"
     strategy_rows = [dict(row) for row in rows if row.get("row_kind") == "STRATEGY"]
     metadata = next(
         (dict(row) for row in rows if row.get("row_kind") == "POOL_STATUS"),
@@ -151,10 +158,42 @@ def _build_strategy_accounting_payload(
     coverage_ready = coverage_status not in {
         None, "UNREALIZED_AND_DEPLOYED_UNAVAILABLE"
     }
-    database_ready = bool(metadata.get("projection_display_ready")) and coverage_ready
+    projection_as_of = metadata.get("projection_as_of")
+    projection_time = None
+    if isinstance(projection_as_of, datetime):
+        projection_time = projection_as_of
+    elif isinstance(projection_as_of, str):
+        try:
+            projection_time = datetime.fromisoformat(
+                projection_as_of.replace("Z", "+00:00")
+            )
+        except ValueError:
+            projection_time = None
+    current_time = now or datetime.now(timezone.utc)
+    if current_time.tzinfo is None:
+        current_time = current_time.replace(tzinfo=timezone.utc)
+    if projection_time is not None and projection_time.tzinfo is None:
+        projection_time = projection_time.replace(tzinfo=timezone.utc)
+    projection_age = (
+        (current_time - projection_time.astimezone(timezone.utc)).total_seconds()
+        if projection_time is not None else None
+    )
+    projection_fresh = (
+        projection_age is not None
+        and -1 <= projection_age <= display_max_age_seconds
+    )
+    database_ready = (
+        bool(metadata.get("projection_display_ready"))
+        and coverage_ready
+        and projection_fresh
+    )
     reason = metadata.get("projection_unavailable_reason")
     if not coverage_ready:
         reason = "unrealized and deployed capital sources are not authoritative"
+    elif projection_time is None:
+        reason = "strategy accounting projection timestamp is unavailable"
+    elif not projection_fresh:
+        reason = "strategy accounting projection is stale"
     if mode == "off":
         status = "off"
         reason = "strategy accounting mode is off"
@@ -180,6 +219,11 @@ def _build_strategy_accounting_payload(
         "pnl_7d", "current_capital", "marked_equity",
     )
     strategies = []
+    health_by_strategy = {
+        str(item.get("strategy_id")): item
+        for item in (reservation_health or {}).get("strategies", [])
+        if isinstance(item, dict) and item.get("strategy_id")
+    }
     for row in strategy_rows:
         item = {
             "strategy_id": row.get("strategy_id"),
@@ -210,7 +254,7 @@ def _build_strategy_accounting_payload(
             "risk_capital_contract": "reporting_only_not_risk_capital",
         }
         for field in money_fields:
-            item[field] = _exact_money(row.get(field))
+            item[field] = _exact_money(row.get(field)) if authoritative else None
         item.update({
             "allocated_capital": item["frozen_allocated_budget"],
             "capital_deployed": None,
@@ -223,6 +267,23 @@ def _build_strategy_accounting_payload(
             "current_capital": item["realized_wallet"],
             "marked_equity": None,
         })
+        health = health_by_strategy.get(str(item["strategy_id"]))
+        item.update({
+            "net_transfers": health.get("net_transfers") if health else None,
+            "net_contributed_capital": (
+                health.get("net_contributed_capital") if health else None
+            ),
+            "trading_contribution": (
+                health.get("trading_contribution") if health else None
+            ),
+            "downside_unrealized_pnl": (
+                health.get("downside_unrealized_pnl") if health else None
+            ),
+            "held_capital": health.get("held") if health else None,
+            "committed_capital": health.get("committed") if health else None,
+            "max_deployable": health.get("max_deployable") if health else None,
+            "reservation_health": health.get("reservations") if health else None,
+        })
         strategies.append(item)
 
     total_fields = (
@@ -233,7 +294,10 @@ def _build_strategy_accounting_payload(
     totals: dict[str, object] = {}
     for field in total_fields:
         values = [_exact_decimal(item.get(field)) for item in strategies]
-        totals[field] = _exact_money(sum((value for value in values if value is not None), Decimal(0)))
+        totals[field] = (
+            _exact_money(sum((value for value in values if value is not None), Decimal(0)))
+            if authoritative else None
+        )
     for field in compatibility_money:
         totals.setdefault(field, None)
     totals.update({
@@ -246,7 +310,8 @@ def _build_strategy_accounting_payload(
         "authority": "strategy_allocation_truth" if authoritative else "shadow_only",
     })
     strategy_accounting = {
-        "mode": mode, "status": status, "reason": reason,
+        "mode": mode, "reservation_mode": reservation_mode,
+        "status": status, "reason": reason,
         "display_ready": authoritative, "authoritative": authoritative,
         "pool": ({
             "key": metadata.get("pool_key"), "kind": metadata.get("pool_kind"),
@@ -258,6 +323,12 @@ def _build_strategy_accounting_payload(
         "coverage_status": metadata.get("coverage_status"),
         "unattributed_balance": _exact_money(metadata.get("unattributed_balance")),
         "rounding_balance": _exact_money(metadata.get("rounding_balance")),
+        "projection_as_of": (
+            projection_time.astimezone(timezone.utc).isoformat()
+            if projection_time is not None else None
+        ),
+        "display_max_age_seconds": display_max_age_seconds,
+        "reservation_health": reservation_health,
     }
     return {"strategy_accounting": strategy_accounting, "summary": totals, "strategies": strategies}
 
@@ -1002,6 +1073,7 @@ def get_capital_summary(
     _require_usdt_currency(currency)
     settings = get_settings()
     strategy_mode = str(getattr(settings, "strategy_accounting_mode", "off"))
+    reservation_mode = str(getattr(settings, "capital_reservation_mode", "off"))
     if _mgr._pg_conn is None:
         raise HTTPException(status_code=503, detail="PostgreSQL not configured")
     try:
@@ -1018,6 +1090,7 @@ def get_capital_summary(
                 )
                 legacy_rows = [dict(row) for row in cur.fetchall()]
         strategy_rows = []
+        reservation_health_by_pool: dict[str, dict] = {}
         if strategy_mode != "off" and _mgr._pg_accounting_conn is not None:
             with _mgr._pg_accounting_conn.connection() as accounting_conn:
                 with accounting_conn.cursor(
@@ -1028,6 +1101,23 @@ def get_capital_summary(
                         ("USDT", None, pool),
                     )
                     strategy_rows = [dict(row) for row in cur.fetchall()]
+                    cur.execute("SELECT * FROM public.read_accounting_manager_health()")
+                    pool_health_rows = [dict(row) for row in cur.fetchall()]
+                    for pool_health in pool_health_rows:
+                        pool_id = pool_health.get("pool_id")
+                        if not pool_id:
+                            continue
+                        cur.execute(
+                            "SELECT public.read_capital_reservation_health(%s::uuid)",
+                            (pool_id,),
+                        )
+                        health_row = cur.fetchone()
+                        health = (
+                            dict(health_row)["read_capital_reservation_health"]
+                            if health_row else None
+                        )
+                        if isinstance(health, dict) and health.get("pool_key"):
+                            reservation_health_by_pool[str(health["pool_key"])] = health
         if pool is not None and strategy_mode != "off" and not strategy_rows:
             raise HTTPException(status_code=422, detail="Unknown accounting pool")
         legacy = _build_legacy_capital_payload(legacy_rows)
@@ -1051,7 +1141,8 @@ def get_capital_summary(
         if strategy_mode == "off":
             current = {
                 "strategy_accounting": {
-                    "mode": "off", "status": "off", "reason": None,
+                    "mode": "off", "reservation_mode": reservation_mode,
+                    "status": "off", "reason": None,
                     "display_ready": False, "authoritative": False,
                     "pool": None, "epoch": None, "coverage_status": None,
                     "unattributed_balance": None, "rounding_balance": None,
@@ -1059,8 +1150,33 @@ def get_capital_summary(
                 **legacy,
             }
         else:
+            metadata = next(
+                (row for row in strategy_rows if row.get("row_kind") == "POOL_STATUS"),
+                strategy_rows[0] if strategy_rows else {},
+            )
+            selected_health = reservation_health_by_pool.get(
+                str(metadata.get("pool_key") or "")
+            )
+            projection_as_of = (
+                selected_health.get("source_fresh_at")
+                if selected_health else None
+            )
+            if isinstance(projection_as_of, datetime):
+                projection_as_of = projection_as_of.isoformat()
+            for row in strategy_rows:
+                row["projection_as_of"] = projection_as_of
             current = _build_strategy_accounting_payload(
-                strategy_rows, strategy_accounting_mode=strategy_mode
+                strategy_rows,
+                strategy_accounting_mode=strategy_mode,
+                capital_reservation_mode=reservation_mode,
+                display_max_age_seconds=(
+                    getattr(
+                        settings,
+                        "strategy_accounting_display_max_age_seconds",
+                        30,
+                    )
+                ),
+                reservation_health=selected_health,
             )
         return {
             "currency": "USDT",

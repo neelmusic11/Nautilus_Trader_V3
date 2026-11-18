@@ -153,6 +153,16 @@ class Settings(BaseModel):
             "Reads STRATEGY_ACCOUNTING_MODE and fails validation on any other value."
         ),
     )
+    strategy_accounting_display_max_age_seconds: int = Field(
+        default=30,
+        ge=1,
+        le=30,
+        description=(
+            "Maximum client lifetime for an authoritative strategy-capital "
+            "projection. Reads STRATEGY_ACCOUNTING_DISPLAY_MAX_AGE_SECONDS; "
+            "defaults to the frozen 30-second source-freshness boundary."
+        ),
+    )
     capital_reservation_mode: Literal["off", "observe", "enforce"] = Field(
         default="off",
         description=(
@@ -315,6 +325,12 @@ class Settings(BaseModel):
             if "STRATEGY_ACCOUNTING_MODE" in os.environ
             else "off"
         )
+        strategy_accounting_display_max_age_seconds = _strict_bounded_int_env(
+            "STRATEGY_ACCOUNTING_DISPLAY_MAX_AGE_SECONDS",
+            default=30,
+            minimum=1,
+            maximum=30,
+        )
         capital_reservation_mode = (
             os.environ["CAPITAL_RESERVATION_MODE"].strip().lower()
             if "CAPITAL_RESERVATION_MODE" in os.environ
@@ -343,6 +359,9 @@ class Settings(BaseModel):
             accounting_mode=accounting_mode,  # type: ignore[arg-type]
             accounting_ledger_mode=accounting_ledger_mode,  # type: ignore[arg-type]
             strategy_accounting_mode=strategy_accounting_mode,  # type: ignore[arg-type]
+            strategy_accounting_display_max_age_seconds=(
+                strategy_accounting_display_max_age_seconds
+            ),
             capital_reservation_mode=capital_reservation_mode,  # type: ignore[arg-type]
             risk_timezone=(os.environ.get("RISK_TIMEZONE", "UTC") or "UTC").strip(),
             accounting_pool_kind=accounting_pool_kind,  # type: ignore[arg-type]
@@ -400,6 +419,21 @@ def _int_env(name: str, *, default: int) -> int:
             name, raw, default,
         )
         return default
+
+
+def _strict_bounded_int_env(
+    name: str, *, default: int, minimum: int, maximum: int,
+) -> int:
+    """Read a canonical bounded integer; explicit invalid input fails closed."""
+    if name not in os.environ:
+        return default
+    raw = os.environ[name]
+    if not raw or raw != raw.strip() or not raw.isascii() or not raw.isdecimal():
+        raise ValueError(f"{name} must be a canonical integer")
+    value = int(raw)
+    if not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return value
 
 
 @lru_cache(maxsize=1)

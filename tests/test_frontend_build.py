@@ -131,9 +131,9 @@ class TestSourceFiles:
         assert "Capital summary diagnostic payload is unavailable" in app
         assert "Known realized subtotal" in app
         assert "strategyWallet" not in data
-        assert 'apiFetch("/api/v1/reports/capital-summary")' in data
+        assert 'apiFetch("/api/v1/reports/capital-summary", {timeout: 10000})' in data
 
-    def test_capital_summary_loading_fails_closed_before_legacy_fallback(self):
+    def test_capital_summary_loading_and_failure_never_enable_legacy_fallback(self):
         app_path = os.path.join(SRC_DIR, "components", "v3_app.jsx")
         dist_path = os.path.join(DIST_DIR, "v3_app.js")
         data_path = os.path.join(SRC_DIR, "data", "nt_data.js")
@@ -146,25 +146,134 @@ class TestSourceFiles:
 
         assert "capitalSummary: null" in data
         assert "Null means no capital-summary response object is retained" in data
-        assert "fallback also requires capitalSummaryLoading=false" in data
+        assert "Strategy-money cards never use legacy store fallback" in data
         assert "capitalSummaryLoading: true" in data
-        loading_transition = (
-            "if (window.NTStore.capitalSummary == null &&\n"
-            "        window.NTStore.capitalSummaryLoading === false) {\n"
-            "      window.NTStore.capitalSummaryLoading = true;\n"
-            "      if (window._ntForceUpdate) window._ntForceUpdate();\n"
-            "    }"
-        )
-        assert loading_transition in data
-        assert data.count("window.NTStore.capitalSummaryLoading = false;") >= 3
-        assert "window.NTStore.capitalSummary = null;" in data
+        assert "window.NTStore.capitalSummaryLoading = true;" in data
+        assert data.count("window.NTStore.capitalSummaryLoading = false;") >= 2
+        assert "_markCapitalSummaryUnavailable" in data
         assert "[NTData] capital-summary:" in data
-        fallback_gate = (
-            "const allowLegacyStoreFallback = !hasCapitalSummary "
-            "&& NTStore.capitalSummaryLoading === false;"
-        )
-        assert fallback_gate in app
-        assert fallback_gate in dist
+        assert "allowLegacyStoreFallback" not in app
+        assert "allowLegacyStoreFallback" not in dist
+
+    def test_task45_capital_summary_authority_is_monotonic_bounded_and_ages_client_side(self):
+        """Task 4.5 keeps one store/poller while making authority revocable."""
+        app_path = os.path.join(SRC_DIR, "components", "v3_app.jsx")
+        app_dist_path = os.path.join(DIST_DIR, "v3_app.js")
+        data_path = os.path.join(SRC_DIR, "data", "nt_data.js")
+        with open(app_path) as f:
+            app = f.read()
+        with open(app_dist_path) as f:
+            app_dist = f.read()
+        with open(data_path) as f:
+            data = f.read()
+
+        for contract in (
+            "capitalSummaryGeneration: 0",
+            "capitalSummaryReceivedAt: null",
+            "capitalSummaryUnavailableReason:",
+            "_capitalSummaryRequestGeneration",
+            "_capitalSummaryIsFresh",
+            "_markCapitalSummaryUnavailable",
+            "timeout: 10000",
+            "projection_as_of",
+            "display_max_age_seconds",
+        ):
+            assert contract in data
+        assert "requestGeneration !== _capitalSummaryRequestGeneration" in data
+        assert "capitalSummaryGeneration = requestGeneration" in data
+        assert "window._ntForceUpdate" in data
+        assert "NTData._capitalSummaryIsFresh = _capitalSummaryIsFresh" in data
+
+        agg = app[app.index("function AggKpi"):app.index("function StrategyWalletsPanel")]
+        assert "allowLegacyStoreFallback" not in agg
+        for unsafe in (
+            "NTStore.strategies.reduce((a,s)=>a+s.pnlUnrealised,0)",
+            "NTStore.strategies.reduce((a,s)=>a+s.pnlRealisedToday,0)",
+            "agg.aggPnl7d",
+            "s.initEquity",
+            "usedByStrat",
+        ):
+            assert unsafe not in agg
+        for contract in (
+            "_capitalSummaryIsFresh",
+            "display_ready",
+            "authoritative",
+            "projection_as_of",
+        ):
+            assert contract in app
+            assert contract in app_dist
+
+    def test_task45_reuses_existing_accounting_panel_and_confirm_dialog(self):
+        app_path = os.path.join(SRC_DIR, "components", "v3_app.jsx")
+        ext_path = os.path.join(SRC_DIR, "components", "v3_ext.jsx")
+        ext_dist_path = os.path.join(DIST_DIR, "v3_ext.js")
+        data_path = os.path.join(SRC_DIR, "data", "nt_data.js")
+        with open(app_path) as f:
+            app = f.read()
+        with open(ext_path) as f:
+            ext = f.read()
+        with open(ext_dist_path) as f:
+            ext_dist = f.read()
+        with open(data_path) as f:
+            data = f.read()
+
+        assert app.count("function ConfirmDialog") == 1
+        assert "function CapitalAdjustmentModal" not in app + ext
+        assert "capitalAdjustmentStore" not in data
+        for contract in (
+            "previewCapitalAdjustment",
+            "executeCapitalAdjustment",
+            "recoverCapitalReservation",
+            "/capital-adjustments/preview",
+            "/capital-adjustments/execute",
+            "/reservations/",
+        ):
+            assert contract in data
+        for contract in (
+            'data-testid="capital-adjustment-controls"',
+            'data-testid="reservation-health"',
+            "Fixed opening",
+            "Net contributed",
+            "Trading contribution",
+            "Held",
+            "Committed",
+            "Max deployable",
+            "Prepare HOUSE capital",
+            "manual external withdrawal",
+            "reservation_mode",
+            "Reservation health unavailable",
+        ):
+            assert contract in ext
+            assert contract.replace('data-testid="', '').replace('"', '') in ext_dist
+        for contract in ('reservationMode === "enforce"', "capitalOperationsReady"):
+            assert contract in ext
+            assert contract in ext_dist
+        for contract in (
+            "accountingResetPoolId",
+            "capitalPoolId = reservationHealth && reservationHealth.pool_id",
+            "capitalPanelPoolId = capitalPoolId || accountingResetPoolId",
+            "strategyAccounting.pool && strategyAccounting.pool.key",
+        ):
+            assert contract in ext
+            assert contract in ext_dist
+        assert "_accountingPoolId:capitalPoolId" in ext
+        assert "_accountingPoolId: capitalPoolId" in ext_dist
+        assert "_capitalAdjustmentAction" in app
+        assert "_reservationRecoveryAction" in app
+
+    def test_task45_db_ui_fixture_pins_bounded_reservation_contract(self):
+        fixture_path = os.path.join(REPO_ROOT, "tests", "ui", "manager_db_fixture_server.py")
+        spec_path = os.path.join(REPO_ROOT, "tests", "ui", "accounting_strategy_wallets_manager.spec.js")
+        with open(fixture_path) as f:
+            fixture = f.read()
+        with open(spec_path) as f:
+            spec = f.read()
+
+        assert '"capital_reservation_mode": settings.capital_reservation_mode' in fixture
+        assert '"strategy_accounting_display_max_age_seconds"' in fixture
+        assert "settings.strategy_accounting_display_max_age_seconds" in fixture
+        assert 'CAPITAL_RESERVATION_MODE: "enforce"' in spec
+        assert 'STRATEGY_ACCOUNTING_DISPLAY_MAX_AGE_SECONDS: "30"' in spec
 
     def test_legacy_diagnostics_fail_closed_independently_of_api_normalization(self):
         app_path = os.path.join(SRC_DIR, "components", "v3_app.jsx")
@@ -173,7 +282,8 @@ class TestSourceFiles:
 
         assert "const coverageCountOrNull" in app
         assert 'typeof value !== "number" && typeof value !== "string"' in app
-        assert "const displayedDiagnosticNum" in app
+        assert "const capNum = (k) => strategyCardsAvailable" in app
+        assert "const candidateReal = capReal;" in app
         assert "Closed PnL coverage unavailable" in app
         assert "Unknown closed count unavailable" in app
         assert "Rolling 7d unknown count unavailable" in app
