@@ -22,6 +22,11 @@
 - [x] Existing strategy regime logic may select leverage below `3x`; preparation must not force every strategy to use exactly `3x`.
 - [x] No signed exchange read, order cancellation, position close, demo reset, database reset/migration, container recreation, mode change, `latest` retag, or deployment occurs during offline preparation.
 - [x] The dirty runtime worktree and protected evidence remain untouched; deployment consumes reviewed artifacts and separately backed-up ignored overlays.
+- [x] Standing operator pre-approval for every reviewed Phase 4 and Phase 5
+  demo step is recorded in
+  `2026-11-19-binance-accounting-phase4-phase5-standing-authorization.md`.
+  This removes repeat approval prompts but does not waive any evidence gate or
+  stop condition.
 
 ## Chunk 1: Reconcile startup and release scope
 
@@ -116,7 +121,12 @@
 - [x] Commit the reviewed preparation evidence only after both reviews are clean.
 - [x] Stop and ask the operator to reset the Binance demo account.
 
-## Post-reset gate — deliberately not authorized by this plan
+## Post-reset gate — subsequently authorized by the standing record
+
+The preparation plan itself stopped at this boundary. The operator's later
+standing authorization now covers the reviewed post-reset Phase 4 and Phase 5
+demo steps, subject to every gate below and the authorization record's stop
+conditions.
 
 - [x] Operator confirms the Binance demo reset is complete.
 - [x] Run fresh signed read-only proof of balance, flat positions, and zero open orders. The proof found `5000 USDT` Futures, `5000 USDT` Spot, zero Futures positions, zero Futures/Spot orders, and the expected unselected default `5000 USDC` booked to HOUSE rather than strategy capital.
@@ -131,4 +141,7 @@
 - [ ] Activate a new reconciled epoch with the exact six-strategy vector and HOUSE residual.
 - [ ] Start in `STRATEGY_ACCOUNTING_MODE=shadow` and `CAPITAL_RESERVATION_MODE=observe`.
 - [ ] Complete at least 24 hours plus one funding event before any enforce canary.
-- [ ] Require a separate operator checkpoint before `enforce` or any capital adjustment.
+- [x] Apply the standing operator pre-approval before `enforce` or a reviewed
+  capital adjustment only after every immediately preceding evidence gate
+  passes; stop and request input on any discrepancy rather than asking for the
+  same approval again.

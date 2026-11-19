@@ -26,7 +26,11 @@
 - Execute Task 0, release-lane/default-off/reuse, Tasks 3.1–3.5, and final review sequentially. Build/test the exact core wheel in Task 3.1 and again at final verification.
 - Apply the supplied mandatory screenshot chain and existing Playwright patterns to UI work; the expected standalone protocol path was absent at startup.
 
-## Authorization Boundary
+## Historical Phase 3 Authorization Boundary
+
+This boundary governed the original Phase 3 session. It is superseded for the
+reviewed Binance-demo Phase 4 and Phase 5 work by the 2026-11-19 standing
+authorization below; its technical release preconditions remain mandatory.
 
 - Authorized: local implementation, tests, documentation, and review.
 - Forbidden: `display` activation, signed Binance reads, any reset, deployment, Binance mutation, and Phase 4 reservations/claims/enforcement.
@@ -57,3 +61,21 @@
 - A signed post-reset balance below `2400 USDT`, any open position/order, stale evidence, wrong strategy roster, or vector mismatch blocks activation.
 - The dirty runtime worktree and its protected changes must not be reset, checked out, overwritten or staged as part of deployment preparation.
 - Task 4.7 stops again before signed reads, reset, backup/migration, operational overlay mutation, service recreation, `observe`, `display`, `enforce`, or canary actions.
+
+## Phase 4 and Phase 5 standing authorization — 2026-11-19
+
+- The operator has pre-approved all reviewed Phase 4 and Phase 5 steps for the
+  Binance demo environment, including reviewed demo orders and rollback
+  cancellation/closure. This changes the approval boundary, not the technical
+  risk classification or stop conditions.
+- Every backup, migration, artifact, asset, signed-state, conservation,
+  reconciliation, exposure, reservation, canary and rollback gate remains
+  mandatory. A discrepancy stops the affected action and is retained as
+  evidence.
+- Phase 5 compounding remains default-disabled and activates one strategy at a
+  time only after Phase 4 enforcement and reconciliation prerequisites pass.
+- The default `5000 USDC` remains `HOUSE/UNALLOCATED_ASSETS` and is excluded
+  from all strategy capital and deployability unless the operator later makes
+  an explicit, separately reviewed USDC-market choice.
+- Production/non-demo trading, withdrawals, unreviewed market expansion,
+  capital-vector changes and Phase 6 remain outside authorization.

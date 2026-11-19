@@ -73,3 +73,33 @@ Commit Task 0 startup records, then add the Phase 3 release-lane/default-off/reu
 - Consumer-required cadence: fresh signed coordinator observations within the existing bounded-freshness contract, followed by at least 24 hours plus one funding event in shadow/observe before enforcement.
 - Canonical data source: signed Binance demo observations persisted through the single accounting coordinator into PostgreSQL; runner arithmetic is never capital/PnL authority.
 - Known boundary gaps: exact-head coordinator artifact absent from Task 4.6, five ignored operator overlays lack the reservation-mode seam, runtime source/images are older than reviewed artifacts, revision 015/016 are undeployed, and the external demo reset has not occurred.
+
+## Phase 4 and Phase 5 standing authorization — 2026-11-19
+
+- Gate mode remains `hard-gate`; project type and risk remain critical
+  trading/accounting migration and demo rollout.
+- Repo state at authorization: NT evidence head `0ec9282faf816d6e066f77adbd7d7395af4e0505`,
+  product/artifact head `0d8fa973a3206b9c9375a2a44dcd64b56eee816c`,
+  Strategies head `ce0fbe1493e8d48c902c8fb8a63047376f696900`,
+  with tracked/index state clean and protected evidence retained.
+- The operator has given standing pre-approval for all reviewed remaining
+  Phase 4 and Phase 5 development, migration, deployment, demo-canary,
+  rollback and evidence steps. Repeated approval prompts are not required.
+- Implementation/runtime action is allowed only in the Binance demo
+  environment and only after the immediately applicable evidence gates pass.
+  A failed gate remains a mandatory stop.
+- Current supported cadence before activation remains offline verified exact
+  artifacts plus fresh post-reset signed proof. Consumer-required cadence is
+  bounded fresh signed observations, healthy reconciliation, Phase 4
+  reservation decisions for every increasing order, and Phase 5 realized-only
+  wallet/risk/reporting decisions after their per-strategy activation gates.
+- Canonical data source remains signed Binance demo evidence persisted through
+  the single accounting coordinator into PostgreSQL; runner arithmetic and the
+  default USDC balance are not capital authority.
+- Known boundary gaps are now execution gates rather than missing approvals:
+  backup/migration/deployment, epoch activation, healthy soak, six-strategy
+  Phase 4 canaries, then Phase 5 implementation and per-strategy rollout.
+- Production/non-demo trading, withdrawals, unreviewed markets, automatic
+  USDC use, capital-vector changes and Phase 6 remain unauthorized.
+- Full terms are recorded in
+  `docs/superpowers/plans/2026-11-19-binance-accounting-phase4-phase5-standing-authorization.md`.

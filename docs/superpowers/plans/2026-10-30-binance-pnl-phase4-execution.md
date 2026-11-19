@@ -621,6 +621,14 @@ applying them, retain the dirty runtime worktree untouched, and stop for the
 operator reset. The detailed preparation plan is
 `docs/superpowers/plans/2026-11-19-binance-accounting-task47-demo-reset-deployment.md`.
 
+**Standing demo authorization (2026-11-19):** The operator has pre-approved
+all reviewed remaining Phase 4 and Phase 5 steps for the Binance demo account.
+The exact scope, capital limits, USDC exclusion, stop conditions and explicit
+non-demo/live exclusions are recorded in
+`docs/superpowers/plans/2026-11-19-binance-accounting-phase4-phase5-standing-authorization.md`.
+Do not repeat an approval prompt for an already reviewed action; do stop for a
+failed gate, missing external input or new business decision.
+
 - [x] Record the Task 4.7 demo-reset scope, S6 identity, fixed targets, S11
   exception and stop boundary.
 - [x] Complete the offline Task 4.7 preparation plan and reviews at NT product/artifact head `3dd581e77744ffc8981763faecd5946f269d3d1a` and Strategies `ce0fbe1493e8d48c902c8fb8a63047376f696900`.
@@ -709,7 +717,10 @@ fixed-opening and capital-adjustment versions, epoch/rebuild evidence, observe/e
 results and remaining operator actions. Phase 5 remains default-disabled and
 activates realized-only compounding one strategy at a time before the
 persisted local-IANA daily-risk migration, long-horizon reporting, and fleet
-cutover work explicitly approved in its own reviewed design.
+cutover work. Development and Binance-demo rollout of the reviewed Phase 5
+design are standing-pre-approved as recorded in the 2026-11-19 authorization;
+all compounding flags remain default-disabled until their individual gates
+pass. Production/non-demo rollout still requires separate authorization.
 
 ### Phase 6
 

@@ -909,6 +909,14 @@ capital:
 
 **Release objective:** Replace live/demo fixed-capital sizing with the already initialized Binance-derived, realized-only rolling wallets, one strategy at a time.
 
+**Demo operator authorization (2026-11-19):** All reviewed Phase 5
+development, verification, deployment, demo-canary and rollback steps are
+standing-pre-approved under
+`2026-11-19-binance-accounting-phase4-phase5-standing-authorization.md`.
+This does not waive the Phase 4 prerequisite, per-strategy gates, default-off
+controls or stop conditions. Production/non-demo rollout remains separately
+authorized as required by the rollout gate below.
+
 **Hard prerequisite:** Phase 4 reservations enforce against the operator-approved Phase 3 allocations for every active strategy; reconciliation is healthy and no strategy is using `initial_equity` as live/demo authority.
 
 **Feature mode:** Per-strategy `capital.compounding_enabled`; default `false` through migration.

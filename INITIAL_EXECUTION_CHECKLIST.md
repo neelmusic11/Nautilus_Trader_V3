@@ -35,7 +35,11 @@
 - [ ] Task 3.5 adds atomic allocation creation to future authorized clean resets without executing a reset.
 - [ ] Final cross-repository spec review, quality review, release lane, exact rebuild, and core-wheel verification pass.
 
-## Separate Release Gate
+## Historical Phase 3 Separate Release Gate
+
+The later 2026-11-19 standing authorization satisfies the operator-approval
+items for the reviewed Binance-demo Phase 4 and Phase 5 scope. The technical
+conditions in this historical gate remain mandatory.
 
 - [ ] Shadow runs for at least 24 hours and one funding event.
 - [ ] Operator approves per-pool allocations totaling `<=100%`.
@@ -61,3 +65,23 @@
 - [x] Run full offline verification and sequential specification/quality reviews.
 - [x] Stop and request operator confirmation that the Binance demo reset is complete.
 - [x] Do not run signed reads, reset/migrate PostgreSQL, mutate operational overlays, recreate services, or change modes before that confirmation.
+
+## Phase 4 and Phase 5 standing approval — 2026-11-19
+
+- [x] Record standing operator pre-approval for every reviewed remaining Phase
+  4 and Phase 5 step in the Binance demo environment.
+- [x] Record that repeat approval prompts are unnecessary when the exact
+  reviewed action and all immediately applicable evidence gates pass.
+- [x] Preserve mandatory stops for drift, failed tests, missing backup or
+  rollback proof, stale/contradictory signed truth, reconciliation or
+  conservation failures, and exposure/allocation mismatch.
+- [x] Preserve the fixed vector: six times `400 USDT`; five Futures strategies
+  at no more than `3x`/`1200 USDT`; S11 unleveraged Spot; residual USDT HOUSE.
+- [x] Exclude the default `5000 USDC` from strategy capital and deployability
+  unless a later explicit user-selected USDC market is separately reviewed.
+- [x] Exclude production/non-demo trading, withdrawals, unreviewed scope,
+  capital-vector changes and Phase 6.
+- [ ] Execute remaining Phase 4 steps in reviewed order and retain each gate's
+  evidence; ask only for missing external inputs or new business decisions.
+- [ ] Begin Phase 5 only after the Phase 4 hard prerequisite is proven; keep
+  compounding default-off and activate one demo strategy at a time.
