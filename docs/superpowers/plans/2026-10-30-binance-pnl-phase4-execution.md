@@ -627,6 +627,15 @@ operator reset. The detailed preparation plan is
 - [x] Obtain explicit operator confirmation that the external Binance demo
   reset is complete before any signed read, database mutation, overlay change,
   service recreation or mode transition.
+- [x] Retain a fresh signed read-only reset proof: `5000 USDT` Futures,
+  `5000 USDT` Spot, zero positions/orders, and default `5000 USDC` classified
+  as `HOUSE/UNALLOCATED_ASSETS` with no strategy-capital effect.
+- [x] Correct observed Binance demo flat-position response shapes through TDD,
+  then pass full accounting (`1011`) at final NT head `0d8fa973a320`.
+- [x] Build final exact-head runner/manager/relay/coordinator artifacts once and
+  prove canonical Phase3 exact-runner reuse without a rebuild.
+- [x] Complete fresh specification and quality/security review, then commit the
+  post-reset evidence before authorizing any deployment mutation.
 
 #### Observe gate
 

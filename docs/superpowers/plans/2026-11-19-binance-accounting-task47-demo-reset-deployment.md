@@ -120,6 +120,11 @@
 
 - [x] Operator confirms the Binance demo reset is complete.
 - [x] Run fresh signed read-only proof of balance, flat positions, and zero open orders. The proof found `5000 USDT` Futures, `5000 USDT` Spot, zero Futures positions, zero Futures/Spot orders, and the expected unselected default `5000 USDC` booked to HOUSE rather than strategy capital.
+- [x] Correct the two observed Binance demo position-row shapes with TDD while preserving fail-closed handling for non-flat zero leverage and unpaired margin evidence.
+- [x] Re-run full accounting at the final product head: `1011 passed` with only the known UTC deprecation warning.
+- [x] Build the final exact-head runner, manager, relay and coordinator artifacts once, run canonical Phase3 exact-runner reuse without a rebuild, and retain offline construction/closure proof.
+- [x] Complete fresh specification and quality/security review of the post-reset proof and final artifacts.
+- [x] Commit only the reviewed post-reset evidence and plan update.
 - [ ] Back up PostgreSQL and runtime overlays; record exact rollback paths.
 - [ ] Apply revisions 015 then 016 through the reviewed manager artifact.
 - [ ] Apply reviewed overlay patches and recreate only the named demo services with exact image IDs.
