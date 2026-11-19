@@ -1337,6 +1337,7 @@ def mark_orphans_closed(body: dict,
                     (ids,),
                 )
                 updated = cur.rowcount or 0
+            pg_conn.commit()
         _mgr._audit_v3("orphan_mark_closed", f"ids={ids}", "success", f"updated={updated}", actor=_.get("sub", "web_ui"))
         return {"ts": time.time(), "updated": updated}
     except Exception as exc:
@@ -1379,6 +1380,7 @@ def purge_orphans(body: dict,
                     (ids,),
                 )
                 deleted = cur.rowcount or 0
+            pg_conn.commit()
         _mgr._audit_v3("orphan_purge", f"ids={ids}", "success", f"deleted={deleted}", actor=_.get("sub", "web_ui"))
         return {"ts": time.time(), "deleted": deleted}
     except Exception as exc:
