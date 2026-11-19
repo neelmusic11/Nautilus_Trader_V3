@@ -178,6 +178,11 @@ $do$;
 REVOKE ALL ON strategy_capital_allocations FROM strategy_user;
 REVOKE ALL ON strategy_inventory_lots FROM strategy_user;
 REVOKE UPDATE ON order_events FROM strategy_user;
+-- The accounting coordinator resolves signed venue fills to the immutable
+-- ENTRY_INTENT owner recorded in order_events.  Keep this operational read
+-- direct and coordinator-only: do not broaden accounting_reader, manager, or
+-- relay access, and do not grant any order_events mutation capability.
+GRANT SELECT ON order_events TO accounting_coordinator;
 -- Existing wildcard and exact-side claims share this one canonical registry.
 GRANT SELECT ON strategy_instrument_claims TO strategy_user;
 -- The strategy wallet projection is the only Phase-3 financial read surface.

@@ -145,6 +145,16 @@ def test_role_separation_workflow_adds_named_manager_and_relay_reads() -> None:
     )
 
 
+def test_role_separation_grants_exact_fill_read_only_to_coordinator() -> None:
+    compact = _compact(GRANTS.read_text(encoding="utf-8"))
+    migration = _compact(_migration())
+    assert "grant select on order_events to accounting_coordinator" in compact
+    assert "grant select on order_events to accounting_reader" not in compact
+    assert "grant select on order_events to accounting_manager" not in compact
+    assert "grant select on order_events to relay_rw" not in compact
+    assert "revoke select on table public.order_events from accounting_coordinator" in migration
+
+
 def test_downgrade_is_empty_only_and_refuses_to_erase_evidence() -> None:
     compact = _compact(_migration())
     assert "refusing downgrade 011: accounting evidence exists" in compact
@@ -598,3 +608,26 @@ def test_live_catalog_constraints_privileges_and_safe_downgrade(accounting_pg) -
     with conn.cursor() as cur:
         cur.execute("SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename = ANY(%s)", (list(TABLES),))
         assert cur.fetchone()[0] == 0
+
+
+def test_live_exact_fill_read_is_scoped_to_accounting_coordinator(accounting_pg) -> None:
+    _, conn = accounting_pg
+    with conn.cursor() as cur:
+        for role, expected in (
+            ("accounting_coordinator", True),
+            ("accounting_reader", False),
+            ("accounting_manager", False),
+            ("relay_rw", False),
+        ):
+            cur.execute(
+                "SELECT has_table_privilege(%s, 'public.order_events', 'SELECT')",
+                (role,),
+            )
+            assert cur.fetchone()[0] is expected
+        for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE"):
+            cur.execute(
+                "SELECT has_table_privilege("
+                "'accounting_coordinator', 'public.order_events', %s)",
+                (privilege,),
+            )
+            assert cur.fetchone()[0] is False

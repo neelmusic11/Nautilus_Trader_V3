@@ -876,6 +876,7 @@ def test_phase4_task47_manifest_records_every_rollout_input(
         "ops/accounting-coordinator/requirements.txt",
         "ops/accounting-coordinator/main.py",
         "ops/accounting-coordinator/repository.py",
+        "alembic/versions/011_accounting_observation.py",
         "alembic/versions/017_epoch_scoped_accounting_ingestion.py",
         "alembic/versions/018_epoch_owned_accounting_progress.py",
         "ops/accounting-coordinator/ledger.py",

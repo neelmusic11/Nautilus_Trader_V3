@@ -475,6 +475,9 @@ $evidence_guard$;
     op.execute("DROP FUNCTION public.protect_accounting_append_only_evidence()")
     op.execute("DROP FUNCTION public.protect_accounting_epoch_provenance()")
     op.execute("DROP FUNCTION public.protect_accounting_pool_identity()")
+    op.execute(
+        "REVOKE SELECT ON TABLE public.order_events FROM accounting_coordinator"
+    )
     op.execute("REVOKE accounting_ingest, accounting_reader FROM accounting_coordinator")
     op.execute("REVOKE accounting_reader FROM accounting_manager")
     op.execute("REVOKE USAGE ON SCHEMA public FROM accounting_coordinator, accounting_manager")
