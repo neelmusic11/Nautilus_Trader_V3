@@ -135,11 +135,11 @@ conditions.
 - [x] Build the final exact-head runner, manager, relay and coordinator artifacts once, run canonical Phase3 exact-runner reuse without a rebuild, and retain offline construction/closure proof.
 - [x] Complete fresh specification and quality/security review of the post-reset proof and final artifacts.
 - [x] Commit only the reviewed post-reset evidence and plan update.
-- [ ] Back up PostgreSQL and runtime overlays; record exact rollback paths.
-- [ ] Apply revisions 015 then 016 through the reviewed manager artifact.
-- [ ] Apply reviewed overlay patches and recreate only the named demo services with exact image IDs.
-- [ ] Activate a new reconciled epoch with the exact six-strategy vector and HOUSE residual.
-- [ ] Start in `STRATEGY_ACCOUNTING_MODE=shadow` and `CAPITAL_RESERVATION_MODE=observe`.
+- [x] Back up PostgreSQL and runtime overlays; record exact rollback paths.
+- [x] Apply the reviewed migration chain through revision 018, including revisions 015 and 016, through the reviewed manager artifact.
+- [x] Apply reviewed overlay patches and recreate only the named demo services with exact image IDs.
+- [x] Activate new reconciled Spot and Futures epochs with the exact six-strategy vector and HOUSE residual.
+- [x] Start in `STRATEGY_ACCOUNTING_MODE=shadow` and `CAPITAL_RESERVATION_MODE=observe`.
 - [ ] Complete at least 24 hours plus one funding event before any enforce canary.
 - [x] Apply the standing operator pre-approval before `enforce` or a reviewed
   capital adjustment only after every immediately preceding evidence gate
