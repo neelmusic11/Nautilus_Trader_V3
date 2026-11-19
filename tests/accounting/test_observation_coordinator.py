@@ -784,6 +784,22 @@ def test_repository_loads_spot_watermarks_with_literal_like_wildcard():
     }
 
 
+def test_repository_loads_spot_watermarked_symbols_with_literal_like_wildcard():
+    class FormattingCursor(Cursor):
+        def execute(self, sql, params=()):
+            self.conn.calls.append((" ".join((sql % params).split()), params))
+
+        def fetchall(self):
+            return [("binance_spot:trades:BTCUSDT",)]
+
+    class FormattingConnection(Connection):
+        def cursor(self):
+            return FormattingCursor(self)
+
+    repo = repository.AccountingRepository(FormattingConnection(), revision="task-4.7")
+    assert repo.spot_watermarked_symbols("pool-id") == {"BTCUSDT"}
+
+
 def test_repository_commits_complete_spot_raw_source_and_coverage_atomically():
     trade = SpotTradeEvent(
         source="binance_api_v3_my_trades", account_namespace="acct",
