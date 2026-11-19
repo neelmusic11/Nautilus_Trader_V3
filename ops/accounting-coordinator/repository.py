@@ -588,6 +588,43 @@ class AccountingRepository:
                     "Spot reconstruction symbol universe registry is ambiguous"
                 )
             symbol_registry = tuple(sorted(parsed_registry))
+            reset_symbol_universe = payload.get("symbol_universe")
+            if reset_symbol_universe is not None:
+                if not isinstance(reset_symbol_universe, dict):
+                    raise RuntimeError("Spot reset symbol universe evidence is invalid")
+                raw_coverage_symbols = reset_symbol_universe.get("coverage_symbols")
+                if raw_coverage_symbols is not None:
+                    if (
+                        not isinstance(raw_coverage_symbols, list)
+                        or not raw_coverage_symbols
+                        or any(
+                            not isinstance(symbol, str)
+                            or not symbol
+                            or not symbol.isascii()
+                            or not symbol.isalnum()
+                            or symbol != symbol.upper()
+                            for symbol in raw_coverage_symbols
+                        )
+                        or len(set(raw_coverage_symbols))
+                        != len(raw_coverage_symbols)
+                    ):
+                        raise RuntimeError(
+                            "Spot reset coverage symbol evidence is invalid"
+                        )
+                    registry_by_symbol = {
+                        market[0]: market for market in symbol_registry
+                    }
+                    missing_symbols = (
+                        set(raw_coverage_symbols) - set(registry_by_symbol)
+                    )
+                    if missing_symbols:
+                        raise RuntimeError(
+                            "Spot reset coverage symbols are absent from the signed universe"
+                        )
+                    symbol_registry = tuple(
+                        registry_by_symbol[symbol]
+                        for symbol in sorted(raw_coverage_symbols)
+                    )
             if isinstance(raw_basis, dict):
                 provenance = evidence.get("spot_symbol_universe_provenance")
                 if not isinstance(provenance, dict) or not all(

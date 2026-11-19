@@ -809,7 +809,7 @@ def test_phase4_lists_isolated_task47_coordinator_artifact(
         assert marker in result.stdout
 
 
-def test_phase4_task47_manifest_records_every_coordinator_build_input(
+def test_phase4_task47_manifest_records_every_rollout_input(
     repo_root: Path,
 ) -> None:
     result = subprocess.run(
@@ -823,6 +823,9 @@ def test_phase4_task47_manifest_records_every_coordinator_build_input(
     assert result.returncode == 0, result.stderr
     for relative in (
         ".dockerignore",
+        "docker-compose.yml",
+        "nui/manager/accounting_admin.py",
+        "nui/manager/routers/accounting.py",
         "ops/accounting-coordinator/Dockerfile",
         "ops/accounting-coordinator/Dockerfile.dockerignore",
         "ops/accounting-coordinator/requirements.txt",
@@ -836,6 +839,8 @@ def test_phase4_task47_manifest_records_every_coordinator_build_input(
         "nui/sdk/risk_calendar.py",
         "nui/sdk/settings.py",
         "nui/sdk/venue_binance.py",
+        "tests/accounting/test_accounting_reset_api.py",
+        "tests/accounting/test_observation_coordinator.py",
     ):
         digest = hashlib.sha256((repo_root / relative).read_bytes()).hexdigest()
         assert f"sha256: {relative}={digest}" in result.stdout

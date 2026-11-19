@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import hashlib
 import json
+import os
 import re
 import secrets
 from typing import Any, Callable
@@ -48,6 +49,33 @@ _CAPITAL_ADJUSTMENT_RESPONSE_FIELDS = frozenset({
     "targets", "reason", "expires_at", "operator_identity", "economics",
     "journal_event_id", "replayed",
 })
+
+
+def _parse_spot_coverage_symbols(value: str) -> tuple[str, ...] | None:
+    """Return the explicitly configured ASCII Spot coverage symbols."""
+    if not value.strip():
+        return None
+    symbols: list[str] = []
+    seen: set[str] = set()
+    for item in value.split(","):
+        fields = tuple(part.strip().upper() for part in item.split(":"))
+        if len(fields) != 3 or any(not field or not field.isascii() or not field.isalnum() for field in fields):
+            raise RuntimeError(
+                "ACCOUNTING_SPOT_MARKETS must be comma-separated SYMBOL:BASE:QUOTE ASCII identifiers"
+            )
+        symbol = fields[0]
+        if symbol in seen:
+            raise RuntimeError("ACCOUNTING_SPOT_MARKETS contains a duplicate symbol")
+        seen.add(symbol)
+        symbols.append(symbol)
+    return tuple(symbols)
+
+
+def _strict_env_bool(name: str) -> bool:
+    value = os.environ.get(name, "false").strip().lower()
+    if value not in {"true", "false"}:
+        raise RuntimeError(f"{name} must be true or false")
+    return value == "true"
 
 
 class AccountingAdminError(RuntimeError):
@@ -565,6 +593,8 @@ class AccountingAdminService:
         fetch_positions=fetch_position_details,
         fetch_open_orders=fetch_open_orders,
         fetch_spot_symbol_universe=fetch_accounting_spot_symbol_universe,
+        spot_coverage_symbols: tuple[str, ...] | None = None,
+        allow_demo_uncovered_spot_reset: bool = False,
         account_fingerprint=accounting_account_fingerprint,
         clock=lambda: datetime.now(timezone.utc),
         token_factory=lambda: secrets.token_urlsafe(32),
@@ -578,6 +608,24 @@ class AccountingAdminService:
         self.fetch_positions = fetch_positions
         self.fetch_open_orders = fetch_open_orders
         self.fetch_spot_symbol_universe = fetch_spot_symbol_universe
+        if spot_coverage_symbols is not None:
+            if not spot_coverage_symbols or len(set(spot_coverage_symbols)) != len(
+                spot_coverage_symbols
+            ):
+                raise ValueError("Spot coverage symbols must be non-empty and unique")
+            if any(
+                type(symbol) is not str
+                or not symbol
+                or not symbol.isascii()
+                or not symbol.isalnum()
+                or symbol != symbol.upper()
+                for symbol in spot_coverage_symbols
+            ):
+                raise ValueError("Spot coverage symbols must be uppercase ASCII identifiers")
+        if type(allow_demo_uncovered_spot_reset) is not bool:
+            raise TypeError("allow_demo_uncovered_spot_reset must be a bool")
+        self.spot_coverage_symbols = spot_coverage_symbols
+        self.allow_demo_uncovered_spot_reset = allow_demo_uncovered_spot_reset
         self.account_fingerprint = account_fingerprint
         self.clock = clock
         self.token_factory = token_factory
@@ -687,6 +735,19 @@ class AccountingAdminService:
             if len({item["symbol"] for item in normalized_markets}) != len(normalized_markets):
                 raise AccountingUnavailable("Spot symbol-universe evidence is ambiguous")
             normalized_markets.sort(key=lambda item: item["symbol"])
+            market_symbols = {market["symbol"] for market in normalized_markets}
+            coverage_symbols = list(
+                self.spot_coverage_symbols
+                or sorted(market_symbols)
+            )
+            missing_coverage_symbols = sorted(
+                set(coverage_symbols) - market_symbols
+            )
+            if missing_coverage_symbols:
+                raise AccountingUnavailable(
+                    "configured Spot coverage symbols are absent from exchangeInfo: "
+                    + ",".join(missing_coverage_symbols)
+                )
             universe_payload = {
                 "endpoint": "/api/v3/exchangeInfo", "markets": normalized_markets,
             }
@@ -694,20 +755,29 @@ class AccountingAdminService:
                 observation.source_event_time_ms / 1000, tz=timezone.utc,
             )
             coverage_watermark = self.transport.read_spot_universe_coverage(
-                pool_id, [market["symbol"] for market in normalized_markets],
+                pool_id, coverage_symbols,
             )
+            coverage_status = "VERIFIED"
             if (
                 coverage_watermark is None
                 or coverage_watermark < coverage_required_through
             ):
-                raise AccountingUnavailable(
-                    "complete durable Spot symbol-universe coverage is missing or regressed"
-                )
+                if (
+                    self.allow_demo_uncovered_spot_reset
+                    and binance_environment == "demo"
+                ):
+                    coverage_status = "DEMO_OPERATOR_RESET_EXCEPTION"
+                else:
+                    raise AccountingUnavailable(
+                        "complete durable Spot symbol-universe coverage is missing or regressed"
+                    )
             symbol_universe = {
                 "complete": True, "endpoint": universe_payload["endpoint"],
                 "markets": normalized_markets,
                 "provenance_hash": _hash(universe_payload),
                 "coverage_required_through": coverage_required_through.isoformat(),
+                "coverage_symbols": coverage_symbols,
+                "coverage_status": coverage_status,
             }
             mode = "SPOT_CASH"
             account_mode = "cash"
@@ -979,4 +1049,12 @@ class AccountingAdminService:
         return result
 
 
-_default_service = AccountingAdminService(transport=AccountingAdminTransport())
+_default_service = AccountingAdminService(
+    transport=AccountingAdminTransport(),
+    spot_coverage_symbols=_parse_spot_coverage_symbols(
+        os.environ.get("ACCOUNTING_SPOT_MARKETS", "")
+    ),
+    allow_demo_uncovered_spot_reset=_strict_env_bool(
+        "ACCOUNTING_DEMO_RESET_ALLOW_UNCOVERED_SPOT"
+    ),
+)

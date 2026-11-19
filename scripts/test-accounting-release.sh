@@ -278,8 +278,8 @@ PHASE4_TASK45_NT_SOURCE_SHA256=(
   "alembic/versions/016_fixed_capital_reservations.py=0a9f58a0ac90c008df7fc26b80ffcaddbffb0d381d3d426f8ac3a4bc591e80a7"
   "scripts/role-separation-grants.sql=ed86d7a5d4b269cb909c451931a692f8fd80eb6ed1af86817123e21f1955ead8"
   "nui/sdk/settings.py=cd100fcfd35e998474ba51e1d5a8dd3f385f7bc5da66da3d961f9f3f587f481c"
-  "nui/manager/accounting_admin.py=ee1f2f98323b8756c52b685ab43b6c3d9917c52a4409c8a9b8dfcc34a8f8ef16"
-  "nui/manager/routers/accounting.py=d52daffdca8dd96bcd1104ad788855eb2034dca916161877dbc2f1950544e828"
+  "nui/manager/accounting_admin.py=e2de8b6f5efd0cbc14939b445be38317221ae24ac42a94e47b7f35df1fbeaeaa"
+  "nui/manager/routers/accounting.py=273aa667283390c1c665a83e02c6014201aa19d873a6b3e8149bf3cfc75c6547"
   "nui/manager/routers/reports.py=692d13353e3e1382003d4b886838dfae75353a3eb2364dce334f5935f2bf129a"
   "nui/manager/static/v3/data/nt_data.js=b6e561e91907b044396c5b6e07839e1b209bda91a43dc70dbf5e1536d048a10d"
   "nui/manager/static/v3/components/v3_app.jsx=d3e66f0a0a9a8b03dddf2a884a770304bc654350d4ce834dbf92e0457b34c1a0"
@@ -315,12 +315,14 @@ PHASE4_TASK46_NT_BUILD_INPUT_SHA256=(
 
 PHASE4_TASK47_COORDINATOR_BUILD_INPUT_SHA256=(
   ".dockerignore=bc2b60c2ce7f6a255d7c5daec5bf4a7f2f603a816de49011b43e84e852abe915"
-  "docker-compose.yml=95ed2d787566f5aaea6e29ceba74db547807fb7a37ca2797cb59bf4da993dafb"
+  "docker-compose.yml=375f2b0bf61577eb36fbae081d720e25ccb3e6b6dd3369304701412eb98edb0b"
+  "nui/manager/accounting_admin.py=e2de8b6f5efd0cbc14939b445be38317221ae24ac42a94e47b7f35df1fbeaeaa"
+  "nui/manager/routers/accounting.py=273aa667283390c1c665a83e02c6014201aa19d873a6b3e8149bf3cfc75c6547"
   "ops/accounting-coordinator/Dockerfile=7594bac1ff4d9b5c31c96aed86c3e579f719677f770ea00cde2e404f56918a2b"
   "ops/accounting-coordinator/Dockerfile.dockerignore=5deb53be8bee58b74c555b477a48647a8d2d44e0a92551558fa3b3037f1c99e5"
   "ops/accounting-coordinator/requirements.txt=85d24bf1d03f2a12469e8c6497a0c4b65744c466551174e56cb46100082ce377"
-  "ops/accounting-coordinator/main.py=53c531862ab01e5e9a145e12120f4f49607a2dd3f654d02e470f2fc0d57e35b2"
-  "ops/accounting-coordinator/repository.py=4446ddf4c778e67c9e7fb0b41f71776be35c6ac22e39cb63108eb9de0af34963"
+  "ops/accounting-coordinator/main.py=3c2f854cba00dbae7c99ef65177074b4cde6a7fb14d2b9d822433506e380ec08"
+  "ops/accounting-coordinator/repository.py=65ba7c9c363758f1309f6e426d819329ef22cd0d2feec121d1ed8a6a0915c9d7"
   "ops/accounting-coordinator/ledger.py=4d7ac5d5a43d1328de55ef9d250817d3b35c30151902cce21a298acda17416c0"
   "ops/accounting-coordinator/reconciliation.py=8899a2a89831390374d6e52dfdd2765ce2f21d8582192cbad731f5f50ae27383"
   "ops/accounting-coordinator/attribution.py=3de060636c3b3bf7ea0e6f2d10e67acc05dbf0b939086c7f0b9e91c892428907"
@@ -329,6 +331,8 @@ PHASE4_TASK47_COORDINATOR_BUILD_INPUT_SHA256=(
   "nui/sdk/risk_calendar.py=e87047bfa559a25a0d65e0be16653db0884ad220ac4afc05bd74f5d89fa87704"
   "nui/sdk/settings.py=cd100fcfd35e998474ba51e1d5a8dd3f385f7bc5da66da3d961f9f3f587f481c"
   "nui/sdk/venue_binance.py=9770f66a97100a2c5497312e85aa331ef856fc73ba6761884f32265522d3f5d1"
+  "tests/accounting/test_accounting_reset_api.py=fd29bb09a75b3c83785073e80f632e4932b330b3add59c644146073cad5417c4"
+  "tests/accounting/test_observation_coordinator.py=cc796c20117270c7ee1edbc6824019eb10e03ccaaf20d8197cdc0e2ec5019727"
 )
 
 PHASE4_OPERATOR_OVERLAY_CHECKPOINTS=(

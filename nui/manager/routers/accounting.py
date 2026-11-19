@@ -91,6 +91,11 @@ class SymbolUniverseEvidence(StrictResponse):
     coverage_required_through: Annotated[
         str, StringConstraints(min_length=20, max_length=64)
     ]
+    coverage_symbols: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[A-Z0-9]+$", max_length=64)]],
+        Field(min_length=1, max_length=5000),
+    ]
+    coverage_status: Literal["VERIFIED", "DEMO_OPERATOR_RESET_EXCEPTION"]
 
 
 class CapitalTarget(StrictResponse):

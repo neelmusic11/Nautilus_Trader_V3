@@ -167,6 +167,7 @@ class FakeTransport:
 def _service(
     transport, *, observations=None, identity_observations=None,
     positions=None, orders=None, clock=None, symbol_universes=None,
+    spot_coverage_symbols=None, allow_demo_uncovered_spot_reset=False,
 ):
     from nui.manager.accounting_admin import AccountingAdminService
 
@@ -188,6 +189,8 @@ def _service(
         fetch_positions=lambda **_kwargs: next(positions),
         fetch_open_orders=lambda **_kwargs: next(orders),
         fetch_spot_symbol_universe=lambda: next(symbol_universes),
+        spot_coverage_symbols=spot_coverage_symbols,
+        allow_demo_uncovered_spot_reset=allow_demo_uncovered_spot_reset,
         account_fingerprint=accounting_account_fingerprint,
         clock=clock or (lambda: datetime.fromtimestamp(2_000, tz=timezone.utc)),
         token_factory=lambda: "server-preview-token",
@@ -353,12 +356,93 @@ def test_spot_preview_uses_free_plus_locked_and_books_inventory_to_house():
         },
     }
     assert response["symbol_universe"]["complete"] is True
+    assert response["symbol_universe"]["coverage_status"] == "VERIFIED"
+    assert response["symbol_universe"]["coverage_symbols"] == ["BTCUSDT", "ETHUSDT"]
     assert response["symbol_universe"]["markets"][1]["status"] == "BREAK"
     assert len(response["symbol_universe"]["provenance_hash"]) == 64
     assert response["symbol_universe"]["coverage_required_through"] == (
         datetime.fromtimestamp(1_999_900 / 1000, tz=timezone.utc).isoformat()
     )
     assert response["binance_environment"] == BINANCE_ENVIRONMENT
+
+
+def test_spot_demo_exception_binds_configured_ascii_coverage_without_hiding_full_unicode_universe():
+    transport = FakeTransport(pool_kind="SPOT", coverage_watermarks=[None])
+    response = _service(
+        transport,
+        observations=[_spot_observation()],
+        symbol_universes=[(
+            ("BTCUSDT", "BTC", "USDT", "TRADING"),
+            ("币安人生USDT", "币安人生", "USDT", "TRADING"),
+        )],
+        spot_coverage_symbols=("BTCUSDT",),
+        allow_demo_uncovered_spot_reset=True,
+    ).preview_reset(
+        pool_id=POOL_ID, actor="admin", reason="operator-confirmed demo reset",
+        **_allocation_config(),
+    )
+
+    assert response["symbol_universe"]["coverage_status"] == "DEMO_OPERATOR_RESET_EXCEPTION"
+    assert response["symbol_universe"]["coverage_symbols"] == ["BTCUSDT"]
+    assert [row["symbol"] for row in response["symbol_universe"]["markets"]] == [
+        "BTCUSDT", "币安人生USDT",
+    ]
+    coverage_calls = [
+        call for call in transport.calls
+        if call[0] == "read_spot_universe_coverage"
+    ]
+    assert coverage_calls == [
+        ("read_spot_universe_coverage", POOL_ID, ("BTCUSDT",)),
+    ]
+
+
+def test_spot_uncovered_coverage_remains_fail_closed_without_explicit_demo_exception():
+    from nui.manager.accounting_admin import AccountingUnavailable
+
+    transport = FakeTransport(pool_kind="SPOT", coverage_watermarks=[None])
+    with pytest.raises(AccountingUnavailable, match="coverage"):
+        _service(
+            transport,
+            observations=[_spot_observation()],
+            spot_coverage_symbols=("BTCUSDT",),
+        ).preview_reset(
+            pool_id=POOL_ID, actor="admin", reason="reset",
+            **_allocation_config(),
+        )
+
+
+def test_spot_uncovered_demo_exception_remains_fail_closed_outside_demo(monkeypatch):
+    from nui.manager.accounting_admin import AccountingUnavailable
+    from nui.sdk.venue_binance import resolve_accounting_binance_runtime
+
+    monkeypatch.setenv("ACCOUNTING_BINANCE_MODE", "live")
+    monkeypatch.setenv("STRATEGY_MODE", "live")
+    monkeypatch.setenv("BINANCE_FAPI_BASE_URL", "https://fapi.binance.com")
+    monkeypatch.setenv("BINANCE_SPOT_BASE_URL", "https://api.binance.com")
+    runtime = resolve_accounting_binance_runtime()
+    live_fingerprint = accounting_account_fingerprint(
+        account_uid=ACCOUNT_UID_A,
+        runtime=runtime,
+    )
+    transport = FakeTransport(pool_kind="SPOT", coverage_watermarks=[None])
+    original_read_pool = transport.read_pool
+
+    def read_live_pool(pool_id):
+        pool = original_read_pool(pool_id)
+        pool["account_fingerprint"] = live_fingerprint
+        return pool
+
+    transport.read_pool = read_live_pool
+    with pytest.raises(AccountingUnavailable, match="coverage"):
+        _service(
+            transport,
+            observations=[_spot_observation()],
+            spot_coverage_symbols=("BTCUSDT",),
+            allow_demo_uncovered_spot_reset=True,
+        ).preview_reset(
+            pool_id=POOL_ID, actor="admin", reason="reset",
+            **_allocation_config(),
+        )
 
 
 def test_spot_preview_execute_hash_ignores_local_fetch_wall_clock():

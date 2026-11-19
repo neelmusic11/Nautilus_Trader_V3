@@ -19,6 +19,7 @@ from nui.sdk.risk_calendar import (
 )
 from nui.sdk.venue_binance import (
     BinanceRateLimitError,
+    accounting_binance_environment_identity,
     fetch_accounting_deposit_events as fetch_deposit_events,
     fetch_accounting_futures_account_observation as fetch_futures_account_observation,
     fetch_accounting_futures_funding_rate_events as fetch_futures_funding_rate_events,
@@ -28,6 +29,7 @@ from nui.sdk.venue_binance import (
     fetch_accounting_spot_symbol_universe as fetch_spot_symbol_universe,
     fetch_accounting_spot_trade_events as fetch_spot_trade_events,
     fetch_accounting_withdrawal_events as fetch_withdrawal_events,
+    resolve_accounting_binance_runtime,
     _subtract_calendar_months_ms,
 )
 from repository import ActiveEpoch, AccountingRepository
@@ -761,6 +763,7 @@ class SpotObservationCoordinator:
         stale_after_ms: int = DEFAULT_STALE_AFTER_MS,
         risk_timezone: str = "UTC",
         strategy_accounting_mode: str = "off",
+        allow_unavailable_demo_cashflows: bool = False,
     ):
         if ledger_mode not in {"shadow", "active"} or not markets:
             raise ValueError("Spot accounting requires a ledger mode and markets")
@@ -781,6 +784,9 @@ class SpotObservationCoordinator:
         if strategy_accounting_mode not in {"off", "shadow", "display"}:
             raise ValueError("invalid strategy accounting mode")
         self.strategy_accounting_mode = strategy_accounting_mode
+        if type(allow_unavailable_demo_cashflows) is not bool:
+            raise TypeError("allow_unavailable_demo_cashflows must be a bool")
+        self.allow_unavailable_demo_cashflows = allow_unavailable_demo_cashflows
         self._risk_timezone_initialized = False
         self._leader = False
         self._symbol_universe = ()
@@ -866,10 +872,13 @@ class SpotObservationCoordinator:
                 raise RuntimeError("Spot symbol-universe coverage unavailable")
             self._symbol_universe = tuple(discovered)
             self._symbol_universe_fetched_at_ms = end_ms
-        markets_by_symbol = {
+        discovered_markets = {
             market[0]: (market[0], market[1], market[2])
             for market in self._symbol_universe
         }
+        markets_by_symbol = {}
+        if epoch.state == "RECONSTRUCTING" and not epoch.spot_symbol_registry:
+            markets_by_symbol.update(discovered_markets)
         markets_by_symbol.update({
             market[0]: market for market in epoch.spot_symbol_registry
         })
@@ -892,7 +901,10 @@ class SpotObservationCoordinator:
             )
         covered_assets = {
             asset
-            for market in markets_by_symbol.values()
+            for market in {
+                **discovered_markets,
+                **markets_by_symbol,
+            }.values()
             for asset in (market[1], market[2])
         }
         uncovered_balances = sorted(
@@ -948,6 +960,7 @@ class SpotObservationCoordinator:
                 window_start = window_end + 1
             coverage[endpoint] = (covered_from, end_ms)
         cashflows = []
+        cashflow_evidence_incomplete = False
         for endpoint, fetcher in (
             ("binance_spot:deposits", self.fetch_deposits),
             ("binance_spot:withdrawals", self.fetch_withdrawals),
@@ -959,6 +972,7 @@ class SpotObservationCoordinator:
             )
             window_start = cash_start
             endpoint_rows = []
+            endpoint_supported = True
             while window_start <= end_ms:
                 window_end = min(
                     end_ms, window_start + SPOT_CASH_REQUEST_WINDOW_MS,
@@ -968,12 +982,22 @@ class SpotObservationCoordinator:
                     start_time_ms=window_start, end_time_ms=window_end,
                 )
                 if rows is None:
-                    raise RuntimeError("Spot cash-flow evidence unavailable")
+                    if not self.allow_unavailable_demo_cashflows:
+                        raise RuntimeError("Spot cash-flow evidence unavailable")
+                    log.warning(
+                        "%s is unavailable in Binance demo; no coverage watermark recorded",
+                        endpoint,
+                    )
+                    cashflow_evidence_incomplete = True
+                    endpoint_supported = False
+                    break
                 cashflows.extend(rows)
                 endpoint_rows.extend(rows)
                 if window_end == end_ms:
                     break
                 window_start = window_end + 1
+            if not endpoint_supported:
+                continue
             unsettled_times = [
                 row.event_time_ms for row in endpoint_rows
                 if getattr(row, "is_pending", False)
@@ -997,7 +1021,14 @@ class SpotObservationCoordinator:
                 start_time_ms=transfer_start, end_time_ms=end_ms,
             )
             if rows is None:
-                raise RuntimeError("Spot transfer evidence unavailable")
+                if not self.allow_unavailable_demo_cashflows:
+                    raise RuntimeError("Spot transfer evidence unavailable")
+                log.warning(
+                    "%s is unavailable in Binance demo; no coverage watermark recorded",
+                    endpoint,
+                )
+                cashflow_evidence_incomplete = True
+                continue
             cashflows.extend(rows)
             unsettled_times = [
                 row.event_time_ms for row in rows
@@ -1179,7 +1210,7 @@ class SpotObservationCoordinator:
         valuation_evidence_incomplete = bool(projection.unresolved_identities)
         blocked = (
             result.blocked or not universe_coverage_complete
-            or valuation_evidence_incomplete
+            or valuation_evidence_incomplete or cashflow_evidence_incomplete
         )
         authorization_blocked = blocked or bool(epoch.spot_unknown_basis_assets)
         status = "BROKEN" if blocked else result.status
@@ -1240,6 +1271,8 @@ class SpotObservationCoordinator:
                 if valuation_evidence_incomplete
                 else "Spot universe coverage incomplete"
                 if not universe_coverage_complete
+                else "Spot cash-flow evidence unavailable in Binance demo"
+                if cashflow_evidence_incomplete
                 else "Spot reconciliation difference"
             ),
         )
@@ -1284,6 +1317,7 @@ class ReconnectingCoordinatorRuntime:
         spot_markets: tuple[tuple[str, str, str], ...] = (),
         risk_timezone: str = "UTC",
         strategy_accounting_mode: str = "off",
+        allow_unavailable_demo_cashflows: bool = False,
     ):
         self.connection_factory = connection_factory
         self.repository_factory = repository_factory
@@ -1299,6 +1333,7 @@ class ReconnectingCoordinatorRuntime:
         if strategy_accounting_mode not in {"off", "shadow", "display"}:
             raise ValueError("invalid strategy accounting mode")
         self.strategy_accounting_mode = strategy_accounting_mode
+        self.allow_unavailable_demo_cashflows = allow_unavailable_demo_cashflows
         self.connection = None
         self.repository = None
         self.coordinator = None
@@ -1320,7 +1355,11 @@ class ReconnectingCoordinatorRuntime:
             if self.ledger_mode is not None:
                 if self.pool_kind == "SPOT":
                     coordinator_kwargs.update(
-                        ledger_mode=self.ledger_mode, markets=self.spot_markets
+                        ledger_mode=self.ledger_mode,
+                        markets=self.spot_markets,
+                        allow_unavailable_demo_cashflows=(
+                            self.allow_unavailable_demo_cashflows
+                        ),
                     )
                 else:
                     coordinator_kwargs.update(
@@ -1407,6 +1446,26 @@ def _parse_spot_markets(value: str) -> tuple[tuple[str, str, str], ...]:
     return tuple(markets)
 
 
+def _demo_cashflow_exception_enabled() -> bool:
+    value = os.environ.get(
+        "ACCOUNTING_DEMO_ALLOW_UNAVAILABLE_CASHFLOWS", "false",
+    ).strip().lower()
+    if value not in {"true", "false"}:
+        raise RuntimeError(
+            "ACCOUNTING_DEMO_ALLOW_UNAVAILABLE_CASHFLOWS must be true or false"
+        )
+    if value == "false":
+        return False
+    environment = accounting_binance_environment_identity(
+        resolve_accounting_binance_runtime()
+    )
+    if environment != "demo":
+        raise RuntimeError(
+            "ACCOUNTING_DEMO_ALLOW_UNAVAILABLE_CASHFLOWS requires exact Binance demo"
+        )
+    return True
+
+
 def _write_health(state: str) -> None:
     HEALTH_PATH.write_text(f"{int(time.time())} {state}\n")
 
@@ -1468,6 +1527,7 @@ def run() -> None:
         spot_markets=spot_markets,
         risk_timezone=settings.risk_timezone,
         strategy_accounting_mode=settings.strategy_accounting_mode,
+        allow_unavailable_demo_cashflows=_demo_cashflow_exception_enabled(),
     )
     try:
         while True:

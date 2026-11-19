@@ -716,16 +716,25 @@ def test_repository_loads_reset_spot_quantities_with_explicit_unknown_basis():
             "BTC": {"status": "UNKNOWN", "amount": None, "source": "SIGNED_QUANTITY_ONLY"},
         },
         "spot_universe_complete": True,
-        "spot_symbol_registry": [["BTCUSDT", "BTC", "USDT"]],
+        "spot_symbol_registry": [
+            ["BTCUSDT", "BTC", "USDT"],
+            ["ETHUSDT", "ETH", "USDT"],
+            ["USDCUSDT", "USDC", "USDT"],
+        ],
         "spot_symbol_universe_provenance": {
             "endpoint": "/api/v3/exchangeInfo", "hash": "a" * 64,
             "coverage_required_through": "2026-10-28T00:00:00+00:00",
         },
     }
-    payload = {"signed_balances": [
-        {"asset": "USDT", "free": "100", "locked": "0", "total": "100"},
-        {"asset": "BTC", "free": "1", "locked": "0.25", "total": "1.25"},
-    ]}
+    payload = {
+        "signed_balances": [
+            {"asset": "USDT", "free": "100", "locked": "0", "total": "100"},
+            {"asset": "BTC", "free": "1", "locked": "0.25", "total": "1.25"},
+        ],
+        "symbol_universe": {
+            "coverage_symbols": ["BTCUSDT"],
+        },
+    }
     conn = Connection(rows=[(
         "active-epoch", cutoff, "ACTIVE", Decimal("100"), evidence, payload,
         "baseline-hash", "baseline-hash", "uid-a",
@@ -737,6 +746,7 @@ def test_repository_loads_reset_spot_quantities_with_explicit_unknown_basis():
     assert epoch.spot_opening_assets == (("BTC", Decimal("1.25")),)
     assert epoch.spot_opening_costs == ()
     assert epoch.spot_unknown_basis_assets == ("BTC",)
+    assert epoch.spot_symbol_registry == (("BTCUSDT", "BTC", "USDT"),)
 
 
 def test_repository_advances_existing_spot_watermarks_per_source_and_symbol():
@@ -1561,6 +1571,69 @@ def test_spot_shadow_reconstruction_builds_evidence_but_never_authorizes():
     assert coordinator.run_once() == "leader"
     assert repo.reconciliations[-1]["status"] == "HEALTHY"
     assert repo.reconciliations[-1]["entry_authorization_enabled"] is False
+
+
+def test_spot_demo_cashflow_exception_advances_trade_coverage_without_fabricating_cashflow_watermarks():
+    class CoverageRepo(LedgerFakeRepository):
+        def __init__(self):
+            super().__init__()
+            self.coverage = None
+
+        def persist_spot_batch(self, **kwargs):
+            self.coverage = dict(kwargs["coverage"])
+            return super().persist_spot_batch(**kwargs)
+
+    repo = CoverageRepo()
+    cutoff_ms = int(repository.APPROVED_RECONSTRUCTION_CUTOFF.timestamp() * 1000)
+    coordinator = main.SpotObservationCoordinator(
+        repository=repo, account_namespace="acct", pool_key="spot-pool",
+        ledger_mode="shadow", markets=(("BTCUSDT", "BTC", "USDT"),),
+        fetch_symbol_universe=lambda: (
+            ("BTCUSDT", "BTC", "USDT", "TRADING"),
+            ("ETHUSDT", "ETH", "USDT", "TRADING"),
+            ("USDCUSDT", "USDC", "USDT", "TRADING"),
+        ),
+        fetch_account=lambda: SpotAccountObservation(
+            account_uid=123456789,
+            source="binance_api_v3_account", asset="USDT",
+            usdt_free=Decimal("100"), usdt_locked=Decimal("0"), inventory=(),
+            source_event_time_ms=cutoff_ms + 9_000,
+            fetched_at_ms=cutoff_ms + 9_500, raw_payload_hash="spot-snapshot",
+        ),
+        fetch_trades=lambda **_: [], fetch_deposits=lambda **_: None,
+        fetch_withdrawals=lambda **_: None, fetch_transfers=lambda **_: None,
+        allow_unavailable_demo_cashflows=True,
+        clock_ms=lambda: cutoff_ms + 10_000,
+    )
+
+    assert coordinator.run_once() == "leader"
+    assert set(repo.coverage) == {"binance_spot:trades:BTCUSDT"}
+    assert repo.reconciliations[-1]["status"] == "BROKEN"
+    assert repo.reconciliations[-1]["entry_authorization_enabled"] is False
+
+
+def test_demo_cashflow_exception_flag_is_strict_and_demo_only(monkeypatch):
+    monkeypatch.delenv("ACCOUNTING_DEMO_ALLOW_UNAVAILABLE_CASHFLOWS", raising=False)
+    monkeypatch.setenv("ACCOUNTING_BINANCE_MODE", "demo")
+    assert main._demo_cashflow_exception_enabled() is False
+
+    monkeypatch.setenv("ACCOUNTING_DEMO_ALLOW_UNAVAILABLE_CASHFLOWS", "true")
+    assert main._demo_cashflow_exception_enabled() is True
+
+    monkeypatch.setenv("ACCOUNTING_BINANCE_MODE", "live")
+    monkeypatch.setenv("STRATEGY_MODE", "live")
+    monkeypatch.setenv("BINANCE_FAPI_BASE_URL", "https://fapi.binance.com")
+    monkeypatch.setenv("BINANCE_SPOT_BASE_URL", "https://api.binance.com")
+    with pytest.raises(RuntimeError, match="demo"):
+        main._demo_cashflow_exception_enabled()
+
+    monkeypatch.setenv("ACCOUNTING_BINANCE_MODE", "demo")
+    monkeypatch.setenv("STRATEGY_MODE", "demo")
+    monkeypatch.setenv("BINANCE_FAPI_BASE_URL", "https://demo-fapi.binance.com")
+    monkeypatch.setenv("BINANCE_SPOT_BASE_URL", "https://demo-api.binance.com")
+    monkeypatch.setenv("ACCOUNTING_DEMO_ALLOW_UNAVAILABLE_CASHFLOWS", "yes")
+    with pytest.raises(RuntimeError, match="true or false"):
+        main._demo_cashflow_exception_enabled()
 
 
 def test_spot_shadow_bootstraps_null_baseline_and_posts_without_reconciling():
@@ -2483,7 +2556,7 @@ def test_spot_production_projection_requires_and_uses_epoch_opening_evidence():
     assert repo.reconciliations[-1]["status"] == "HEALTHY"
 
 
-def test_spot_symbol_universe_is_swept_with_per_symbol_overlap_watermarks():
+def test_configured_spot_symbols_are_swept_with_per_symbol_overlap_watermarks():
     cutoff_ms = int(repository.APPROVED_RECONSTRUCTION_CUTOFF.timestamp() * 1000)
     calls = []
 
@@ -2521,7 +2594,7 @@ def test_spot_symbol_universe_is_swept_with_per_symbol_overlap_watermarks():
         fetch_transfers=lambda **_: [], clock_ms=lambda: cutoff_ms + 600_000,
     )
     assert coordinator.run_once() == "leader"
-    assert {call["symbol"] for call in calls} == {"BTCUSDT", "ETHUSDT"}
+    assert {call["symbol"] for call in calls} == {"BTCUSDT"}
     calls.clear()
     assert coordinator.run_once() == "leader"
     assert all(
@@ -2560,7 +2633,10 @@ def test_spot_symbol_sweep_is_bounded_round_robin_and_covers_non_usdt_quotes():
     )
     coordinator = main.SpotObservationCoordinator(
         repository=repo, account_namespace="acct", pool_key="spot",
-        ledger_mode="active", markets=(("CONFIGUSDT", "CONFIG", "USDT"),),
+        ledger_mode="active", markets=(
+            *(market[:3] for market in universe),
+            ("CONFIGUSDT", "CONFIG", "USDT"),
+        ),
         fetch_symbol_universe=lambda: universe, fetch_account=lambda: observation,
         fetch_trades=lambda **kwargs: calls.append(kwargs["symbol"]) or [],
         fetch_deposits=lambda **_: [], fetch_withdrawals=lambda **_: [],
@@ -3120,6 +3196,15 @@ def test_compose_wires_mode_secret_health_and_failure_is_not_a_dependency():
         assert {
             key: environment.get(key) for key in expected_binance_runtime
         } == expected_binance_runtime
+    assert compose["services"]["manager"]["environment"][
+        "ACCOUNTING_SPOT_MARKETS"
+    ] == "${ACCOUNTING_SPOT_MARKETS:-}"
+    assert compose["services"]["manager"]["environment"][
+        "ACCOUNTING_DEMO_RESET_ALLOW_UNCOVERED_SPOT"
+    ] == "${ACCOUNTING_DEMO_RESET_ALLOW_UNCOVERED_SPOT:-false}"
+    assert compose["services"]["spot-accounting-coordinator"]["environment"][
+        "ACCOUNTING_DEMO_ALLOW_UNAVAILABLE_CASHFLOWS"
+    ] == "${ACCOUNTING_DEMO_ALLOW_UNAVAILABLE_CASHFLOWS:-false}"
 
 
 def test_security_and_provisioning_scripts_cover_coordinator_narrowly():
