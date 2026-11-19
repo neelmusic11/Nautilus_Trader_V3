@@ -723,15 +723,15 @@ class AccountingRepository:
                     raise RuntimeError("protected daily baseline returned no row")
                 return str(row[0])
 
-    def income_watermark(self, pool_id: str) -> datetime | None:
+    def income_watermark(self, pool_id: str, epoch_id: str) -> datetime | None:
         with self.connection.cursor() as cur:
             cur.execute(
                 """
                 SELECT cursor_event_time
                   FROM public.accounting_ingestion_watermarks
-                 WHERE pool_id=%s AND source_endpoint=%s
+                 WHERE pool_id=%s AND epoch_id=%s AND source_endpoint=%s
                 """,
-                (pool_id, INCOME_SOURCE),
+                (pool_id, epoch_id, INCOME_SOURCE),
             )
             row = cur.fetchone()
         return row[0] if row else None
@@ -1132,18 +1132,19 @@ class AccountingRepository:
                 cur.execute(
                     """
                     INSERT INTO public.accounting_ingestion_watermarks
-                        (pool_id, source_endpoint, cursor_event_time,
+                        (pool_id, epoch_id, source_endpoint, cursor_event_time,
                          cursor_venue_identity, overlap_boundary,
                          last_successful_fetch, coordinator_revision)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (pool_id, source_endpoint) DO UPDATE SET
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (pool_id, epoch_id, source_endpoint) DO UPDATE SET
                         cursor_event_time=GREATEST(
                             EXCLUDED.cursor_event_time,
                             accounting_ingestion_watermarks.cursor_event_time),
                         cursor_venue_identity=COALESCE((
                             SELECT event.venue_identity
-                              FROM public.venue_account_events AS event
+                             FROM public.venue_account_events AS event
                              WHERE event.pool_id=EXCLUDED.pool_id
+                               AND event.epoch_id=EXCLUDED.epoch_id
                                AND event.source_endpoint=EXCLUDED.source_endpoint
                              ORDER BY event.event_time DESC,
                                       event.venue_identity DESC
@@ -1160,6 +1161,7 @@ class AccountingRepository:
                     """,
                     (
                         pool_id,
+                        epoch_id,
                         INCOME_SOURCE,
                         cursor_event,
                         cursor_identity,
@@ -1304,11 +1306,11 @@ class AccountingRepository:
                     cur.execute(
                         """
                         INSERT INTO public.accounting_ingestion_watermarks
-                            (pool_id, source_endpoint, cursor_event_time,
+                            (pool_id, epoch_id, source_endpoint, cursor_event_time,
                              overlap_boundary, last_successful_fetch,
                              coordinator_revision)
-                        VALUES (%s,%s,%s,%s,clock_timestamp(),%s)
-                        ON CONFLICT (pool_id, source_endpoint) DO UPDATE SET
+                        VALUES (%s,%s,%s,%s,%s,clock_timestamp(),%s)
+                        ON CONFLICT (pool_id, epoch_id, source_endpoint) DO UPDATE SET
                             cursor_event_time=EXCLUDED.cursor_event_time,
                             overlap_boundary=EXCLUDED.overlap_boundary,
                             last_successful_fetch=EXCLUDED.last_successful_fetch,
@@ -1316,7 +1318,7 @@ class AccountingRepository:
                             updated_at=clock_timestamp()
                         """,
                         (
-                            pool_id, endpoint,
+                            pool_id, epoch_id, endpoint,
                             _utc_from_ms(covered_through_ms),
                             _utc_from_ms(covered_from_ms), self.revision,
                         ),
@@ -1733,7 +1735,8 @@ class AccountingRepository:
         return tuple(legs)
 
     def advance_spot_watermarks(
-        self, *, pool_id: str, coverage: Mapping[str, tuple[int, int]]
+        self, *, pool_id: str, epoch_id: str,
+        coverage: Mapping[str, tuple[int, int]],
     ) -> None:
         """Idempotently confirm already-safe coverage after reconciliation."""
         with self.connection:
@@ -1744,11 +1747,11 @@ class AccountingRepository:
                     cur.execute(
                         """
                         INSERT INTO public.accounting_ingestion_watermarks
-                            (pool_id, source_endpoint, cursor_event_time,
+                            (pool_id, epoch_id, source_endpoint, cursor_event_time,
                              overlap_boundary, last_successful_fetch,
                              coordinator_revision)
-                        VALUES (%s,%s,%s,%s,clock_timestamp(),%s)
-                        ON CONFLICT (pool_id, source_endpoint) DO UPDATE SET
+                        VALUES (%s,%s,%s,%s,%s,clock_timestamp(),%s)
+                        ON CONFLICT (pool_id, epoch_id, source_endpoint) DO UPDATE SET
                             cursor_event_time=EXCLUDED.cursor_event_time,
                             overlap_boundary=EXCLUDED.overlap_boundary,
                             last_successful_fetch=EXCLUDED.last_successful_fetch,
@@ -1756,22 +1759,23 @@ class AccountingRepository:
                             updated_at=clock_timestamp()
                         """,
                         (
-                            pool_id, endpoint,
+                            pool_id, epoch_id, endpoint,
                             _utc_from_ms(covered_through_ms),
                             _utc_from_ms(covered_from_ms), self.revision,
                         ),
                     )
 
-    def spot_watermarks(self, pool_id: str) -> dict[str, datetime]:
+    def spot_watermarks(self, pool_id: str, epoch_id: str) -> dict[str, datetime]:
         """Load durable per-source and per-symbol Spot cursors."""
         with self.connection.cursor() as cur:
             cur.execute(
                 """
                 SELECT source_endpoint, cursor_event_time
                   FROM public.accounting_ingestion_watermarks
-                 WHERE pool_id=%s AND source_endpoint LIKE 'binance_spot:%%'
+                 WHERE pool_id=%s AND epoch_id=%s
+                   AND source_endpoint LIKE 'binance_spot:%%'
                 """,
-                (pool_id,),
+                (pool_id, epoch_id),
             )
             rows = cur.fetchall()
         return {str(endpoint): cursor for endpoint, cursor in rows}
@@ -1802,7 +1806,7 @@ class AccountingRepository:
                 candidates.append((symbol, base_asset, quote_asset))
         return tuple(sorted(set(candidates)))
 
-    def spot_watermarked_symbols(self, pool_id: str) -> set[str]:
+    def spot_watermarked_symbols(self, pool_id: str, epoch_id: str) -> set[str]:
         """Return every symbol with durable trade-ingestion progress."""
         prefix = "binance_spot:trades:"
         with self.connection.cursor() as cur:
@@ -1810,10 +1814,10 @@ class AccountingRepository:
                 """
                 SELECT source_endpoint
                   FROM public.accounting_ingestion_watermarks
-                 WHERE pool_id=%s
+                 WHERE pool_id=%s AND epoch_id=%s
                    AND source_endpoint LIKE 'binance_spot:trades:%%'
                 """,
-                (pool_id,),
+                (pool_id, epoch_id),
             )
             rows = cur.fetchall()
         return {

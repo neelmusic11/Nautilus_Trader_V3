@@ -829,11 +829,11 @@ def test_live_v1_uid_rebind_retires_raw_reconstruction_without_mixing(
         )
         cur.execute(
             "INSERT INTO accounting_ingestion_watermarks "
-            "(pool_id,source_endpoint,cursor_event_time,overlap_boundary,"
+            "(pool_id,epoch_id,source_endpoint,cursor_event_time,overlap_boundary,"
             "last_successful_fetch,coordinator_revision) VALUES "
-            "(%s,'binance_fapi_v1_income','2026-10-28 00:00:00+00',"
+            "(%s,%s,'binance_fapi_v1_income','2026-10-28 00:00:00+00',"
             "'2026-10-27 23:59:00+00',clock_timestamp(),'v1-unbound')",
-            (pool_id,),
+            (pool_id, old_epoch),
         )
 
         cur.execute("SET ROLE accounting_coordinator")
@@ -996,7 +996,7 @@ def test_live_downgrade_refuses_fresh_environment_bound_pool_and_is_atomic(
 
     with conn.cursor() as cur:
         cur.execute("SELECT version_num FROM alembic_version")
-        assert cur.fetchone() == ("017_epoch_scoped_ingestion",)
+        assert cur.fetchone() == ("018_epoch_owned_progress",)
         cur.execute(
             "SELECT account_fingerprint FROM accounting_pools WHERE id=%s",
             (pool_id,),
@@ -1070,7 +1070,7 @@ def test_live_downgrade_refuses_environment_bound_rebind_and_is_atomic(
 
     with conn.cursor() as cur:
         cur.execute("SELECT version_num FROM alembic_version")
-        assert cur.fetchone() == ("017_epoch_scoped_ingestion",)
+        assert cur.fetchone() == ("018_epoch_owned_progress",)
         cur.execute(
             "SELECT account_fingerprint FROM accounting_pools WHERE id=%s",
             (pool_id,),
@@ -1575,18 +1575,18 @@ def test_live_manager_reads_only_durable_complete_spot_universe_coverage(
 ) -> None:
     _, conn = accounting_journal_pg
     with conn.cursor() as cur:
-        pool_id, _ = _pool_epoch(cur, "spot-coverage", kind="SPOT")
+        pool_id, epoch_id = _pool_epoch(cur, "spot-coverage", kind="SPOT")
         for symbol, covered_through in (
             ("BTCUSDT", "2026-10-28 00:00:00+00"),
             ("ETHUSDT", "2026-10-28 00:01:00+00"),
         ):
             cur.execute(
                 "INSERT INTO accounting_ingestion_watermarks "
-                "(pool_id,source_endpoint,cursor_event_time,overlap_boundary,"
+                "(pool_id,epoch_id,source_endpoint,cursor_event_time,overlap_boundary,"
                 "last_successful_fetch,coordinator_revision) "
-                "VALUES (%s,%s,%s,%s,clock_timestamp(),'coverage-test')",
+                "VALUES (%s,%s,%s,%s,%s,clock_timestamp(),'coverage-test')",
                 (
-                    pool_id, f"binance_spot:trades:{symbol}", covered_through,
+                    pool_id, epoch_id, f"binance_spot:trades:{symbol}", covered_through,
                     "2026-10-27 00:00:00+00",
                 ),
             )

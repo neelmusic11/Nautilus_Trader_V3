@@ -364,9 +364,9 @@ def test_empty_income_interval_advances_coverage_without_event_identity():
         call for call in conn.calls
         if "INSERT INTO public.accounting_ingestion_watermarks" in call[0]
     )
-    assert params[2:4] == (covered_through, None)
-    assert isinstance(params[5], datetime) and params[5].tzinfo is not None
-    assert params[5] != covered_through
+    assert params[3:5] == (covered_through, None)
+    assert isinstance(params[6], datetime) and params[6].tzinfo is not None
+    assert params[6] != covered_through
 
 
 def test_failed_event_insert_rolls_back_without_advancing_watermark():
@@ -782,6 +782,7 @@ def test_repository_advances_existing_spot_watermarks_per_source_and_symbol():
     repo = repository.AccountingRepository(conn, revision="task-2.2")
     repo.advance_spot_watermarks(
         pool_id="pool-id",
+        epoch_id="epoch-id",
         coverage={
             "binance_spot:deposits": (1_000, 2_000),
             "binance_spot:trades:ETHUSDT": (1_500, 2_000),
@@ -792,10 +793,13 @@ def test_repository_advances_existing_spot_watermarks_per_source_and_symbol():
         if "accounting_ingestion_watermarks" in sql
     ]
     assert len(statements) == 2
-    assert {params[1] for _, params in statements} == {
+    assert {params[2] for _, params in statements} == {
         "binance_spot:deposits", "binance_spot:trades:ETHUSDT",
     }
-    assert all("ON CONFLICT (pool_id, source_endpoint)" in sql for sql, _ in statements)
+    assert all(
+        "ON CONFLICT (pool_id, epoch_id, source_endpoint)" in sql
+        for sql, _ in statements
+    )
     assert all("cursor_event_time=EXCLUDED.cursor_event_time" in sql for sql, _ in statements)
 
 
@@ -817,7 +821,7 @@ def test_repository_loads_spot_watermarks_with_literal_like_wildcard():
             return FormattingCursor(self)
 
     repo = repository.AccountingRepository(FormattingConnection(), revision="task-4.7")
-    assert repo.spot_watermarks("pool-id") == {
+    assert repo.spot_watermarks("pool-id", "epoch-id") == {
         "binance_spot:deposits": datetime(2026, 11, 19, tzinfo=timezone.utc),
     }
 
@@ -835,7 +839,7 @@ def test_repository_loads_spot_watermarked_symbols_with_literal_like_wildcard():
             return FormattingCursor(self)
 
     repo = repository.AccountingRepository(FormattingConnection(), revision="task-4.7")
-    assert repo.spot_watermarked_symbols("pool-id") == {"BTCUSDT"}
+    assert repo.spot_watermarked_symbols("pool-id", "epoch-id") == {"BTCUSDT"}
 
 
 def test_repository_commits_complete_spot_raw_source_and_coverage_atomically():
@@ -987,7 +991,7 @@ class FakeRepository:
         )
         return self.epoch
 
-    def income_watermark(self, pool_id):
+    def income_watermark(self, pool_id, _epoch_id):
         return self.watermark
 
     def persist_account_snapshot(
@@ -1083,13 +1087,13 @@ class LedgerFakeRepository(FakeRepository):
         self.calls.append(("capital_reservations", pool_id, epoch_id))
         return {"candidates": 0, "reflected": 0, "finalized": 0}
 
-    def spot_watermarks(self, _pool_id):
+    def spot_watermarks(self, _pool_id, _epoch_id):
         return {}
 
     def spot_symbol_candidates(self, _pool_id, _epoch_id):
         return ()
 
-    def spot_watermarked_symbols(self, _pool_id):
+    def spot_watermarked_symbols(self, _pool_id, _epoch_id):
         return set()
 
     def advance_spot_watermarks(self, **_kwargs):
@@ -1785,7 +1789,7 @@ def test_spot_null_baseline_backfill_advances_complete_raw_coverage_and_rotates(
         def reconstructing_epoch(self, *_args, **_kwargs):
             return self.epoch
 
-        def spot_watermarks(self, _pool_id):
+        def spot_watermarks(self, _pool_id, _epoch_id):
             return dict(self.watermarks)
 
         def persist_spot_batch(self, **kwargs):
@@ -2062,7 +2066,7 @@ def test_spot_pending_cashflow_holds_cursor_until_confirmed_after_overlap_window
         def __init__(self):
             super().__init__()
             self.watermarks = {}
-        def spot_watermarks(self, _pool_id):
+        def spot_watermarks(self, _pool_id, _epoch_id):
             return dict(self.watermarks)
         def advance_spot_watermarks(self, **kwargs):
             for endpoint, (_start, end) in kwargs["coverage"].items():
@@ -2594,7 +2598,7 @@ def test_configured_spot_symbols_are_swept_with_per_symbol_overlap_watermarks():
             self.watermarks = {}
             self.sources = {}
         def ensure_pool(self, **_kwargs): return "pool-id"
-        def spot_watermarks(self, _pool_id): return dict(self.watermarks)
+        def spot_watermarks(self, _pool_id, _epoch_id): return dict(self.watermarks)
         def spot_symbol_candidates(self, _pool_id, _epoch_id): return ()
         def persist_spot_batch(self, **kwargs):
             return {}
@@ -2645,12 +2649,12 @@ def test_spot_reset_ignores_pre_epoch_watermarks_and_old_symbol_catalog():
                 spot_symbol_registry=(("BTCUSDT", "BTC", "USDT"),),
             )
 
-        def spot_watermarks(self, _pool_id):
+        def spot_watermarks(self, _pool_id, _epoch_id):
             return {
                 "binance_spot:trades:OLDUSDT": cutoff - timedelta(hours=1),
             }
 
-        def spot_watermarked_symbols(self, _pool_id):
+        def spot_watermarked_symbols(self, _pool_id, _epoch_id):
             return {"OLDUSDT"}
 
     repo = ResetRepo()
@@ -2689,7 +2693,7 @@ def test_spot_symbol_sweep_is_bounded_round_robin_and_covers_non_usdt_quotes():
         def __init__(self):
             super().__init__()
             self.watermarks = {}
-        def spot_watermarks(self, _pool_id): return dict(self.watermarks)
+        def spot_watermarks(self, _pool_id, _epoch_id): return dict(self.watermarks)
         def advance_spot_watermarks(self, **kwargs):
             for endpoint, (_start, end) in kwargs["coverage"].items():
                 self.watermarks[endpoint] = datetime.fromtimestamp(

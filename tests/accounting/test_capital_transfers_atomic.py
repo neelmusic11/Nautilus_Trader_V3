@@ -408,4 +408,4 @@ def test_live_capital_transfer_is_one_zero_sum_batch_and_replays_exactly(
         assert refused.returncode != 0
         assert "refusing downgrade 016" in refused.stdout + refused.stderr
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchone() == ("017_epoch_scoped_ingestion",)
+        assert cursor.fetchone() == ("018_epoch_owned_progress",)

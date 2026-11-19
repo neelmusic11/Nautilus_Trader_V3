@@ -47,7 +47,7 @@ def test_live_same_venue_identity_is_allowed_only_across_epochs(
     identity = f"binance_futures_income:demo:TRANSFER:{uuid.uuid4().hex}"
     with connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchone() == ("017_epoch_scoped_ingestion",)
+        assert cursor.fetchone() == ("018_epoch_owned_progress",)
         pool_id, old_epoch_id = _pool_epoch(cursor, "epoch-scoped-identity")
         cursor.execute(
             "UPDATE accounting_epochs SET state='CLOSED',closed_at=clock_timestamp() "

@@ -82,7 +82,7 @@ class DurableEpochStore:
         self.calls.append(("snapshot", epoch_id))
         return 1
 
-    def income_watermark(self, _pool_id):
+    def income_watermark(self, _pool_id, _epoch_id):
         return self.watermark
 
     def persist_income_batch(self, **kwargs):

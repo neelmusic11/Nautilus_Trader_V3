@@ -1633,7 +1633,7 @@ def test_live_empty_downgrade_restores_legacy_contract_and_reupgrade(
     assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
     with connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchone() == ("017_epoch_scoped_ingestion",)
+        assert cursor.fetchone() == ("018_epoch_owned_progress",)
         cursor.execute(
             "SELECT * FROM public.strategy_capital_pnl_summary(%s,%s,%s,false) "
             "WHERE strategy_id=%s",

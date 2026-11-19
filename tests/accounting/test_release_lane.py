@@ -213,7 +213,7 @@ def test_phase3_docs_reserve_revision_016_for_future_phase4(
     assert "Future Phase 4 reservations must use revision 015" not in handoff
 
 
-def test_phase4_lane_orders_current_revisions_015_016_017(
+def test_phase4_lane_orders_current_revisions_015_016_017_018(
     repo_root: Path,
 ) -> None:
     result = subprocess.run(
@@ -228,6 +228,7 @@ def test_phase4_lane_orders_current_revisions_015_016_017(
     revision_015_path = "alembic/versions/015_fix_nui_pnl_misattribution.py"
     revision_016_path = "alembic/versions/016_fixed_capital_reservations.py"
     revision_017_path = "alembic/versions/017_epoch_scoped_accounting_ingestion.py"
+    revision_018_path = "alembic/versions/018_epoch_owned_accounting_progress.py"
     revision_015_chain = (
         "revision: 015_fix_nui_pnl_misattribution; "
         "down_revision: 014_extend_strategy_accounting"
@@ -240,13 +241,19 @@ def test_phase4_lane_orders_current_revisions_015_016_017(
         "revision: 017_epoch_scoped_ingestion; "
         "down_revision: 016_fixed_capital_reservations"
     )
+    revision_018_chain = (
+        "revision: 018_epoch_owned_progress; "
+        "down_revision: 017_epoch_scoped_ingestion"
+    )
     for marker in (
         revision_015_path,
         revision_016_path,
         revision_017_path,
+        revision_018_path,
         revision_015_chain,
         revision_016_chain,
         revision_017_chain,
+        revision_018_chain,
         "Nautilus_Strategies/tests/test_strategy_accounting_entry_paths.py",
     ):
         assert marker in result.stdout
@@ -261,6 +268,12 @@ def test_phase4_lane_orders_current_revisions_015_016_017(
     )
     assert result.stdout.index(revision_016_chain) < result.stdout.index(
         revision_017_chain
+    )
+    assert result.stdout.index(revision_017_path) < result.stdout.index(
+        revision_018_path
+    )
+    assert result.stdout.index(revision_017_chain) < result.stdout.index(
+        revision_018_chain
     )
 
 
@@ -306,8 +319,10 @@ def test_phase4_plan_collects_task46_exact_release_artifacts(
         "Nautilus_Strategies/tests/test_strategy_capital_config.py",
         "alembic/versions/016_fixed_capital_reservations.py",
         "alembic/versions/017_epoch_scoped_accounting_ingestion.py",
+        "alembic/versions/018_epoch_owned_accounting_progress.py",
         "tests/accounting/test_016_fixed_capital_reservations.py",
         "tests/accounting/test_017_epoch_scoped_accounting_ingestion.py",
+        "tests/accounting/test_018_epoch_owned_accounting_progress.py",
         "tests/accounting/test_capital_transfers_atomic.py",
         "tests/accounting/test_reservation_concurrency_pg.py",
         "tests/accounting/test_capital_adjustment_api.py",
@@ -783,6 +798,7 @@ def test_phase4_task46_uses_one_archive_and_proves_component_content(
     for embedded in (
         "/app/alembic/versions/016_fixed_capital_reservations.py",
         "/app/alembic/versions/017_epoch_scoped_accounting_ingestion.py",
+        "/app/alembic/versions/018_epoch_owned_accounting_progress.py",
         "/app/nui/manager/accounting_admin.py",
         "/app/nui/manager/routers/accounting.py",
         "/app/nui/manager/routers/reports.py",
@@ -848,6 +864,7 @@ def test_phase4_task47_manifest_records_every_rollout_input(
         "ops/accounting-coordinator/main.py",
         "ops/accounting-coordinator/repository.py",
         "alembic/versions/017_epoch_scoped_accounting_ingestion.py",
+        "alembic/versions/018_epoch_owned_accounting_progress.py",
         "ops/accounting-coordinator/ledger.py",
         "ops/accounting-coordinator/reconciliation.py",
         "ops/accounting-coordinator/attribution.py",
@@ -863,7 +880,9 @@ def test_phase4_task47_manifest_records_every_rollout_input(
         "tests/accounting/test_015_nui_pnl_misattribution.py",
         "tests/accounting/test_capital_transfers_atomic.py",
         "tests/accounting/test_observation_coordinator.py",
+        "tests/accounting/test_restart_same_epoch.py",
         "tests/accounting/test_017_epoch_scoped_accounting_ingestion.py",
+        "tests/accounting/test_018_epoch_owned_accounting_progress.py",
     ):
         digest = hashlib.sha256((repo_root / relative).read_bytes()).hexdigest()
         assert f"sha256: {relative}={digest}" in result.stdout

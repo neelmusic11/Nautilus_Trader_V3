@@ -181,6 +181,7 @@ PHASE4_TASK44_STRATEGIES_TESTS=(
 PHASE4_TASK42_TESTS=(
   tests/accounting/test_016_fixed_capital_reservations.py
   tests/accounting/test_017_epoch_scoped_accounting_ingestion.py
+  tests/accounting/test_018_epoch_owned_accounting_progress.py
   tests/accounting/test_capital_transfers_atomic.py
   tests/accounting/test_reservation_concurrency_pg.py
   tests/accounting/test_capital_adjustment_api.py
@@ -291,7 +292,7 @@ PHASE4_TASK45_NT_SOURCE_SHA256=(
   "ops/telegram-relay/bot_handler.py=79cabdc9a3ebb91d9a33c219fb4d958aadcf473d6cfe4b57421a44ffb29c8296"
   "tests/accounting/test_016_fixed_capital_reservations.py=5c6a5887399c64b86326d54a24a4c38c5f8db56cf0a45bbfb62ab865eb4ac768"
   "tests/accounting/test_capital_adjustment_api.py=d4816b82682d4ae7c3957d1faf5d5e53310980d3ecf2bfc48ccaca371e620d2e"
-  "tests/accounting/test_capital_transfers_atomic.py=16838fb889968f74c6d8fb601c60d5970cad55f51b2030388ed09182f8bdeec8"
+  "tests/accounting/test_capital_transfers_atomic.py=c1b0e1ba8c65916adeb01cb1bf573f7dbe52e2c9e61008d2b7fedc8842a8885b"
   "tests/accounting/test_reservation_concurrency_pg.py=10d39bf62a7045edd5d42126bd52281bac8dedd963c627bf1a3194edf685bb5c"
   "tests/accounting/test_strategy_wallet_api.py=473671a6b97e9b0213cd66f3b4ee5f7e862c0ef220e86d6244459bb607f4744c"
   "tests/test_capital_summary_core_projection.py=ad8e1bf4f29f0ca7f96db9af3a9ea6741d88e163ba2331841a615b2a958ca34b"
@@ -322,9 +323,10 @@ PHASE4_TASK47_COORDINATOR_BUILD_INPUT_SHA256=(
   "ops/accounting-coordinator/Dockerfile=7594bac1ff4d9b5c31c96aed86c3e579f719677f770ea00cde2e404f56918a2b"
   "ops/accounting-coordinator/Dockerfile.dockerignore=5deb53be8bee58b74c555b477a48647a8d2d44e0a92551558fa3b3037f1c99e5"
   "ops/accounting-coordinator/requirements.txt=85d24bf1d03f2a12469e8c6497a0c4b65744c466551174e56cb46100082ce377"
-  "ops/accounting-coordinator/main.py=fb169e8ee4fc2f5db8b4b1f84b0079c4b597d99f8324aaf1c9bcd49ee75f4398"
-  "ops/accounting-coordinator/repository.py=2afeb9a92e20444c3b13fa03a57d1f283a6cfecd66f5cd48df82318c38da6e78"
+  "ops/accounting-coordinator/main.py=578b60ff5a7f511d70d21982c600dbb62398491c4108956615c8a1112f5c507d"
+  "ops/accounting-coordinator/repository.py=bdb9a9c16e1d329adf70e11655e703f30825dd61111ad8c2b1d029c356f70da8"
   "alembic/versions/017_epoch_scoped_accounting_ingestion.py=2300d5217a9042dbfe457478d2fa05fad86f3d2ad7c8554e1fe4165e21e85145"
+  "alembic/versions/018_epoch_owned_accounting_progress.py=536fe83f71cc5e8b7e96b0435e6688e9f873a63e30dfccc8f0a5d329e6641c2e"
   "ops/accounting-coordinator/ledger.py=4d7ac5d5a43d1328de55ef9d250817d3b35c30151902cce21a298acda17416c0"
   "ops/accounting-coordinator/reconciliation.py=8899a2a89831390374d6e52dfdd2765ce2f21d8582192cbad731f5f50ae27383"
   "ops/accounting-coordinator/attribution.py=3de060636c3b3bf7ea0e6f2d10e67acc05dbf0b939086c7f0b9e91c892428907"
@@ -334,13 +336,15 @@ PHASE4_TASK47_COORDINATOR_BUILD_INPUT_SHA256=(
   "nui/sdk/settings.py=cd100fcfd35e998474ba51e1d5a8dd3f385f7bc5da66da3d961f9f3f587f481c"
   "nui/sdk/venue_binance.py=9770f66a97100a2c5497312e85aa331ef856fc73ba6761884f32265522d3f5d1"
   "tests/accounting/test_accounting_reset_api.py=ba070a25d5dcab56f8f0d8bb230914d16e3fc197c5340c1f2f8639d3e76f2a3b"
-  "tests/accounting/test_011_accounting_observation.py=0d19133c604c6f2cffe267a2c88c29cd5ddf06e7d51611faf25d91db5306a8a0"
-  "tests/accounting/test_012_accounting_journal.py=5c92617f226afa698babe8346b9855840609a6f5ec70ceebba84fdadd99fd513"
-  "tests/accounting/test_014_strategy_accounting.py=d58a30ef360bc004089ebe463620911777b84244c280b76cfb50059e0bc8811c"
-  "tests/accounting/test_015_nui_pnl_misattribution.py=fd15783cab91658d9397d29ed5059d162e1ac481ed586058e9a046ebd8ae209f"
-  "tests/accounting/test_capital_transfers_atomic.py=16838fb889968f74c6d8fb601c60d5970cad55f51b2030388ed09182f8bdeec8"
-  "tests/accounting/test_observation_coordinator.py=2a1298490b0521584bd302194e6513cca167298d7c32f12df94eaa2859eb60cf"
-  "tests/accounting/test_017_epoch_scoped_accounting_ingestion.py=9de0038604a959877b6378ccd3921303899b579f7aa41e393ac96ea8d6970b82"
+  "tests/accounting/test_011_accounting_observation.py=09fb2e53912210cd7ffbaa0ff060da1d2c41efecd5ea908b2aed5abf2f6cc644"
+  "tests/accounting/test_012_accounting_journal.py=92beaeda1702fb9f6bda0f0c16c4779649bf0e4264ac25858647733823b87e3f"
+  "tests/accounting/test_014_strategy_accounting.py=cc518bef9eb90753199a288b3e5fee060573400105735d80f5e3ed3ddb5de864"
+  "tests/accounting/test_015_nui_pnl_misattribution.py=63e8da5d1f31e1b3c51c6ffd4beeb98dfbad9652f1e1120da29e4105222cd574"
+  "tests/accounting/test_capital_transfers_atomic.py=c1b0e1ba8c65916adeb01cb1bf573f7dbe52e2c9e61008d2b7fedc8842a8885b"
+  "tests/accounting/test_observation_coordinator.py=018e23df18eaec87541a6537b5149045a2d03358925cabf4ba771096217f651e"
+  "tests/accounting/test_restart_same_epoch.py=0ccedfb41e5245124abfbbba4c8a49c64e646bb06631c5dfba5476eb36fdd0dc"
+  "tests/accounting/test_017_epoch_scoped_accounting_ingestion.py=023f9b9cc445108deab53cc07a7d9e1028858423888000dbd1589bcd147b08f3"
+  "tests/accounting/test_018_epoch_owned_accounting_progress.py=2f6683b4a323ff0b17760afea6474c3e0910f72e4535f42dc93d6807d5b6c66d"
 )
 
 PHASE4_OPERATOR_OVERLAY_CHECKPOINTS=(
@@ -578,11 +582,13 @@ list_phase4() {
   printf '  path: %s\n' alembic/versions/015_fix_nui_pnl_misattribution.py \
     alembic/versions/016_fixed_capital_reservations.py \
     alembic/versions/017_epoch_scoped_accounting_ingestion.py \
+    alembic/versions/018_epoch_owned_accounting_progress.py \
     scripts/role-separation-grants.sql nui/manager/accounting_admin.py \
     nui/manager/routers/accounting.py "${PHASE4_TASK42_TESTS[@]}"
   echo "  revision: 015_fix_nui_pnl_misattribution; down_revision: 014_extend_strategy_accounting"
   echo "  revision: 016_fixed_capital_reservations; down_revision: 015_fix_nui_pnl_misattribution"
   echo "  revision: 017_epoch_scoped_ingestion; down_revision: 016_fixed_capital_reservations"
+  echo "  revision: 018_epoch_owned_progress; down_revision: 017_epoch_scoped_ingestion"
   print_command python3 -m pytest -q "${PHASE4_TASK42_TESTS[@]}"
   echo "phase4-task43-sdk (Task 4.3A collected)"
   printf '  path: %s\n' nui/sdk/client.py "${PHASE4_TASK43_SDK_TESTS[@]}"
@@ -650,6 +656,7 @@ list_phase4() {
   printf '  manager image path: %s\n' \
     /app/alembic/versions/016_fixed_capital_reservations.py \
     /app/alembic/versions/017_epoch_scoped_accounting_ingestion.py \
+    /app/alembic/versions/018_epoch_owned_accounting_progress.py \
     /app/nui/manager/accounting_admin.py \
     /app/nui/manager/routers/accounting.py \
     /app/nui/manager/routers/reports.py \
@@ -1261,6 +1268,7 @@ verify_task46_component_content() {
   local manager_paths=(
     alembic/versions/016_fixed_capital_reservations.py
     alembic/versions/017_epoch_scoped_accounting_ingestion.py
+    alembic/versions/018_epoch_owned_accounting_progress.py
     nui/manager/accounting_admin.py
     nui/manager/routers/accounting.py
     nui/manager/routers/reports.py
@@ -1342,9 +1350,17 @@ spec.loader.exec_module(revision_017)
 assert revision_017.revision == "017_epoch_scoped_ingestion"
 assert revision_017.down_revision == "016_fixed_capital_reservations"
 
+revision_018_path = Path("/app/alembic/versions/018_epoch_owned_accounting_progress.py")
+spec = importlib.util.spec_from_file_location("task47_rev018", revision_018_path)
+revision_018 = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(revision_018)
+assert revision_018.revision == "018_epoch_owned_progress"
+assert revision_018.down_revision == "017_epoch_scoped_ingestion"
+
 assets = (
     revision_016_path,
     revision_017_path,
+    revision_018_path,
     Path("/app/nui/manager/accounting_admin.py"),
     Path("/app/nui/manager/routers/accounting.py"),
     Path("/app/nui/manager/routers/reports.py"),

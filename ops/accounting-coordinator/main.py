@@ -541,7 +541,7 @@ class ObservationCoordinator:
             pool_id, epoch_id, observation, freshness_state="FRESH"
         )
 
-        watermark = self.repository.income_watermark(pool_id)
+        watermark = self.repository.income_watermark(pool_id, epoch_id)
         cutoff_ms = int(cutoff.timestamp() * 1000) if cutoff is not None else 0
         if watermark is not None:
             candidate_start_ms = (
@@ -891,7 +891,9 @@ class SpotObservationCoordinator:
         })
         watermarks = {
             endpoint: cursor
-            for endpoint, cursor in self.repository.spot_watermarks(pool_id).items()
+            for endpoint, cursor in self.repository.spot_watermarks(
+                pool_id, epoch_id
+            ).items()
             if cursor is not None and cursor >= epoch.cutoff_at
         }
         trade_prefix = "binance_spot:trades:"
@@ -1286,7 +1288,8 @@ class SpotObservationCoordinator:
             ),
         )
         self.repository.advance_spot_watermarks(
-            pool_id=pool_id, coverage=committable_coverage,
+            pool_id=pool_id, epoch_id=epoch_id,
+            coverage=committable_coverage,
         )
         self.repository.publish_component_state(
             state="RUNNING", pool_id=pool_id, epoch_id=epoch_id,

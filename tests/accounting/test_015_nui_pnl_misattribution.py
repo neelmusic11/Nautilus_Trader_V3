@@ -896,4 +896,4 @@ def test_z_live_downgrade_restores_revision_014_shape_behavior_and_grants(
 
     with connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchone() == ("017_epoch_scoped_ingestion",)
+        assert cursor.fetchone() == ("018_epoch_owned_progress",)
