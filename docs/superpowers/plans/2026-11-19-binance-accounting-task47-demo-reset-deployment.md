@@ -18,6 +18,7 @@
 - [x] Fixed opening target is exactly `400 USDT` for S3, S4, S5, S6, S8, and S11; total fixed allocation is `2400 USDT`; signed residual is HOUSE.
 - [x] S3/S4/S5/S6/S8 are Futures and may use at most `3x`, so each strategy's gross exposure ceiling is `1200 USDT`.
 - [x] S11 is Spot and unleveraged; its inventory ceiling is `400 USDT`.
+- [x] Default non-USDT Spot balances are excluded from strategy capital and retained as `HOUSE/UNALLOCATED_ASSETS`. They become strategy-accounting inputs only after an explicit user-selected trading-market opt-in; the reviewed S11 universe does not opt into USDC.
 - [x] Existing strategy regime logic may select leverage below `3x`; preparation must not force every strategy to use exactly `3x`.
 - [x] No signed exchange read, order cancellation, position close, demo reset, database reset/migration, container recreation, mode change, `latest` retag, or deployment occurs during offline preparation.
 - [x] The dirty runtime worktree and protected evidence remain untouched; deployment consumes reviewed artifacts and separately backed-up ignored overlays.
@@ -117,8 +118,8 @@
 
 ## Post-reset gate — deliberately not authorized by this plan
 
-- [ ] Operator confirms the Binance demo reset is complete.
-- [ ] Run fresh signed read-only proof of balance, flat positions, and zero open orders.
+- [x] Operator confirms the Binance demo reset is complete.
+- [x] Run fresh signed read-only proof of balance, flat positions, and zero open orders. The proof found `5000 USDT` Futures, `5000 USDT` Spot, zero Futures positions, zero Futures/Spot orders, and the expected unselected default `5000 USDC` booked to HOUSE rather than strategy capital.
 - [ ] Back up PostgreSQL and runtime overlays; record exact rollback paths.
 - [ ] Apply revisions 015 then 016 through the reviewed manager artifact.
 - [ ] Apply reviewed overlay patches and recreate only the named demo services with exact image IDs.

@@ -5,6 +5,12 @@
   "total_fixed_capital_usdt": "2400",
   "residual_owner": "HOUSE",
   "residual_formula": "signed_reset_balance_usdt - 2400",
+  "unselected_spot_asset_policy": {
+    "ownership": "HOUSE/UNALLOCATED_ASSETS",
+    "strategy_capital_effect": "excluded",
+    "opt_in_required": true,
+    "opt_in_authority": "explicit user-selected trading market"
+  },
   "targets": [
     {
       "slot": "S3",

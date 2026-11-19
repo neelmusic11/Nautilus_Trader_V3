@@ -948,10 +948,18 @@ def test_task47_demo_reset_packet_freezes_capital_and_fail_closed_preflight(
     assert by_slot["S11"]["pool_kind"] == "SPOT"
     assert by_slot["S11"]["max_leverage"] == "1"
     assert by_slot["S11"]["gross_exposure_ceiling_usdt"] == "400"
+    spot_asset_policy = targets["unselected_spot_asset_policy"]
+    assert spot_asset_policy == {
+        "ownership": "HOUSE/UNALLOCATED_ASSETS",
+        "strategy_capital_effect": "excluded",
+        "opt_in_required": True,
+        "opt_in_authority": "explicit user-selected trading market",
+    }
 
     for required_stop in (
         "signed balance is below `2400 USDT`",
         "position is non-flat",
+        "configured strategy-traded Spot asset",
         "open order exists",
         "pool or epoch identity differs",
         "signed evidence is stale",
@@ -960,6 +968,8 @@ def test_task47_demo_reset_packet_freezes_capital_and_fail_closed_preflight(
         "wait for the operator to confirm the Binance demo reset is complete",
     ):
         assert required_stop in checklist
+    assert "unselected non-USDT balances do not block" in checklist
+    assert "HOUSE/UNALLOCATED_ASSETS" in checklist
 
 
 def test_task47_futures_ceiling_matches_reviewed_regime_sources(

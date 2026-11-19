@@ -624,7 +624,7 @@ operator reset. The detailed preparation plan is
 - [x] Record the Task 4.7 demo-reset scope, S6 identity, fixed targets, S11
   exception and stop boundary.
 - [x] Complete the offline Task 4.7 preparation plan and reviews at NT product/artifact head `3dd581e77744ffc8981763faecd5946f269d3d1a` and Strategies `ce0fbe1493e8d48c902c8fb8a63047376f696900`.
-- [ ] Obtain explicit operator confirmation that the external Binance demo
+- [x] Obtain explicit operator confirmation that the external Binance demo
   reset is complete before any signed read, database mutation, overlay change,
   service recreation or mode transition.
 
