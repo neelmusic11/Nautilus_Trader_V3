@@ -605,6 +605,29 @@ verification-only documentation commit closes Task 4.6.
 
 ### Task 4.7: Deploy only after the operator/runtime gate passes
 
+**Reviewed preparation amendment (2026-11-19):** Current venue state is a
+disposable Binance demo account and does not block offline Task 4.7
+development. The operator will perform the external demo reset after the
+preparation checkpoint. S3/S4/S5/S6/S8/S11 receive exact fixed targets of
+`400 USDT` each; the five Futures strategies are capped at `3x` (`1200 USDT`
+gross each), while S11 is Spot and remains unleveraged at `400 USDT`; signed
+residual is HOUSE. Historical docs and the Strategies tree confirm S6 is
+AdaptiveTrend V11 HO / `at_v11_ho_binance_nt` / `at-v11-ho.yml`.
+
+Task 4.6 did not build an accounting-coordinator image. Before any runtime
+mutation, Task 4.7 must add and verify one isolated exact-head coordinator
+artifact, generate and render the five ignored overlay patches without
+applying them, retain the dirty runtime worktree untouched, and stop for the
+operator reset. The detailed preparation plan is
+`docs/superpowers/plans/2026-11-19-binance-accounting-task47-demo-reset-deployment.md`.
+
+- [x] Record the Task 4.7 demo-reset scope, S6 identity, fixed targets, S11
+  exception and stop boundary.
+- [ ] Complete the offline Task 4.7 preparation plan and reviews.
+- [ ] Obtain explicit operator confirmation that the external Binance demo
+  reset is complete before any signed read, database mutation, overlay change,
+  service recreation or mode transition.
+
 #### Observe gate
 
 - [ ] Re-audit live source, images, schema, modes, open positions/orders,

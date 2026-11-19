@@ -54,3 +54,22 @@ Release is not authorized by local completion. It additionally requires at least
 ## Immediate Next Step
 
 Commit Task 0 startup records, then add the Phase 3 release-lane/default-off/reuse RED contracts before Task 3.1.
+
+## Task 4.7 startup reconciliation — 2026-11-19
+
+- Gate mode: `hard-gate`.
+- Project type: critical deployment/migration preparation for a Binance demo account.
+- Risk level: critical because reset, schema, service and capital actions can affect money and execution behavior even though the selected account is demo.
+- Repo state: isolated reviewed NT-V3 worktree at `13bc70981a3c213c590fbed4f9ae8df10f02b9a1`; reviewed Strategies worktree at `ce0fbe1493e8d48c902c8fb8a63047376f696900`; protected generated evidence remains untracked.
+- Selected workflow: read-only audit, written Task 4.7 preparation plan, TDD release-contract extension, offline verification, then stop for the operator's external Binance demo reset.
+- Implementation allowed: offline source/tests/docs, isolated image construction, overlay patch generation and non-secret Compose rendering. Signed reads, account reset, database migration/reset, operational overlay mutation, container recreation, mode changes and canaries remain blocked until the post-preparation operator checkpoint.
+- Operator decision: current Binance demo positions/orders/history are disposable and do not block offline development. The operator, not automation, will reset the Binance demo account after preparation.
+- Capital decision: S3/S4/S5/S6/S8/S11 each receive `400 USDT` fixed opening capital. The five Futures strategies are capped at `3x` (`1200 USDT` gross each); S11 is Spot and unleveraged (`400 USDT`). Signed residual belongs to HOUSE.
+- Identity cross-check: historical fleet documentation, canonical config metadata and the active Strategies source tree agree that S6 is AdaptiveTrend V11 HO, `at_v11_ho_binance_nt`, overlay `at-v11-ho.yml`.
+
+### Task 4.7 data-system boundary
+
+- Current supported cadence: none healthy. The live database remains at revision `014`; the Futures pool is `STALE`; the only ingestion watermark last succeeded on 2026-10-29; the accounting coordinator is stopped.
+- Consumer-required cadence: fresh signed coordinator observations within the existing bounded-freshness contract, followed by at least 24 hours plus one funding event in shadow/observe before enforcement.
+- Canonical data source: signed Binance demo observations persisted through the single accounting coordinator into PostgreSQL; runner arithmetic is never capital/PnL authority.
+- Known boundary gaps: exact-head coordinator artifact absent from Task 4.6, five ignored operator overlays lack the reservation-mode seam, runtime source/images are older than reviewed artifacts, revision 015/016 are undeployed, and the external demo reset has not occurred.

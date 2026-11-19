@@ -47,3 +47,13 @@
 - Any shadow path that blocks, resizes, acquires authority, mutates Binance, or changes existing safety decisions.
 - Any rewrite of migration 013, wrong migration-014 predecessor, non-zero-sum attribution, duplicate economic event, inferred allocation, or parallel authority registry.
 - Any need for a forbidden display/reset/deploy/signed-read/Phase 4 action.
+
+## Task 4.7 demo-reset preparation — 2026-11-19
+
+- Current exchange state is explicitly disposable demo state, but this does not waive artifact provenance, database backup, conservation, least privilege, fail-closed freshness, or rollback controls.
+- Offline preparation may build an isolated exact-head coordinator image and generate overlay patches; it may not overwrite `latest`, touch operational containers, use signed credentials, migrate/reset PostgreSQL, or change any mode.
+- The external Binance demo reset is operator-owned. Automation stops after preparation and resumes only after the operator confirms reset completion.
+- Exact allocation vector: `400 USDT` each for S3/S4/S5/S6/S8/S11; Futures gross ceiling `1200 USDT` each at no more than `3x`; S11 Spot ceiling `400 USDT`; residual HOUSE.
+- A signed post-reset balance below `2400 USDT`, any open position/order, stale evidence, wrong strategy roster, or vector mismatch blocks activation.
+- The dirty runtime worktree and its protected changes must not be reset, checked out, overwritten or staged as part of deployment preparation.
+- Task 4.7 stops again before signed reads, reset, backup/migration, operational overlay mutation, service recreation, `observe`, `display`, `enforce`, or canary actions.

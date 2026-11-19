@@ -46,3 +46,18 @@
 ## Immediate Next Step
 
 - [ ] Commit Task 0, then begin the Phase 3 release-lane/default-off/reuse RED contracts.
+
+## Task 4.7 preparation gate — 2026-11-19
+
+- [x] Hard-gate critical deployment/migration classification reconciled.
+- [x] Exact reviewed NT/Strategies heads and protected untracked evidence confirmed.
+- [x] S6 mapping independently confirmed as AdaptiveTrend V11 HO / `at_v11_ho_binance_nt`.
+- [x] Operator recorded current Binance environment as disposable demo state and retained ownership of the external reset.
+- [x] Fixed targets recorded: six times `400 USDT`; Futures maximum `3x`/`1200 USDT`; S11 Spot unleveraged; remainder HOUSE.
+- [x] Local live audit recorded database `014`, `STALE` pool, `RECONSTRUCTING` epoch, zero active allocations, stopped coordinator, old images/source and missing operator-overlay reservation seams.
+- [ ] Add exact-head Task 4.7 coordinator artifact/runtime/closure proof through RED/GREEN release contracts.
+- [ ] Generate and validate, but do not apply, five ignored-overlay reservation-mode patches.
+- [ ] Freeze the exact allocation/leverage/reset packet and fail-closed post-reset preflight.
+- [ ] Run full offline verification and sequential specification/quality reviews.
+- [ ] Stop and request operator confirmation that the Binance demo reset is complete.
+- [ ] Do not run signed reads, reset/migrate PostgreSQL, mutate operational overlays, recreate services, or change modes before that confirmation.
