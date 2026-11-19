@@ -526,7 +526,7 @@ def test_phase4_task46_runs_offline_component_runtime_and_closure_proof(
     assert "phase4-task46-component-runtime-smokes" in result.stdout
     assert "verify_task46_component_runtime" in lane
     runtime = lane.split("verify_task46_component_runtime()", 1)[1].split(
-        '\nif [[ "$PHASE" == "phase4" ]]', 1
+        "\nverify_task47_coordinator_image_file()", 1
     )[0]
     assert runtime.count("--pull=never") >= 5
     assert runtime.count("--rm") >= 5
@@ -752,6 +752,118 @@ def test_phase4_task46_uses_one_archive_and_proves_component_content(
         assert embedded in lane
     assert "bot_handler._fmt_usdt" in lane
     assert "queries.__file__" in lane
+
+
+def test_phase4_lists_isolated_task47_coordinator_artifact(
+    repo_root: Path,
+) -> None:
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--list", "phase4"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    for marker in (
+        "phase4-task47-coordinator-image",
+        "phase4-task47-coordinator-content",
+        "phase4-task47-coordinator-runtime-smoke",
+        "phase4-task47-coordinator-source-manifest",
+        "nt-v3-accounting-task47-coordinator:current-NT-short-head",
+        "org.opencontainers.image.source=accounting-phase4-task47",
+        "ntv3.release.component=accounting-coordinator",
+        "--build-task47-coordinator phase4",
+    ):
+        assert marker in result.stdout
+
+
+def test_phase4_task47_manifest_records_every_coordinator_build_input(
+    repo_root: Path,
+) -> None:
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--list", "phase4"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    for relative in (
+        ".dockerignore",
+        "ops/accounting-coordinator/Dockerfile",
+        "ops/accounting-coordinator/Dockerfile.dockerignore",
+        "ops/accounting-coordinator/requirements.txt",
+        "ops/accounting-coordinator/main.py",
+        "ops/accounting-coordinator/repository.py",
+        "ops/accounting-coordinator/ledger.py",
+        "ops/accounting-coordinator/reconciliation.py",
+        "ops/accounting-coordinator/attribution.py",
+        "nui/sdk/accounting_types.py",
+        "nui/sdk/dsn.py",
+        "nui/sdk/risk_calendar.py",
+        "nui/sdk/settings.py",
+        "nui/sdk/venue_binance.py",
+    ):
+        digest = hashlib.sha256((repo_root / relative).read_bytes()).hexdigest()
+        assert f"sha256: {relative}={digest}" in result.stdout
+
+
+def test_task47_coordinator_runtime_proof_is_offline_read_only_and_closed(
+    repo_root: Path,
+) -> None:
+    lane = (repo_root / "scripts/test-accounting-release.sh").read_text()
+
+    assert "verify_task47_coordinator_runtime()" in lane
+    runtime = lane.split("verify_task47_coordinator_runtime()", 1)[1].split(
+        "\nbuild_task47_coordinator()", 1
+    )[0]
+    for marker in (
+        "--pull=never",
+        "--network none",
+        "--read-only",
+        "--rm",
+        "import main",
+        "import repository",
+        "import ledger",
+        "import reconciliation",
+        "import attribution",
+        "ACCOUNTING_MODE=off",
+        "STRATEGY_ACCOUNTING_MODE=off",
+        "CAPITAL_RESERVATION_MODE=off",
+        "COORDINATOR_OFFLINE_SMOKE=PASS",
+        "python -m pip freeze --all | LC_ALL=C sort",
+        "dpkg-query -W",
+        "TASK47_COORDINATOR_PIP_FREEZE_SHA256",
+        "TASK47_COORDINATOR_DPKG_QUERY_SHA256",
+        "TASK47_COORDINATOR_RUNTIME_IMAGE_BEFORE",
+        "TASK47_COORDINATOR_RUNTIME_IMAGE_AFTER",
+        "TASK47_COORDINATOR_CONTAINER_REFS",
+    ):
+        assert marker in runtime
+
+
+def test_task47_coordinator_build_is_single_isolated_and_never_retags_latest(
+    repo_root: Path,
+) -> None:
+    lane = (repo_root / "scripts/test-accounting-release.sh").read_text()
+
+    assert "build_task47_coordinator()" in lane
+    build = lane.split("build_task47_coordinator()", 1)[1].split(
+        '\nif [[ "$ACTION" == "--build-task47-coordinator" ]]', 1
+    )[0]
+    assert build.count('git archive --format=tar "$NT_COMMIT"') == 1
+    assert build.count("docker build") == 1
+    assert build.count("ops/accounting-coordinator/Dockerfile") >= 1
+    assert "nt-v3-accounting-task47-coordinator:$SHORT_COMMIT" in build
+    assert "accounting-phase4-task47" in build
+    assert "ntv3.release.component=accounting-coordinator" in build
+    assert "verify_task47_coordinator_runtime" in build
+    assert "--tag nt-v3-accounting-coordinator:latest" not in build
+    assert "-t nt-v3-accounting-coordinator:latest" not in build
+    assert "docker tag" not in build
 
 
 def test_phase4_nt_build_gate_rejects_dirty_and_untracked_inputs(

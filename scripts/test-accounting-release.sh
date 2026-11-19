@@ -313,6 +313,23 @@ PHASE4_TASK46_NT_BUILD_INPUT_SHA256=(
   "ops/telegram-relay/requirements.txt=fe9e7f0e6fcb2f9051e0813c8beb2e1f4878c665d497826dcbc8d97414a7850c"
 )
 
+PHASE4_TASK47_COORDINATOR_BUILD_INPUT_SHA256=(
+  ".dockerignore=bc2b60c2ce7f6a255d7c5daec5bf4a7f2f603a816de49011b43e84e852abe915"
+  "ops/accounting-coordinator/Dockerfile=7594bac1ff4d9b5c31c96aed86c3e579f719677f770ea00cde2e404f56918a2b"
+  "ops/accounting-coordinator/Dockerfile.dockerignore=5deb53be8bee58b74c555b477a48647a8d2d44e0a92551558fa3b3037f1c99e5"
+  "ops/accounting-coordinator/requirements.txt=85d24bf1d03f2a12469e8c6497a0c4b65744c466551174e56cb46100082ce377"
+  "ops/accounting-coordinator/main.py=53c531862ab01e5e9a145e12120f4f49607a2dd3f654d02e470f2fc0d57e35b2"
+  "ops/accounting-coordinator/repository.py=c6e47921c2f49d1453b7778162b0b52566cb994e5cc120fded6e2f0ec8caac39"
+  "ops/accounting-coordinator/ledger.py=4d7ac5d5a43d1328de55ef9d250817d3b35c30151902cce21a298acda17416c0"
+  "ops/accounting-coordinator/reconciliation.py=8899a2a89831390374d6e52dfdd2765ce2f21d8582192cbad731f5f50ae27383"
+  "ops/accounting-coordinator/attribution.py=3de060636c3b3bf7ea0e6f2d10e67acc05dbf0b939086c7f0b9e91c892428907"
+  "nui/sdk/accounting_types.py=30bc5073a209e6c08d50e858e072a5bb50fa488b0d07fbac833c576681fd4b69"
+  "nui/sdk/dsn.py=6f9ad4c3cf3d2c701c0e1d6e820fde76f16077cd42b4d8fbb25e72ec634b595f"
+  "nui/sdk/risk_calendar.py=e87047bfa559a25a0d65e0be16653db0884ad220ac4afc05bd74f5d89fa87704"
+  "nui/sdk/settings.py=cd100fcfd35e998474ba51e1d5a8dd3f385f7bc5da66da3d961f9f3f587f481c"
+  "nui/sdk/venue_binance.py=288c202f44c80b231fee3821d3b2d3a3febd9ac9b2047b14ccc7c2fb7a643bec"
+)
+
 PHASE4_OPERATOR_OVERLAY_CHECKPOINTS=(
   at-v11-ho.yml
   s3-machete-v8b.yml
@@ -322,7 +339,7 @@ PHASE4_OPERATOR_OVERLAY_CHECKPOINTS=(
 )
 
 usage() {
-  echo "usage: $0 [--list|--check-planned|--verify-build-inputs] phase1|phase2|phase3|phase4" >&2
+  echo "usage: $0 [--list|--check-planned|--verify-build-inputs|--build-task47-coordinator] phase1|phase2|phase3|phase4" >&2
 }
 
 release_tree_sha256() {
@@ -650,6 +667,28 @@ list_phase4() {
   for checkpoint in "${PHASE4_TASK46_NT_BUILD_INPUT_SHA256[@]}"; do
     printf '  sha256: %s\n' "$checkpoint"
   done
+  echo "phase4-task47-coordinator-image (Task 4.7 preparation; one isolated exact-head image)"
+  print_command docker build \
+    --label org.opencontainers.image.revision=current-NT-HEAD \
+    --label org.opencontainers.image.source=accounting-phase4-task47 \
+    --label ntv3.build.input_tree_sha256=current-clean-HEAD-tree-sha256 \
+    --label ntv3.release.component=accounting-coordinator \
+    --tag nt-v3-accounting-task47-coordinator:current-NT-short-head \
+    --file ops/accounting-coordinator/Dockerfile .
+  echo "phase4-task47-coordinator-content (exact embedded coordinator and SDK hashes)"
+  printf '  coordinator image path: %s\n' \
+    /app/main.py /app/repository.py /app/ledger.py /app/reconciliation.py \
+    /app/attribution.py /app/nui/sdk/accounting_types.py /app/nui/sdk/dsn.py \
+    /app/nui/sdk/risk_calendar.py /app/nui/sdk/settings.py \
+    /app/nui/sdk/venue_binance.py
+  echo "phase4-task47-coordinator-runtime-smoke (offline/read-only construction and dependency closure)"
+  print_command verify_task47_coordinator_runtime
+  echo "phase4-task47-coordinator-source-manifest (Task 4.7 preparation)"
+  for checkpoint in "${PHASE4_TASK47_COORDINATOR_BUILD_INPUT_SHA256[@]}"; do
+    printf '  sha256: %s\n' "$checkpoint"
+  done
+  print_command bash scripts/test-accounting-release.sh \
+    --build-task47-coordinator phase4
   print_command bash scripts/test-accounting-release.sh --check-planned phase4
 }
 
@@ -704,6 +743,7 @@ check_phase4_planned_artifacts() {
   local changed=()
   local task44_changed=()
   local task46_changed=()
+  local task47_changed=()
   local checkpoint relative expected actual digest_output
   local strategies_status
   if [[ -z "${STRATEGIES_REPO:-}" ]]; then
@@ -770,10 +810,22 @@ check_phase4_planned_artifacts() {
     actual="${digest_output%% *}"
     [[ "$actual" != "$expected" ]] && task46_changed+=("$relative")
   done
+  for checkpoint in "${PHASE4_TASK47_COORDINATOR_BUILD_INPUT_SHA256[@]}"; do
+    relative="${checkpoint%%=*}"
+    expected="${checkpoint#*=}"
+    if [[ ! -f "$ROOT_DIR/$relative" ]]; then
+      task47_changed+=("$relative (missing)")
+      continue
+    fi
+    digest_output="$(sha256sum -- "$ROOT_DIR/$relative")"
+    actual="${digest_output%% *}"
+    [[ "$actual" != "$expected" ]] && task47_changed+=("$relative")
+  done
   if [[ ${#task44_changed[@]} -eq 0 \
      && ${#materialized[@]} -eq 0 \
      && ${#changed[@]} -eq 0 \
-     && ${#task46_changed[@]} -eq 0 ]]; then
+     && ${#task46_changed[@]} -eq 0 \
+     && ${#task47_changed[@]} -eq 0 ]]; then
     return 0
   fi
   if [[ ${#task44_changed[@]} -ne 0 ]]; then
@@ -788,20 +840,29 @@ check_phase4_planned_artifacts() {
     echo "Phase 4 Task 4.6 build-input manifest is stale; review source drift before claiming it passes:" >&2
     printf '  %s\n' "${task46_changed[@]}" >&2
   fi
+  if [[ ${#task47_changed[@]} -ne 0 ]]; then
+    echo "Phase 4 Task 4.7 coordinator build-input manifest is stale; review source drift before claiming it passes:" >&2
+    printf '  %s\n' "${task47_changed[@]}" >&2
+  fi
   return 5
 }
 
 LIST_ONLY=0
 CHECK_PLANNED_ONLY=0
 VERIFY_BUILD_INPUTS_ONLY=0
-if [[ "${1:-}" == "--list" ]]; then
+BUILD_TASK47_COORDINATOR_ONLY=0
+ACTION="${1:-}"
+if [[ "$ACTION" == "--list" ]]; then
   LIST_ONLY=1
   shift
-elif [[ "${1:-}" == "--check-planned" ]]; then
+elif [[ "$ACTION" == "--check-planned" ]]; then
   CHECK_PLANNED_ONLY=1
   shift
-elif [[ "${1:-}" == "--verify-build-inputs" ]]; then
+elif [[ "$ACTION" == "--verify-build-inputs" ]]; then
   VERIFY_BUILD_INPUTS_ONLY=1
+  shift
+elif [[ "$ACTION" == "--build-task47-coordinator" ]]; then
+  BUILD_TASK47_COORDINATOR_ONLY=1
   shift
 fi
 
@@ -824,6 +885,10 @@ if [[ "$VERIFY_BUILD_INPUTS_ONLY" -eq 1 ]]; then
   fi
   verify_nt_release_source
   exit $?
+fi
+if [[ "$BUILD_TASK47_COORDINATOR_ONLY" -eq 1 && "$PHASE" != "phase4" ]]; then
+  echo "Task 4.7 coordinator preparation is only defined for phase4" >&2
+  exit 2
 fi
 if [[ "$CHECK_PLANNED_ONLY" -eq 1 ]]; then
   case "$PHASE" in
@@ -916,6 +981,13 @@ RELAY_RUNTIME_SMOKE_IMAGE_ID="not-participating"
 MANAGER_PIP_FREEZE_SHA256="not-participating"
 MANAGER_DPKG_QUERY_SHA256="not-participating"
 RELAY_PIP_FREEZE_SHA256="not-participating"
+TASK47_COORDINATOR_IMAGE="not-participating"
+TASK47_COORDINATOR_IMAGE_ID="not-participating"
+TASK47_COORDINATOR_PIP_FREEZE_SHA256="not-participating"
+TASK47_COORDINATOR_DPKG_QUERY_SHA256="not-participating"
+TASK47_COORDINATOR_RUNTIME_IMAGE_BEFORE="not-participating"
+TASK47_COORDINATOR_RUNTIME_IMAGE_AFTER="not-participating"
+TASK47_COORDINATOR_CONTAINER_REFS="not-participating"
 
 mkdir -p "$EVIDENCE_DIR"
 {
@@ -977,7 +1049,8 @@ finish_evidence() {
   trap - EXIT
   set +e
   if [[ -n "$RELEASE_CONTEXT" \
-     && "$RELEASE_CONTEXT" == /tmp/ntv3-task46-release.* \
+     && ( "$RELEASE_CONTEXT" == /tmp/ntv3-task46-release.* \
+       || "$RELEASE_CONTEXT" == /tmp/ntv3-task47-coordinator.* ) \
      && -d "$RELEASE_CONTEXT" ]]; then
     rm -rf -- "$RELEASE_CONTEXT"
   fi
@@ -1017,6 +1090,13 @@ finish_evidence() {
       echo "- Manager dpkg-query SHA-256: \`$MANAGER_DPKG_QUERY_SHA256\`"
       echo "- Telegram relay runtime-smoke image ID: \`$RELAY_RUNTIME_SMOKE_IMAGE_ID\`"
       echo "- Telegram relay pip-freeze SHA-256: \`$RELAY_PIP_FREEZE_SHA256\`"
+      echo "- Task 4.7 coordinator image: \`$TASK47_COORDINATOR_IMAGE\`"
+      echo "- Task 4.7 coordinator image ID: \`$TASK47_COORDINATOR_IMAGE_ID\`"
+      echo "- Task 4.7 coordinator runtime image before: \`$TASK47_COORDINATOR_RUNTIME_IMAGE_BEFORE\`"
+      echo "- Task 4.7 coordinator runtime image after: \`$TASK47_COORDINATOR_RUNTIME_IMAGE_AFTER\`"
+      echo "- Task 4.7 coordinator pip-freeze SHA-256: \`$TASK47_COORDINATOR_PIP_FREEZE_SHA256\`"
+      echo "- Task 4.7 coordinator dpkg-query SHA-256: \`$TASK47_COORDINATOR_DPKG_QUERY_SHA256\`"
+      echo "- Task 4.7 coordinator container references: \`$TASK47_COORDINATOR_CONTAINER_REFS\`"
     fi
     echo "- Core release provenance: \`$CORE_RELEASE_RESULT\`"
     echo "- Image revision: \`$IMAGE_REVISION\`"
@@ -1355,6 +1435,200 @@ print("RELAY_OFFLINE_SMOKE=PASS")
   echo "relay pip-freeze sha256: $RELAY_PIP_FREEZE_SHA256"
   echo "Task 4.6 component runtime container references: manager=0 relay=0"
 }
+
+verify_task47_coordinator_image_file() {
+  local relative="$1"
+  local embedded="$2"
+  local expected actual
+  expected="$(sha256sum -- "$ROOT_DIR/$relative")"
+  expected="${expected%% *}"
+  actual="$(docker run --pull=never --rm --network none --read-only \
+    --entrypoint sha256sum "$TASK47_COORDINATOR_IMAGE" "$embedded")"
+  actual="${actual%% *}"
+  if [[ "$actual" != "$expected" ]]; then
+    echo "Task 4.7 coordinator content mismatch: $relative expected=$expected actual=$actual" >&2
+    return 6
+  fi
+  echo "Task 4.7 coordinator content sha256: $relative=$actual"
+}
+
+verify_task47_coordinator_content() {
+  local relative embedded
+  local paths=(
+    ops/accounting-coordinator/main.py:/app/main.py
+    ops/accounting-coordinator/repository.py:/app/repository.py
+    ops/accounting-coordinator/ledger.py:/app/ledger.py
+    ops/accounting-coordinator/reconciliation.py:/app/reconciliation.py
+    ops/accounting-coordinator/attribution.py:/app/attribution.py
+    nui/sdk/accounting_types.py:/app/nui/sdk/accounting_types.py
+    nui/sdk/dsn.py:/app/nui/sdk/dsn.py
+    nui/sdk/risk_calendar.py:/app/nui/sdk/risk_calendar.py
+    nui/sdk/settings.py:/app/nui/sdk/settings.py
+    nui/sdk/venue_binance.py:/app/nui/sdk/venue_binance.py
+  )
+  for relative in "${paths[@]}"; do
+    embedded="${relative#*:}"
+    relative="${relative%%:*}"
+    verify_task47_coordinator_image_file "$relative" "$embedded"
+  done
+}
+
+verify_task47_coordinator_runtime() {
+  local coordinator_runtime_script coordinator_pip coordinator_dpkg
+  local digest_output
+
+  TASK47_COORDINATOR_RUNTIME_IMAGE_BEFORE="$(docker image inspect --format \
+    '{{.Id}}|{{ index .Config.Labels "org.opencontainers.image.source" }}|{{ index .Config.Labels "org.opencontainers.image.revision" }}|{{ index .Config.Labels "ntv3.build.input_tree_sha256" }}|{{ index .Config.Labels "ntv3.release.component" }}' \
+    "$TASK47_COORDINATOR_IMAGE")"
+  echo "Task 4.7 coordinator runtime image before: $TASK47_COORDINATOR_RUNTIME_IMAGE_BEFORE"
+
+  coordinator_runtime_script='
+import attribution
+import ledger
+import main
+import reconciliation
+import repository
+
+settings = main.get_settings()
+assert settings.accounting_mode == "off"
+assert settings.strategy_accounting_mode == "off"
+assert settings.capital_reservation_mode == "off"
+assert main.ObservationCoordinator is not None
+assert main.SpotObservationCoordinator is not None
+assert repository.AccountingRepository is not None
+assert callable(ledger.rebuild_projection)
+assert callable(reconciliation.reconcile_futures)
+assert callable(attribution.attribute_fill)
+
+runtime = main.ReconnectingCoordinatorRuntime(
+    connection_factory=lambda: (_ for _ in ()).throw(
+        AssertionError("offline smoke must not connect")
+    ),
+    revision="task47-offline-smoke",
+    account_namespace="demo-offline",
+    pool_key="binance-futures-usdt",
+    health_writer=lambda _state: None,
+    strategy_accounting_mode="off",
+)
+assert runtime.connection is None
+assert runtime.repository is None
+assert runtime.coordinator is None
+runtime.close()
+for module in (main, repository, ledger, reconciliation, attribution):
+    print("IMPORT", module.__name__, module.__file__)
+print("COORDINATOR_OFFLINE_SMOKE=PASS")
+'
+  docker run --pull=never --rm --network none --read-only \
+    --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+    --env PYTHONDONTWRITEBYTECODE=1 \
+    --env ACCOUNTING_MODE=off --env STRATEGY_ACCOUNTING_MODE=off \
+    --env CAPITAL_RESERVATION_MODE=off --env RISK_TIMEZONE=UTC \
+    --entrypoint python "$TASK47_COORDINATOR_IMAGE" \
+    -c "$coordinator_runtime_script"
+
+  coordinator_pip="$RELEASE_CONTEXT/task47-coordinator-pip-freeze.txt"
+  docker run --pull=never --rm --network none --read-only \
+    --tmpfs /tmp:rw,noexec,nosuid,size=8m --entrypoint /bin/sh \
+    "$TASK47_COORDINATOR_IMAGE" -c \
+    'python --version 2>&1; python -m pip freeze --all | LC_ALL=C sort' \
+    > "$coordinator_pip"
+  echo "Task 4.7 coordinator Python/pip closure:"
+  cat "$coordinator_pip"
+  digest_output="$(sha256sum -- "$coordinator_pip")"
+  TASK47_COORDINATOR_PIP_FREEZE_SHA256="${digest_output%% *}"
+
+  coordinator_dpkg="$RELEASE_CONTEXT/task47-coordinator-dpkg-query.txt"
+  docker run --pull=never --rm --network none --read-only \
+    --tmpfs /tmp:rw,noexec,nosuid,size=8m --entrypoint /bin/sh \
+    "$TASK47_COORDINATOR_IMAGE" -c \
+    "dpkg-query -W -f='\${binary:Package}\\t\${Version}\\n' | LC_ALL=C sort" \
+    > "$coordinator_dpkg"
+  echo "Task 4.7 coordinator dpkg closure:"
+  cat "$coordinator_dpkg"
+  digest_output="$(sha256sum -- "$coordinator_dpkg")"
+  TASK47_COORDINATOR_DPKG_QUERY_SHA256="${digest_output%% *}"
+
+  TASK47_COORDINATOR_RUNTIME_IMAGE_AFTER="$(docker image inspect --format \
+    '{{.Id}}|{{ index .Config.Labels "org.opencontainers.image.source" }}|{{ index .Config.Labels "org.opencontainers.image.revision" }}|{{ index .Config.Labels "ntv3.build.input_tree_sha256" }}|{{ index .Config.Labels "ntv3.release.component" }}' \
+    "$TASK47_COORDINATOR_IMAGE")"
+  if [[ "$TASK47_COORDINATOR_RUNTIME_IMAGE_AFTER" != "$TASK47_COORDINATOR_RUNTIME_IMAGE_BEFORE" ]]; then
+    echo "Task 4.7 coordinator image identity changed during offline proof" >&2
+    return 6
+  fi
+  TASK47_COORDINATOR_CONTAINER_REFS="$(docker ps -aq \
+    --filter ancestor="$TASK47_COORDINATOR_IMAGE" | wc -l | tr -d ' ')"
+  if [[ "$TASK47_COORDINATOR_CONTAINER_REFS" != "0" ]]; then
+    echo "Task 4.7 coordinator image still has container references: $TASK47_COORDINATOR_CONTAINER_REFS" >&2
+    return 6
+  fi
+  echo "Task 4.7 coordinator runtime image after: $TASK47_COORDINATOR_RUNTIME_IMAGE_AFTER"
+  echo "Task 4.7 coordinator pip-freeze sha256: $TASK47_COORDINATOR_PIP_FREEZE_SHA256"
+  echo "Task 4.7 coordinator dpkg-query sha256: $TASK47_COORDINATOR_DPKG_QUERY_SHA256"
+  echo "Task 4.7 coordinator container references: $TASK47_COORDINATOR_CONTAINER_REFS"
+}
+
+build_task47_coordinator() {
+  local inspect source revision input_tree component operational_before operational_after
+
+  verify_nt_release_source "$NT_COMMIT"
+  if docker image inspect "nt-v3-accounting-task47-coordinator:$SHORT_COMMIT" \
+      >/dev/null 2>&1; then
+    echo "Task 4.7 coordinator tag already exists; refusing to overwrite it" >&2
+    return 6
+  fi
+  operational_before="$(docker image inspect --format '{{.Id}}' \
+    nt-v3-accounting-coordinator:latest 2>/dev/null || true)"
+  RELEASE_CONTEXT="$(mktemp -d /tmp/ntv3-task47-coordinator.XXXXXX)"
+  git archive --format=tar "$NT_COMMIT" | tar -xf - -C "$RELEASE_CONTEXT"
+  TASK47_COORDINATOR_IMAGE="nt-v3-accounting-task47-coordinator:$SHORT_COMMIT"
+
+  run_child phase4-task47-coordinator-image \
+    docker build \
+      --label org.opencontainers.image.revision="$NT_COMMIT" \
+      --label org.opencontainers.image.created="$RUN_UTC" \
+      --label org.opencontainers.image.source=accounting-phase4-task47 \
+      --label ntv3.build.input_tree_sha256="$BUILD_INPUT_TREE_SHA256" \
+      --label ntv3.release.component=accounting-coordinator \
+      --tag "$TASK47_COORDINATOR_IMAGE" \
+      --file "$RELEASE_CONTEXT/ops/accounting-coordinator/Dockerfile" \
+      "$RELEASE_CONTEXT"
+
+  inspect="$(docker image inspect --format \
+    '{{.Id}}|{{ index .Config.Labels "org.opencontainers.image.source" }}|{{ index .Config.Labels "org.opencontainers.image.revision" }}|{{ index .Config.Labels "ntv3.build.input_tree_sha256" }}|{{ index .Config.Labels "ntv3.release.component" }}' \
+    "$TASK47_COORDINATOR_IMAGE")"
+  IFS='|' read -r TASK47_COORDINATOR_IMAGE_ID source revision input_tree component \
+    <<< "$inspect"
+  if [[ ! "$TASK47_COORDINATOR_IMAGE_ID" =~ ^sha256:[a-f0-9]{64}$ \
+     || "$source" != "accounting-phase4-task47" \
+     || "$revision" != "$NT_COMMIT" \
+     || "$input_tree" != "$BUILD_INPUT_TREE_SHA256" \
+     || "$component" != "accounting-coordinator" ]]; then
+    echo "Task 4.7 coordinator provenance mismatch: $inspect" >&2
+    return 6
+  fi
+  run_child phase4-task47-coordinator-content \
+    verify_task47_coordinator_content
+  run_child phase4-task47-coordinator-runtime-smoke \
+    verify_task47_coordinator_runtime
+
+  operational_after="$(docker image inspect --format '{{.Id}}' \
+    nt-v3-accounting-coordinator:latest 2>/dev/null || true)"
+  if [[ "$operational_after" != "$operational_before" ]]; then
+    echo "Operational coordinator latest tag changed during Task 4.7 preparation" >&2
+    return 6
+  fi
+  IMAGE_REVISION="$TASK47_COORDINATOR_IMAGE_ID"
+  IMAGE_SOURCE=accounting-phase4-task47
+  CORE_RELEASE_RESULT="BUILT (Task 4.7 isolated coordinator only)"
+  echo "Task 4.7 coordinator image: $TASK47_COORDINATOR_IMAGE"
+  echo "Task 4.7 coordinator image ID: $TASK47_COORDINATOR_IMAGE_ID"
+  echo "Task 4.7 operational latest preserved: ${operational_after:-absent}"
+}
+
+if [[ "$ACTION" == "--build-task47-coordinator" ]]; then
+  build_task47_coordinator
+  exit 0
+fi
 
 if [[ "$PHASE" == "phase4" ]]; then
   run_child phase4-settings \
