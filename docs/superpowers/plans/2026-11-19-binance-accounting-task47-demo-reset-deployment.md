@@ -62,8 +62,8 @@
 - Modify: `tests/accounting/test_release_lane.py`
 
 - [x] Extend the planned/build-input manifests without changing accounting runtime behavior.
-- [ ] Archive one clean Git context and build the coordinator once with exact revision/source/tree/component labels.
-- [ ] Verify coordinator source bytes, dependency closure, importability, default-off settings, and non-starting construction seams without secrets or network access.
+- [x] Archive one clean Git context and build the coordinator once with exact revision/source/tree/component labels.
+- [x] Verify coordinator source bytes, dependency closure, importability, default-off settings, and non-starting construction seams without secrets or network access.
 - [x] Keep the Task 4.6 runner/manager/relay IDs immutable; Task 4.7 preparation does not rebuild them unless a reviewed product input changes.
 - [x] Run focused tests, the full release-lane test file, `bash -n`, Ruff for touched Python, and `git diff --check`.
 - [x] Commit with subject `test(accounting): verify task47 coordinator artifact` (`c2482f9`).
@@ -107,13 +107,13 @@
 - Modify: `docs/sys_docs/_forensics/accounting/phase4/2026-11-19-task47-preparation.md`
 - Modify: `docs/superpowers/plans/2026-10-30-binance-pnl-phase4-execution.md`
 
-- [ ] Run Task 4.7 release-contract tests, full accounting tests, Strategies capital/entry-path tests, Compose renders, immutable migration hashes, Ruff, syntax/pycompile, and diff/status checks.
-- [ ] Build exactly one isolated coordinator image only after all non-build gates pass; retain its exact digest, labels, closures, smokes, and zero-reference proof.
-- [ ] Verify Task 4.6 runner/manager/relay artifacts are unchanged and still have zero runtime references.
-- [ ] Retain a deployment command packet but do not execute backup, migration, overlay mutation, retag, recreation, reset, signed read, or mode change.
-- [ ] Obtain sequential specification and quality/security reviews.
-- [ ] Commit the reviewed preparation evidence only after both reviews are clean.
-- [ ] Stop and ask the operator to reset the Binance demo account.
+- [x] Run Task 4.7 release-contract tests, full accounting tests, Strategies capital/entry-path tests, Compose renders, immutable migration hashes, Ruff, syntax/pycompile, and diff/status checks.
+- [x] Build exactly one isolated coordinator image only after all non-build gates pass; retain its exact digest, labels, closures, smokes, and zero-reference proof.
+- [x] Verify Task 4.6 runner/manager/relay artifacts are unchanged and still have zero runtime references.
+- [x] Retain a deployment command packet but do not execute backup, migration, overlay mutation, retag, recreation, reset, signed read, or mode change.
+- [x] Obtain sequential specification and quality/security reviews.
+- [x] Commit the reviewed preparation evidence only after both reviews are clean.
+- [x] Stop and ask the operator to reset the Binance demo account.
 
 ## Post-reset gate — deliberately not authorized by this plan
 

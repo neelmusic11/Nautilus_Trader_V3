@@ -55,9 +55,9 @@
 - [x] Operator recorded current Binance environment as disposable demo state and retained ownership of the external reset.
 - [x] Fixed targets recorded: six times `400 USDT`; Futures maximum `3x`/`1200 USDT`; S11 Spot unleveraged; remainder HOUSE.
 - [x] Local live audit recorded database `014`, `STALE` pool, `RECONSTRUCTING` epoch, zero active allocations, stopped coordinator, old images/source and missing operator-overlay reservation seams.
-- [ ] Add exact-head Task 4.7 coordinator artifact/runtime/closure proof through RED/GREEN release contracts.
-- [ ] Generate and validate, but do not apply, five ignored-overlay reservation-mode patches.
-- [ ] Freeze the exact allocation/leverage/reset packet and fail-closed post-reset preflight.
-- [ ] Run full offline verification and sequential specification/quality reviews.
-- [ ] Stop and request operator confirmation that the Binance demo reset is complete.
-- [ ] Do not run signed reads, reset/migrate PostgreSQL, mutate operational overlays, recreate services, or change modes before that confirmation.
+- [x] Add exact-head Task 4.7 coordinator artifact/runtime/closure proof through RED/GREEN release contracts.
+- [x] Generate and validate, but do not apply, five ignored-overlay reservation-mode patches.
+- [x] Freeze the exact allocation/leverage/reset packet and fail-closed post-reset preflight.
+- [x] Run full offline verification and sequential specification/quality reviews.
+- [x] Stop and request operator confirmation that the Binance demo reset is complete.
+- [x] Do not run signed reads, reset/migrate PostgreSQL, mutate operational overlays, recreate services, or change modes before that confirmation.

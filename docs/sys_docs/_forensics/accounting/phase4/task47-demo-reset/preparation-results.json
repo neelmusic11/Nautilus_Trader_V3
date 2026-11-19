@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "completed_at_utc": "2026-11-19T05:04:46Z",
+  "nt_head": "3dd581e77744ffc8981763faecd5946f269d3d1a",
+  "nt_tree": "f33cc4d68972d5f6f6eaffdbfd6009f18118f68d",
+  "strategies_head": "ce0fbe1493e8d48c902c8fb8a63047376f696900",
+  "build_input_tree_sha256": "b9b67025a1addf8ede42ee894ff3e2b98e240fb318e8a6b860107deb35925d30",
+  "non_build_gates": {
+    "release_contract": "100 passed",
+    "full_accounting": "1008 passed, 1 known deprecation warning, 784.65s",
+    "strategies_capital_entry_risk": "363 passed, 4.39s",
+    "tracked_compose_renders": "base + S11 + runner template PASS",
+    "proposed_operator_overlay_renders": "10 PASS (5 services x off/observe)",
+    "ruff": "PASS",
+    "python_compile": "PASS",
+    "bash_syntax": "PASS",
+    "planned_manifest": "PASS",
+    "diff_checks": "PASS"
+  },
+  "immutable_inputs": {
+    "alembic_014_sha256": "17ff8bd3145c6ac1465c5c02d72ad18d2f5b3e9f25c2ca74aaffc701a1c79312",
+    "postgres_init_55_sha256": "3bbed4b45e9c41bf0b77653a2303194fcfeca49001a3cfe620f0a3c648fa79e2"
+  },
+  "coordinator_artifact": {
+    "tag": "nt-v3-accounting-task47-coordinator:3dd581e77744",
+    "image_id": "sha256:f9284dff4f1af07571d5a71b22e14b480927bfaddb31092de175b286e6accfa7",
+    "size_bytes": 246762988,
+    "source": "accounting-phase4-task47",
+    "revision": "3dd581e77744ffc8981763faecd5946f269d3d1a",
+    "component": "accounting-coordinator",
+    "pip_freeze_sha256": "6a7cd9eb8cb593decbb1a62d9811ee5684a2e3c0dd7897b2f97655ae8fa35984",
+    "dpkg_query_sha256": "8ec1ed15bedce5bf88855eef1190af82d270e27cf75844261c08490872686198",
+    "offline_smoke": "PASS",
+    "container_references": 0,
+    "build_count": 1
+  },
+  "generated_release_evidence": {
+    "path": "docs/sys_docs/_forensics/accounting/phase4/2026-11-19T05-04-46Z-3dd581e77744.md",
+    "bytes": 17564,
+    "sha256": "bde9aa2821172cbc5495c6514638edf6539f0ca22d42f1c91bb593420bde5744"
+  },
+  "preserved_images": {
+    "task46_runner": "sha256:b02b9b6cf0997cb59703315043a36b1d9ff9291f9c5e93726078a72278771280",
+    "task46_manager": "sha256:e87562cfbf0d0ff8605e839b94c97aaf37eee9a3b65135f14d1ca783cb398000",
+    "task46_telegram_relay": "sha256:2fa05521af1346066776b2f6c17526078494823d67f3747da1707d05c9f910c3",
+    "task44_runner": "sha256:f141d04939103934bc2198c91a11d51a562cde95416b0a59da6541788963005d",
+    "operational_coordinator_latest": "sha256:06f0bf8f74ab6dd9fb4964713a695c98f3503f5d3830a69282930daff76d298f"
+  },
+  "cleanup_and_runtime": {
+    "release_contexts": 0,
+    "disposable_accounting_containers": 0,
+    "builder_cache_reported": "254.1MB",
+    "builder_cache_pruned": false,
+    "operational_overlay_mutation": "NONE",
+    "service_restart_or_recreation": "NONE",
+    "signed_exchange_or_live_database_io": "NONE",
+    "deployment": "NONE"
+  },
+  "reviews": {
+    "specification": "CLEAN",
+    "quality_security": "CLEAN",
+    "review_order": ["specification", "quality_security"]
+  },
+  "next_gate": "STOP and wait for operator confirmation that the Binance demo reset is complete"
+}

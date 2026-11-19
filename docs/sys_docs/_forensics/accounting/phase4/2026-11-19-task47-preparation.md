@@ -56,4 +56,23 @@ The reset packet under `task47-demo-reset/` now retains:
 
 The older reviewed `${CAPITAL_RESERVATION_MODE-off}` form is intentional: unset defaults to `off`, while an explicitly empty value reaches immutable Settings validation and fails closed. Preparation therefore corrected the draft `${...:-off}` wording instead of weakening that boundary.
 
-Next, run the complete non-build offline gate. Only after it passes may the isolated coordinator be built exactly once. Stop again after clean reviews and the isolated coordinator artifact; wait for operator reset confirmation.
+## Final offline preparation result
+
+- Clean release head: NT `3dd581e77744ffc8981763faecd5946f269d3d1a`; Strategies `ce0fbe1493e8d48c902c8fb8a63047376f696900`.
+- Release-contract tests: `100 passed`.
+- Full accounting: `1008 passed`, one known `datetime.utcnow()` deprecation warning, `784.65s`.
+- Strategies capital, entry, risk, and regime checks: `363 passed`.
+- Base/S11/template Compose renders and all ten proposed ignored-overlay renders passed.
+- Immutable revision 014 and init 55 hashes remain `17ff8bd3...79312` and `3bbed4b4...79e2`.
+- Exactly one isolated coordinator was built: `nt-v3-accounting-task47-coordinator:3dd581e77744`, image ID `sha256:f9284dff4f1af07571d5a71b22e14b480927bfaddb31092de175b286e6accfa7`.
+- Labels bind source `accounting-phase4-task47`, revision `3dd581e...`, input tree `b9b67025...`, and component `accounting-coordinator`.
+- Every embedded coordinator/SDK hash matched. Offline default-off construction passed under `--pull=never --network none --read-only --rm`.
+- Dependency closure hashes are pip `6a7cd9eb...35984` and dpkg `8ec1ed15...6198`; coordinator container references are `0`.
+- Operational coordinator `latest` remains `sha256:06f0bf8f...298f`; Task 4.6 runner/manager/relay and Task 4.4 runner IDs are unchanged.
+- Runtime overlays retain their original hashes. No reset, signed exchange/database read, backup, migration, overlay write, retag, container recreation, mode transition, canary, or deployment occurred.
+
+Generated release evidence is `2026-11-19T05-04-46Z-3dd581e77744.md`, SHA-256 `bde9aa28...5744`. Its scope clarification distinguishes the coordinator-only invocation from inherited generic Phase 4 header context without altering the captured raw output. The structured result is `task47-demo-reset/preparation-results.json`.
+
+Sequential specification and quality/security reviews are clean. Specification independently rechecked the six identities, exact Decimal target vector, unapplied patch, immutable migrations, one-build provenance, content hashes, operational tag preservation, and zero references. Quality/security rechecked explicit-empty fail-closed behavior, exact direct dependency pins and captured closures, the offline/read-only smoke boundary, absence of secret-shaped values, unchanged Task 4.6 artifacts, and byte-identical runtime overlays.
+
+The preparation gate is complete. Stop and wait for the operator to confirm the Binance demo reset is complete.
