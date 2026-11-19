@@ -140,6 +140,10 @@ conditions.
 - [x] Apply reviewed overlay patches and recreate only the named demo services with exact image IDs.
 - [x] Activate new reconciled Spot and Futures epochs with the exact six-strategy vector and HOUSE residual.
 - [x] Start in `STRATEGY_ACCOUNTING_MODE=shadow` and `CAPITAL_RESERVATION_MODE=observe`.
+- [x] Correct the coordinator-only `order_events` read grant after the live
+  observation path failed closed; prove least privilege and restart the valid
+  observation baseline at `2026-11-19T23:38:47.535Z` without restarting or
+  replacing the deployed coordinator.
 - [ ] Complete at least 24 hours plus one funding event before any enforce canary.
 - [x] Apply the standing operator pre-approval before `enforce` or a reviewed
   capital adjustment only after every immediately preceding evidence gate

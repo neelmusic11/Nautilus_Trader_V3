@@ -6,11 +6,12 @@ The reviewed Binance demo-account reset rollout is active in `shadow` / `observe
 `4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6` (tree
 `8e30117f9974fb59b35c587cd131dcca64252c17`) and Strategies revision
 `0aa85dae7a3764c57eda2b80b9249b105c8dabec` (tree
-`2a350f7351397bdc22f96a7e935d3c5fdb703f2a`). All six strategy runners and the four accounting platform services were healthy at the final audit on
-`2026-11-19T22:51:18Z`.
+`2a350f7351397bdc22f96a7e935d3c5fdb703f2a`). All six strategy runners and the four accounting platform services were healthy at the initial rollout audit on
+`2026-11-19T22:51:18Z`. A later coordinator grant defect interrupted valid observation; the correction and restarted observation boundary are recorded below.
 
-This is not authorization to enter reservation `enforce`. The earliest observation completion is
-`2026-11-20T22:47:40.947Z`, and a funding event observed after the start timestamp is also mandatory. At this checkpoint the funding-event count is zero.
+This is not authorization to enter reservation `enforce`. The valid observation baseline was restarted from fresh post-correction evidence at
+`2026-11-19T23:38:47.535Z`; the earliest observation completion is therefore
+`2026-11-20T23:38:47.535Z`. A funding event observed after the restarted baseline is also mandatory. At this checkpoint the post-baseline funding-event count is zero.
 
 ## Backup and rollback packet
 
@@ -57,6 +58,59 @@ manifest and diff checks pass. The running manager was not rebuilt or replaced
 during observation, so the fix remains an offline input to the next reviewed
 artifact rather than an unreviewed runtime mutation.
 
+That correction was then incorporated into an offline exact-head artifact set at
+NT revision `9f11a7ebd2c81b8276b5a1156f9b32a6fea03576`, input-tree SHA-256
+`b2cd3cc16d9d99e90b896c8ef392388bede7270de177bfdba05fc72e86e7d7fe`:
+
+- runner `sha256:2fb300c2227ec6db470dac47a6ea8e6ff181cdab96ae7afc9bb6d213b894c0c1`;
+- manager `sha256:6cf2abf8b85964082c6f44242f9f76ecf32ed1a935dc0d8d6ca3e29acc514c7f`;
+- Telegram relay `sha256:4af32ebb379c707984a40ac8808b3b4094b52806adb436c6743ba3c6b0c02cbd`;
+- accounting coordinator `sha256:93c044a017b4db11280b2431de928bd9ef63ced22a5848b470a4cf9166045169`.
+
+Canonical Phase 4 passed with the exact runner/manager/relay set and canonical
+Phase 3 reused the runner without rebuilding: UI `43/43`, installed-wheel core
+`486 passed / 1 skipped`, reused-image core `453 passed`, and Strategies
+`187 passed`. The isolated coordinator passed exact embedded-source hashes,
+offline construction, and dependency-closure checks. All four images have zero
+container references and have not replaced the deployed `4c4a7fd` runtime.
+
+## Observation interruption and coordinator grant correction
+
+At `2026-11-19T22:59:51Z`, after exact-fill attribution became active, the
+Futures accounting coordinator began failing closed with
+`permission denied for table order_events`. The coordinator role had no read
+grant for the immutable fill-to-`ENTRY_INTENT` evidence queried by
+`load_exact_fill_evidence`; no write permission was missing or added.
+
+The defect was reproduced before editing with two failing contracts: the static
+role workflow and a disposable PostgreSQL catalog test both proved the missing
+read. Commit `1c7abe7` grants `SELECT` directly to
+`accounting_coordinator` only, keeps `accounting_reader`, manager and relay
+denied, proves coordinator `INSERT`/`UPDATE`/`DELETE`/`TRUNCATE` remain denied,
+and revokes the external top-up before revision-011 downgrade drops the role.
+The focused role/schema boundary passed `29` tests and the release/observation
+boundary passed `202` tests; Ruff, pycompile, manifests and diff checks passed.
+
+The single reviewed grant was applied transactionally to the demo database.
+Catalog proof after commit was: coordinator read `true`, coordinator writes
+`false`, reader read `false`, manager read `false`, and relay read `false`.
+The existing coordinator recovered automatically without a restart. Its health
+returned to `healthy` with failing streak zero, and fresh post-recovery evidence
+showed:
+
+- Futures snapshot fetched `2026-11-19T23:38:42.675Z`, `FRESH`, followed by a
+  `HEALTHY` zero-difference reconciliation at `23:38:44.129232Z`;
+- Spot snapshot fetched `2026-11-19T23:38:47.535Z`, `FRESH`, while reconciliation
+  remained intentionally `BROKEN` / entry-authority false because opening cost
+  basis is unavailable;
+- all ten reviewed services were again healthy; no service recreation or image
+  replacement occurred.
+
+Because the coordinator could not complete observation cycles during the
+permission failure, the earlier elapsed interval is not counted. The hourly
+read-only monitor now uses the restarted baseline above and checks attributed,
+capital-bounded demo activity rather than requiring strategies to remain flat.
+
 ## Signed post-start venue state
 
 The first signed snapshot after all six runners were healthy was fetched at
@@ -91,13 +145,14 @@ The platform services are healthy on the exact final images:
 - Telegram relay `sha256:c81269abb4cd0dbd0e584c12a6dc1fe086205f6c2b24f7609909772ad40bc5d0`;
 - Futures and Spot coordinators `sha256:5c271adec43289ad0432b62b525fd8427d3ea6a0c107d4cdc268abafd319bff8`.
 
-The final 20-minute bounded error scan found no traceback, critical, or error record in any of the ten services. The four platform services are also in `shadow` / `observe`; coordinators retain ledger `shadow`.
+The initial 20-minute bounded scan was clean. The subsequent coordinator permission incident is not concealed by that earlier result and is classified above. After the grant correction all ten services returned healthy. The four platform services remain in `shadow` / `observe`; coordinators retain ledger `shadow`.
 
 ## Cleanup and next gate
 
 - The temporary four-link Playwright shim and `/tmp/task47-playwright-final2.ehEape` runtime are absent; frontend `node_modules` is preserved.
-- Builder cache is `0B`; dangling image prune reclaimed `0B`.
+- Builder cache is `0B`; dangling image prune reclaimed `0B` after the offline
+  `9f11a7e` artifact verification.
 - Final images, Task 4.4 historical image, operational images, and running container identities are preserved.
 - Release and Strategies repositories were tracked/index clean apart from previously protected untracked generated evidence and test results.
 
-The next runtime action is observation only. Do not enable reservation enforcement until both the 24-hour duration and a post-start funding event are durably proved, the orphan-close commit correction is included in a reviewed exact artifact, and the final canary preflight remains clean.
+The next runtime action is observation only. Do not enable reservation enforcement until both 24 hours from `2026-11-19T23:38:47.535Z` and a funding event after that baseline are durably proved, the final release head includes both operational corrections in reviewed artifacts, and the final canary preflight remains clean.
