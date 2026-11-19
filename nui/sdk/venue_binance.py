@@ -718,10 +718,15 @@ def _normalized_futures_positions(
         margin_value = row.get("marginType")
         if leverage_value is None and margin_value is not None:
             raise ValueError("futures margin evidence requires leverage")
+        quantity = _strict_decimal(row, "positionAmt")
         leverage = None
         margin_mode = None
         if leverage_value is not None:
-            leverage = _strict_unsigned_decimal(row, "leverage", allow_zero=False)
+            leverage = _strict_unsigned_decimal(row, "leverage")
+            if leverage == 0:
+                if quantity != 0:
+                    raise ValueError("open futures position requires positive leverage")
+                leverage = None
         if margin_value is not None:
             if not isinstance(margin_value, str) or not margin_value.strip():
                 raise ValueError("futures margin mode is invalid")
@@ -737,7 +742,7 @@ def _normalized_futures_positions(
         normalized.append(SignedFuturesPositionEvidence(
             symbol=symbol,
             position_side=position_side,
-            quantity=_strict_decimal(row, "positionAmt"),
+            quantity=quantity,
             leverage=leverage,
             margin_mode=margin_mode,
         ))

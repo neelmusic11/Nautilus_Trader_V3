@@ -279,6 +279,63 @@ def test_futures_observation_accepts_demo_rows_without_margin_type(
     ] == [(Decimal("10"), None), (Decimal("5"), None)]
 
 
+def test_futures_observation_treats_flat_demo_zero_leverage_as_unavailable(
+    monkeypatch, futures_account_payload
+):
+    for position in futures_account_payload["positions"]:
+        position["positionSide"] = "BOTH"
+        position["positionAmt"] = "0"
+        position["leverage"] = "0"
+        position.pop("marginType")
+    _install_signed_responses(
+        monkeypatch,
+        {
+            "/fapi/v1/openOrders": [],
+            "/fapi/v1/openAlgoOrders": [],
+            "/fapi/v2/account": futures_account_payload,
+            "/fapi/v1/positionSide/dual": {"dualSidePosition": False},
+        },
+    )
+
+    observation = venue_binance.fetch_futures_account_observation(
+        api_key="key", api_secret="secret",
+    )
+
+    assert observation is not None
+    assert [
+        (row.quantity, row.leverage, row.margin_mode)
+        for row in observation.positions
+    ] == [
+        (Decimal("0"), None, None),
+        (Decimal("0"), None, None),
+    ]
+
+
+def test_futures_observation_rejects_zero_leverage_on_open_position(
+    monkeypatch, futures_account_payload
+):
+    futures_account_payload["positions"] = [{
+        **futures_account_payload["positions"][0],
+        "positionSide": "BOTH",
+        "positionAmt": "1",
+        "leverage": "0",
+    }]
+    futures_account_payload["positions"][0].pop("marginType")
+    _install_signed_responses(
+        monkeypatch,
+        {
+            "/fapi/v1/openOrders": [],
+            "/fapi/v1/openAlgoOrders": [],
+            "/fapi/v2/account": futures_account_payload,
+            "/fapi/v1/positionSide/dual": {"dualSidePosition": False},
+        },
+    )
+
+    assert venue_binance.fetch_futures_account_observation(
+        api_key="key", api_secret="secret",
+    ) is None
+
+
 def test_futures_observation_normalizes_close_position_algo_without_fake_qty(
     monkeypatch, futures_account_payload
 ):

@@ -327,7 +327,7 @@ PHASE4_TASK47_COORDINATOR_BUILD_INPUT_SHA256=(
   "nui/sdk/dsn.py=6f9ad4c3cf3d2c701c0e1d6e820fde76f16077cd42b4d8fbb25e72ec634b595f"
   "nui/sdk/risk_calendar.py=e87047bfa559a25a0d65e0be16653db0884ad220ac4afc05bd74f5d89fa87704"
   "nui/sdk/settings.py=cd100fcfd35e998474ba51e1d5a8dd3f385f7bc5da66da3d961f9f3f587f481c"
-  "nui/sdk/venue_binance.py=57e2f2c15345edba546846b926013c10caa55491e25c35e88a54b45503a68f39"
+  "nui/sdk/venue_binance.py=9770f66a97100a2c5497312e85aa331ef856fc73ba6761884f32265522d3f5d1"
 )
 
 PHASE4_OPERATOR_OVERLAY_CHECKPOINTS=(
