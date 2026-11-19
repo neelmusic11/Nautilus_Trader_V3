@@ -241,7 +241,7 @@ PHASE4_TASK44_NT_SOURCE_SHA256=(
   "nautilus_core/rust-toolchain.toml=b1de581368035db80c693eda64567b0e59252e3584d3749361d837c757b809e7"
   "runner/release-build-materials.env=d927d1db429bffd2c4678ee202af02c1b85b9c21dcfac66ad1931bed8a0d70ad"
   "runner/requirements-ntcore-build.lock=7665be65696c360377b97df8299cd50102ee749ecefb573a054436c84f4877ab"
-  "runner/requirements-runtime.lock=d5d172c3c015505b33303b3514c531f6aa4ff62b4bf18d819915142fb911f2bb"
+  "runner/requirements-runtime.lock=751f20946565aadb3d7e5d309b26545f2a7f9c54cb6704b78ccd11d7c4c0790f"
 )
 
 PHASE4_TASK44_STRATEGIES_SOURCE_SHA256=(
@@ -1834,13 +1834,16 @@ if [[ "$PHASE" == "phase4" ]]; then
   CORE_RELEASE_RESULT="BUILT (Task 4.6 exact runner/manager/relay images)"
 
   PHASE4_INSTALLED_WHEEL_SCRIPT='
-export PYTHONPATH=/release-test-deps
+export PYTHONPATH=/release-test-deps:/release-test-deps/nui
 python -m pip install --quiet "pytest>=7.4.4,<8.0.0" pytest-asyncio==0.23.8 pytest-timeout "pytest-mock>=3.15.1,<4.0.0" "aiohttp>=3.13.3,<4.0.0" "pytest-aiohttp>=1.1.0,<2.0.0"
 python - <<"PY"
+import pydantic
 import nautilus_trader.adapters.binance.config as config
 import nautilus_trader.adapters.binance.execution as common_execution
 import nautilus_trader.adapters.binance.futures.execution as futures_execution
 import nautilus_trader.execution.messages as messages
+import nui.sdk.settings as settings
+import sdk.settings as runner_settings
 
 for module in (config, common_execution, futures_execution):
     assert "/site-packages/" in module.__file__, module.__file__
@@ -1848,10 +1851,16 @@ for module in (config, common_execution, futures_execution):
 assert messages.__file__.endswith(".so"), messages.__file__
 assert "/site-packages/" in messages.__file__, messages.__file__
 assert "/work/" not in messages.__file__, messages.__file__
+assert pydantic.__version__ == "2.14.3"
+assert settings.get_settings().strategy_accounting_mode == "off"
+assert runner_settings.get_settings().capital_reservation_mode == "off"
 print(config.__file__)
 print(common_execution.__file__)
 print(futures_execution.__file__)
 print(messages.__file__)
+print(pydantic.__file__)
+print(settings.__file__)
+print(runner_settings.__file__)
 PY
 exec python -m pytest -q -p no:cacheprovider --import-mode=importlib \
   /opt/ntv3-venv/lib/python3.12/site-packages/tests/unit_tests/execution/test_engine.py \

@@ -507,7 +507,37 @@ def test_task46_relay_runtime_requirements_pin_settings_dependency(
     ]
 
     assert declared.count("pydantic==2.14.3") == 1
-    assert sum(item.lower().startswith("pydantic") for item in declared) == 1
+    assert sum(item.lower().startswith("pydantic==") for item in declared) == 1
+
+
+def test_task46_runner_runtime_requirements_pin_settings_dependency(
+    repo_root: Path,
+) -> None:
+    requirements = (
+        repo_root / "runner/requirements-runtime.lock"
+    ).read_text().splitlines()
+    declared = [
+        line.split("#", 1)[0].strip()
+        for line in requirements
+        if line.split("#", 1)[0].strip()
+    ]
+
+    assert sum(item.lower().startswith("pydantic==2.14.3 ") for item in declared) == 1
+    assert sum(item.lower().startswith("pydantic==") for item in declared) == 1
+
+
+def test_phase4_task46_runner_proves_mounted_settings_import(
+    repo_root: Path,
+) -> None:
+    lane = (repo_root / "scripts/test-accounting-release.sh").read_text()
+    installed = lane.split("PHASE4_INSTALLED_WHEEL_SCRIPT='", 1)[1].split(
+        "\n'\n", 1
+    )[0]
+
+    assert "import pydantic" in installed
+    assert "import nui.sdk.settings as settings" in installed
+    assert 'assert pydantic.__version__ == "2.14.3"' in installed
+    assert "settings.get_settings()" in installed
 
 
 def test_phase4_task46_runs_offline_component_runtime_and_closure_proof(
