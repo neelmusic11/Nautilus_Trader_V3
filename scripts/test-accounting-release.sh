@@ -172,6 +172,7 @@ PHASE4_TASK44_STRATEGIES_TESTS=(
   tests/test_strategy_capital_config.py
   tests/test_strategy_accounting_entry_paths.py
   strategies/shared/tests/test_fill_handlers.py
+  strategies/S3/S3_MacheteV8b_Binance/tests/test_capacity_drift_guard.py
   strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py
   strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py
   strategies/S8/S8_ElliotV5HO_5m_Binance/tests/test_regime_integration.py
@@ -248,7 +249,8 @@ PHASE4_TASK44_NT_SOURCE_SHA256=(
 
 PHASE4_TASK44_STRATEGIES_SOURCE_SHA256=(
   "strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py=0aa3308e5e8178ea71c40573a05f83de074f7a4ddbe64a07c9ad6f7825048000"
-  "strategies/S3/S3_MacheteV8b_Binance/MacheteV8b_NT.py=6827a969796bc79e94d3578f31ec38c4cbfc97ebee015e5aa371b3a85d6f57b1"
+  "strategies/S3/S3_MacheteV8b_Binance/MacheteV8b_NT.py=578e8ff5d456b98005942e4ad100c63fb24b903121cf7b849cc1ff3b860e4834"
+  "strategies/S3/S3_MacheteV8b_Binance/tests/test_capacity_drift_guard.py=87b58d5f73746bd16ecbdac4e842c529eaea466c27a26f4d829fc9e99f59605d"
   "strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py=fd843c051f4aeb1e86288260779a9a0e0ead5a867490f0dd5d5eb35882fd09ed"
   "strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py=bbaa8a7e1e70ad15ae3227cb813d3506250cfb301b57310034da0ff19bb9385a"
   "strategies/S5/S5_ElliotV5HO_30m_Binance/ElliotV5HO_30m_NT.py=fc353a0e6c5343dac85679cc00401a89f619e1b69b52bb830daab2dd35df30bd"
@@ -270,7 +272,7 @@ PHASE4_TASK44_STRATEGIES_SOURCE_SHA256=(
   "tests/test_phase3_fill_funding_evidence.py=1725f857d65c4b0673f1e4b219ccb29c395d6473be5a7c3e52810805b9df4157"
   "tests/test_s11_order_cancel_coverage.py=cb18eaf5bb11af494007c0dc43be7e4fd991ed98a6cb0f30fb7afaac0006924c"
   "tests/test_s6_live_stop_regressions.py=65115e9ec9664477dbaca9ac269082be60b91c73c2f0f65a7be72bdc90fd6072"
-  "tests/test_strategy_accounting_entry_paths.py=4de5262ad79be30e299bd839375cebe0f9444cefd752773e11dd3dc918081f8d"
+  "tests/test_strategy_accounting_entry_paths.py=567da48f5e033fde9e5fba936bab63943bfcf6c3aedf62c90fd83e64c4f0071e"
   "tests/test_strategy_accounting_runner.py=9bbfec5910d4bd999854803a40729d3526ae1b054989527783da08ab55f57995"
 )
 
