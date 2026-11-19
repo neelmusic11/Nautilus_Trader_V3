@@ -21,6 +21,47 @@ def _amount(name: str, *, nullable: bool = True, default: str | None = None):
 
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '3s'")
+    op.execute(r"""
+DO $pool_key_contract$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM public.accounting_pools
+        WHERE (pool_key='binance-futures-usdt' AND (
+                   venue<>'BINANCE' OR pool_kind<>'FUTURES' OR asset<>'USDT'))
+           OR (pool_key='binance-spot-usdt' AND (
+                   venue<>'BINANCE' OR pool_kind<>'SPOT' OR asset<>'USDT'))
+    ) THEN
+        RAISE EXCEPTION 'legacy Binance accounting pool identity is ambiguous'
+            USING ERRCODE='55000';
+    END IF;
+    IF (
+        EXISTS (SELECT 1 FROM public.accounting_pools
+                WHERE pool_key='binance-futures-usdt')
+        AND EXISTS (SELECT 1 FROM public.accounting_pools
+                    WHERE pool_key='binance_usdtm_futures')
+    ) OR (
+        EXISTS (SELECT 1 FROM public.accounting_pools
+                WHERE pool_key='binance-spot-usdt')
+        AND EXISTS (SELECT 1 FROM public.accounting_pools
+                    WHERE pool_key='binance_spot')
+    ) THEN
+        RAISE EXCEPTION 'canonical Binance accounting pool identity already exists'
+            USING ERRCODE='55000';
+    END IF;
+END
+$pool_key_contract$;
+
+DROP TRIGGER trg_protect_accounting_pool_identity ON public.accounting_pools;
+UPDATE public.accounting_pools
+SET pool_key=CASE pool_key
+    WHEN 'binance-futures-usdt' THEN 'binance_usdtm_futures'
+    WHEN 'binance-spot-usdt' THEN 'binance_spot'
+END
+WHERE pool_key IN ('binance-futures-usdt','binance-spot-usdt');
+CREATE TRIGGER trg_protect_accounting_pool_identity
+BEFORE UPDATE ON public.accounting_pools
+FOR EACH ROW EXECUTE FUNCTION public.protect_accounting_pool_identity();
+""")
     op.add_column(
         "strategy_capital_allocations",
         sa.Column(

@@ -414,7 +414,7 @@ services:
       ACCOUNTING_SPOT_MARKETS:      "${ACCOUNTING_SPOT_MARKETS:-}"
       ACCOUNTING_DSN_FILE:          /run/secrets/accounting_dsn
       ACCOUNTING_ACCOUNT_NAMESPACE: "${ACCOUNTING_ACCOUNT_NAMESPACE:-}"
-      ACCOUNTING_POOL_KEY:          "${ACCOUNTING_POOL_KEY:-binance-futures-usdt}"
+      ACCOUNTING_POOL_KEY:          "${ACCOUNTING_POOL_KEY:-binance_usdtm_futures}"
       ACCOUNTING_BINANCE_MODE:      "${ACCOUNTING_BINANCE_MODE:-demo}"
       STRATEGY_MODE:                "${ACCOUNTING_BINANCE_MODE:-demo}"
       BINANCE_FAPI_BASE_URL:        "${ACCOUNTING_BINANCE_FAPI_BASE_URL:-https://demo-fapi.binance.com}"
@@ -471,7 +471,7 @@ services:
       ACCOUNTING_DEMO_ALLOW_UNAVAILABLE_CASHFLOWS: "${ACCOUNTING_DEMO_ALLOW_UNAVAILABLE_CASHFLOWS:-false}"
       ACCOUNTING_DSN_FILE:          /run/secrets/accounting_dsn
       ACCOUNTING_ACCOUNT_NAMESPACE: "${ACCOUNTING_ACCOUNT_NAMESPACE:-}"
-      ACCOUNTING_POOL_KEY:          "${ACCOUNTING_SPOT_POOL_KEY:-binance-spot-usdt}"
+      ACCOUNTING_POOL_KEY:          "${ACCOUNTING_SPOT_POOL_KEY:-binance_spot}"
       ACCOUNTING_BINANCE_MODE:      "${ACCOUNTING_BINANCE_MODE:-demo}"
       STRATEGY_MODE:                "${ACCOUNTING_BINANCE_MODE:-demo}"
       BINANCE_FAPI_BASE_URL:        "${ACCOUNTING_BINANCE_FAPI_BASE_URL:-https://demo-fapi.binance.com}"

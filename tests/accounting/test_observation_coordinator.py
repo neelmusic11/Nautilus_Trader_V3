@@ -3174,7 +3174,12 @@ def test_compose_wires_mode_secret_health_and_failure_is_not_a_dependency():
     assert spot["image"] == service["image"]
     assert spot["build"] == service["build"]
     assert spot["environment"]["ACCOUNTING_POOL_KIND"] == "spot"
-    assert spot["environment"]["ACCOUNTING_POOL_KEY"] != service["environment"]["ACCOUNTING_POOL_KEY"]
+    assert service["environment"]["ACCOUNTING_POOL_KEY"] == (
+        "${ACCOUNTING_POOL_KEY:-binance_usdtm_futures}"
+    )
+    assert spot["environment"]["ACCOUNTING_POOL_KEY"] == (
+        "${ACCOUNTING_SPOT_POOL_KEY:-binance_spot}"
+    )
     assert spot["container_name"] == "nt-v3-spot-accounting-coordinator"
     assert spot["healthcheck"]
     assert "nt-v3-spot-accounting-coordinator" in monitored

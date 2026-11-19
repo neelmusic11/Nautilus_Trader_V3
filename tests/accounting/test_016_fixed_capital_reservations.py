@@ -91,6 +91,53 @@ def test_revision_016_chains_from_current_nui_projection_revision() -> None:
     assert "015_fix_strategy_pnl_provenance" not in source
 
 
+def test_revision_016_normalizes_only_legacy_binance_pool_keys_in_place(
+    accounting_journal_pg,  # noqa: F811
+) -> None:
+    name, connection = accounting_journal_pg
+    downgraded = _manager_alembic(
+        name, "downgrade 015_fix_nui_pnl_misattribution"
+    )
+    assert downgraded.returncode == 0, downgraded.stdout + downgraded.stderr
+
+    with connection.cursor() as cursor:
+        futures_pool_id, futures_epoch_id = _pool_epoch(
+            cursor, "binance-futures-usdt", "FUTURES"
+        )
+        spot_pool_id, spot_epoch_id = _pool_epoch(
+            cursor, "binance-spot-usdt", "SPOT"
+        )
+
+    upgraded = _manager_alembic(name, "upgrade 016_fixed_capital_reservations")
+    assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT id,pool_key FROM public.accounting_pools "
+            "WHERE id IN (%s,%s) ORDER BY pool_key COLLATE \"C\"",
+            (futures_pool_id, spot_pool_id),
+        )
+        assert cursor.fetchall() == [
+            (spot_pool_id, "binance_spot"),
+            (futures_pool_id, "binance_usdtm_futures"),
+        ]
+        cursor.execute(
+            "SELECT id,pool_id FROM public.accounting_epochs "
+            "WHERE id IN (%s,%s) ORDER BY id",
+            (futures_epoch_id, spot_epoch_id),
+        )
+        assert set(cursor.fetchall()) == {
+            (futures_epoch_id, futures_pool_id),
+            (spot_epoch_id, spot_pool_id),
+        }
+        with pytest.raises(Exception) as raised:
+            cursor.execute(
+                "UPDATE public.accounting_pools SET pool_key='other' WHERE id=%s",
+                (futures_pool_id,),
+            )
+        assert getattr(raised.value, "pgcode", None) == "55000"
+
+
 def test_manager_reservation_health_is_bounded_execute_only_projection() -> None:
     compact = _compact()
     assert "create or replace function public.read_capital_reservation_health" in compact

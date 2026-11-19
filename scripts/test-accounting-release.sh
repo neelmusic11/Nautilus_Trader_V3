@@ -275,7 +275,7 @@ PHASE4_TASK44_STRATEGIES_SOURCE_SHA256=(
 PHASE4_CHECKPOINT_ABSENT=()
 
 PHASE4_TASK45_NT_SOURCE_SHA256=(
-  "alembic/versions/016_fixed_capital_reservations.py=0a9f58a0ac90c008df7fc26b80ffcaddbffb0d381d3d426f8ac3a4bc591e80a7"
+  "alembic/versions/016_fixed_capital_reservations.py=2d6d98a5fe7017d90e91c278682d0a0f01ca15bd884e8a47a0e1c89456e8e330"
   "scripts/role-separation-grants.sql=ed86d7a5d4b269cb909c451931a692f8fd80eb6ed1af86817123e21f1955ead8"
   "nui/sdk/settings.py=cd100fcfd35e998474ba51e1d5a8dd3f385f7bc5da66da3d961f9f3f587f481c"
   "nui/manager/accounting_admin.py=e2de8b6f5efd0cbc14939b445be38317221ae24ac42a94e47b7f35df1fbeaeaa"
@@ -288,7 +288,7 @@ PHASE4_TASK45_NT_SOURCE_SHA256=(
   "nui/manager/static/v3/dist/v3_ext.js=4dd54097debb119f877f1a5ae2c2bfdfea438c2398b41eecbac92da56674d11b"
   "ops/telegram-relay/queries.py=021f0fe813867df61c92b34beca907004f6b5d882ab1effdb88b4d01a411e736"
   "ops/telegram-relay/bot_handler.py=79cabdc9a3ebb91d9a33c219fb4d958aadcf473d6cfe4b57421a44ffb29c8296"
-  "tests/accounting/test_016_fixed_capital_reservations.py=a37d94ee3564ea0e529f7bbb7c929603f272b65385a69f18ab6e4398bc15abfd"
+  "tests/accounting/test_016_fixed_capital_reservations.py=5c6a5887399c64b86326d54a24a4c38c5f8db56cf0a45bbfb62ab865eb4ac768"
   "tests/accounting/test_capital_adjustment_api.py=d4816b82682d4ae7c3957d1faf5d5e53310980d3ecf2bfc48ccaca371e620d2e"
   "tests/accounting/test_capital_transfers_atomic.py=257aaab9b8c43ff1233db17cae9179b6797830f65530bec6174ee013be9d3b60"
   "tests/accounting/test_reservation_concurrency_pg.py=10d39bf62a7045edd5d42126bd52281bac8dedd963c627bf1a3194edf685bb5c"
@@ -315,7 +315,7 @@ PHASE4_TASK46_NT_BUILD_INPUT_SHA256=(
 
 PHASE4_TASK47_COORDINATOR_BUILD_INPUT_SHA256=(
   ".dockerignore=bc2b60c2ce7f6a255d7c5daec5bf4a7f2f603a816de49011b43e84e852abe915"
-  "docker-compose.yml=375f2b0bf61577eb36fbae081d720e25ccb3e6b6dd3369304701412eb98edb0b"
+  "docker-compose.yml=352f847ccefe9beca4f91c9fb259b1ed5038138250ad21d397ec74e7c8ac542f"
   "nui/manager/accounting_admin.py=e2de8b6f5efd0cbc14939b445be38317221ae24ac42a94e47b7f35df1fbeaeaa"
   "nui/manager/routers/accounting.py=f13c3a4061e1bb92581ede281664d5c883bf85053ffc2721dd226375ef8fe3eb"
   "ops/accounting-coordinator/Dockerfile=7594bac1ff4d9b5c31c96aed86c3e579f719677f770ea00cde2e404f56918a2b"
@@ -332,7 +332,7 @@ PHASE4_TASK47_COORDINATOR_BUILD_INPUT_SHA256=(
   "nui/sdk/settings.py=cd100fcfd35e998474ba51e1d5a8dd3f385f7bc5da66da3d961f9f3f587f481c"
   "nui/sdk/venue_binance.py=9770f66a97100a2c5497312e85aa331ef856fc73ba6761884f32265522d3f5d1"
   "tests/accounting/test_accounting_reset_api.py=ba070a25d5dcab56f8f0d8bb230914d16e3fc197c5340c1f2f8639d3e76f2a3b"
-  "tests/accounting/test_observation_coordinator.py=cc796c20117270c7ee1edbc6824019eb10e03ccaaf20d8197cdc0e2ec5019727"
+  "tests/accounting/test_observation_coordinator.py=e73e0f80a0a5902d2fcbcdc8918faa0b4a74c6115a0ab71758eb023c6aeb5cf8"
 )
 
 PHASE4_OPERATOR_OVERLAY_CHECKPOINTS=(
