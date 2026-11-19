@@ -315,11 +315,12 @@ PHASE4_TASK46_NT_BUILD_INPUT_SHA256=(
 
 PHASE4_TASK47_COORDINATOR_BUILD_INPUT_SHA256=(
   ".dockerignore=bc2b60c2ce7f6a255d7c5daec5bf4a7f2f603a816de49011b43e84e852abe915"
+  "docker-compose.yml=95ed2d787566f5aaea6e29ceba74db547807fb7a37ca2797cb59bf4da993dafb"
   "ops/accounting-coordinator/Dockerfile=7594bac1ff4d9b5c31c96aed86c3e579f719677f770ea00cde2e404f56918a2b"
   "ops/accounting-coordinator/Dockerfile.dockerignore=5deb53be8bee58b74c555b477a48647a8d2d44e0a92551558fa3b3037f1c99e5"
   "ops/accounting-coordinator/requirements.txt=85d24bf1d03f2a12469e8c6497a0c4b65744c466551174e56cb46100082ce377"
   "ops/accounting-coordinator/main.py=53c531862ab01e5e9a145e12120f4f49607a2dd3f654d02e470f2fc0d57e35b2"
-  "ops/accounting-coordinator/repository.py=c6e47921c2f49d1453b7778162b0b52566cb994e5cc120fded6e2f0ec8caac39"
+  "ops/accounting-coordinator/repository.py=479f6c2828d24920565cea4be7403311c6bd3c6a699b1e6baee241a6a5cede5b"
   "ops/accounting-coordinator/ledger.py=4d7ac5d5a43d1328de55ef9d250817d3b35c30151902cce21a298acda17416c0"
   "ops/accounting-coordinator/reconciliation.py=8899a2a89831390374d6e52dfdd2765ce2f21d8582192cbad731f5f50ae27383"
   "ops/accounting-coordinator/attribution.py=3de060636c3b3bf7ea0e6f2d10e67acc05dbf0b939086c7f0b9e91c892428907"

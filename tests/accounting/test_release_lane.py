@@ -1799,6 +1799,21 @@ def test_phase3_platform_and_runner_mode_wiring_defaults_off(repo_root: Path) ->
     assert "grep -E" not in preflight
 
 
+def test_spot_accounting_coordinator_has_measured_startup_memory_headroom(
+    repo_root: Path,
+) -> None:
+    compose = (repo_root / "docker-compose.yml").read_text()
+    match = re.search(
+        r"^  spot-accounting-coordinator:\n(?P<body>.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)",
+        compose,
+        flags=re.MULTILINE | re.DOTALL,
+    )
+    assert match is not None
+    assert "mem_limit: 256m" in match.group("body")
+    release_lane = (repo_root / "scripts/test-accounting-release.sh").read_text()
+    assert '"docker-compose.yml=' in release_lane
+
+
 def test_phase4_platform_and_tracked_runner_mode_wiring_preserves_explicit_empty(
     repo_root: Path,
 ) -> None:

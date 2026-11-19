@@ -761,6 +761,29 @@ def test_repository_advances_existing_spot_watermarks_per_source_and_symbol():
     assert all("cursor_event_time=EXCLUDED.cursor_event_time" in sql for sql, _ in statements)
 
 
+def test_repository_loads_spot_watermarks_with_literal_like_wildcard():
+    class FormattingCursor(Cursor):
+        def execute(self, sql, params=()):
+            # psycopg2 applies percent-style parameter formatting. A literal SQL
+            # wildcard must therefore be escaped as ``%%`` in a parameterized
+            # query or startup fails before the statement reaches PostgreSQL.
+            self.conn.calls.append((" ".join((sql % params).split()), params))
+
+        def fetchall(self):
+            return [
+                ("binance_spot:deposits", datetime(2026, 11, 19, tzinfo=timezone.utc)),
+            ]
+
+    class FormattingConnection(Connection):
+        def cursor(self):
+            return FormattingCursor(self)
+
+    repo = repository.AccountingRepository(FormattingConnection(), revision="task-4.7")
+    assert repo.spot_watermarks("pool-id") == {
+        "binance_spot:deposits": datetime(2026, 11, 19, tzinfo=timezone.utc),
+    }
+
+
 def test_repository_commits_complete_spot_raw_source_and_coverage_atomically():
     trade = SpotTradeEvent(
         source="binance_api_v3_my_trades", account_namespace="acct",

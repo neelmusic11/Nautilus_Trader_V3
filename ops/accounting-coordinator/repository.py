@@ -1732,7 +1732,7 @@ class AccountingRepository:
                 """
                 SELECT source_endpoint, cursor_event_time
                   FROM public.accounting_ingestion_watermarks
-                 WHERE pool_id=%s AND source_endpoint LIKE 'binance_spot:%'
+                 WHERE pool_id=%s AND source_endpoint LIKE 'binance_spot:%%'
                 """,
                 (pool_id,),
             )
