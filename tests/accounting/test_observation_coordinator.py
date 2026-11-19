@@ -6,7 +6,7 @@ import json
 import select
 import sys
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -403,6 +403,34 @@ def test_persisted_identity_with_different_payload_fails_before_watermark():
         )
     assert not any("accounting_ingestion_watermarks" in sql for sql, _ in conn.calls)
     assert conn.rollbacks == 1
+
+
+def test_persisted_income_identity_is_scoped_to_the_accounting_epoch():
+    conn = Connection(rows=[None, ("income-hash",)])
+    repo = repository.AccountingRepository(conn, revision="abc")
+    repo.persist_income_batch(
+        pool_id="pool-id", epoch_id="new-epoch", events=[_income()],
+        overlap_boundary=datetime.now(timezone.utc),
+        covered_through=datetime.now(timezone.utc),
+    )
+
+    insert_sql, _ = next(
+        call for call in conn.calls
+        if "INSERT INTO public.venue_account_events" in call[0]
+    )
+    assert (
+        "ON CONFLICT (pool_id, epoch_id, source_endpoint, venue_identity)"
+        in insert_sql
+    )
+    lookup_sql, lookup_params = next(
+        call for call in conn.calls
+        if call[0].startswith("SELECT raw_payload_hash")
+    )
+    assert "epoch_id=%s" in lookup_sql
+    assert lookup_params == (
+        "pool-id", "new-epoch", "binance_fapi_v1_income",
+        "binance_futures_income:acct:REALIZED_PNL:7",
+    )
 
 
 def test_snapshot_persists_source_fetch_revision_and_invalid_mode():
@@ -2601,6 +2629,51 @@ def test_configured_spot_symbols_are_swept_with_per_symbol_overlap_watermarks():
         call["start_time_ms"] == cutoff_ms + 600_000 - main.DEFAULT_SPOT_OVERLAP_MS
         for call in calls
     )
+
+
+def test_spot_reset_ignores_pre_epoch_watermarks_and_old_symbol_catalog():
+    cutoff = datetime(2026, 11, 19, 18, 23, tzinfo=timezone.utc)
+    cutoff_ms = int(cutoff.timestamp() * 1000)
+    calls = []
+
+    class ResetRepo(LedgerFakeRepository):
+        def __init__(self):
+            super().__init__()
+            self.epoch = replace(
+                self.epoch,
+                cutoff_at=cutoff,
+                spot_symbol_registry=(("BTCUSDT", "BTC", "USDT"),),
+            )
+
+        def spot_watermarks(self, _pool_id):
+            return {
+                "binance_spot:trades:OLDUSDT": cutoff - timedelta(hours=1),
+            }
+
+        def spot_watermarked_symbols(self, _pool_id):
+            return {"OLDUSDT"}
+
+    repo = ResetRepo()
+    observation = SpotAccountObservation(
+        account_uid=123456789,
+        source="binance_api_v3_account", asset="USDT",
+        usdt_free=Decimal("5000"), usdt_locked=Decimal("0"), inventory=(),
+        source_event_time_ms=cutoff_ms + 9_000,
+        fetched_at_ms=cutoff_ms + 9_500, raw_payload_hash="reset-snapshot",
+    )
+    coordinator = main.SpotObservationCoordinator(
+        repository=repo, account_namespace="acct", pool_key="spot",
+        ledger_mode="shadow", markets=(("BTCUSDT", "BTC", "USDT"),),
+        fetch_symbol_universe=lambda: (("BTCUSDT", "BTC", "USDT"),),
+        fetch_account=lambda: observation,
+        fetch_trades=lambda **kwargs: calls.append(kwargs) or [],
+        fetch_deposits=lambda **_: [], fetch_withdrawals=lambda **_: [],
+        fetch_transfers=lambda **_: [], clock_ms=lambda: cutoff_ms + 10_000,
+    )
+
+    assert coordinator.run_once() == "leader"
+    assert [call["symbol"] for call in calls] == ["BTCUSDT"]
+    assert calls[0]["start_time_ms"] == cutoff_ms
 
 
 def test_spot_symbol_sweep_is_bounded_round_robin_and_covers_non_usdt_quotes():

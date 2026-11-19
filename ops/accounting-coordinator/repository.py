@@ -1093,7 +1093,7 @@ class AccountingRepository:
                              raw_payload)
                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                                 %s, %s, %s::jsonb)
-                        ON CONFLICT (pool_id, source_endpoint, venue_identity)
+                        ON CONFLICT (pool_id, epoch_id, source_endpoint, venue_identity)
                         DO NOTHING
                         RETURNING raw_payload_hash
                         """,
@@ -1119,10 +1119,10 @@ class AccountingRepository:
                             """
                             SELECT raw_payload_hash
                               FROM public.venue_account_events
-                             WHERE pool_id=%s AND source_endpoint=%s
+                             WHERE pool_id=%s AND epoch_id=%s AND source_endpoint=%s
                                AND venue_identity=%s
                             """,
-                            (pool_id, event.source, event.venue_identity),
+                            (pool_id, epoch_id, event.source, event.venue_identity),
                         )
                         existing = cur.fetchone()
                         if not existing or existing[0] != event.raw_payload_hash:
@@ -1205,7 +1205,7 @@ class AccountingRepository:
                              event_time, amount, fetched_at, raw_payload_hash,
                              raw_payload)
                         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)
-                        ON CONFLICT (pool_id, source_endpoint, venue_identity)
+                        ON CONFLICT (pool_id, epoch_id, source_endpoint, venue_identity)
                         DO NOTHING RETURNING id, raw_payload_hash
                         """,
                         (
@@ -1227,10 +1227,10 @@ class AccountingRepository:
                             """
                             SELECT id, raw_payload_hash
                               FROM public.venue_account_events
-                             WHERE pool_id=%s AND source_endpoint=%s
+                             WHERE pool_id=%s AND epoch_id=%s AND source_endpoint=%s
                                AND venue_identity=%s
                             """,
-                            (pool_id, source.source, source.venue_identity),
+                            (pool_id, epoch_id, source.source, source.venue_identity),
                         )
                         row = cur.fetchone()
                     if row is None or row[1] != source.raw_payload_hash:
@@ -1257,7 +1257,7 @@ class AccountingRepository:
                                  raw_payload_hash, raw_payload)
                             VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
                                     %s::jsonb)
-                            ON CONFLICT (pool_id, source_endpoint, venue_identity)
+                            ON CONFLICT (pool_id, epoch_id, source_endpoint, venue_identity)
                             DO NOTHING RETURNING id, raw_payload_hash
                             """,
                             (
@@ -1281,11 +1281,11 @@ class AccountingRepository:
                                 """
                                 SELECT id, raw_payload_hash
                                   FROM public.venue_account_events
-                                 WHERE pool_id=%s AND source_endpoint=%s
+                                 WHERE pool_id=%s AND epoch_id=%s AND source_endpoint=%s
                                    AND venue_identity=%s
                                 """,
                                 (
-                                    pool_id, valuation["source"],
+                                    pool_id, epoch_id, valuation["source"],
                                     valuation["venue_identity"],
                                 ),
                             )
@@ -1369,7 +1369,7 @@ class AccountingRepository:
                              symbol,venue_transaction_id,venue_identity,event_time,
                              amount,fetched_at,raw_payload_hash,raw_payload)
                         VALUES (%s,%s,%s,'FUNDING_RATE','RATE',%s,%s,%s,%s,%s,%s,%s,%s::jsonb)
-                        ON CONFLICT (pool_id,source_endpoint,venue_identity)
+                        ON CONFLICT (pool_id,epoch_id,source_endpoint,venue_identity)
                         DO NOTHING RETURNING raw_payload_hash
                         """,
                         (
@@ -1385,10 +1385,10 @@ class AccountingRepository:
                         cur.execute(
                             """
                             SELECT raw_payload_hash FROM public.venue_account_events
-                             WHERE pool_id=%s AND source_endpoint=%s
+                             WHERE pool_id=%s AND epoch_id=%s AND source_endpoint=%s
                                AND venue_identity=%s
                             """,
-                            (pool_id, event.source, event.venue_identity),
+                            (pool_id, epoch_id, event.source, event.venue_identity),
                         )
                         existing = cur.fetchone()
                         if not existing or existing[0] != event.raw_payload_hash:

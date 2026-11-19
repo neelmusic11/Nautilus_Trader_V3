@@ -889,10 +889,19 @@ class SpotObservationCoordinator:
         markets_by_symbol.update({
             market[0]: market for market in self.markets
         })
-        watermarks = self.repository.spot_watermarks(pool_id)
+        watermarks = {
+            endpoint: cursor
+            for endpoint, cursor in self.repository.spot_watermarks(pool_id).items()
+            if cursor is not None and cursor >= epoch.cutoff_at
+        }
+        trade_prefix = "binance_spot:trades:"
+        watermarked_symbols = {
+            endpoint[len(trade_prefix):]
+            for endpoint in watermarks
+            if endpoint.startswith(trade_prefix) and len(endpoint) > len(trade_prefix)
+        }
         missing_watermarked_symbols = sorted(
-            self.repository.spot_watermarked_symbols(pool_id)
-            - set(markets_by_symbol)
+            watermarked_symbols - set(markets_by_symbol)
         )
         if missing_watermarked_symbols:
             raise RuntimeError(
