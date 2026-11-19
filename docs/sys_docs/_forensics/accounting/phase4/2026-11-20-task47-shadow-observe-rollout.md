@@ -49,6 +49,14 @@ After taking the PostgreSQL backup above, one bounded transaction locked and rev
 
 All five records use actor `codex-demo-reset-rollout`, action `orphan_mark_closed`, have previous and row hashes, and identify the signed flat/orderless reset evidence. Final operational open-row count for the six reviewed strategy IDs is zero.
 
+The transaction defect was subsequently reproduced with two failing unit cases
+(soft-close and purge), then corrected offline in commit `b03f3ad` by committing
+the PostgreSQL transaction before emitting the success audit/response. The
+focused manager/writer boundary is `25 passed`; syntax, scoped Ruff, release
+manifest and diff checks pass. The running manager was not rebuilt or replaced
+during observation, so the fix remains an offline input to the next reviewed
+artifact rather than an unreviewed runtime mutation.
+
 ## Signed post-start venue state
 
 The first signed snapshot after all six runners were healthy was fetched at
@@ -92,4 +100,4 @@ The final 20-minute bounded error scan found no traceback, critical, or error re
 - Final images, Task 4.4 historical image, operational images, and running container identities are preserved.
 - Release and Strategies repositories were tracked/index clean apart from previously protected untracked generated evidence and test results.
 
-The next action is observation only. Do not enable reservation enforcement until both the 24-hour duration and a post-start funding event are durably proved, the orphan-close commit defect is corrected and reviewed, and the final canary preflight remains clean.
+The next runtime action is observation only. Do not enable reservation enforcement until both the 24-hour duration and a post-start funding event are durably proved, the orphan-close commit correction is included in a reviewed exact artifact, and the final canary preflight remains clean.
