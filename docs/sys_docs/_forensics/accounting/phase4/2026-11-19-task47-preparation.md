@@ -43,4 +43,17 @@ Total fixed opening capital is `2400 USDT`; signed residual is HOUSE. Existing r
 
 ## Next action
 
-Implement only the offline preparation plan. Stop again after clean reviews and the isolated coordinator artifact; wait for operator reset confirmation.
+The Task 4.7 coordinator release contract is committed at `c2482f9` and has not yet been executed. It creates only `nt-v3-accounting-task47-coordinator:<12sha>` and explicitly forbids changing `nt-v3-accounting-coordinator:latest`.
+
+The reset packet under `task47-demo-reset/` now retains:
+
+- all six canonical strategy IDs and Strategies-source paths;
+- the five ignored runtime overlay hashes, ownership, service/container identities, and unchanged post-preparation hashes;
+- a reviewable but unapplied patch adding fail-closed reservation-mode wiring;
+- ten successful in-memory Compose renders (`off` and `observe` for each ignored overlay);
+- the exact six-entry `400 USDT` target vector, five `1200 USDT` Futures gross ceilings, S11's `400 USDT` unleveraged Spot ceiling, and residual HOUSE rule;
+- explicit post-reset stop conditions. No withdrawal or probe order is permitted.
+
+The older reviewed `${CAPITAL_RESERVATION_MODE-off}` form is intentional: unset defaults to `off`, while an explicitly empty value reaches immutable Settings validation and fails closed. Preparation therefore corrected the draft `${...:-off}` wording instead of weakening that boundary.
+
+Next, run the complete non-build offline gate. Only after it passes may the isolated coordinator be built exactly once. Stop again after clean reviews and the isolated coordinator artifact; wait for operator reset confirmation.

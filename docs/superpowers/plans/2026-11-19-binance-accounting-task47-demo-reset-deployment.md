@@ -38,7 +38,7 @@
 - [x] Record the six exact strategy IDs and the `400 USDT` / `3x` ceilings, including the S11 Spot exception.
 - [x] Mark implementation allowed for offline preparation only; keep reset, migration, restart, observe, enforce, and canary actions unchecked.
 - [x] Run `git diff --check` and verify protected untracked evidence is unchanged.
-- [ ] Commit only the reviewed startup/plan amendment with subject `docs(accounting): authorize task47 demo preparation`.
+- [x] Commit only the reviewed startup/plan amendment with subject `docs(accounting): authorize task47 demo preparation` (`300da07`).
 
 ## Chunk 2: Add exact-head coordinator artifact proof
 
@@ -48,12 +48,12 @@
 - Modify: `tests/accounting/test_release_lane.py`
 - Modify: `scripts/test-accounting-release.sh`
 
-- [ ] Add failing tests requiring a Task 4.7 coordinator tag `nt-v3-accounting-task47-coordinator:<12sha>` with source `accounting-phase4-task47` and component label `accounting-coordinator`.
-- [ ] Require coordinator build inputs: `ops/accounting-coordinator/Dockerfile`, `Dockerfile.dockerignore`, `requirements.txt`, `main.py`, `repository.py`, `ledger.py`, `reconciliation.py`, `attribution.py`, and coordinator-used `nui/sdk` modules.
-- [ ] Require exact embedded file hashes plus offline import/construction smoke under `--pull=never --network none --read-only --rm`.
-- [ ] Require retained `pip freeze` and `dpkg-query` closure hashes, before/after image identity, and zero container references.
-- [ ] Require exactly one coordinator image build and forbid retagging operational `nt-v3-accounting-coordinator:latest`.
-- [ ] Run the focused tests and retain the expected RED before changing production release logic.
+- [x] Add failing tests requiring a Task 4.7 coordinator tag `nt-v3-accounting-task47-coordinator:<12sha>` with source `accounting-phase4-task47` and component label `accounting-coordinator`.
+- [x] Require coordinator build inputs: `ops/accounting-coordinator/Dockerfile`, `Dockerfile.dockerignore`, `requirements.txt`, `main.py`, `repository.py`, `ledger.py`, `reconciliation.py`, `attribution.py`, and coordinator-used `nui/sdk` modules.
+- [x] Require exact embedded file hashes plus offline import/construction smoke under `--pull=never --network none --read-only --rm`.
+- [x] Require retained `pip freeze` and `dpkg-query` closure hashes, before/after image identity, and zero container references.
+- [x] Require exactly one coordinator image build and forbid retagging operational `nt-v3-accounting-coordinator:latest`.
+- [x] Run the focused tests and retain the expected RED before changing production release logic.
 
 ### Task 3: Implement the minimal coordinator release contract
 
@@ -61,12 +61,12 @@
 - Modify: `scripts/test-accounting-release.sh`
 - Modify: `tests/accounting/test_release_lane.py`
 
-- [ ] Extend the planned/build-input manifests without changing accounting runtime behavior.
+- [x] Extend the planned/build-input manifests without changing accounting runtime behavior.
 - [ ] Archive one clean Git context and build the coordinator once with exact revision/source/tree/component labels.
 - [ ] Verify coordinator source bytes, dependency closure, importability, default-off settings, and non-starting construction seams without secrets or network access.
-- [ ] Keep the Task 4.6 runner/manager/relay IDs immutable; Task 4.7 preparation does not rebuild them unless a reviewed product input changes.
-- [ ] Run focused tests, the full release-lane test file, `bash -n`, Ruff for touched Python, and `git diff --check`.
-- [ ] Commit with subject `test(accounting): verify task47 coordinator artifact`.
+- [x] Keep the Task 4.6 runner/manager/relay IDs immutable; Task 4.7 preparation does not rebuild them unless a reviewed product input changes.
+- [x] Run focused tests, the full release-lane test file, `bash -n`, Ruff for touched Python, and `git diff --check`.
+- [x] Commit with subject `test(accounting): verify task47 coordinator artifact` (`c2482f9`).
 
 ## Chunk 3: Prepare overlay and capital contracts
 
@@ -78,12 +78,12 @@
 - Modify: `tests/accounting/test_release_lane.py`
 - Create: `docs/sys_docs/_forensics/accounting/phase4/task47-demo-reset/overlay-inventory.json`
 
-- [ ] Prove S3/S4/S5/S6/S8/S11 IDs against the Strategies source tree and historical fleet documents.
-- [ ] Prove the tracked S11 overlay and template use default-off `CAPITAL_RESERVATION_MODE`.
-- [ ] Inventory the five ignored operator overlays by path, mode, owner, bytes, SHA-256, compose project, and current service/container identity without copying them into Git.
-- [ ] Produce an exact reviewable patch that adds `CAPITAL_RESERVATION_MODE: ${CAPITAL_RESERVATION_MODE:-off}` to each ignored overlay; do not apply it yet.
-- [ ] Render each proposed overlay with reservation mode `off` and `observe`, using dummy/non-secret environment placeholders where necessary; fail on missing or ambiguous interpolation.
-- [ ] Prove the current operational overlays, images, containers, and files remain byte-identical after preparation.
+- [x] Prove S3/S4/S5/S6/S8/S11 IDs against the Strategies source tree and historical fleet documents.
+- [x] Prove the tracked S11 overlay and template use default-off `CAPITAL_RESERVATION_MODE`.
+- [x] Inventory the five ignored operator overlays by path, mode, owner, bytes, SHA-256, compose project, and current service/container identity without copying them into Git.
+- [x] Produce an exact reviewable patch that adds `CAPITAL_RESERVATION_MODE: ${CAPITAL_RESERVATION_MODE-off}` to each ignored overlay; do not apply it yet. This deliberately preserves the reviewed explicit-empty rejection contract; `${CAPITAL_RESERVATION_MODE:-off}` would silently convert an explicit empty value to `off`.
+- [x] Render each proposed overlay with reservation mode `off` and `observe`, using dummy/non-secret environment placeholders where necessary; fail on missing or ambiguous interpolation.
+- [x] Prove the current operational overlays, images, containers, and files remain byte-identical after preparation.
 
 ### Task 5: Freeze the allocation and leverage packet
 
@@ -92,12 +92,12 @@
 - Create: `docs/sys_docs/_forensics/accounting/phase4/task47-demo-reset/reset-checklist.md`
 - Test: `tests/accounting/test_release_lane.py`
 
-- [ ] Record exact fixed targets as Decimal strings: six entries of `400`, total `2400`, residual HOUSE.
-- [ ] Record Futures gross ceilings as Decimal strings: five entries of `1200`; record S11 Spot ceiling `400` and leverage `1`/not-applicable.
-- [ ] Prove S6 and S8 regime schedules never exceed `3x`; prove every other Futures deployment target is explicitly bounded to `3x` before a signed configuration mutation can occur.
-- [ ] Keep sizing fractions, slot rules, quantity flooring, exits, and lower regime leverage unchanged.
-- [ ] Add a fail-closed preflight: reset must refuse signed balance below `2400 USDT`, non-flat state, any open order, wrong pool/epoch, stale signed evidence, or any target/vector mismatch.
-- [ ] Record that no Binance withdrawal is used as a test.
+- [x] Record exact fixed targets as Decimal strings: six entries of `400`, total `2400`, residual HOUSE.
+- [x] Record Futures gross ceilings as Decimal strings: five entries of `1200`; record S11 Spot ceiling `400` and leverage `1`/not-applicable.
+- [x] Prove S6 and S8 regime schedules never exceed `3x`; prove every other Futures deployment target is explicitly bounded to `3x` before a signed configuration mutation can occur.
+- [x] Keep sizing fractions, slot rules, quantity flooring, exits, and lower regime leverage unchanged.
+- [x] Add a fail-closed preflight: reset must refuse signed balance below `2400 USDT`, non-flat state, any open order, wrong pool/epoch, stale signed evidence, or any target/vector mismatch.
+- [x] Record that no Binance withdrawal is used as a test.
 
 ## Chunk 4: Verify preparation and stop for operator reset
 

@@ -866,6 +866,135 @@ def test_task47_coordinator_build_is_single_isolated_and_never_retags_latest(
     assert "docker tag" not in build
 
 
+def test_task47_demo_reset_packet_binds_six_strategy_identities_and_overlays(
+    repo_root: Path,
+) -> None:
+    packet = (
+        repo_root
+        / "docs/sys_docs/_forensics/accounting/phase4/task47-demo-reset"
+    )
+    inventory = json.loads((packet / "overlay-inventory.json").read_text())
+    patch = (packet / "operator-overlays.patch").read_text()
+
+    expected = {
+        "S3": ("s3_machete_v8b_binance_nt", "s3-machete-v8b.yml"),
+        "S4": ("s4_ralli_v1_binance_nt", "s4-ralli-v1.yml"),
+        "S5": ("s5_elliotv5ho_30m_binance_nt", "s5-elliot-v5ho-30m.yml"),
+        "S6": ("at_v11_ho_binance_nt", "at-v11-ho.yml"),
+        "S8": ("s8_elliotv5ho_5m_binance_nt", "s8-elliotv5ho-5m.yml"),
+        "S11": ("ns4dca_ctl_binance_nt", "ns4dca-ctl.yml"),
+    }
+    observed = {
+        item["slot"]: (item["strategy_id"], item["overlay_name"])
+        for item in inventory["strategies"]
+    }
+    assert observed == expected
+    strategies_repo = Path(inventory["strategies_repository"]["path"])
+    for item in inventory["strategies"]:
+        assert (strategies_repo / item["strategies_path"]).is_dir()
+        for evidence_path in item["identity_evidence"]:
+            evidence = strategies_repo / evidence_path
+            assert evidence.is_file(), evidence
+            assert item["strategy_id"] in evidence.read_text(), evidence
+    assert inventory["source_worktree"]["head"] == (
+        "741efbecf7e71e9b50724aaacacbb310389762f4"
+    )
+    assert inventory["operator_overlay_mutation"] == "NOT_APPLIED"
+    assert len(inventory["ignored_operator_overlays"]) == 5
+    for item in inventory["ignored_operator_overlays"]:
+        assert item["git_ignored"] is True
+        assert item["original_sha256"] == item["post_preparation_sha256"]
+        assert item["container"]["compose_project"] == "nt-v3"
+        assert item["container"]["image_id"].startswith("sha256:")
+
+    mode_line = (
+        "      CAPITAL_RESERVATION_MODE: "
+        "${CAPITAL_RESERVATION_MODE-off}"
+    )
+    assert patch.count(f"+{mode_line}") == 5
+    assert "CAPITAL_RESERVATION_MODE:-off" not in patch
+    for _slot, (_strategy_id, overlay_name) in expected.items():
+        if overlay_name != "ns4dca-ctl.yml":
+            assert f"strategies.d/{overlay_name}" in patch
+
+    for relative in (
+        "strategies.d/ns4dca-ctl.yml",
+        "strategies.d/_TEMPLATE_DO_NOT_RUN.yml.example",
+    ):
+        tracked = (repo_root / relative).read_text()
+        assert "CAPITAL_RESERVATION_MODE: ${CAPITAL_RESERVATION_MODE-off}" in tracked
+        assert "${CAPITAL_RESERVATION_MODE:-off}" not in tracked
+
+
+def test_task47_demo_reset_packet_freezes_capital_and_fail_closed_preflight(
+    repo_root: Path,
+) -> None:
+    packet = (
+        repo_root
+        / "docs/sys_docs/_forensics/accounting/phase4/task47-demo-reset"
+    )
+    targets = json.loads((packet / "fixed-targets.json").read_text())
+    checklist = (packet / "reset-checklist.md").read_text()
+
+    by_slot = {item["slot"]: item for item in targets["targets"]}
+    assert set(by_slot) == {"S3", "S4", "S5", "S6", "S8", "S11"}
+    assert {item["fixed_capital_usdt"] for item in by_slot.values()} == {"400"}
+    assert targets["total_fixed_capital_usdt"] == "2400"
+    assert targets["residual_owner"] == "HOUSE"
+    for slot in ("S3", "S4", "S5", "S6", "S8"):
+        assert by_slot[slot]["pool_kind"] == "FUTURES"
+        assert by_slot[slot]["max_leverage"] == "3"
+        assert by_slot[slot]["gross_exposure_ceiling_usdt"] == "1200"
+    assert by_slot["S11"]["pool_kind"] == "SPOT"
+    assert by_slot["S11"]["max_leverage"] == "1"
+    assert by_slot["S11"]["gross_exposure_ceiling_usdt"] == "400"
+
+    for required_stop in (
+        "signed balance is below `2400 USDT`",
+        "position is non-flat",
+        "open order exists",
+        "pool or epoch identity differs",
+        "signed evidence is stale",
+        "target vector or version/hash differs",
+        "Do not use a Binance withdrawal as a test",
+        "wait for the operator to confirm the Binance demo reset is complete",
+    ):
+        assert required_stop in checklist
+
+
+def test_task47_futures_ceiling_matches_reviewed_regime_sources(
+    repo_root: Path,
+) -> None:
+    strategies_repo = Path(
+        "/home/neelesh/.config/superpowers/worktrees/"
+        "Nautilus_Strategies/binance-accounting-phase4-integration"
+    )
+    s6 = (
+        strategies_repo
+        / "strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py"
+    ).read_text()
+    s8 = (
+        strategies_repo
+        / "strategies/S8/S8_ElliotV5HO_5m_Binance/core/regime_tracker.py"
+    ).read_text()
+    checklist = (
+        repo_root
+        / "docs/sys_docs/_forensics/accounting/phase4/task47-demo-reset/"
+        "reset-checklist.md"
+    ).read_text()
+
+    for marker in (
+        "leverage_state_a:       int  = 3",
+        "leverage_state_b:       int  = 3",
+        "leverage_state_c:       int  = 2",
+        "leverage_state_d:       int  = 1",
+    ):
+        assert marker in s6
+    assert 'REGIME_LEVERAGE = MappingProxyType({"A": 3, "B": 3, "C": 2, "D": 1})' in s8
+    for slot in ("S3", "S4", "S5"):
+        assert f"{slot}: explicit deployment cap `<= 3x`" in checklist
+
+
 def test_phase4_nt_build_gate_rejects_dirty_and_untracked_inputs(
     repo_root: Path,
     tmp_path: Path,

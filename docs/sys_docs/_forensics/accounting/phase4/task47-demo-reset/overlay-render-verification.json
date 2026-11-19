@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "verified_at_utc": "2026-11-19T04:44:35Z",
+  "method": "in-memory insertion piped to docker compose config; no runtime file write",
+  "reservation_default_expression": "${CAPITAL_RESERVATION_MODE-off}",
+  "explicit_empty_policy": "preserved for fail-closed immutable settings validation",
+  "renders": [
+    {"service": "at-v11-ho", "reservation_mode": "off", "result": "PASS"},
+    {"service": "at-v11-ho", "reservation_mode": "observe", "result": "PASS"},
+    {"service": "s3-machete-v8b", "reservation_mode": "off", "result": "PASS"},
+    {"service": "s3-machete-v8b", "reservation_mode": "observe", "result": "PASS"},
+    {"service": "s4-ralli-v1", "reservation_mode": "off", "result": "PASS"},
+    {"service": "s4-ralli-v1", "reservation_mode": "observe", "result": "PASS"},
+    {"service": "s5-elliot-v5ho-30m", "reservation_mode": "off", "result": "PASS"},
+    {"service": "s5-elliot-v5ho-30m", "reservation_mode": "observe", "result": "PASS"},
+    {"service": "s8-elliotv5ho-5m", "reservation_mode": "off", "result": "PASS"},
+    {"service": "s8-elliotv5ho-5m", "reservation_mode": "observe", "result": "PASS"}
+  ],
+  "post_verification": {
+    "runtime_overlay_hashes_unchanged": true,
+    "container_ids_unchanged": true,
+    "container_image_ids_unchanged": true,
+    "runtime_mutation": "NONE"
+  }
+}
