@@ -456,6 +456,19 @@ def test_phase4_task44_manifest_records_every_changed_source(
         assert f"sha256: Nautilus_Strategies/{relative}={digest}" in result.stdout
 
 
+def test_phase4_runs_s3_nested_regression_in_an_isolated_pytest_process(
+    repo_root: Path,
+) -> None:
+    lane = (repo_root / "scripts/test-accounting-release.sh").read_text()
+
+    assert "PHASE4_TASK47_S3_TESTS=(" in lane
+    assert (
+        "strategies/S3/S3_MacheteV8b_Binance/tests/"
+        "test_capacity_drift_guard.py"
+    ) in lane
+    assert "phase4-task47-s3-isolated" in lane
+
+
 def test_phase4_task45_manifest_records_every_changed_input(repo_root: Path) -> None:
     result = subprocess.run(
         ["bash", "scripts/test-accounting-release.sh", "--list", "phase4"],

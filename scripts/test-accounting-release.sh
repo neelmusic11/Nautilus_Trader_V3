@@ -172,11 +172,14 @@ PHASE4_TASK44_STRATEGIES_TESTS=(
   tests/test_strategy_capital_config.py
   tests/test_strategy_accounting_entry_paths.py
   strategies/shared/tests/test_fill_handlers.py
-  strategies/S3/S3_MacheteV8b_Binance/tests/test_capacity_drift_guard.py
   strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py
   strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py
   strategies/S8/S8_ElliotV5HO_5m_Binance/tests/test_regime_integration.py
   strategies/S8/S8_ElliotV5HO_5m_Binance/tests/test_regime_leverage.py
+)
+
+PHASE4_TASK47_S3_TESTS=(
+  strategies/S3/S3_MacheteV8b_Binance/tests/test_capacity_drift_guard.py
 )
 
 PHASE4_TASK42_TESTS=(
@@ -1176,7 +1179,13 @@ run_phase4_task44_strategies() {
   if run_child phase4-task44-strategies \
     env PYTHONPATH="$STRATEGIES_REPO" python3 -m pytest -q \
       "${PHASE4_TASK44_STRATEGIES_TESTS[@]}"; then
-    STRATEGY_TEST_STATUS=0
+    if run_child phase4-task47-s3-isolated \
+      env PYTHONPATH="$STRATEGIES_REPO" python3 -m pytest -q \
+        "${PHASE4_TASK47_S3_TESTS[@]}"; then
+      STRATEGY_TEST_STATUS=0
+    else
+      STRATEGY_TEST_STATUS=$?
+    fi
   else
     STRATEGY_TEST_STATUS=$?
   fi
