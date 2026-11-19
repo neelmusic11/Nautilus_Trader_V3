@@ -229,6 +229,30 @@ def test_head_reset_contract_is_fixed_amount_only():
     assert "SELECT public.activate_accounting_reset" not in admin_source
 
 
+def test_spot_preview_response_preserves_bounded_unicode_venue_assets():
+    from nui.manager.routers import accounting as router_module
+
+    balance = router_module.SignedBalanceEvidence(
+        asset="币安人生", free="1", locked="0", total="1",
+    )
+    market = router_module.SymbolMarketEvidence(
+        symbol="UNICODEUSDT", base_asset="牛来", quote_asset="USDT",
+        status="TRADING",
+    )
+
+    assert balance.asset == "币安人生"
+    assert market.base_asset == "牛来"
+    with pytest.raises(ValidationError):
+        router_module.SignedBalanceEvidence(
+            asset="", free="1", locked="0", total="1",
+        )
+    with pytest.raises(ValidationError):
+        router_module.SymbolMarketEvidence(
+            symbol="UNICODEUSDT", base_asset="牛" * 33,
+            quote_asset="USDT", status="TRADING",
+        )
+
+
 def test_preview_requires_fresh_signed_flat_and_orderless_proof():
     from nui.manager.accounting_admin import AccountingConflict, AccountingUnavailable
 

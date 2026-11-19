@@ -27,6 +27,9 @@ UUIDText = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[
 DecimalText = Annotated[str, StringConstraints(min_length=1, max_length=80, pattern=r"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$")]
 BoundedText = Annotated[str, StringConstraints(min_length=1, max_length=256)]
 Asset = Annotated[str, StringConstraints(min_length=1, max_length=32, pattern=r"^[A-Z0-9]+$")]
+VenueAsset = Annotated[
+    str, StringConstraints(min_length=1, max_length=32, pattern=r"^\S+$"),
+]
 StrategyId = Annotated[
     str,
     StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"),
@@ -46,12 +49,12 @@ class MoneyEvidence(StrictResponse):
 
 
 class InventoryEvidence(StrictResponse):
-    asset: Asset
+    asset: VenueAsset
     amount: DecimalText
 
 
 class SignedBalanceEvidence(StrictResponse):
-    asset: Asset
+    asset: VenueAsset
     free: DecimalText
     locked: DecimalText
     total: DecimalText
@@ -65,7 +68,7 @@ class CostBasisEvidence(StrictResponse):
 
 class OpeningHouseEvidence(StrictResponse):
     account_key: Annotated[str, StringConstraints(min_length=1, max_length=128)]
-    asset: Asset
+    asset: VenueAsset
     amount: DecimalText
     cost_basis: CostBasisEvidence
 
@@ -78,8 +81,8 @@ class ResetPreconditions(StrictResponse):
 
 class SymbolMarketEvidence(StrictResponse):
     symbol: Annotated[str, StringConstraints(min_length=1, max_length=64)]
-    base_asset: Asset
-    quote_asset: Asset
+    base_asset: VenueAsset
+    quote_asset: VenueAsset
     status: Annotated[str, StringConstraints(min_length=1, max_length=32)]
 
 
