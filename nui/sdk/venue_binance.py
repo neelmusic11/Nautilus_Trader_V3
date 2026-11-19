@@ -716,12 +716,13 @@ def _normalized_futures_positions(
             raise ValueError("futures position identity is incomplete")
         leverage_value = row.get("leverage")
         margin_value = row.get("marginType")
-        if (leverage_value is None) != (margin_value is None):
-            raise ValueError("futures leverage and margin evidence must be paired")
+        if leverage_value is None and margin_value is not None:
+            raise ValueError("futures margin evidence requires leverage")
         leverage = None
         margin_mode = None
         if leverage_value is not None:
             leverage = _strict_unsigned_decimal(row, "leverage", allow_zero=False)
+        if margin_value is not None:
             if not isinstance(margin_value, str) or not margin_value.strip():
                 raise ValueError("futures margin mode is invalid")
             margin_mode = margin_value.strip().upper()
