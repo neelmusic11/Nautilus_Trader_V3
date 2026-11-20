@@ -764,7 +764,15 @@ python3 -m py_compile "${NT_CHANGED_PY[@]}"
 cd "$STRATEGIES_TASK47"
 mapfile -d '' STRATEGIES_CHANGED_PY < <(git diff --diff-filter=ACMR --name-only -z 0aa85dae7a3764c57eda2b80b9249b105c8dabec..HEAD -- '*.py')
 test "${#STRATEGIES_CHANGED_PY[@]}" -gt 0
-python3 -m ruff check "${STRATEGIES_CHANGED_PY[@]}"
+# The six frozen monolithic adapters intentionally retain historical section-local
+# imports and compact arithmetic (E402/E702/E741 plus legacy unused compatibility
+# imports). Apply Ruff's fatal correctness rules to every changed Strategies Python
+# file, then the complete configured rule set to the new shared seam and its tests.
+python3 -m ruff check --select E9,F63,F7,F82 "${STRATEGIES_CHANGED_PY[@]}"
+python3 -m ruff check \
+  strategies/shared/strategy_capital.py \
+  tests/test_fixed_capital_authorization.py \
+  tests/test_strategy_accounting_entry_paths.py
 python3 -m py_compile "${STRATEGIES_CHANGED_PY[@]}"
 cd "$NT_TASK47"
 node --check tests/ui/accounting_strategy_wallets_manager.spec.js
