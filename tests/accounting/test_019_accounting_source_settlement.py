@@ -1439,6 +1439,97 @@ def test_live_settlement_regression_preserves_latest_monotonic_evidence(
         cur.execute("RESET ROLE")
 
 
+def test_live_pending_regression_cannot_resolve_or_authorize_exact_tie(
+    accounting_pg,  # noqa: F811
+) -> None:
+    _, conn = accounting_pg
+    with conn.cursor() as cur:
+        pool_id, epoch_id, now, _, income_cursor = (
+            _seed_futures_settlement_domain(cur, key="task47-pending-exact-regression")
+        )
+        cur.execute(
+            "UPDATE public.accounting_pools SET eligibility_state='ELIGIBLE' "
+            "WHERE id=%s",
+            (pool_id,),
+        )
+        cur.execute(
+            "UPDATE public.accounting_epochs SET state='ACTIVE' WHERE id=%s",
+            (epoch_id,),
+        )
+        latest_fetched = now - timedelta(minutes=2)
+        latest_snapshot = _futures_snapshot(
+            cur,
+            pool_id=pool_id,
+            epoch_id=epoch_id,
+            wallet="101",
+            unrealized="0",
+            margin="101",
+            fetched_at=latest_fetched,
+            payload_hash="pending-exact-regression-t10",
+        )
+        cur.execute("SET ROLE accounting_ingest")
+        pending = _reconcile_futures(
+            cur,
+            epoch_id=epoch_id,
+            snapshot_id=latest_snapshot,
+            expected="100",
+            fetched_at=latest_fetched,
+            income_covered_through=income_cursor,
+            authorize=True,
+        )
+        cur.execute("RESET ROLE")
+        assert pending[1] == "STALE"
+        assert pending[7] is False
+
+        older_fetched = now - timedelta(minutes=3)
+        older_exact_snapshot = _futures_snapshot(
+            cur,
+            pool_id=pool_id,
+            epoch_id=epoch_id,
+            wallet="100",
+            unrealized="0",
+            margin="100",
+            fetched_at=older_fetched,
+            payload_hash="pending-exact-regression-t9",
+        )
+        cur.execute("SET ROLE accounting_ingest")
+        broken = _reconcile_futures(
+            cur,
+            epoch_id=epoch_id,
+            snapshot_id=older_exact_snapshot,
+            expected="100",
+            fetched_at=older_fetched,
+            income_covered_through=income_cursor,
+            authorize=True,
+        )
+        cur.execute("RESET ROLE")
+        assert broken[1] == "BROKEN"
+        assert broken[2] == pending[2]
+        assert broken[6] == "source settlement evidence regressed"
+        assert broken[7] is False
+        cur.execute(
+            """
+            SELECT state,latest_snapshot_id,terminal_reconciliation_run_id=%s,
+                   count(*) FILTER(WHERE state='RESOLVED') OVER()
+              FROM public.accounting_source_settlement_windows
+             WHERE id=%s
+            """,
+            (broken[0], pending[2]),
+        )
+        assert cur.fetchone() == ("EXPIRED", latest_snapshot, True, 0)
+        cur.execute(
+            """
+            SELECT count(*) FILTER(WHERE status='HEALTHY'),
+                   bool_or(entry_authorization_enabled)
+              FROM public.account_reconciliation_runs
+             WHERE pool_id=%s AND epoch_id=%s
+               AND operation_kind='RECONCILIATION'
+            """,
+            (pool_id, epoch_id),
+        )
+        assert cur.fetchone() == (0, False)
+
+
 def test_live_terminal_regression_rejects_distinct_older_evidence(
     accounting_pg,  # noqa: F811
 ) -> None:

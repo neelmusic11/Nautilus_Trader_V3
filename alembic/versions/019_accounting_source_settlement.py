@@ -724,10 +724,6 @@ BEGIN
  IF v_has_pending AND v_now>=pending.deadline_at THEN
   v_status:='BROKEN'; v_reason:='source settlement deadline expired';
   v_authorize:=FALSE; v_expired:=TRUE;
- ELSIF NOT v_contradiction AND v_difference=0 AND v_margin_difference=0 THEN
-  v_status:='HEALTHY'; v_reason:=NULL;
-  v_authorize:=COALESCE(p_requested_authorization,FALSE)
-   AND domain_epoch.state='ACTIVE' AND domain_pool.eligibility_state='ELIGIBLE';
  ELSIF v_contradiction THEN
   v_status:='BROKEN'; v_reason:='signed margin evidence contradicts wallet state';
   v_authorize:=FALSE; v_expired:=TRUE;
@@ -735,6 +731,10 @@ BEGIN
   v_status:='BROKEN';
   v_reason:='source settlement evidence regressed';
   v_authorize:=FALSE; v_expired:=TRUE;
+ ELSIF v_difference=0 AND v_margin_difference=0 THEN
+  v_status:='HEALTHY'; v_reason:=NULL;
+  v_authorize:=COALESCE(p_requested_authorization,FALSE)
+   AND domain_epoch.state='ACTIVE' AND domain_pool.eligibility_state='ELIGIBLE';
  ELSE
   v_status:='STALE'; v_reason:='source settlement evidence pending';
   v_authorize:=FALSE;
