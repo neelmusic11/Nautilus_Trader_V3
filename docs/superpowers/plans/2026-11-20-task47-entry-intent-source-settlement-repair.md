@@ -160,7 +160,7 @@ def test_revision_019_declares_split_reconciliation_and_watermark_authority():
     source = REVISION_019.read_text()
     for fragment in (
         'revision = "019_accounting_source_settlement"',
-        'down_revision = "018_epoch_owned_accounting_progress"',
+        'down_revision = "018_epoch_owned_progress"',
         'record_spot_account_reconciliation_run',
         'record_futures_account_reconciliation_with_settlement',
         'advance_accounting_ingestion_watermark',
