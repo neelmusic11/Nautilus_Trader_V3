@@ -158,7 +158,13 @@ def test_task47_settlement_block_reason_precedes_attribution_and_masks_health_mo
                 "committed": "24",
                 "max_deployable": None,
                 "block_reason": settlement_reason,
-                "reservations": [],
+                "reservations": [{
+                    "reservation_id": "reservation-1",
+                    "state": "HELD",
+                    "held": "12",
+                    "committed": "24",
+                    "block_reason": settlement_reason,
+                }],
             }],
         },
         now=now,
@@ -178,6 +184,16 @@ def test_task47_settlement_block_reason_precedes_attribution_and_masks_health_mo
     ):
         assert nested[field] is None
     assert nested["block_reason"] == settlement_reason
+    nested_reservation = nested["reservations"][0]
+    assert nested_reservation["reservation_id"] == "reservation-1"
+    assert nested_reservation["state"] == "HELD"
+    assert nested_reservation["held"] is None
+    assert nested_reservation["committed"] is None
+    row_reservation = strategy["reservation_health"][0]
+    assert row_reservation["reservation_id"] == "reservation-1"
+    assert row_reservation["state"] == "HELD"
+    assert row_reservation["held"] is None
+    assert row_reservation["committed"] is None
 
 
 def test_capital_summary_trade_date_override_remains_strategy_owned_and_fail_closed():

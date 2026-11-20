@@ -158,6 +158,21 @@ _RESERVATION_HEALTH_MONEY_FIELDS = (
 )
 
 
+def _public_reservations(reservations, *, authoritative: bool):
+    if authoritative or not isinstance(reservations, list):
+        return reservations
+    public_reservations = []
+    for reservation in reservations:
+        if not isinstance(reservation, dict):
+            public_reservations.append(reservation)
+            continue
+        public_reservation = dict(reservation)
+        public_reservation["held"] = None
+        public_reservation["committed"] = None
+        public_reservations.append(public_reservation)
+    return public_reservations
+
+
 def _public_reservation_health(
     reservation_health: dict | None, *, authoritative: bool,
 ) -> dict | None:
@@ -175,6 +190,10 @@ def _public_reservation_health(
             public_strategy = dict(strategy)
             for field in _RESERVATION_HEALTH_MONEY_FIELDS:
                 public_strategy[field] = None
+            public_strategy["reservations"] = _public_reservations(
+                strategy.get("reservations"),
+                authoritative=False,
+            )
             public_strategies.append(public_strategy)
         public_health["strategies"] = public_strategies
     return public_health
@@ -347,7 +366,13 @@ def _build_strategy_accounting_payload(
             "max_deployable": (
                 health.get("max_deployable") if health and authoritative else None
             ),
-            "reservation_health": health.get("reservations") if health else None,
+            "reservation_health": (
+                _public_reservations(
+                    health.get("reservations"),
+                    authoritative=authoritative,
+                )
+                if health else None
+            ),
         })
         strategies.append(item)
 

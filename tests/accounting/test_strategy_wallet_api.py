@@ -165,7 +165,13 @@ def _task47_reservation_health(*, reason: str | None, now: datetime) -> dict:
             "trading_contribution": "-11.970", "realized_wallet": "598.030",
             "downside_unrealized_pnl": "-2.000", "held": "3.000",
             "committed": "4.000", "max_deployable": "500.000",
-            "block_reason": reason, "reservations": [],
+            "block_reason": reason, "reservations": [{
+                "reservation_id": "reservation-1",
+                "state": "HELD",
+                "held": "3.000",
+                "committed": "4.000",
+                "block_reason": reason,
+            }],
         }],
     }
 
@@ -184,6 +190,10 @@ def test_task47_settlement_state_masks_authoritative_money_with_exact_precedence
     from nui.manager.routers.reports import _build_strategy_accounting_payload
 
     now = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
+    source_health = _task47_reservation_health(
+        reason=settlement_reason,
+        now=now,
+    )
     payload = _build_strategy_accounting_payload(
         [_projection_row(
             projection_as_of=now.isoformat(),
@@ -192,10 +202,7 @@ def test_task47_settlement_state_masks_authoritative_money_with_exact_precedence
         )],
         strategy_accounting_mode="display",
         display_max_age_seconds=30,
-        reservation_health=_task47_reservation_health(
-            reason=settlement_reason,
-            now=now,
-        ),
+        reservation_health=source_health,
         now=now,
     )
 
@@ -216,7 +223,12 @@ def test_task47_settlement_state_masks_authoritative_money_with_exact_precedence
     ):
         assert nested_health[field] is None, field
     assert nested_health["block_reason"] == settlement_reason
-    assert nested_health["reservations"] == []
+    nested_reservation = nested_health["reservations"][0]
+    assert nested_reservation["reservation_id"] == "reservation-1"
+    assert nested_reservation["state"] == "HELD"
+    assert nested_reservation["block_reason"] == settlement_reason
+    assert nested_reservation["held"] is None
+    assert nested_reservation["committed"] is None
     strategy = payload["strategies"][0]
     for field in (
         "opening_allocation", "frozen_allocated_budget", "realized_wallet",
@@ -225,10 +237,15 @@ def test_task47_settlement_state_masks_authoritative_money_with_exact_precedence
         "max_deployable",
     ):
         assert strategy[field] is None, field
-    assert _task47_reservation_health(
-        reason=settlement_reason,
-        now=now,
-    )["strategies"][0]["realized_wallet"] == "598.030"
+    row_reservation = strategy["reservation_health"][0]
+    assert row_reservation["reservation_id"] == "reservation-1"
+    assert row_reservation["state"] == "HELD"
+    assert row_reservation["block_reason"] == settlement_reason
+    assert row_reservation["held"] is None
+    assert row_reservation["committed"] is None
+    assert source_health["strategies"][0]["realized_wallet"] == "598.030"
+    assert source_health["strategies"][0]["reservations"][0]["held"] == "3.000"
+    assert source_health["strategies"][0]["reservations"][0]["committed"] == "4.000"
 
 
 def test_task47_cold_start_healthy_settlement_preserves_authoritative_money() -> None:
