@@ -101,6 +101,11 @@ def test_revision_019_binds_each_definer_to_owner_search_path_and_private_acl() 
             "PUBLIC,accounting_ingest,accounting_coordinator,"
             "accounting_manager,strategy_user"
         ) in source
+        grant = (
+            f"GRANT EXECUTE ON FUNCTION public.{signature} TO accounting_ingest"
+        )
+        revoke = f"REVOKE ALL ON FUNCTION public.{signature} FROM "
+        assert source.index(revoke) < source.index(grant)
     assert (
         "_effective_futures_source_settlement_state_019(uuid,uuid) "
         "OWNER accounting_owner SECURITY DEFINER "
