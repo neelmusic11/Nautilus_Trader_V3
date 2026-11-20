@@ -995,6 +995,36 @@ def test_phase4_task47_repair_commands_pin_reviewed_heads_and_no_build(
     assert "docker build" not in repair_listing
     assert "docker tag" not in repair_listing
     assert "nt-v3-accounting-coordinator:latest" not in repair_listing
+    phase4_execution = lane.rsplit('if [[ "$PHASE" == "phase4" ]]; then', 1)[1]
+    first_build = phase4_execution.index(
+        "run_child phase4-task46-manager-image"
+    )
+    prebuild = phase4_execution[:first_build]
+    for marker in (
+        "run_child phase4-task47-repair-backend",
+        "run_child phase4-task45-frontend-build",
+        "run_child phase4-task45-frontend-contract",
+        "run_child phase4-task45-ui",
+        "run_phase4_task44_strategies",
+        "run_child phase4-task47-repair-equivalence",
+        "verify_task47_repair_prebuild_coverage",
+    ):
+        assert marker in prebuild
+    assert "${PHASE4_TASK47_REPAIR_TESTS[@]}" in prebuild
+    assert "tests/accounting/test_019_accounting_source_settlement.py" in lane
+    verifier = lane.split("verify_task47_repair_prebuild_coverage()", 1)[1].split(
+        "\nreuse_phase4_task46_runner()", 1
+    )[0]
+    for marker in (
+        "PHASE4_TASK45_FRONTEND_TESTS",
+        "PHASE4_TASK47_REPAIR_FRONTEND_TESTS",
+        "PHASE4_TASK44_STRATEGIES_TESTS",
+        "PHASE4_TASK47_S3_TESTS",
+        "PHASE4_TASK47_REPAIR_STRATEGIES_TESTS",
+        "PHASE4_TASK47_REPAIR_STRATEGIES_HEAD",
+        "STRATEGIES_TESTED_SHA",
+    ):
+        assert marker in verifier
 
 
 def test_phase4_task47_repair_freezes_immutable_migration_hashes(

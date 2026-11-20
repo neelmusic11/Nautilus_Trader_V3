@@ -1372,6 +1372,45 @@ run_phase4_task44_strategies() {
   STRATEGY_SECTION_RESULT="PASSED (Phase 4 Task 4.4; clean stable checkout)"
 }
 
+arrays_match_exactly() {
+  local left_name="$1"
+  local right_name="$2"
+  local -n left="$left_name"
+  local -n right="$right_name"
+  local index
+  if [[ ${#left[@]} -ne ${#right[@]} ]]; then
+    return 1
+  fi
+  for ((index = 0; index < ${#left[@]}; index++)); do
+    if [[ "${left[$index]}" != "${right[$index]}" ]]; then
+      return 1
+    fi
+  done
+}
+
+verify_task47_repair_prebuild_coverage() {
+  local combined_strategy_tests=(
+    "${PHASE4_TASK44_STRATEGIES_TESTS[@]}"
+    "${PHASE4_TASK47_S3_TESTS[@]}"
+  )
+  if ! arrays_match_exactly PHASE4_TASK45_FRONTEND_TESTS \
+    PHASE4_TASK47_REPAIR_FRONTEND_TESTS; then
+    echo "Task 4.7 frontend repair boundary diverges from the executed prebuild lane" >&2
+    return 6
+  fi
+  if ! arrays_match_exactly combined_strategy_tests \
+    PHASE4_TASK47_REPAIR_STRATEGIES_TESTS; then
+    echo "Task 4.7 Strategies repair boundary diverges from the executed prebuild lane" >&2
+    return 6
+  fi
+  if [[ "$STRATEGIES_TESTED_SHA" != "$PHASE4_TASK47_REPAIR_STRATEGIES_HEAD" ]]; then
+    echo "Task 4.7 Strategies prebuild head mismatch: tested=$STRATEGIES_TESTED_SHA expected=$PHASE4_TASK47_REPAIR_STRATEGIES_HEAD" >&2
+    return 6
+  fi
+  echo "Task 4.7 frontend/UI/Strategies repair boundaries reuse exact passed prebuild lanes"
+  echo "Task 4.7 Strategies tested head: $STRATEGIES_TESTED_SHA"
+}
+
 reuse_phase4_task46_runner() {
   local candidate="nt-v3-accounting-task46-runner:$SHORT_COMMIT"
   local inspect_output expected_tree
@@ -1890,6 +1929,12 @@ if [[ "$PHASE" == "phase4" ]]; then
 
   run_child phase4-task8-income-identity \
     python3 -m pytest -q "${PHASE4_TASK8_IDENTITY_TESTS[@]}"
+
+  run_child phase4-task47-repair-backend \
+    python3 -m pytest -q "${PHASE4_TASK47_REPAIR_TESTS[@]}"
+
+  run_child phase4-task47-repair-equivalence \
+    verify_task47_repair_prebuild_coverage
 
   verify_nt_release_source "$NT_COMMIT"
   if [[ "$BUILD_INPUT_TREE_SHA256" != "$INITIAL_BUILD_INPUT_TREE_SHA256" ]]; then
