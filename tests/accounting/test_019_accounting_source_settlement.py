@@ -139,6 +139,43 @@ def test_revision_019_binds_each_definer_to_owner_search_path_and_private_acl() 
     ) in source
 
 
+def test_revision_019_locks_pool_after_advisory_and_samples_one_effective_clock() -> None:
+    source = _source()
+    function_start = source.index(
+        "CREATE FUNCTION public.record_futures_account_reconciliation_with_settlement("
+    )
+    function_end = source.index("$function$;", function_start)
+    function_body = source[function_start:function_end]
+    advisory = function_body.index("PERFORM public.lock_accounting_pool_epoch(")
+    locked_pool = function_body.index(
+        "SELECT pool.* INTO domain_pool FROM public.accounting_pools pool"
+    )
+    assert advisory < locked_pool
+    assert "WHERE pool.id=" in function_body[locked_pool:]
+    assert "FOR UPDATE" in function_body[locked_pool:]
+
+    helper_start = source.index(
+        "CREATE FUNCTION public._effective_futures_source_settlement_state_019("
+    )
+    helper_end = source.index("$function$;", helper_start)
+    helper_body = source[helper_start:helper_end]
+    assert helper_body.count("clock_timestamp()") == 1
+    assert "v_now timestamptz" in helper_body
+
+
+def test_revision_019_declares_immutable_cross_domain_settlement_evidence() -> None:
+    source = _source()
+    for fragment in (
+        "uq_venue_account_snapshot_id_pool_epoch",
+        "FOREIGN KEY(first_snapshot_id,pool_id,epoch_id)",
+        "FOREIGN KEY(latest_snapshot_id,pool_id,epoch_id)",
+        "FOREIGN KEY(terminal_reconciliation_run_id,pool_id,epoch_id)",
+        "protect_accounting_source_settlement_identity_019",
+        "source settlement first evidence is immutable",
+    ):
+        assert fragment in source
+
+
 def test_revision_014_015_016_remain_byte_immutable() -> None:
     for relative, expected_sha256 in IMMUTABLE_MIGRATIONS.items():
         actual = hashlib.sha256((ROOT / relative).read_bytes()).hexdigest()
@@ -511,6 +548,82 @@ def _seed_futures_settlement_domain(cur, *, key: str):
     return pool_id, epoch_id, now, cutoff, income_cursor
 
 
+def _connect_like(admin):
+    psycopg2 = pytest.importorskip("psycopg2")
+    params = admin.get_dsn_parameters()
+    connection = psycopg2.connect(
+        host=params["host"],
+        port=params["port"],
+        dbname=params["dbname"],
+        user=params["user"],
+        password="accounting-schema-gate",
+        connect_timeout=10,
+    )
+    connection.autocommit = False
+    return connection
+
+
+def _insert_expired_pending_window(
+    cur,
+    *,
+    pool_id,
+    epoch_id,
+    snapshot_id,
+    income_covered_through: datetime,
+):
+    cur.execute(
+        """
+        WITH timing AS (
+          SELECT clock_timestamp()-interval '181 seconds' AS first_seen_at
+        )
+        INSERT INTO public.accounting_source_settlement_windows(
+          pool_id,epoch_id,first_snapshot_id,latest_snapshot_id,first_seen_at,
+          deadline_at,last_seen_at,first_expected_wallet,first_observed_wallet,
+          first_difference,first_income_covered_through,first_unrealized_pnl,
+          first_expected_margin,first_observed_margin,first_margin_difference,
+          first_snapshot_payload_hash,first_journal_state_token,
+          latest_expected_wallet,latest_observed_wallet,latest_difference,
+          latest_income_covered_through,latest_unrealized_pnl,
+          latest_expected_margin,latest_observed_margin,latest_margin_difference,
+          latest_snapshot_payload_hash,latest_journal_state_token,state)
+        SELECT %s,%s,snapshot.id,snapshot.id,timing.first_seen_at,
+          timing.first_seen_at+interval '180 seconds',timing.first_seen_at,
+          projection.expected_wallet,snapshot.wallet_balance,
+          snapshot.wallet_balance-projection.expected_wallet,%s,
+          snapshot.total_unrealized_profit,
+          projection.expected_wallet+snapshot.total_unrealized_profit,
+          snapshot.total_margin_balance,
+          snapshot.total_margin_balance-(
+            projection.expected_wallet+snapshot.total_unrealized_profit),
+          snapshot.raw_payload_hash,projection.journal_state_token,
+          projection.expected_wallet,snapshot.wallet_balance,
+          snapshot.wallet_balance-projection.expected_wallet,%s,
+          snapshot.total_unrealized_profit,
+          projection.expected_wallet+snapshot.total_unrealized_profit,
+          snapshot.total_margin_balance,
+          snapshot.total_margin_balance-(
+            projection.expected_wallet+snapshot.total_unrealized_profit),
+          snapshot.raw_payload_hash,projection.journal_state_token,'PENDING'
+        FROM public.venue_account_snapshots snapshot
+        CROSS JOIN public._futures_expected_wallet_019(%s) projection
+        CROSS JOIN timing
+        WHERE snapshot.id=%s AND snapshot.pool_id=%s AND snapshot.epoch_id=%s
+        RETURNING id,first_seen_at,deadline_at
+        """,
+        (
+            pool_id,
+            epoch_id,
+            income_covered_through,
+            income_covered_through,
+            epoch_id,
+            snapshot_id,
+            pool_id,
+            epoch_id,
+        ),
+    )
+    return cur.fetchone()
+
+
 def test_live_futures_settlement_no_window_pending_resolution_and_expiry(
     accounting_pg,  # noqa: F811
 ) -> None:
@@ -589,40 +702,7 @@ def test_live_futures_settlement_no_window_pending_resolution_and_expiry(
         assert pending[2] is not None
         assert pending[4] - pending[3] == timedelta(seconds=180)
         assert pending[5] is False
-        pending_window = pending[2]
         cur.execute("RESET ROLE")
-        cur.execute(
-            """
-            UPDATE public.accounting_source_settlement_windows settlement
-               SET first_seen_at=expired.first_seen_at,
-                   deadline_at=expired.first_seen_at+interval '180 seconds'
-              FROM (SELECT clock_timestamp()-interval '181 seconds'
-                           AS first_seen_at) expired
-             WHERE settlement.id=%s
-            """,
-            (pending_window,),
-        )
-        cur.execute("SET ROLE accounting_ingest")
-        expired = _reconcile_futures(
-            cur,
-            epoch_id=epoch_id,
-            snapshot_id=lag_snapshot,
-            expected="100",
-            fetched_at=lag_fetched,
-            income_covered_through=income_cursor,
-        )
-        assert expired[1] == "BROKEN"
-        assert expired[5] is True
-        assert expired[7] is False
-        cur.execute("RESET ROLE")
-        cur.execute(
-            """
-            SELECT state,terminal_reconciliation_run_id IS NOT NULL
-              FROM public.accounting_source_settlement_windows WHERE id=%s
-            """,
-            (pending_window,),
-        )
-        assert cur.fetchone() == ("EXPIRED", True)
 
 
 def test_live_futures_settlement_rejects_forgery_and_closes_contradiction(
@@ -750,6 +830,7 @@ def test_live_settlement_table_rejects_nonfinite_and_blank_evidence(
             "latest_margin_difference='Infinity'::numeric",
             "first_snapshot_payload_hash=' '",
             "latest_journal_state_token=''",
+            "first_seen_at=first_seen_at-interval '1 second'",
         ):
             cur.execute("SAVEPOINT invalid_settlement_evidence")
             with pytest.raises(Exception):
@@ -760,7 +841,37 @@ def test_live_settlement_table_rejects_nonfinite_and_blank_evidence(
                 )
             cur.execute("ROLLBACK TO SAVEPOINT invalid_settlement_evidence")
             cur.execute("RELEASE SAVEPOINT invalid_settlement_evidence")
+        cur.execute("SAVEPOINT immutable_settlement_delete")
+        with pytest.raises(Exception, match="append-only"):
+            cur.execute(
+                "DELETE FROM public.accounting_source_settlement_windows WHERE id=%s",
+                (pending[2],),
+            )
+        cur.execute("ROLLBACK TO SAVEPOINT immutable_settlement_delete")
+        cur.execute("RELEASE SAVEPOINT immutable_settlement_delete")
         cur.execute("ROLLBACK")
+        cur.execute(
+            """
+            SELECT conname,pg_get_constraintdef(oid)
+              FROM pg_constraint
+             WHERE conrelid='public.accounting_source_settlement_windows'::regclass
+               AND conname IN(
+                 'fk_source_settlement_first_snapshot',
+                 'fk_source_settlement_latest_snapshot',
+                 'fk_source_settlement_terminal_run')
+             ORDER BY conname
+            """
+        )
+        definitions = dict(cur.fetchall())
+        assert "(first_snapshot_id, pool_id, epoch_id)" in definitions[
+            "fk_source_settlement_first_snapshot"
+        ]
+        assert "(latest_snapshot_id, pool_id, epoch_id)" in definitions[
+            "fk_source_settlement_latest_snapshot"
+        ]
+        assert "(terminal_reconciliation_run_id, pool_id, epoch_id)" in definitions[
+            "fk_source_settlement_terminal_run"
+        ]
 
 
 def test_live_futures_settlement_preserves_deadline_and_resolves_exactly(
@@ -947,27 +1058,12 @@ def test_live_effective_state_and_expiry_materializer_are_db_clock_owned(
             fetched_at=lag_fetched,
             payload_hash="materializer-lag",
         )
-        cur.execute("SET ROLE accounting_ingest")
-        pending = _reconcile_futures(
+        pending_id, _, _ = _insert_expired_pending_window(
             cur,
+            pool_id=pool_id,
             epoch_id=epoch_id,
             snapshot_id=lag_snapshot,
-            expected="100",
-            fetched_at=lag_fetched,
             income_covered_through=income_cursor,
-        )
-        cur.execute("RESET ROLE")
-        pending_id = pending[2]
-        cur.execute(
-            """
-            UPDATE public.accounting_source_settlement_windows settlement
-               SET first_seen_at=expired.first_seen_at,
-                   deadline_at=expired.first_seen_at+interval '180 seconds'
-              FROM (SELECT clock_timestamp()-interval '181 seconds'
-                           AS first_seen_at) expired
-             WHERE settlement.id=%s
-            """,
-            (pending_id,),
         )
         cur.execute(
             """
@@ -1037,6 +1133,224 @@ def test_live_effective_state_and_expiry_materializer_are_db_clock_owned(
         assert cur.fetchone() == (1, "materializer-lag", "materializer-lag")
 
 
+def test_live_materializer_does_not_replay_historical_expiry_after_recovery(
+    accounting_pg,  # noqa: F811
+) -> None:
+    _, conn = accounting_pg
+    with conn.cursor() as cur:
+        pool_id, epoch_id, now, _, income_cursor = (
+            _seed_futures_settlement_domain(cur, key="task47-expiry-history")
+        )
+        lag_fetched = now - timedelta(minutes=5)
+        lag_snapshot = _futures_snapshot(
+            cur,
+            pool_id=pool_id,
+            epoch_id=epoch_id,
+            wallet="101",
+            unrealized="0",
+            margin="101",
+            fetched_at=lag_fetched,
+            payload_hash="expiry-history-lag",
+        )
+        _insert_expired_pending_window(
+            cur,
+            pool_id=pool_id,
+            epoch_id=epoch_id,
+            snapshot_id=lag_snapshot,
+            income_covered_through=income_cursor,
+        )
+        cur.execute("SET ROLE accounting_ingest")
+        cur.execute(
+            "SELECT * FROM public.materialize_futures_source_settlement_expiry(%s,%s)",
+            (pool_id, epoch_id),
+        )
+        expired = cur.fetchone()
+        assert expired[1] == "BROKEN"
+        cur.execute("RESET ROLE")
+
+        healthy_fetched = now - timedelta(minutes=1)
+        healthy_snapshot = _futures_snapshot(
+            cur,
+            pool_id=pool_id,
+            epoch_id=epoch_id,
+            wallet="100",
+            unrealized="0",
+            margin="100",
+            fetched_at=healthy_fetched,
+            payload_hash="expiry-history-healthy",
+        )
+        cur.execute("SET ROLE accounting_ingest")
+        healthy = _reconcile_futures(
+            cur,
+            epoch_id=epoch_id,
+            snapshot_id=healthy_snapshot,
+            expected="100",
+            fetched_at=healthy_fetched,
+            income_covered_through=income_cursor,
+        )
+        assert healthy[1] == "HEALTHY"
+        cur.execute(
+            "SELECT * FROM public.materialize_futures_source_settlement_expiry(%s,%s)",
+            (pool_id, epoch_id),
+        )
+        assert cur.fetchone() is None
+        cur.execute("RESET ROLE")
+
+
+def test_live_settlement_regression_preserves_latest_monotonic_evidence(
+    accounting_pg,  # noqa: F811
+) -> None:
+    _, conn = accounting_pg
+    with conn.cursor() as cur:
+        pool_id, epoch_id, now, _, income_cursor = (
+            _seed_futures_settlement_domain(cur, key="task47-regression-evidence")
+        )
+        latest_fetched = now - timedelta(minutes=2)
+        latest_snapshot = _futures_snapshot(
+            cur,
+            pool_id=pool_id,
+            epoch_id=epoch_id,
+            wallet="101",
+            unrealized="0",
+            margin="101",
+            fetched_at=latest_fetched,
+            payload_hash="regression-latest",
+        )
+        cur.execute("SET ROLE accounting_ingest")
+        pending = _reconcile_futures(
+            cur,
+            epoch_id=epoch_id,
+            snapshot_id=latest_snapshot,
+            expected="100",
+            fetched_at=latest_fetched,
+            income_covered_through=income_cursor,
+        )
+        cur.execute("RESET ROLE")
+
+        older_fetched = now - timedelta(minutes=3)
+        older_snapshot = _futures_snapshot(
+            cur,
+            pool_id=pool_id,
+            epoch_id=epoch_id,
+            wallet="101",
+            unrealized="0",
+            margin="101",
+            fetched_at=older_fetched,
+            payload_hash="regression-older",
+        )
+        cur.execute("SET ROLE accounting_ingest")
+        broken = _reconcile_futures(
+            cur,
+            epoch_id=epoch_id,
+            snapshot_id=older_snapshot,
+            expected="100",
+            fetched_at=older_fetched,
+            income_covered_through=income_cursor,
+        )
+        assert broken[1] == "BROKEN"
+        assert broken[6] == "source settlement evidence regressed"
+        cur.execute("RESET ROLE")
+        cur.execute(
+            """
+            SELECT latest_snapshot_id,latest_snapshot_payload_hash,
+                   latest_income_covered_through,state
+              FROM public.accounting_source_settlement_windows
+             WHERE id=%s
+            """,
+            (pending[2],),
+        )
+        assert cur.fetchone() == (
+            latest_snapshot,
+            "regression-latest",
+            income_cursor,
+            "EXPIRED",
+        )
+
+
+def test_live_exact_and_first_contradiction_decisions_are_idempotent(
+    accounting_pg,  # noqa: F811
+) -> None:
+    _, conn = accounting_pg
+    with conn.cursor() as cur:
+        pool_id, epoch_id, now, _, income_cursor = (
+            _seed_futures_settlement_domain(cur, key="task47-terminal-idempotence")
+        )
+        exact_fetched = now - timedelta(minutes=2)
+        exact_snapshot = _futures_snapshot(
+            cur,
+            pool_id=pool_id,
+            epoch_id=epoch_id,
+            wallet="100",
+            unrealized="0",
+            margin="100",
+            fetched_at=exact_fetched,
+            payload_hash="terminal-idempotent-exact",
+        )
+        cur.execute("SET ROLE accounting_ingest")
+        first_exact = _reconcile_futures(
+            cur,
+            epoch_id=epoch_id,
+            snapshot_id=exact_snapshot,
+            expected="100",
+            fetched_at=exact_fetched,
+            income_covered_through=income_cursor,
+        )
+        second_exact = _reconcile_futures(
+            cur,
+            epoch_id=epoch_id,
+            snapshot_id=exact_snapshot,
+            expected="100",
+            fetched_at=exact_fetched,
+            income_covered_through=income_cursor,
+        )
+        assert second_exact[0] == first_exact[0]
+        cur.execute("RESET ROLE")
+
+        contradiction_fetched = now - timedelta(minutes=1)
+        contradiction_snapshot = _futures_snapshot(
+            cur,
+            pool_id=pool_id,
+            epoch_id=epoch_id,
+            wallet="100",
+            unrealized="1",
+            margin="102",
+            fetched_at=contradiction_fetched,
+            payload_hash="terminal-idempotent-contradiction",
+        )
+        cur.execute("SET ROLE accounting_ingest")
+        first_broken = _reconcile_futures(
+            cur,
+            epoch_id=epoch_id,
+            snapshot_id=contradiction_snapshot,
+            expected="100",
+            fetched_at=contradiction_fetched,
+            income_covered_through=income_cursor,
+        )
+        second_broken = _reconcile_futures(
+            cur,
+            epoch_id=epoch_id,
+            snapshot_id=contradiction_snapshot,
+            expected="100",
+            fetched_at=contradiction_fetched,
+            income_covered_through=income_cursor,
+        )
+        assert first_broken[1] == "BROKEN"
+        assert first_broken[2] is not None
+        assert second_broken[0] == first_broken[0]
+        assert second_broken[2] == first_broken[2]
+        cur.execute("RESET ROLE")
+        cur.execute(
+            """
+            SELECT count(*)
+              FROM public.account_reconciliation_runs
+             WHERE pool_id=%s AND epoch_id=%s
+               AND operation_kind='RECONCILIATION'
+            """,
+            (pool_id, epoch_id),
+        )
+        assert cur.fetchone() == (2,)
+
+
 def test_live_pool_reconciliation_reader_uses_effective_expiry(
     accounting_pg,  # noqa: F811
 ) -> None:
@@ -1055,26 +1369,12 @@ def test_live_pool_reconciliation_reader_uses_effective_expiry(
             fetched_at=now - timedelta(minutes=2),
             payload_hash="reader-expiry",
         )
-        cur.execute("SET ROLE accounting_ingest")
-        pending = _reconcile_futures(
+        _insert_expired_pending_window(
             cur,
+            pool_id=pool_id,
             epoch_id=epoch_id,
             snapshot_id=snapshot_id,
-            expected="100",
-            fetched_at=now - timedelta(minutes=2),
             income_covered_through=income_cursor,
-        )
-        cur.execute("RESET ROLE")
-        cur.execute(
-            """
-            UPDATE public.accounting_source_settlement_windows settlement
-               SET first_seen_at=expired.first_seen_at,
-                   deadline_at=expired.first_seen_at+interval '180 seconds'
-              FROM (SELECT clock_timestamp()-interval '181 seconds'
-                           AS first_seen_at) expired
-             WHERE settlement.id=%s
-            """,
-            (pending[2],),
         )
         cur.execute(
             "SELECT public.read_accounting_pool_reconciliation(%s)",
@@ -1105,27 +1405,12 @@ def test_live_capital_readers_fail_closed_on_effective_expiry(
             fetched_at=now,
             payload_hash="capital-reader-expiry",
         )
-        cur.execute("SET ROLE accounting_ingest")
-        pending = _reconcile_futures(
+        _insert_expired_pending_window(
             cur,
+            pool_id=pool_id,
             epoch_id=epoch_id,
             snapshot_id=snapshot_id,
-            expected="100",
-            fetched_at=now,
             income_covered_through=income_cursor,
-            authorize=True,
-        )
-        cur.execute("RESET ROLE")
-        cur.execute(
-            """
-            UPDATE public.accounting_source_settlement_windows settlement
-               SET first_seen_at=expired.first_seen_at,
-                   deadline_at=expired.first_seen_at+interval '180 seconds'
-              FROM (SELECT clock_timestamp()-interval '181 seconds'
-                           AS first_seen_at) expired
-             WHERE settlement.id=%s
-            """,
-            (pending[2],),
         )
         cur.execute(
             "SELECT public.read_capital_reservation_health(%s)", (pool_id,)
@@ -1348,6 +1633,112 @@ def test_live_expected_wallet_matches_python_correction_and_reclassification(
         assert sql_expected() == oracle(
             (root, inverse, restored, attribution)
         ) == Decimal("105")
+
+
+def test_live_expected_wallet_differential_is_journal_order_independent(
+    accounting_pg,  # noqa: F811
+) -> None:
+    ledger = _load_coordinator_module("ledger")
+    reconciliation = _load_coordinator_module("reconciliation")
+    _, conn = accounting_pg
+    outcomes = []
+    with conn.cursor() as cur:
+        for suffix, ordered_events in (
+            ("forward", (("a", Decimal("5")), ("b", Decimal("-2")))),
+            ("reverse", (("b", Decimal("-2")), ("a", Decimal("5")))),
+        ):
+            pool_id, epoch_id, now, _, _ = _seed_futures_settlement_domain(
+                cur, key=f"task47-wallet-order-{suffix}"
+            )
+            python_events = []
+            for index, (identity, amount) in enumerate(ordered_events, start=1):
+                event_time = now - timedelta(minutes=10 - index)
+                cur.execute(
+                    """
+                    INSERT INTO public.venue_account_events(
+                        pool_id,epoch_id,source_endpoint,event_type,asset,symbol,
+                        venue_transaction_id,venue_identity,event_time,fetched_at,
+                        amount,raw_payload_hash,raw_payload)
+                    VALUES(%s,%s,'binance_fapi_v1_income','FUNDING_FEE','USDT',
+                           NULL,%s,%s,%s,%s,%s,%s,'{}'::jsonb)
+                    RETURNING id
+                    """,
+                    (
+                        pool_id,
+                        epoch_id,
+                        f"{suffix}-{identity}",
+                        f"{suffix}-{identity}",
+                        event_time,
+                        event_time,
+                        amount,
+                        f"hash-{suffix}-{identity}",
+                    ),
+                )
+                source_id = cur.fetchone()[0]
+                posting = {
+                    "account_scope": "HOUSE",
+                    "account_key": "HOUSE/UNATTRIBUTED",
+                    "component": "FUNDING",
+                    "amount": str(amount),
+                    "currency": "USDT",
+                    "asset": "USDT",
+                }
+                cur.execute("SET ROLE accounting_ingest")
+                cur.execute(
+                    """
+                    SELECT public.append_accounting_journal_event(
+                        %s,%s,'FUNDING','USDT','USDT',%s,%s,NULL,%s,%s::jsonb)
+                    """,
+                    (
+                        epoch_id,
+                        source_id,
+                        amount,
+                        f"venue:{suffix}-{identity}",
+                        event_time,
+                        json.dumps([posting]),
+                    ),
+                )
+                cur.fetchone()
+                cur.execute("RESET ROLE")
+                python_events.append(
+                    ledger.JournalEvent(
+                        idempotency_key=f"venue:{suffix}-{identity}",
+                        event_type="FUNDING",
+                        currency="USDT",
+                        asset="USDT",
+                        amount=amount,
+                        event_time_ms=index,
+                        source_identity=f"{suffix}-{identity}",
+                        source_payload_hash=f"hash-{suffix}-{identity}",
+                        postings=(
+                            ledger.Posting(
+                                "HOUSE",
+                                "HOUSE/UNATTRIBUTED",
+                                "FUNDING",
+                                amount,
+                                "USDT",
+                                "USDT",
+                            ),
+                        ),
+                    )
+                )
+            cur.execute(
+                "SELECT expected_wallet FROM public._futures_expected_wallet_019(%s)",
+                (epoch_id,),
+            )
+            sql_expected = Decimal(cur.fetchone()[0])
+            python_expected = reconciliation.reconcile_futures(
+                baseline_wallet=Decimal("100"),
+                journal_events=tuple(python_events),
+                observed_wallet=sql_expected,
+                unrealized_pnl=Decimal("0"),
+                observed_margin_balance=sql_expected,
+            ).expected_wallet
+            outcomes.append((sql_expected, python_expected))
+    assert outcomes == [
+        (Decimal("103"), Decimal("103")),
+        (Decimal("103"), Decimal("103")),
+    ]
 
 
 def test_live_revision_019_empty_downgrade_restores_legacy_api_and_acl(
@@ -1577,6 +1968,472 @@ def test_live_two_coordinators_serialize_and_replay_identical_settlement(
         second_conn.close()
 
 
+def test_live_pool_eligibility_writer_and_reconciliation_serialize_both_orders(
+    accounting_pg,  # noqa: F811
+) -> None:
+    _, admin = accounting_pg
+
+    def seed(key: str):
+        with admin.cursor() as cur:
+            pool_id, epoch_id, now, _, income_cursor = (
+                _seed_futures_settlement_domain(cur, key=key)
+            )
+            cur.execute(
+                "UPDATE public.accounting_pools SET eligibility_state='ELIGIBLE' "
+                "WHERE id=%s",
+                (pool_id,),
+            )
+            cur.execute(
+                "UPDATE public.accounting_epochs SET state='ACTIVE' WHERE id=%s",
+                (epoch_id,),
+            )
+            fetched = now - timedelta(minutes=2)
+            snapshot_id = _futures_snapshot(
+                cur,
+                pool_id=pool_id,
+                epoch_id=epoch_id,
+                wallet="100",
+                unrealized="0",
+                margin="100",
+                fetched_at=fetched,
+                payload_hash=f"{key}-snapshot",
+            )
+        return pool_id, epoch_id, fetched, income_cursor, snapshot_id
+
+    pool_id, epoch_id, fetched, income_cursor, snapshot_id = seed(
+        "task47-pool-writer-first"
+    )
+    writer = _connect_like(admin)
+    reconciler = _connect_like(admin)
+    entered = Event()
+
+    def reconcile_after_writer():
+        with reconciler.cursor() as cur:
+            cur.execute("SET ROLE accounting_ingest")
+            entered.set()
+            value = _reconcile_futures(
+                cur,
+                epoch_id=epoch_id,
+                snapshot_id=snapshot_id,
+                expected="100",
+                fetched_at=fetched,
+                income_covered_through=income_cursor,
+                authorize=True,
+            )
+        reconciler.commit()
+        return value
+
+    try:
+        with writer.cursor() as cur:
+            cur.execute(
+                "UPDATE public.accounting_pools "
+                "SET eligibility_state='INELIGIBLE' WHERE id=%s",
+                (pool_id,),
+            )
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(reconcile_after_writer)
+            assert entered.wait(timeout=2)
+            time.sleep(0.25)
+            assert future.done() is False
+            writer.commit()
+            result = future.result(timeout=5)
+        assert result[1] == "HEALTHY"
+        assert result[7] is False
+    finally:
+        writer.rollback()
+        reconciler.rollback()
+        writer.close()
+        reconciler.close()
+
+    pool_id, epoch_id, fetched, income_cursor, snapshot_id = seed(
+        "task47-reconcile-first"
+    )
+    reconciler = _connect_like(admin)
+    writer = _connect_like(admin)
+    entered = Event()
+
+    def block_pool_after_reconcile():
+        with writer.cursor() as cur:
+            entered.set()
+            cur.execute(
+                "UPDATE public.accounting_pools "
+                "SET eligibility_state='INELIGIBLE' WHERE id=%s",
+                (pool_id,),
+            )
+        writer.commit()
+
+    try:
+        with reconciler.cursor() as cur:
+            cur.execute("SET ROLE accounting_ingest")
+            result = _reconcile_futures(
+                cur,
+                epoch_id=epoch_id,
+                snapshot_id=snapshot_id,
+                expected="100",
+                fetched_at=fetched,
+                income_covered_through=income_cursor,
+                authorize=True,
+            )
+        assert result[1] == "HEALTHY"
+        assert result[7] is True
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(block_pool_after_reconcile)
+            assert entered.wait(timeout=2)
+            time.sleep(0.25)
+            assert future.done() is False
+            reconciler.commit()
+            future.result(timeout=5)
+        with admin.cursor() as cur:
+            cur.execute(
+                "SELECT eligibility_state FROM public.accounting_pools WHERE id=%s",
+                (pool_id,),
+            )
+            assert cur.fetchone() == ("INELIGIBLE",)
+    finally:
+        reconciler.rollback()
+        writer.rollback()
+        reconciler.close()
+        writer.close()
+
+
+def test_live_existing_watermark_update_and_reconciliation_serialize_both_orders(
+    accounting_pg,  # noqa: F811
+) -> None:
+    _, admin = accounting_pg
+
+    def seed(key: str):
+        with admin.cursor() as cur:
+            pool_id, epoch_id, now, cutoff, income_cursor = (
+                _seed_futures_settlement_domain(cur, key=key)
+            )
+            fetched = now - timedelta(minutes=2)
+            snapshot_id = _futures_snapshot(
+                cur,
+                pool_id=pool_id,
+                epoch_id=epoch_id,
+                wallet="100",
+                unrealized="0",
+                margin="100",
+                fetched_at=fetched,
+                payload_hash=f"{key}-snapshot",
+            )
+        return (
+            pool_id,
+            epoch_id,
+            fetched,
+            cutoff,
+            income_cursor,
+            snapshot_id,
+        )
+
+    pool_id, epoch_id, fetched, cutoff, old_cursor, snapshot_id = seed(
+        "task47-watermark-writer-first"
+    )
+    writer = _connect_like(admin)
+    reconciler = _connect_like(admin)
+    entered = Event()
+    new_cursor = old_cursor + timedelta(seconds=1)
+
+    def stale_reconcile():
+        with reconciler.cursor() as cur:
+            cur.execute("SET ROLE accounting_ingest")
+            entered.set()
+            _reconcile_futures(
+                cur,
+                epoch_id=epoch_id,
+                snapshot_id=snapshot_id,
+                expected="100",
+                fetched_at=fetched,
+                income_covered_through=old_cursor,
+            )
+
+    try:
+        with writer.cursor() as cur:
+            cur.execute("SET ROLE accounting_ingest")
+            _advance(
+                cur,
+                pool_id,
+                epoch_id,
+                "binance_fapi_v1_income",
+                new_cursor,
+                cutoff,
+            )
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(stale_reconcile)
+            assert entered.wait(timeout=2)
+            time.sleep(0.25)
+            assert future.done() is False
+            writer.commit()
+            with pytest.raises(Exception, match="income watermark assertion is stale"):
+                future.result(timeout=5)
+    finally:
+        writer.rollback()
+        reconciler.rollback()
+        writer.close()
+        reconciler.close()
+
+    pool_id, epoch_id, fetched, cutoff, old_cursor, snapshot_id = seed(
+        "task47-watermark-reconcile-first"
+    )
+    reconciler = _connect_like(admin)
+    writer = _connect_like(admin)
+    entered = Event()
+    new_cursor = old_cursor + timedelta(seconds=1)
+
+    def advance_after_reconcile():
+        with writer.cursor() as cur:
+            cur.execute("SET ROLE accounting_ingest")
+            entered.set()
+            value = _advance(
+                cur,
+                pool_id,
+                epoch_id,
+                "binance_fapi_v1_income",
+                new_cursor,
+                cutoff,
+            )
+        writer.commit()
+        return value
+
+    try:
+        with reconciler.cursor() as cur:
+            cur.execute("SET ROLE accounting_ingest")
+            result = _reconcile_futures(
+                cur,
+                epoch_id=epoch_id,
+                snapshot_id=snapshot_id,
+                expected="100",
+                fetched_at=fetched,
+                income_covered_through=old_cursor,
+            )
+        assert result[1] == "HEALTHY"
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(advance_after_reconcile)
+            assert entered.wait(timeout=2)
+            time.sleep(0.25)
+            assert future.done() is False
+            reconciler.commit()
+            assert future.result(timeout=5)[0] == new_cursor
+    finally:
+        reconciler.rollback()
+        writer.rollback()
+        reconciler.close()
+        writer.close()
+
+
+def test_live_two_coordinators_dedupe_exact_resolution_contradiction_and_expiry(
+    accounting_pg,  # noqa: F811
+) -> None:
+    _, admin = accounting_pg
+
+    def race_reconciliation(*, epoch_id, snapshot_id, expected, fetched, cursor):
+        first_conn = _connect_like(admin)
+        second_conn = _connect_like(admin)
+        entered = Event()
+
+        def call(connection, signal=False):
+            with connection.cursor() as cur:
+                cur.execute("SET ROLE accounting_ingest")
+                if signal:
+                    entered.set()
+                value = _reconcile_futures(
+                    cur,
+                    epoch_id=epoch_id,
+                    snapshot_id=snapshot_id,
+                    expected=expected,
+                    fetched_at=fetched,
+                    income_covered_through=cursor,
+                )
+            return value
+
+        try:
+            first = call(first_conn)
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                future = executor.submit(call, second_conn, True)
+                assert entered.wait(timeout=2)
+                time.sleep(0.25)
+                assert future.done() is False
+                first_conn.commit()
+                second = future.result(timeout=5)
+                second_conn.commit()
+            assert second[0] == first[0]
+            assert second[2] == first[2]
+            return first
+        finally:
+            first_conn.rollback()
+            second_conn.rollback()
+            first_conn.close()
+            second_conn.close()
+
+    with admin.cursor() as cur:
+        _, exact_epoch, now, _, exact_cursor = _seed_futures_settlement_domain(
+            cur, key="task47-race-exact"
+        )
+        cur.execute(
+            "SELECT pool_id FROM public.accounting_epochs WHERE id=%s", (exact_epoch,)
+        )
+        exact_pool = cur.fetchone()[0]
+        exact_fetched = now - timedelta(minutes=2)
+        exact_snapshot = _futures_snapshot(
+            cur,
+            pool_id=exact_pool,
+            epoch_id=exact_epoch,
+            wallet="100",
+            unrealized="0",
+            margin="100",
+            fetched_at=exact_fetched,
+            payload_hash="race-exact",
+        )
+    exact = race_reconciliation(
+        epoch_id=exact_epoch,
+        snapshot_id=exact_snapshot,
+        expected="100",
+        fetched=exact_fetched,
+        cursor=exact_cursor,
+    )
+    assert exact[1:3] == ("HEALTHY", None)
+
+    with admin.cursor() as cur:
+        contradiction_pool, contradiction_epoch, now, _, contradiction_cursor = (
+            _seed_futures_settlement_domain(cur, key="task47-race-contradiction")
+        )
+        contradiction_fetched = now - timedelta(minutes=2)
+        contradiction_snapshot = _futures_snapshot(
+            cur,
+            pool_id=contradiction_pool,
+            epoch_id=contradiction_epoch,
+            wallet="100",
+            unrealized="1",
+            margin="102",
+            fetched_at=contradiction_fetched,
+            payload_hash="race-contradiction",
+        )
+    contradiction = race_reconciliation(
+        epoch_id=contradiction_epoch,
+        snapshot_id=contradiction_snapshot,
+        expected="100",
+        fetched=contradiction_fetched,
+        cursor=contradiction_cursor,
+    )
+    assert contradiction[1] == "BROKEN"
+    assert contradiction[2] is not None
+
+    with admin.cursor() as cur:
+        resolution_pool, resolution_epoch, now, _, resolution_cursor = (
+            _seed_futures_settlement_domain(cur, key="task47-race-resolution")
+        )
+        lag_fetched = now - timedelta(minutes=3)
+        lag_snapshot = _futures_snapshot(
+            cur,
+            pool_id=resolution_pool,
+            epoch_id=resolution_epoch,
+            wallet="101",
+            unrealized="0",
+            margin="101",
+            fetched_at=lag_fetched,
+            payload_hash="race-resolution-lag",
+        )
+        cur.execute("SET ROLE accounting_ingest")
+        pending = _reconcile_futures(
+            cur,
+            epoch_id=resolution_epoch,
+            snapshot_id=lag_snapshot,
+            expected="100",
+            fetched_at=lag_fetched,
+            income_covered_through=resolution_cursor,
+        )
+        cur.execute("RESET ROLE")
+        exact_fetched = now - timedelta(minutes=2)
+        exact_snapshot = _futures_snapshot(
+            cur,
+            pool_id=resolution_pool,
+            epoch_id=resolution_epoch,
+            wallet="100",
+            unrealized="0",
+            margin="100",
+            fetched_at=exact_fetched,
+            payload_hash="race-resolution-exact",
+        )
+    resolved = race_reconciliation(
+        epoch_id=resolution_epoch,
+        snapshot_id=exact_snapshot,
+        expected="100",
+        fetched=exact_fetched,
+        cursor=resolution_cursor,
+    )
+    assert resolved[1] == "HEALTHY"
+    assert resolved[2] == pending[2]
+
+    with admin.cursor() as cur:
+        expiry_pool, expiry_epoch, now, _, expiry_cursor = (
+            _seed_futures_settlement_domain(cur, key="task47-race-expiry")
+        )
+        expiry_fetched = now - timedelta(minutes=2)
+        expiry_snapshot = _futures_snapshot(
+            cur,
+            pool_id=expiry_pool,
+            epoch_id=expiry_epoch,
+            wallet="101",
+            unrealized="0",
+            margin="101",
+            fetched_at=expiry_fetched,
+            payload_hash="race-expiry",
+        )
+        expiry_window, _, _ = _insert_expired_pending_window(
+            cur,
+            pool_id=expiry_pool,
+            epoch_id=expiry_epoch,
+            snapshot_id=expiry_snapshot,
+            income_covered_through=expiry_cursor,
+        )
+    first_conn = _connect_like(admin)
+    second_conn = _connect_like(admin)
+    entered = Event()
+
+    def materialize(connection, signal=False):
+        with connection.cursor() as cur:
+            cur.execute("SET ROLE accounting_ingest")
+            if signal:
+                entered.set()
+            cur.execute(
+                "SELECT * FROM public.materialize_futures_source_settlement_expiry(%s,%s)",
+                (expiry_pool, expiry_epoch),
+            )
+            return cur.fetchone()
+
+    try:
+        first = materialize(first_conn)
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(materialize, second_conn, True)
+            assert entered.wait(timeout=2)
+            time.sleep(0.25)
+            assert future.done() is False
+            first_conn.commit()
+            second = future.result(timeout=5)
+            second_conn.commit()
+        assert second == first
+        assert first[2] == expiry_window
+    finally:
+        first_conn.rollback()
+        second_conn.rollback()
+        first_conn.close()
+        second_conn.close()
+
+    with admin.cursor() as cur:
+        for epoch_id, expected_runs in (
+            (exact_epoch, 1),
+            (contradiction_epoch, 1),
+            (resolution_epoch, 2),
+            (expiry_epoch, 1),
+        ):
+            cur.execute(
+                "SELECT count(*) FROM public.account_reconciliation_runs "
+                "WHERE epoch_id=%s AND operation_kind='RECONCILIATION'",
+                (epoch_id,),
+            )
+            assert cur.fetchone() == (expected_runs,)
+
+
 def test_live_journal_writer_and_reconciliation_serialize_in_both_orders(
     accounting_pg,  # noqa: F811
 ) -> None:
@@ -1790,3 +2647,209 @@ def test_live_journal_writer_and_reconciliation_serialize_in_both_orders(
         journal_conn.rollback()
         reconcile_conn.close()
         journal_conn.close()
+
+
+def test_live_income_reclassification_and_reconciliation_serialize_both_orders(
+    accounting_pg,  # noqa: F811
+) -> None:
+    _, admin = accounting_pg
+
+    def seed(key: str):
+        with admin.cursor() as cur:
+            pool_id, epoch_id, now, _, income_cursor = (
+                _seed_futures_settlement_domain(cur, key=key)
+            )
+            event_time = now - timedelta(minutes=9)
+            cur.execute(
+                """
+                INSERT INTO public.venue_account_events(
+                    pool_id,epoch_id,source_endpoint,event_type,asset,symbol,
+                    venue_transaction_id,venue_identity,event_time,fetched_at,
+                    amount,raw_payload_hash,raw_payload)
+                VALUES(%s,%s,'binance_fapi_v1_income','FUNDING_FEE','USDT',NULL,
+                       %s,%s,%s,%s,5,%s,'{}'::jsonb)
+                RETURNING id
+                """,
+                (
+                    pool_id,
+                    epoch_id,
+                    f"{key}-income",
+                    f"{key}-income",
+                    event_time,
+                    event_time,
+                    f"{key}-income-hash",
+                ),
+            )
+            source_id = cur.fetchone()[0]
+            postings = json.dumps(
+                [{
+                    "account_scope": "HOUSE",
+                    "account_key": "HOUSE/UNATTRIBUTED",
+                    "component": "FUNDING",
+                    "amount": "5",
+                    "currency": "USDT",
+                    "asset": "USDT",
+                }]
+            )
+            cur.execute("SET ROLE accounting_ingest")
+            cur.execute(
+                """
+                SELECT public.append_accounting_journal_event(
+                    %s,%s,'FUNDING','USDT','USDT',5,%s,NULL,%s,%s::jsonb)
+                """,
+                (epoch_id, source_id, f"venue:{key}-income", event_time, postings),
+            )
+            root_id = cur.fetchone()[0]
+            cur.execute("RESET ROLE")
+            fetched = now - timedelta(minutes=2)
+            snapshot_id = _futures_snapshot(
+                cur,
+                pool_id=pool_id,
+                epoch_id=epoch_id,
+                wallet="106",
+                unrealized="0",
+                margin="106",
+                fetched_at=fetched,
+                payload_hash=f"{key}-snapshot",
+            )
+        return epoch_id, fetched, income_cursor, snapshot_id, root_id
+
+    attribution_postings = json.dumps(
+        [
+            {
+                "account_scope": "HOUSE",
+                "account_key": "HOUSE/UNATTRIBUTED",
+                "component": "FUNDING",
+                "amount": "-5",
+                "currency": "USDT",
+                "asset": "USDT",
+            },
+            {
+                "account_scope": "STRATEGY",
+                "account_key": "S3",
+                "component": "FUNDING",
+                "amount": "5",
+                "currency": "USDT",
+                "asset": "USDT",
+            },
+        ]
+    )
+
+    def append_attribution(connection, epoch_id, root_id, key, signal=None):
+        with connection.cursor() as cur:
+            cur.execute("SET ROLE accounting_ingest")
+            if signal is not None:
+                signal.set()
+            cur.execute(
+                "SELECT public.append_strategy_attribution_event(%s,%s,%s,%s::jsonb)",
+                (epoch_id, root_id, f"attribution:{key}", attribution_postings),
+            )
+            return cur.fetchone()[0]
+
+    def current_token(epoch_id):
+        with admin.cursor() as cur:
+            cur.execute(
+                "SELECT journal_state_token FROM public._futures_expected_wallet_019(%s)",
+                (epoch_id,),
+            )
+            return cur.fetchone()[0]
+
+    epoch_id, fetched, cursor, snapshot_id, root_id = seed(
+        "task47-reclass-writer-first"
+    )
+    writer = _connect_like(admin)
+    reconciler = _connect_like(admin)
+    entered = Event()
+
+    def reconcile_after_attribution():
+        with reconciler.cursor() as cur:
+            cur.execute("SET ROLE accounting_ingest")
+            entered.set()
+            value = _reconcile_futures(
+                cur,
+                epoch_id=epoch_id,
+                snapshot_id=snapshot_id,
+                expected="105",
+                fetched_at=fetched,
+                income_covered_through=cursor,
+            )
+        reconciler.commit()
+        return value
+
+    try:
+        append_attribution(writer, epoch_id, root_id, "writer-first")
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(reconcile_after_attribution)
+            assert entered.wait(timeout=2)
+            time.sleep(0.25)
+            assert future.done() is False
+            writer.commit()
+            pending = future.result(timeout=5)
+        with admin.cursor() as cur:
+            cur.execute(
+                "SELECT latest_journal_state_token "
+                "FROM public.accounting_source_settlement_windows WHERE id=%s",
+                (pending[2],),
+            )
+            assert cur.fetchone() == (current_token(epoch_id),)
+    finally:
+        writer.rollback()
+        reconciler.rollback()
+        writer.close()
+        reconciler.close()
+
+    epoch_id, fetched, cursor, snapshot_id, root_id = seed(
+        "task47-reclass-reconcile-first"
+    )
+    reconciler = _connect_like(admin)
+    writer = _connect_like(admin)
+    entered = Event()
+    try:
+        with reconciler.cursor() as cur:
+            cur.execute("SET ROLE accounting_ingest")
+            pending = _reconcile_futures(
+                cur,
+                epoch_id=epoch_id,
+                snapshot_id=snapshot_id,
+                expected="105",
+                fetched_at=fetched,
+                income_covered_through=cursor,
+            )
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(
+                append_attribution,
+                writer,
+                epoch_id,
+                root_id,
+                "reconcile-first",
+                entered,
+            )
+            assert entered.wait(timeout=2)
+            time.sleep(0.25)
+            assert future.done() is False
+            reconciler.commit()
+            future.result(timeout=5)
+            writer.commit()
+        with admin.cursor() as cur:
+            cur.execute("SET ROLE accounting_ingest")
+            refreshed = _reconcile_futures(
+                cur,
+                epoch_id=epoch_id,
+                snapshot_id=snapshot_id,
+                expected="105",
+                fetched_at=fetched,
+                income_covered_through=cursor,
+            )
+            cur.execute("RESET ROLE")
+            assert refreshed[2] == pending[2]
+            cur.execute(
+                "SELECT latest_journal_state_token "
+                "FROM public.accounting_source_settlement_windows WHERE id=%s",
+                (pending[2],),
+            )
+            assert cur.fetchone() == (current_token(epoch_id),)
+    finally:
+        reconciler.rollback()
+        writer.rollback()
+        reconciler.close()
+        writer.close()

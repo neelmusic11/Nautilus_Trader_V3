@@ -209,6 +209,13 @@ GRANT SELECT ON public.accounting_ingestion_watermarks TO accounting_ingest;
 
 
 _SETTLEMENT_STATE_MACHINE = r"""
+ALTER TABLE public.venue_account_snapshots
+ ADD CONSTRAINT uq_venue_account_snapshot_id_pool_epoch
+ UNIQUE(id,pool_id,epoch_id);
+ALTER TABLE public.account_reconciliation_runs
+ ADD CONSTRAINT uq_account_reconciliation_id_pool_epoch
+ UNIQUE(id,pool_id,epoch_id);
+
 CREATE TABLE public.accounting_source_settlement_windows(
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  pool_id uuid NOT NULL,
@@ -246,12 +253,16 @@ CREATE TABLE public.accounting_source_settlement_windows(
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  CONSTRAINT fk_source_settlement_epoch_pool FOREIGN KEY(epoch_id,pool_id)
   REFERENCES public.accounting_epochs(id,pool_id) ON DELETE RESTRICT,
- CONSTRAINT fk_source_settlement_first_snapshot FOREIGN KEY(first_snapshot_id,pool_id)
-  REFERENCES public.venue_account_snapshots(id,pool_id) ON DELETE RESTRICT,
- CONSTRAINT fk_source_settlement_latest_snapshot FOREIGN KEY(latest_snapshot_id,pool_id)
-  REFERENCES public.venue_account_snapshots(id,pool_id) ON DELETE RESTRICT,
- CONSTRAINT fk_source_settlement_terminal_run FOREIGN KEY(terminal_reconciliation_run_id)
-  REFERENCES public.account_reconciliation_runs(id) ON DELETE RESTRICT,
+ CONSTRAINT fk_source_settlement_first_snapshot
+  FOREIGN KEY(first_snapshot_id,pool_id,epoch_id)
+  REFERENCES public.venue_account_snapshots(id,pool_id,epoch_id) ON DELETE RESTRICT,
+ CONSTRAINT fk_source_settlement_latest_snapshot
+  FOREIGN KEY(latest_snapshot_id,pool_id,epoch_id)
+  REFERENCES public.venue_account_snapshots(id,pool_id,epoch_id) ON DELETE RESTRICT,
+ CONSTRAINT fk_source_settlement_terminal_run
+  FOREIGN KEY(terminal_reconciliation_run_id,pool_id,epoch_id)
+  REFERENCES public.account_reconciliation_runs(id,pool_id,epoch_id)
+  ON DELETE RESTRICT,
  CONSTRAINT ck_source_settlement_state CHECK(state IN('PENDING','RESOLVED','EXPIRED')),
  CONSTRAINT ck_source_settlement_times CHECK(
   pg_catalog.isfinite(first_seen_at) AND pg_catalog.isfinite(deadline_at)
@@ -300,6 +311,47 @@ ALTER TABLE public.accounting_source_settlement_windows OWNER TO accounting_owne
 REVOKE ALL ON TABLE public.accounting_source_settlement_windows
  FROM PUBLIC,accounting_ingest,accounting_coordinator,accounting_manager,
   strategy_user,accounting_reader;
+
+CREATE FUNCTION public.protect_accounting_source_settlement_identity_019()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path=pg_catalog,public,pg_temp
+AS $function$
+BEGIN
+ IF TG_OP='DELETE' THEN
+  RAISE EXCEPTION 'source settlement evidence is append-only'
+   USING ERRCODE='55000';
+ END IF;
+ IF NEW.pool_id IS DISTINCT FROM OLD.pool_id
+  OR NEW.epoch_id IS DISTINCT FROM OLD.epoch_id
+  OR NEW.first_snapshot_id IS DISTINCT FROM OLD.first_snapshot_id
+  OR NEW.first_seen_at IS DISTINCT FROM OLD.first_seen_at
+  OR NEW.deadline_at IS DISTINCT FROM OLD.deadline_at
+  OR NEW.first_expected_wallet IS DISTINCT FROM OLD.first_expected_wallet
+  OR NEW.first_observed_wallet IS DISTINCT FROM OLD.first_observed_wallet
+  OR NEW.first_difference IS DISTINCT FROM OLD.first_difference
+  OR NEW.first_income_covered_through IS DISTINCT FROM OLD.first_income_covered_through
+  OR NEW.first_unrealized_pnl IS DISTINCT FROM OLD.first_unrealized_pnl
+  OR NEW.first_expected_margin IS DISTINCT FROM OLD.first_expected_margin
+  OR NEW.first_observed_margin IS DISTINCT FROM OLD.first_observed_margin
+  OR NEW.first_margin_difference IS DISTINCT FROM OLD.first_margin_difference
+  OR NEW.first_snapshot_payload_hash IS DISTINCT FROM OLD.first_snapshot_payload_hash
+  OR NEW.first_journal_state_token IS DISTINCT FROM OLD.first_journal_state_token
+  OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+  RAISE EXCEPTION 'source settlement first evidence is immutable'
+   USING ERRCODE='55000';
+ END IF;
+ RETURN NEW;
+END
+$function$;
+ALTER FUNCTION public.protect_accounting_source_settlement_identity_019()
+ OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.protect_accounting_source_settlement_identity_019()
+ FROM PUBLIC,accounting_ingest,accounting_coordinator,accounting_manager,
+  strategy_user,accounting_reader;
+CREATE TRIGGER trg_protect_accounting_source_settlement_identity_019
+BEFORE UPDATE OR DELETE ON public.accounting_source_settlement_windows
+FOR EACH ROW EXECUTE FUNCTION
+ public.protect_accounting_source_settlement_identity_019();
 
 CREATE FUNCTION public._futures_expected_wallet_019(p_epoch_id uuid)
 RETURNS TABLE(expected_wallet numeric,journal_state_token text)
@@ -375,19 +427,21 @@ AS $function$
 DECLARE pending public.accounting_source_settlement_windows%ROWTYPE;
  latest_run public.account_reconciliation_runs%ROWTYPE;
  terminal_reason text;
+ v_now timestamptz;
 BEGIN
+ v_now:=clock_timestamp();
  SELECT settlement.* INTO pending
  FROM public.accounting_source_settlement_windows settlement
  WHERE settlement.pool_id=p_pool_id AND settlement.epoch_id=p_epoch_id
   AND settlement.state='PENDING'
  ORDER BY settlement.first_seen_at DESC LIMIT 1;
  IF FOUND THEN
-  effective_status:=CASE WHEN clock_timestamp()>=pending.deadline_at
+  effective_status:=CASE WHEN v_now>=pending.deadline_at
     THEN 'EXPIRED' ELSE 'STALE' END;
   settlement_window_id:=pending.id;
   first_seen_at:=pending.first_seen_at;
   deadline_at:=pending.deadline_at;
-  effective_expired:=clock_timestamp()>=pending.deadline_at;
+  effective_expired:=v_now>=pending.deadline_at;
   block_reason:=CASE WHEN effective_expired
    THEN 'source settlement deadline expired'
    ELSE 'source settlement evidence pending' END;
@@ -433,6 +487,7 @@ DECLARE
  source_snapshot public.venue_account_snapshots%ROWTYPE;
  terminal public.accounting_source_settlement_windows%ROWTYPE;
  v_run uuid;
+ latest_run_id uuid;
  v_now timestamptz;
 BEGIN
  PERFORM public.lock_accounting_pool_epoch(p_pool_id,p_epoch_id);
@@ -450,11 +505,17 @@ BEGIN
  WHERE settlement.pool_id=p_pool_id AND settlement.epoch_id=p_epoch_id
   AND settlement.state='PENDING' FOR UPDATE;
  IF NOT FOUND THEN
+  SELECT run.id INTO latest_run_id
+  FROM public.account_reconciliation_runs run
+  WHERE run.pool_id=p_pool_id AND run.epoch_id=p_epoch_id
+   AND run.operation_kind='RECONCILIATION'
+  ORDER BY run.created_at DESC,run.id DESC LIMIT 1;
   SELECT settlement.* INTO terminal
   FROM public.accounting_source_settlement_windows settlement
   WHERE settlement.pool_id=p_pool_id AND settlement.epoch_id=p_epoch_id
    AND settlement.state='EXPIRED'
    AND settlement.terminal_block_reason='source settlement deadline expired'
+   AND settlement.terminal_reconciliation_run_id=latest_run_id
   ORDER BY settlement.resolved_at DESC,settlement.id DESC LIMIT 1;
   IF FOUND THEN
    reconciliation_run_id:=terminal.terminal_reconciliation_run_id;
@@ -520,23 +581,31 @@ DECLARE
  source_watermark public.accounting_ingestion_watermarks%ROWTYPE;
  source_snapshot public.venue_account_snapshots%ROWTYPE;
  pending public.accounting_source_settlement_windows%ROWTYPE;
+ replay_window public.accounting_source_settlement_windows%ROWTYPE;
+ latest_decision public.account_reconciliation_runs%ROWTYPE;
  v_expected numeric; v_observed numeric; v_difference numeric;
  v_expected_margin numeric; v_observed_margin numeric; v_margin_difference numeric;
  v_journal_token text; v_now timestamptz; v_status text; v_reason text;
  v_authorize boolean; v_window_id uuid; v_first timestamptz; v_deadline timestamptz;
  v_expired boolean:=FALSE; v_contradiction boolean; v_regression boolean:=FALSE;
  v_has_pending boolean:=FALSE;
+ v_pool_id uuid;
  v_run uuid;
 BEGIN
- SELECT pool.* INTO domain_pool FROM public.accounting_epochs epoch
- JOIN public.accounting_pools pool ON pool.id=epoch.pool_id
+ SELECT epoch.pool_id INTO v_pool_id FROM public.accounting_epochs epoch
  WHERE epoch.id=p_epoch_id;
+ IF NOT FOUND THEN
+  RAISE EXCEPTION 'Futures reconciliation requires a Futures accounting epoch'
+   USING ERRCODE='23514';
+ END IF;
+ PERFORM public.lock_accounting_pool_epoch(v_pool_id,p_epoch_id);
+ v_now:=clock_timestamp();
+ SELECT pool.* INTO domain_pool FROM public.accounting_pools pool
+ WHERE pool.id=v_pool_id FOR UPDATE;
  IF NOT FOUND OR domain_pool.pool_kind<>'FUTURES' THEN
   RAISE EXCEPTION 'Futures reconciliation requires a Futures accounting epoch'
    USING ERRCODE='23514';
  END IF;
- PERFORM public.lock_accounting_pool_epoch(domain_pool.id,p_epoch_id);
- v_now:=clock_timestamp();
  SELECT epoch.* INTO domain_epoch FROM public.accounting_epochs epoch
  WHERE epoch.id=p_epoch_id AND epoch.pool_id=domain_pool.id FOR UPDATE;
  SELECT watermark.* INTO source_watermark
@@ -607,39 +676,48 @@ BEGIN
   v_authorize:=FALSE;
  END IF;
 
- IF v_has_pending
-  AND pending.latest_snapshot_id=p_source_snapshot_id
-  AND pending.latest_expected_wallet=v_expected
-  AND pending.latest_observed_wallet=v_observed
-  AND pending.latest_difference=v_difference
-  AND pending.latest_income_covered_through=source_watermark.cursor_event_time
-  AND pending.latest_unrealized_pnl=source_snapshot.total_unrealized_profit
-  AND pending.latest_expected_margin=v_expected_margin
-  AND pending.latest_observed_margin=v_observed_margin
-  AND pending.latest_margin_difference=v_margin_difference
-  AND pending.latest_snapshot_payload_hash=source_snapshot.raw_payload_hash
-  AND pending.latest_journal_state_token=v_journal_token
-  AND v_status='STALE' THEN
-  SELECT run.id INTO v_run FROM public.account_reconciliation_runs run
-  WHERE run.pool_id=domain_pool.id AND run.epoch_id=p_epoch_id
-   AND run.operation_kind='RECONCILIATION'
-   AND run.source_snapshot_id=p_source_snapshot_id
-   AND run.expected_amount=v_expected AND run.observed_amount=v_observed
-   AND run.source_fresh_at=source_snapshot.fetched_at
-   AND run.evidence_watermark=source_snapshot.raw_payload_hash
-   AND run.status='STALE' AND NOT run.entry_authorization_enabled
-  ORDER BY run.created_at DESC,run.id DESC LIMIT 1;
-  IF FOUND THEN
-   reconciliation_run_id:=v_run; effective_status:='STALE';
-   settlement_window_id:=pending.id; first_seen_at:=pending.first_seen_at;
-   deadline_at:=pending.deadline_at; effective_expired:=FALSE;
-   block_reason:='source settlement evidence pending';
-   entry_authorization_enabled:=FALSE; expected_amount:=v_expected;
-   observed_amount:=v_observed; difference:=v_difference;
-   expected_margin:=v_expected_margin; observed_margin:=v_observed_margin;
-   margin_difference:=v_margin_difference;
-   RETURN NEXT; RETURN;
-  END IF;
+ SELECT run.* INTO latest_decision
+ FROM public.account_reconciliation_runs run
+ WHERE run.pool_id=domain_pool.id AND run.epoch_id=p_epoch_id
+  AND run.operation_kind='RECONCILIATION'
+ ORDER BY run.created_at DESC,run.id DESC LIMIT 1;
+ IF FOUND
+  AND latest_decision.source_snapshot_id=p_source_snapshot_id
+  AND latest_decision.expected_amount=v_expected
+  AND latest_decision.observed_amount=v_observed
+  AND latest_decision.source_fresh_at=source_snapshot.fetched_at
+  AND latest_decision.evidence_watermark=source_snapshot.raw_payload_hash
+  AND latest_decision.status=v_status
+  AND latest_decision.entry_authorization_enabled=v_authorize
+  AND (v_status<>'STALE' OR (v_has_pending
+   AND pending.latest_snapshot_id=p_source_snapshot_id
+   AND pending.latest_expected_wallet=v_expected
+   AND pending.latest_observed_wallet=v_observed
+   AND pending.latest_difference=v_difference
+   AND pending.latest_income_covered_through=source_watermark.cursor_event_time
+   AND pending.latest_unrealized_pnl=source_snapshot.total_unrealized_profit
+   AND pending.latest_expected_margin=v_expected_margin
+   AND pending.latest_observed_margin=v_observed_margin
+   AND pending.latest_margin_difference=v_margin_difference
+   AND pending.latest_snapshot_payload_hash=source_snapshot.raw_payload_hash
+   AND pending.latest_journal_state_token=v_journal_token)) THEN
+  SELECT settlement.* INTO replay_window
+  FROM public.accounting_source_settlement_windows settlement
+  WHERE settlement.terminal_reconciliation_run_id=latest_decision.id LIMIT 1;
+  v_run:=latest_decision.id;
+  reconciliation_run_id:=v_run; effective_status:=v_status;
+  settlement_window_id:=CASE WHEN v_has_pending THEN pending.id
+    ELSE replay_window.id END;
+  first_seen_at:=CASE WHEN v_has_pending THEN pending.first_seen_at
+    ELSE replay_window.first_seen_at END;
+  deadline_at:=CASE WHEN v_has_pending THEN pending.deadline_at
+    ELSE replay_window.deadline_at END;
+  effective_expired:=v_status='BROKEN'; block_reason:=v_reason;
+  entry_authorization_enabled:=v_authorize; expected_amount:=v_expected;
+  observed_amount:=v_observed; difference:=v_difference;
+  expected_margin:=v_expected_margin; observed_margin:=v_observed_margin;
+  margin_difference:=v_margin_difference;
+  RETURN NEXT; RETURN;
  END IF;
 
  SELECT public._record_account_reconciliation_run_019_legacy_inner(
@@ -672,7 +750,8 @@ BEGIN
  ELSIF v_has_pending THEN
   v_window_id:=pending.id; v_first:=pending.first_seen_at;
   v_deadline:=pending.deadline_at;
-  UPDATE public.accounting_source_settlement_windows SET
+  IF NOT v_regression THEN
+   UPDATE public.accounting_source_settlement_windows SET
    latest_snapshot_id=p_source_snapshot_id,last_seen_at=v_now,
    latest_expected_wallet=v_expected,latest_observed_wallet=v_observed,
    latest_difference=v_difference,
@@ -681,8 +760,9 @@ BEGIN
    latest_expected_margin=v_expected_margin,latest_observed_margin=v_observed_margin,
    latest_margin_difference=v_margin_difference,
    latest_snapshot_payload_hash=source_snapshot.raw_payload_hash,
-   latest_journal_state_token=v_journal_token,updated_at=v_now
-  WHERE id=pending.id;
+    latest_journal_state_token=v_journal_token,updated_at=v_now
+   WHERE id=pending.id;
+  END IF;
  ELSIF v_status='BROKEN' THEN
   INSERT INTO public.accounting_source_settlement_windows(
    pool_id,epoch_id,first_snapshot_id,latest_snapshot_id,first_seen_at,
@@ -703,7 +783,10 @@ BEGIN
    v_difference,source_watermark.cursor_event_time,
    source_snapshot.total_unrealized_profit,v_expected_margin,v_observed_margin,
    v_margin_difference,source_snapshot.raw_payload_hash,v_journal_token,'EXPIRED',
-   v_now,v_run,v_reason) RETURNING id,first_seen_at,deadline_at
+   v_now,v_run,v_reason) RETURNING
+   accounting_source_settlement_windows.id,
+   accounting_source_settlement_windows.first_seen_at,
+   accounting_source_settlement_windows.deadline_at
    INTO v_window_id,v_first,v_deadline;
  END IF;
  IF v_window_id IS NOT NULL AND v_status IN('HEALTHY','BROKEN') THEN
@@ -1033,6 +1116,11 @@ def downgrade() -> None:
          TO accounting_ingest;
 
         DROP TABLE public.accounting_source_settlement_windows;
+        DROP FUNCTION public.protect_accounting_source_settlement_identity_019();
+        ALTER TABLE public.account_reconciliation_runs
+         DROP CONSTRAINT uq_account_reconciliation_id_pool_epoch;
+        ALTER TABLE public.venue_account_snapshots
+         DROP CONSTRAINT uq_venue_account_snapshot_id_pool_epoch;
         DROP FUNCTION public.advance_accounting_ingestion_watermark(
          uuid,uuid,text,timestamptz,timestamptz,text);
         GRANT SELECT,INSERT,UPDATE ON public.accounting_ingestion_watermarks
