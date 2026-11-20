@@ -774,7 +774,7 @@ def test_phase4_task44_checkpoint_accepts_final_source_manifests(
 ) -> None:
     strategies_repo = (
         "/home/neelesh/.config/superpowers/worktrees/"
-        "Nautilus_Strategies/binance-accounting-phase4-integration"
+        "Nautilus_Strategies/task47-entry-intent-settlement"
     )
     result = subprocess.run(
         ["bash", "scripts/test-accounting-release.sh", "--check-planned", "phase4"],
@@ -897,6 +897,123 @@ def test_phase4_task47_manifest_records_every_rollout_input(
         "tests/accounting/test_restart_same_epoch.py",
         "tests/accounting/test_017_epoch_scoped_accounting_ingestion.py",
         "tests/accounting/test_018_epoch_owned_accounting_progress.py",
+    ):
+        digest = hashlib.sha256((repo_root / relative).read_bytes()).hexdigest()
+        assert f"sha256: {relative}={digest}" in result.stdout
+
+
+def test_phase4_task47_repair_manifest_binds_final_cross_repo_sources(
+    repo_root: Path,
+) -> None:
+    strategies_repo = Path(
+        "/home/neelesh/.config/superpowers/worktrees/"
+        "Nautilus_Strategies/task47-entry-intent-settlement"
+    )
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--list", "phase4"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "phase4-task47-repair-source-manifest" in result.stdout
+    assert "phase4-task47-repair-strategies-source-manifest" in result.stdout
+    for relative in (
+        "alembic/versions/019_accounting_source_settlement.py",
+        "ops/accounting-coordinator/main.py",
+        "ops/accounting-coordinator/repository.py",
+        "nui/manager/routers/reports.py",
+        "nui/manager/static/v3/components/v3_app.jsx",
+        "nui/manager/static/v3/dist/v3_app.js",
+        "tests/accounting/test_011_accounting_observation.py",
+        "tests/accounting/test_012_accounting_journal.py",
+        "tests/accounting/test_014_strategy_accounting.py",
+        "tests/accounting/test_015_nui_pnl_misattribution.py",
+        "tests/accounting/test_017_epoch_scoped_accounting_ingestion.py",
+        "tests/accounting/test_018_epoch_owned_accounting_progress.py",
+        "tests/accounting/test_019_accounting_source_settlement.py",
+        "tests/accounting/test_capital_transfers_atomic.py",
+        "tests/accounting/test_observation_coordinator.py",
+        "tests/accounting/test_reservation_concurrency_pg.py",
+        "tests/accounting/test_strategy_wallet_api.py",
+        "tests/test_capital_summary_core_projection.py",
+        "tests/ui/accounting_strategy_wallets_manager.spec.js",
+    ):
+        digest = hashlib.sha256((repo_root / relative).read_bytes()).hexdigest()
+        assert f"sha256: {relative}={digest}" in result.stdout
+    for relative in (
+        "strategies/S3/S3_MacheteV8b_Binance/MacheteV8b_NT.py",
+        "strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py",
+        "strategies/S5/S5_ElliotV5HO_30m_Binance/ElliotV5HO_30m_NT.py",
+        "strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py",
+        "strategies/S8/S8_ElliotV5HO_5m_Binance/ElliotV5HO_5m_NT.py",
+        "strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py",
+        "strategies/shared/strategy_capital.py",
+        "tests/test_fixed_capital_authorization.py",
+        "tests/test_strategy_accounting_entry_paths.py",
+    ):
+        digest = hashlib.sha256((strategies_repo / relative).read_bytes()).hexdigest()
+        assert f"sha256: Nautilus_Strategies/{relative}={digest}" in result.stdout
+
+
+def test_phase4_task47_repair_commands_pin_reviewed_heads_and_no_build(
+    repo_root: Path,
+) -> None:
+    lane = (repo_root / "scripts/test-accounting-release.sh").read_text()
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--list", "phase4"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert (
+        'PHASE4_TASK47_REPAIR_STRATEGIES_HEAD="'
+        '1f40e1b779cff9789bec382081040adf329f483e"'
+    ) in lane
+    for marker in (
+        "PHASE4_TASK47_REPAIR_TESTS=(",
+        "PHASE4_TASK47_REPAIR_STRATEGIES_TESTS=(",
+        "phase4-task47-repair-backend",
+        "phase4-task47-repair-frontend",
+        "phase4-task47-repair-ui",
+        "phase4-task47-repair-strategies",
+        "Task 4.7 deployed observation images remain historical",
+    ):
+        assert marker in result.stdout or marker in lane
+    repair_listing = result.stdout.split("phase4-task47-repair-backend", 1)[1]
+    assert "alembic/versions/019_accounting_source_settlement.py" in repair_listing
+    assert "tests/accounting/test_observation_coordinator.py" in repair_listing
+    assert "tests/accounting/test_reservation_concurrency_pg.py" in repair_listing
+    assert "tests/accounting/test_strategy_wallet_api.py" in repair_listing
+    assert "tests/test_capital_summary_core_projection.py" in repair_listing
+    assert "tests/ui/accounting_strategy_wallets_manager.spec.js" in repair_listing
+    assert "docker build" not in repair_listing
+    assert "docker tag" not in repair_listing
+    assert "nt-v3-accounting-coordinator:latest" not in repair_listing
+
+
+def test_phase4_task47_repair_freezes_immutable_migration_hashes(
+    repo_root: Path,
+) -> None:
+    result = subprocess.run(
+        ["bash", "scripts/test-accounting-release.sh", "--list", "phase4"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "phase4-task47-immutable-migration-manifest" in result.stdout
+    for relative in (
+        "alembic/versions/014_extend_strategy_accounting.py",
+        "alembic/versions/015_fix_nui_pnl_misattribution.py",
+        "alembic/versions/016_fixed_capital_reservations.py",
     ):
         digest = hashlib.sha256((repo_root / relative).read_bytes()).hexdigest()
         assert f"sha256: {relative}={digest}" in result.stdout

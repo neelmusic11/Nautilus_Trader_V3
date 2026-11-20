@@ -226,6 +226,42 @@ PHASE4_TASK45_FRONTEND_TESTS=(
   tests/test_sdk_settings.py
 )
 
+PHASE4_TASK47_REPAIR_TESTS=(
+  tests/accounting/test_019_accounting_source_settlement.py
+  tests/accounting/test_observation_coordinator.py
+  tests/accounting/test_reservation_concurrency_pg.py
+  tests/accounting/test_strategy_wallet_api.py
+  tests/test_capital_summary_core_projection.py
+  tests/accounting/test_release_lane.py
+)
+
+PHASE4_TASK47_REPAIR_FRONTEND_TESTS=(
+  tests/test_frontend_build.py
+  tests/test_capital_summary_core_projection.py
+  tests/test_sdk_settings.py
+)
+
+PHASE4_TASK47_REPAIR_STRATEGIES_TESTS=(
+  tests/test_fixed_capital_authorization.py
+  tests/test_capital_reservation_lifecycle.py
+  tests/test_futures_risk.py
+  tests/test_order_sizing.py
+  tests/test_phase3_fill_funding_evidence.py
+  tests/test_s11_order_cancel_coverage.py
+  tests/test_s6_live_stop_regressions.py
+  tests/test_strategy_accounting_runner.py
+  tests/test_strategy_capital_config.py
+  tests/test_strategy_accounting_entry_paths.py
+  strategies/shared/tests/test_fill_handlers.py
+  strategies/S4/S4_RalliV1_Binance/tests/test_pending_state_registration.py
+  strategies/S5/S5_ElliotV5HO_30m_Binance/tests/test_pending_state_registration.py
+  strategies/S8/S8_ElliotV5HO_5m_Binance/tests/test_regime_integration.py
+  strategies/S8/S8_ElliotV5HO_5m_Binance/tests/test_regime_leverage.py
+  strategies/S3/S3_MacheteV8b_Binance/tests/test_capacity_drift_guard.py
+)
+
+PHASE4_TASK47_REPAIR_STRATEGIES_HEAD="1f40e1b779cff9789bec382081040adf329f483e"
+
 PHASE4_TASK44_NT_SOURCE_SHA256=(
   "nui/sdk/client.py=e1bac4f628b47766c3979aed38ddd94637adb1b6cbac1a442dc9bbd6dd49427f"
   "tests/accounting/test_strategy_accounting_client.py=6254c942b22f14b01d6579969a04306493b5663079b4ac6b3fc80f2202f0f8d7"
@@ -351,6 +387,46 @@ PHASE4_TASK47_COORDINATOR_BUILD_INPUT_SHA256=(
   "tests/accounting/test_restart_same_epoch.py=0ccedfb41e5245124abfbbba4c8a49c64e646bb06631c5dfba5476eb36fdd0dc"
   "tests/accounting/test_017_epoch_scoped_accounting_ingestion.py=023f9b9cc445108deab53cc07a7d9e1028858423888000dbd1589bcd147b08f3"
   "tests/accounting/test_018_epoch_owned_accounting_progress.py=2f6683b4a323ff0b17760afea6474c3e0910f72e4535f42dc93d6807d5b6c66d"
+)
+
+PHASE4_TASK47_REPAIR_NT_SOURCE_SHA256=(
+  "alembic/versions/019_accounting_source_settlement.py=b04d4fcdd50cc4b0adb340632406ad7cad98d0291a56786955ba41b61896bc4f"
+  "ops/accounting-coordinator/main.py=58b254ab0ade1835b1885d7c9062811f0d7d82fe4d56f467b382674dd9301fde"
+  "ops/accounting-coordinator/repository.py=ef7326bc7832bd1912da45e755b0844ecfa31d94b6fe4c8414ffcd1edf554c90"
+  "nui/manager/routers/reports.py=7f254faa2c32ac3f9d61e44983652e1e96b533d7f44032fc5a9607cea9b7280a"
+  "nui/manager/static/v3/components/v3_app.jsx=264350478bdbf73adbbdf6594e310745bccebeb8b5fe4dcf52def9d97d3c2b13"
+  "nui/manager/static/v3/dist/v3_app.js=3d7a7b51b7461a01978b30cab0ca5deea099e83396d60829c10aebd03ab30c6b"
+  "tests/accounting/test_011_accounting_observation.py=539cc430be8a7777b2f690aa236decb9c9dec8d0b7d92bc4ea0e6936e3a9bf08"
+  "tests/accounting/test_012_accounting_journal.py=4217660afc6e08b169ba4bd99c8aa913fcb54749c70b0d27f68e614ce3c4d0ad"
+  "tests/accounting/test_014_strategy_accounting.py=8fc688bdf5bc463eba830cb354bf288f7f46880b97d6917165f5d0f419d44412"
+  "tests/accounting/test_015_nui_pnl_misattribution.py=3b7802be57cfe6d11a7e5b427cce233de1c2d406a0c81e55152dea985f10911f"
+  "tests/accounting/test_017_epoch_scoped_accounting_ingestion.py=d517fa9bff43b71bfba663bb138ef1d0950919ec1a0aaf0ac90e0849de0946fb"
+  "tests/accounting/test_018_epoch_owned_accounting_progress.py=2a800ad9b4cbb78607a48ad6b70721701d608259fc28c2ca3b4a5a0ef9b4b37a"
+  "tests/accounting/test_019_accounting_source_settlement.py=454a7aa008e2a570441f99fe1dd2c58488454c136fb9d381da539449383399e9"
+  "tests/accounting/test_capital_transfers_atomic.py=d4706f15f87299f278f03e0297fa366c3980887c0c1a0ee066c0ab045cf2917a"
+  "tests/accounting/test_observation_coordinator.py=72099b0c45ee4023d9ef2c24d21da0715672b8218d9ed59c4f3e9377ae9c5400"
+  "tests/accounting/test_reservation_concurrency_pg.py=7f1b2308b43d20dc0c7fb73e4da4268fee293264cfe4324047727a9308b13843"
+  "tests/accounting/test_strategy_wallet_api.py=51fcd6da6c830d5c49836acb61908d4b389e48d1f6ede66736900dd8a784b5ab"
+  "tests/test_capital_summary_core_projection.py=e7b795ec1150d5f74b23d813686b09a0267ee608204795d43892562cbd6abd79"
+  "tests/ui/accounting_strategy_wallets_manager.spec.js=5b728a5d1c9d0394e30416a43ceac867f3b58316d60171a777c8949b56c451e8"
+)
+
+PHASE4_TASK47_REPAIR_STRATEGIES_SOURCE_SHA256=(
+  "strategies/S3/S3_MacheteV8b_Binance/MacheteV8b_NT.py=3341119a9a39d80845c3347be970b5e5d963bbb2334e2d8eab56baeb06f16972"
+  "strategies/S4/S4_RalliV1_Binance/RalliV1_NT.py=ff666094170980052d3dcc5d39172fdd41ecbc7db8803284744fe39a318fb4cc"
+  "strategies/S5/S5_ElliotV5HO_30m_Binance/ElliotV5HO_30m_NT.py=9f1141ddf9406445decdeb7965ee030cc4d1d20b3f041912b0fbeffddea90534"
+  "strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py=caa2b58b09610659a69954217f1c45ea3814dd61fc2ee58d0f2e923ede0d8a74"
+  "strategies/S8/S8_ElliotV5HO_5m_Binance/ElliotV5HO_5m_NT.py=fa580c33eda27ec01f516cf00f022ee36a776ecae9c9c65eb6d930896f74016b"
+  "strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py=584eaf85d1a00049c6282dcdd8a56b1d54aaefb9aa47ca1993eb11e8a8e0f4ef"
+  "strategies/shared/strategy_capital.py=de7accafcaddab09e3a222e743b7d0293b5cc906238f3daca8fba53eb5eac42f"
+  "tests/test_fixed_capital_authorization.py=49dd181edf71a99671e04446264f70bffe2d9a6aecb396aa3f594a2deabfd4c8"
+  "tests/test_strategy_accounting_entry_paths.py=71877998d6d6569b9400d4217a4cedfe024c76e7b8ac3336eb35bf68386d4b24"
+)
+
+PHASE4_TASK47_IMMUTABLE_NT_SOURCE_SHA256=(
+  "alembic/versions/014_extend_strategy_accounting.py=17ff8bd3145c6ac1465c5c02d72ad18d2f5b3e9f25c2ca74aaffc701a1c79312"
+  "alembic/versions/015_fix_nui_pnl_misattribution.py=f0cbf7368ad78c803c0a116eeb28e142f42464aa92e309285d51f0a6485c3685"
+  "alembic/versions/016_fixed_capital_reservations.py=2d6d98a5fe7017d90e91c278682d0a0f01ca15bd884e8a47a0e1c89456e8e330"
 )
 
 PHASE4_OPERATOR_OVERLAY_CHECKPOINTS=(
@@ -718,6 +794,36 @@ list_phase4() {
   done
   print_command bash scripts/test-accounting-release.sh \
     --build-task47-coordinator phase4
+  echo "phase4-task47-repair-backend (Task 4.7 offline source-settlement repair)"
+  printf '  path: %s\n' "${PHASE4_TASK47_REPAIR_TESTS[@]}"
+  print_command python3 -m pytest -q "${PHASE4_TASK47_REPAIR_TESTS[@]}"
+  echo "phase4-task47-repair-frontend (deterministic source/dist and consumer contracts)"
+  print_command npm --prefix nui/manager/static/v3 run build
+  printf '  path: %s\n' "${PHASE4_TASK47_REPAIR_FRONTEND_TESTS[@]}"
+  print_command python3 -m pytest -q "${PHASE4_TASK47_REPAIR_FRONTEND_TESTS[@]}"
+  echo "phase4-task47-repair-ui (47-test mandatory screenshot protocol)"
+  printf '  path: %s\n' tests/ui/accounting_strategy_wallets_manager.spec.js
+  print_command npx playwright test --config tests/ui/playwright.config.js \
+    tests/ui/accounting_strategy_wallets_manager.spec.js
+  echo "phase4-task47-repair-strategies (exact final reviewed Strategies head)"
+  printf '  reviewed head: %s\n' "$PHASE4_TASK47_REPAIR_STRATEGIES_HEAD"
+  printf '  path: Nautilus_Strategies/%s\n' \
+    "${PHASE4_TASK47_REPAIR_STRATEGIES_TESTS[@]}"
+  print_command env PYTHONPATH='${STRATEGIES_REPO}' python3 -m pytest -q \
+    "${PHASE4_TASK47_REPAIR_STRATEGIES_TESTS[@]}"
+  echo "phase4-task47-repair-source-manifest (Task 4.7 offline repair)"
+  for checkpoint in "${PHASE4_TASK47_REPAIR_NT_SOURCE_SHA256[@]}"; do
+    printf '  sha256: %s\n' "$checkpoint"
+  done
+  echo "phase4-task47-repair-strategies-source-manifest (Task 4.7 offline repair)"
+  for checkpoint in "${PHASE4_TASK47_REPAIR_STRATEGIES_SOURCE_SHA256[@]}"; do
+    printf '  sha256: Nautilus_Strategies/%s\n' "$checkpoint"
+  done
+  echo "phase4-task47-immutable-migration-manifest (014/015/016 byte immutable)"
+  for checkpoint in "${PHASE4_TASK47_IMMUTABLE_NT_SOURCE_SHA256[@]}"; do
+    printf '  sha256: %s\n' "$checkpoint"
+  done
+  echo "Task 4.7 deployed observation images remain historical; no build, retag, latest-tag, or runtime action belongs to this repair contract"
   print_command bash scripts/test-accounting-release.sh --check-planned phase4
 }
 
@@ -767,14 +873,27 @@ check_phase3_planned_artifacts() {
   return 5
 }
 
+checkpoint_list_contains() {
+  local needle="$1"
+  shift
+  local checkpoint
+  for checkpoint in "$@"; do
+    if [[ "${checkpoint%%=*}" == "$needle" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 check_phase4_planned_artifacts() {
   local materialized=()
   local changed=()
   local task44_changed=()
   local task46_changed=()
   local task47_changed=()
+  local task47_repair_changed=()
   local checkpoint relative expected actual digest_output
-  local strategies_status
+  local strategies_status strategies_head
   if [[ -z "${STRATEGIES_REPO:-}" ]]; then
     echo "STRATEGIES_REPO is required for the Phase 4 checkpoint" >&2
     return 3
@@ -807,6 +926,10 @@ check_phase4_planned_artifacts() {
   done
   for checkpoint in "${PHASE4_TASK44_STRATEGIES_SOURCE_SHA256[@]}"; do
     relative="${checkpoint%%=*}"
+    if checkpoint_list_contains "$relative" \
+      "${PHASE4_TASK47_REPAIR_STRATEGIES_SOURCE_SHA256[@]}"; then
+      continue
+    fi
     expected="${checkpoint#*=}"
     if [[ ! -f "$STRATEGIES_REPO/$relative" ]]; then
       task44_changed+=("Nautilus_Strategies/$relative (missing)")
@@ -819,6 +942,10 @@ check_phase4_planned_artifacts() {
   done
   for checkpoint in "${PHASE4_TASK45_NT_SOURCE_SHA256[@]}"; do
     relative="${checkpoint%%=*}"
+    if checkpoint_list_contains "$relative" \
+      "${PHASE4_TASK47_REPAIR_NT_SOURCE_SHA256[@]}"; then
+      continue
+    fi
     expected="${checkpoint#*=}"
     if [[ ! -f "$ROOT_DIR/$relative" ]]; then
       changed+=("$relative (missing)")
@@ -841,6 +968,10 @@ check_phase4_planned_artifacts() {
   done
   for checkpoint in "${PHASE4_TASK47_COORDINATOR_BUILD_INPUT_SHA256[@]}"; do
     relative="${checkpoint%%=*}"
+    if checkpoint_list_contains "$relative" \
+      "${PHASE4_TASK47_REPAIR_NT_SOURCE_SHA256[@]}"; then
+      continue
+    fi
     expected="${checkpoint#*=}"
     if [[ ! -f "$ROOT_DIR/$relative" ]]; then
       task47_changed+=("$relative (missing)")
@@ -850,11 +981,42 @@ check_phase4_planned_artifacts() {
     actual="${digest_output%% *}"
     [[ "$actual" != "$expected" ]] && task47_changed+=("$relative")
   done
+  for checkpoint in "${PHASE4_TASK47_REPAIR_NT_SOURCE_SHA256[@]}" \
+    "${PHASE4_TASK47_IMMUTABLE_NT_SOURCE_SHA256[@]}"; do
+    relative="${checkpoint%%=*}"
+    expected="${checkpoint#*=}"
+    if [[ ! -f "$ROOT_DIR/$relative" ]]; then
+      task47_repair_changed+=("$relative (missing)")
+      continue
+    fi
+    digest_output="$(sha256sum -- "$ROOT_DIR/$relative")"
+    actual="${digest_output%% *}"
+    [[ "$actual" != "$expected" ]] && task47_repair_changed+=("$relative")
+  done
+  for checkpoint in "${PHASE4_TASK47_REPAIR_STRATEGIES_SOURCE_SHA256[@]}"; do
+    relative="${checkpoint%%=*}"
+    expected="${checkpoint#*=}"
+    if [[ ! -f "$STRATEGIES_REPO/$relative" ]]; then
+      task47_repair_changed+=("Nautilus_Strategies/$relative (missing)")
+      continue
+    fi
+    digest_output="$(sha256sum -- "$STRATEGIES_REPO/$relative")"
+    actual="${digest_output%% *}"
+    [[ "$actual" != "$expected" ]] \
+      && task47_repair_changed+=("Nautilus_Strategies/$relative")
+  done
+  strategies_head="$(git -C "$STRATEGIES_REPO" rev-parse HEAD)"
+  if [[ "$strategies_head" != "$PHASE4_TASK47_REPAIR_STRATEGIES_HEAD" ]]; then
+    task47_repair_changed+=(
+      "Nautilus_Strategies HEAD $strategies_head (expected $PHASE4_TASK47_REPAIR_STRATEGIES_HEAD)"
+    )
+  fi
   if [[ ${#task44_changed[@]} -eq 0 \
      && ${#materialized[@]} -eq 0 \
      && ${#changed[@]} -eq 0 \
      && ${#task46_changed[@]} -eq 0 \
-     && ${#task47_changed[@]} -eq 0 ]]; then
+     && ${#task47_changed[@]} -eq 0 \
+     && ${#task47_repair_changed[@]} -eq 0 ]]; then
     return 0
   fi
   if [[ ${#task44_changed[@]} -ne 0 ]]; then
@@ -872,6 +1034,10 @@ check_phase4_planned_artifacts() {
   if [[ ${#task47_changed[@]} -ne 0 ]]; then
     echo "Phase 4 Task 4.7 coordinator build-input manifest is stale; review source drift before claiming it passes:" >&2
     printf '  %s\n' "${task47_changed[@]}" >&2
+  fi
+  if [[ ${#task47_repair_changed[@]} -ne 0 ]]; then
+    echo "Phase 4 Task 4.7 repair manifest is stale; review final cross-repository source drift before claiming it passes:" >&2
+    printf '  %s\n' "${task47_repair_changed[@]}" >&2
   fi
   return 5
 }
