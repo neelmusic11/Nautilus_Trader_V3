@@ -1411,6 +1411,27 @@ verify_task47_repair_prebuild_coverage() {
   echo "Task 4.7 Strategies tested head: $STRATEGIES_TESTED_SHA"
 }
 
+run_task47_repair_prebuild_gates() {
+  local mode="$1"
+  run_child phase4-task47-repair-backend \
+    python3 -m pytest -q "${PHASE4_TASK47_REPAIR_TESTS[@]}"
+  if [[ "$mode" == "execute" ]]; then
+    run_child phase4-task47-repair-frontend-build \
+      npm --prefix nui/manager/static/v3 run build
+    run_child phase4-task47-repair-frontend-contract \
+      python3 -m pytest -q "${PHASE4_TASK47_REPAIR_FRONTEND_TESTS[@]}"
+    run_child phase4-task47-repair-ui \
+      npx playwright test --config tests/ui/playwright.config.js \
+        tests/ui/accounting_strategy_wallets_manager.spec.js
+    run_phase4_task44_strategies
+  elif [[ "$mode" != "reuse" ]]; then
+    echo "Unknown Task 4.7 repair prebuild mode: $mode" >&2
+    return 6
+  fi
+  run_child phase4-task47-repair-equivalence \
+    verify_task47_repair_prebuild_coverage
+}
+
 reuse_phase4_task46_runner() {
   local candidate="nt-v3-accounting-task46-runner:$SHORT_COMMIT"
   local inspect_output expected_tree
@@ -1884,6 +1905,7 @@ build_task47_coordinator() {
 }
 
 if [[ "$ACTION" == "--build-task47-coordinator" ]]; then
+  run_task47_repair_prebuild_gates execute
   build_task47_coordinator
   exit 0
 fi
@@ -1930,11 +1952,7 @@ if [[ "$PHASE" == "phase4" ]]; then
   run_child phase4-task8-income-identity \
     python3 -m pytest -q "${PHASE4_TASK8_IDENTITY_TESTS[@]}"
 
-  run_child phase4-task47-repair-backend \
-    python3 -m pytest -q "${PHASE4_TASK47_REPAIR_TESTS[@]}"
-
-  run_child phase4-task47-repair-equivalence \
-    verify_task47_repair_prebuild_coverage
+  run_task47_repair_prebuild_gates reuse
 
   verify_nt_release_source "$NT_COMMIT"
   if [[ "$BUILD_INPUT_TREE_SHA256" != "$INITIAL_BUILD_INPUT_TREE_SHA256" ]]; then

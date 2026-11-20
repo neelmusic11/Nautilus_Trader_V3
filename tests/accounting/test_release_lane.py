@@ -1001,19 +1001,30 @@ def test_phase4_task47_repair_commands_pin_reviewed_heads_and_no_build(
     )
     prebuild = phase4_execution[:first_build]
     for marker in (
-        "run_child phase4-task47-repair-backend",
         "run_child phase4-task45-frontend-build",
         "run_child phase4-task45-frontend-contract",
         "run_child phase4-task45-ui",
         "run_phase4_task44_strategies",
+        "run_task47_repair_prebuild_gates reuse",
+    ):
+        assert marker in prebuild
+    assert "tests/accounting/test_019_accounting_source_settlement.py" in lane
+    shared_gate = lane.split("run_task47_repair_prebuild_gates()", 1)[1].split(
+        "\nreuse_phase4_task46_runner()", 1
+    )[0]
+    for marker in (
+        "run_child phase4-task47-repair-backend",
+        "${PHASE4_TASK47_REPAIR_TESTS[@]}",
+        "run_child phase4-task47-repair-frontend-build",
+        "run_child phase4-task47-repair-frontend-contract",
+        "run_child phase4-task47-repair-ui",
+        "run_phase4_task44_strategies",
         "run_child phase4-task47-repair-equivalence",
         "verify_task47_repair_prebuild_coverage",
     ):
-        assert marker in prebuild
-    assert "${PHASE4_TASK47_REPAIR_TESTS[@]}" in prebuild
-    assert "tests/accounting/test_019_accounting_source_settlement.py" in lane
+        assert marker in shared_gate
     verifier = lane.split("verify_task47_repair_prebuild_coverage()", 1)[1].split(
-        "\nreuse_phase4_task46_runner()", 1
+        "\nrun_task47_repair_prebuild_gates()", 1
     )[0]
     for marker in (
         "PHASE4_TASK45_FRONTEND_TESTS",
@@ -1025,6 +1036,12 @@ def test_phase4_task47_repair_commands_pin_reviewed_heads_and_no_build(
         "STRATEGIES_TESTED_SHA",
     ):
         assert marker in verifier
+    standalone = lane.rsplit(
+        'if [[ "$ACTION" == "--build-task47-coordinator" ]]; then', 1
+    )[1].split('if [[ "$PHASE" == "phase4" ]]; then', 1)[0]
+    assert standalone.index("run_task47_repair_prebuild_gates execute") < (
+        standalone.index("build_task47_coordinator")
+    )
 
 
 def test_phase4_task47_repair_freezes_immutable_migration_hashes(
