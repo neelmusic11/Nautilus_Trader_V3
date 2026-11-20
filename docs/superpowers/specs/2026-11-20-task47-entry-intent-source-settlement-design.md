@@ -184,9 +184,12 @@ contains:
 - immutable identity: window ID, pool ID, epoch ID, first snapshot ID,
   first-seen time, and deadline;
 - first evidence: expected wallet, observed wallet, difference, and income
-  coverage watermark;
+  coverage watermark, signed unrealized PnL, expected margin, observed total
+  margin, margin difference, signed snapshot payload hash, and server journal
+  state token;
 - latest evidence: snapshot ID, expected wallet, observed wallet, difference,
-  income coverage watermark, and last-seen time; and
+  income coverage watermark, the same margin/payload/token fields, and last-seen
+  time; and
 - lifecycle: `PENDING`, `RESOLVED`, or `EXPIRED`, resolution time, and the
   reconciliation run that resolved or expired it.
 
@@ -211,7 +214,9 @@ ten-argument function to
   (reconciliation_run_id uuid,effective_status text,settlement_window_id uuid,
   first_seen_at timestamptz,deadline_at timestamptz,effective_expired boolean,
   block_reason text,entry_authorization_enabled boolean,expected_amount numeric,
-  observed_amount numeric,difference numeric)`; its arguments are epoch,
+  observed_amount numeric,difference numeric,expected_margin numeric,
+  observed_margin numeric,margin_difference numeric,evidence_watermark text)`;
+  its arguments are epoch,
   currency, asset, signed snapshot ID, caller projection assertion,
   snapshot-fresh time, exact income-covered-through assertion, and requested
   authorization. It is the only Futures reconciliation function granted to
@@ -229,18 +234,39 @@ existing pool/epoch advisory and row-lock order. Under that lock it:
    revision-019 helper unavailable to runtime roles;
 4. requires the caller projection assertion to equal that server-computed
    value, so a direct caller cannot select a convenient expected wallet; and
-5. derives status and authorization internally before performing one atomic
+5. reads `wallet_balance`, `total_unrealized_profit`, and
+   `total_margin_balance` from that same locked snapshot, requires the signed
+   account identity `total_margin_balance = wallet_balance +
+   total_unrealized_profit`, and independently computes
+   `expected_margin = expected_wallet + total_unrealized_profit`; and
+6. derives status and authorization internally before performing one atomic
    decision:
 
-1. **Exact tie:** append `HEALTHY`, resolve any open window, and permit entry
-   authorization only when the existing ledger/epoch conditions also allow it.
-2. **First mismatch:** create a `PENDING` window with
+1. **Exact wallet and margin tie:** append `HEALTHY`, resolve any open window,
+   and permit entry authorization only when the existing ledger/epoch
+   conditions also allow it.
+2. **Coherent wallet-source lag:** only when the signed snapshot identity is
+   internally exact and wallet difference equals margin difference, create or
+   update a `PENDING` window. The first occurrence sets
    `deadline_at = first_seen_at + 180 seconds`, append `STALE`, and disable entry
    authorization.
-3. **Repeated mismatch before deadline:** update only latest evidence, append
+3. **Repeated coherent mismatch before deadline:** update only latest evidence, append
    `STALE`, preserve the original deadline, and keep authorization disabled.
-4. **Evidence regression or deadline expiry:** mark the window `EXPIRED`, append
+4. **Margin contradiction:** a wallet tie with nonzero margin difference, a
+   violated signed account identity, or unequal wallet/margin deltas is
+   immediate `BROKEN`; it never opens or extends a lag window.
+5. **Evidence regression or deadline expiry:** mark the window `EXPIRED`, append
    `BROKEN`, and keep authorization disabled.
+
+Every revision-019 reconciliation row uses a server-owned
+`evidence_watermark`: the exact locked snapshot `raw_payload_hash`. The separate
+server journal-state token is stored only in the settlement evidence. This
+preserves the existing symbol-risk contract that requires reconciliation
+watermark equality with its locked snapshot. Expiry materialization re-locks the
+window's latest snapshot and reuses its exact `raw_payload_hash`, `fetched_at`,
+authoritative amounts, and server-computed expected values; the inserted run is
+`BROKEN` with authorization false and does not pretend to be newer venue
+evidence.
 
 Expected and observed amounts may change as independently signed evidence
 arrives, but the source/snapshot watermarks must be monotonic and the original
@@ -263,19 +289,54 @@ The remaining named APIs are exact:
 - `public._effective_futures_source_settlement_state_019(uuid,uuid) RETURNS
   TABLE (effective_status text,settlement_window_id uuid,first_seen_at
   timestamptz,deadline_at timestamptz,effective_expired boolean,block_reason
-  text)` is private to `accounting_owner`. Existing protected authority,
-  reservation-health, and manager/API projection functions call this private
-  reader internally, so runtime roles cannot bypass it and need no new table
-  `SELECT` grant.
+  text)` is private to `accounting_owner`.
+
+The effective helper has an explicit no-window precedence contract:
+
+1. an open `PENDING` row is `STALE` before its deadline and effective `EXPIRED`
+   at/after the deadline;
+2. with no open row, the latest reconciliation run controls: `HEALTHY` remains
+   healthy, `BROKEN` remains broken, and an unexpected orphan `STALE` remains
+   fail-closed;
+3. an initial exact tie therefore returns `HEALTHY` even though no settlement
+   window has ever existed;
+4. with neither a window nor reconciliation run, it returns
+   `RECONSTRUCTING`, authorization false, and `reconciliation evidence missing`;
+   and
+5. closed `RESOLVED`/`EXPIRED` history remains audit evidence but does not
+   override a later protected reconciliation run.
+
+Revision 019 replaces exactly three existing reader definitions so they expose
+the effective status/reason while retaining their current signatures, owners,
+and ACLs:
+
+- `public.read_accounting_pool_reconciliation(uuid) RETURNS jsonb`;
+- `public.read_capital_reservation_health(uuid) RETURNS jsonb`; and
+- `public.read_strategy_capital_snapshot(text,text) RETURNS TABLE(...)` with the
+  exact existing 21-column return type.
+
+All mutating reservation/lease authority functions, including
+`_strategy_reservation_eligibility(text,text,numeric)`, keep their existing
+definitions: they already require the latest run to be entry-authorizing
+`HEALTHY`, so the initial `STALE` run denies authority immediately and a
+physically unmaterialized overdue window remains fail-closed. The legacy bypass
+is revoked, so no later `HEALTHY` can appear without resolving through the
+protected Futures function. `read_accounting_manager_health()` also retains its
+revision-018 definition and reports the already fail-closed pool eligibility;
+the detailed effective reason comes from the three named projections.
 
 Revision 019 owns the new table, private expected-wallet helper, private legacy
 inner function name, Spot wrapper, Futures state-machine function, effective
-state reader, and expiry materializer. Revisions 014, 015, and 016 remain byte-
-and object-hash immutable. Downgrade refuses while settlement evidence exists;
-otherwise it drops the revision-019 APIs/table/helper, renames the private legacy
-inner function back to `record_account_reconciliation_run(...)`, restores the
-exact pre-019 `accounting_ingest` grant, and leaves Spot/Futures behavior at the
-pre-upgrade contract.
+state reader, expiry materializer, watermark lock trigger, and the three named
+reader replacements. Revisions 014, 015, and 016 remain byte- and object-hash
+immutable. The migration embeds frozen copies of each reader's exact pre-019
+function definition, owner, and ACL. Downgrade refuses while settlement evidence
+exists; otherwise it first restores those three definitions/owners/ACLs and
+removes their dependency on the effective-state helper, then drops the
+revision-019 APIs/table/helpers/trigger, renames the private legacy inner function
+back to `record_account_reconciliation_run(...)`, restores the exact pre-019
+`accounting_ingest` grant, and leaves Spot/Futures behavior at the pre-upgrade
+contract.
 
 ### 3. Coordinator integration
 
@@ -317,17 +378,20 @@ sleep. Restart resumes the same database window and deadline.
 
 Database time owns effective expiry. The effective-state reader returns
 `EXPIRED` whenever a stored `PENDING` row has `clock_timestamp() >= deadline_at`,
-even if no writer has materialized the transition. Every authority, health,
-display, and manager/API read uses this effective state and therefore fails
-closed at the deadline. At the start of every Futures cycle, after resolving the
-pool/epoch but before any external account or income request, the coordinator
-calls the protected expiry materializer. It expires an overdue existing window,
-appends the corresponding `BROKEN` run from the window's last locked evidence,
-and marks the pool ineligible without creating a new window. This path runs even
-when the subsequent account or income read is unavailable. After total
+even if no writer has materialized the transition. The three named health/API
+projections and coordinator display use this effective state. Existing mutating
+authority functions remain fail-closed on the latest `STALE` reconciliation, so
+they deny use without acquiring a dependency on the revision-019 helper. At the
+start of every Futures cycle, after resolving the pool/epoch but before any
+external account or income request, the coordinator calls the protected expiry
+materializer. It expires an overdue existing window, appends the corresponding
+`BROKEN` run from the window's last locked evidence, and marks the pool
+ineligible without creating a new window. This path runs even when the
+subsequent account or income read is unavailable. After total
 coordinator/database inactivity the stored row may physically remain `PENDING`,
-but its effective DB-clock state is `EXPIRED`; the first reader fails closed and
-the next coordinator cycle materializes it before external I/O.
+but its effective DB-clock state is `EXPIRED`; effective-aware readers report
+expiry, every authority path remains denied by `STALE`, and the next coordinator
+cycle materializes it before external I/O.
 
 ### 4. Observation-gate semantics
 
@@ -368,8 +432,9 @@ enforce canary.
    revision-018 watermark.
 4. It rebuilds its projection as a caller assertion.
 5. The Futures database function acquires the pool/epoch lock, re-reads the exact
-   watermark and journal, computes the authoritative expected wallet, validates
-   the caller assertion, and advances reconciliation/settlement atomically.
+   watermark and journal, computes the authoritative expected wallet/margin,
+   validates the caller assertion and signed wallet/unrealized/margin identity,
+   and advances reconciliation/settlement atomically.
 6. The coordinator exposes `HEALTHY`, pending `STALE`, or effective
    `EXPIRED`/`BROKEN`; it never manufactures the absent economic event.
 
@@ -431,6 +496,10 @@ enforce canary.
 - A forged caller expected amount is rejected against the server-computed
   wallet; the exact income assertion must equal the locked revision-018
   `(pool,epoch,'binance_fapi_v1_income')` watermark.
+- A wallet tie with contradictory signed total margin, a violated
+  `margin = wallet + unrealized` identity, or inconsistent wallet/margin deltas
+  is immediately `BROKEN`. A coherent equal-delta lag becomes `PENDING`, and
+  aligned signed income resolves both wallet and margin to exact zero.
 - Journal append, attribution reclassification, and income-watermark updates are
   tested against reconciliation in both lock orders: the later operation waits,
   then the decision uses the newest committed durable state.
@@ -442,6 +511,15 @@ enforce canary.
   and no direct settlement-table DML: direct legacy/private Futures invocation
   is rejected, while the Spot wrapper preserves existing behavior and returns
   the reconciliation-run ID.
+- Reconciliation and expiry rows store the locked snapshot `raw_payload_hash` as
+  `evidence_watermark`; a disposable-PostgreSQL test acquires a symbol-risk lease
+  after healthy settlement and proves expiry materialization remains fail-closed
+  without violating the reconciliation shape.
+- Cold-start exact tie with no settlement row returns effective `HEALTHY` and
+  preserves all existing authority/read projections; no-window/no-run returns
+  `RECONSTRUCTING`. Resolved and expired history precedence is tested.
+- Upgrade/downgrade tests compare `pg_get_functiondef`, owner, ACL, and dependency
+  parity for all three replaced readers before upgrade and after downgrade.
 - Coordinator publish and consumer/API tests prove settlement pending or broken
   overrides attribution readiness, disables authoritative display, supplies the
   exact block reason, and renders money unavailable without fallback.
@@ -456,6 +534,26 @@ contracts/manifests, Ruff, syntax/pycompile, diff checks, and exact cross-repo
 head checks. Build only after a final reviewed clean source head. No deployment
 or mode change is part of this implementation cycle.
 
+Because the repair changes Portfolio/Account-visible authority, the canonical
+Playwright lane follows the mandatory auto-screenshot protocol in
+`tests/ui/accounting_strategy_wallets_manager.spec.js`. From a clean Task4.7
+screenshot root it retains gap-free before/after click chains under:
+
+- `tmp/screenshots/AccountingStrategyWallets/task47_pending_settlement_masks_money/`;
+- `tmp/screenshots/AccountingStrategyWallets/task47_expired_settlement_masks_money/`;
+- `tmp/screenshots/AccountingStrategyWallets/task47_broken_margin_masks_money/`;
+  and
+- `tmp/screenshots/AccountingStrategyWallets/task47_healthy_attribution_incomplete_masks_money/`.
+
+Each flow clicks Portfolio and Account with a frame immediately before and after
+each click, asserts the exact settlement/attribution reason, and proves every
+dependent strategy-money value is an em dash with no legacy/runner/YAML fallback.
+Any Playwright failure captures the next gap-free
+`NNN_error_<sanitized_reason>.png` before surfacing. Verification records the
+flow/PNG inventory, zero unexpected error frames (or explicitly named expected
+error frames), and visual inspection hashes for the decisive Portfolio and
+Account frames.
+
 ## Acceptance criteria
 
 1. A new observe-mode entry always attempts one immutable intent before submit,
@@ -464,8 +562,9 @@ or mode change is part of this implementation cycle.
 2. New provable fill/fee/realized/funding economics reclassify from the existing
    pool event only when exact intent/venue identity supports ownership.
 3. A new signed-wallet mismatch is immediately fail-closed as `STALE`, not
-   `HEALTHY`; every authority/display reader treats it as expired no later than
-   180 seconds by database time, including during source outage or restart.
+   `HEALTHY`; authority remains denied and effective-aware display/API readers
+   report expiry no later than 180 seconds by database time, including during
+   source outage or restart.
 4. Exact later signed income resolves the same durable window to `HEALTHY` with
    zero difference; missing or contradictory evidence becomes `BROKEN`.
 5. No historical event is invented or rewritten.
