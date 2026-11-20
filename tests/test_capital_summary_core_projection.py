@@ -126,6 +126,54 @@ def test_task45_reservation_mode_never_elevates_strategy_display_authority(
     assert payload["summary"]["realized_wallet"] is None
 
 
+def test_task47_settlement_block_reason_precedes_attribution_and_masks_health_money():
+    from nui.manager.routers.reports import _build_strategy_accounting_payload
+
+    now = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
+    settlement_reason = "source settlement evidence pending"
+    payload = _build_strategy_accounting_payload(
+        [{
+            "row_kind": "STRATEGY",
+            "strategy_id": "S3",
+            "strategy_name": "S3",
+            "pool_key": "binance_usdtm_futures",
+            "pool_kind": "FUTURES",
+            "epoch_id": "epoch-1",
+            "epoch_state": "ACTIVE",
+            "pool_eligibility": "STALE",
+            "coverage_status": "COMPLETE",
+            "projection_display_ready": False,
+            "projection_unavailable_reason": "strategy attribution coverage is incomplete",
+            "projection_as_of": now.isoformat(),
+            "frozen_allocated_budget": Decimal("400"),
+            "realized_wallet": Decimal("400"),
+        }],
+        strategy_accounting_mode="display",
+        reservation_health={
+            "source_fresh_at": now.isoformat(),
+            "block_reason": settlement_reason,
+            "strategies": [{
+                "strategy_id": "S3",
+                "held": "12",
+                "committed": "24",
+                "max_deployable": None,
+                "block_reason": settlement_reason,
+                "reservations": [],
+            }],
+        },
+        now=now,
+    )
+
+    assert payload["strategy_accounting"]["reason"] == settlement_reason
+    assert payload["strategy_accounting"]["authoritative"] is False
+    assert payload["summary"]["allocated_capital"] is None
+    strategy = payload["strategies"][0]
+    assert strategy["frozen_allocated_budget"] is None
+    assert strategy["held_capital"] is None
+    assert strategy["committed_capital"] is None
+    assert strategy["max_deployable"] is None
+
+
 def test_capital_summary_trade_date_override_remains_strategy_owned_and_fail_closed():
     assert MIGRATION.exists()
     migration = MIGRATION.read_text()

@@ -9,6 +9,8 @@ import re
 import sys
 from types import SimpleNamespace
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[2]
 REVISION_014 = ROOT / "alembic/versions/014_extend_strategy_accounting.py"
@@ -151,6 +153,112 @@ def test_fresh_projection_carries_bounded_reservation_health_without_float() -> 
     assert row["held_capital"] == "3.000"
     assert row["committed_capital"] == "4.000"
     assert row["max_deployable"] == "500.000"
+
+
+def _task47_reservation_health(*, reason: str | None, now: datetime) -> dict:
+    return {
+        "source_fresh_at": now.isoformat(),
+        "block_reason": reason,
+        "strategies": [{
+            "strategy_id": "S3", "opening_allocation": "600.000",
+            "net_transfers": "10.000", "net_contributed_capital": "610.000",
+            "trading_contribution": "-11.970", "realized_wallet": "598.030",
+            "downside_unrealized_pnl": "-2.000", "held": "3.000",
+            "committed": "4.000", "max_deployable": "500.000",
+            "block_reason": reason, "reservations": [],
+        }],
+    }
+
+
+@pytest.mark.parametrize(
+    "settlement_reason",
+    [
+        "source settlement evidence pending",
+        "source settlement deadline expired",
+        "signed margin evidence contradicts wallet state",
+    ],
+)
+def test_task47_settlement_state_masks_authoritative_money_with_exact_precedence(
+    settlement_reason: str,
+) -> None:
+    from nui.manager.routers.reports import _build_strategy_accounting_payload
+
+    now = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
+    payload = _build_strategy_accounting_payload(
+        [_projection_row(
+            projection_as_of=now.isoformat(),
+            projection_display_ready=False,
+            projection_unavailable_reason="strategy attribution coverage is incomplete",
+        )],
+        strategy_accounting_mode="display",
+        display_max_age_seconds=30,
+        reservation_health=_task47_reservation_health(
+            reason=settlement_reason,
+            now=now,
+        ),
+        now=now,
+    )
+
+    accounting = payload["strategy_accounting"]
+    assert accounting["status"] == "unavailable"
+    assert accounting["authoritative"] is False
+    assert accounting["display_ready"] is False
+    assert accounting["reason"] == settlement_reason
+    assert accounting["unattributed_balance"] is None
+    assert accounting["rounding_balance"] is None
+    assert payload["summary"]["allocated_capital"] is None
+    assert payload["summary"]["realized_wallet"] is None
+    strategy = payload["strategies"][0]
+    for field in (
+        "opening_allocation", "frozen_allocated_budget", "realized_wallet",
+        "net_transfers", "net_contributed_capital", "trading_contribution",
+        "downside_unrealized_pnl", "held_capital", "committed_capital",
+        "max_deployable",
+    ):
+        assert strategy[field] is None, field
+
+
+def test_task47_cold_start_healthy_settlement_preserves_authoritative_money() -> None:
+    from nui.manager.routers.reports import _build_strategy_accounting_payload
+
+    now = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
+    payload = _build_strategy_accounting_payload(
+        [_projection_row(projection_as_of=now.isoformat())],
+        strategy_accounting_mode="display",
+        display_max_age_seconds=30,
+        reservation_health=_task47_reservation_health(reason=None, now=now),
+        now=now,
+    )
+
+    assert payload["strategy_accounting"]["status"] == "available"
+    assert payload["strategy_accounting"]["authoritative"] is True
+    assert payload["summary"]["realized_wallet"] == "598.030000000000000000"
+    assert payload["strategies"][0]["held_capital"] == "3.000"
+
+
+def test_task47_healthy_settlement_keeps_attribution_incomplete_reason() -> None:
+    from nui.manager.routers.reports import _build_strategy_accounting_payload
+
+    now = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
+    reason = "strategy attribution coverage is incomplete"
+    payload = _build_strategy_accounting_payload(
+        [_projection_row(
+            projection_as_of=now.isoformat(),
+            projection_display_ready=False,
+            projection_unavailable_reason=reason,
+        )],
+        strategy_accounting_mode="display",
+        display_max_age_seconds=30,
+        reservation_health=_task47_reservation_health(reason=None, now=now),
+        now=now,
+    )
+
+    accounting = payload["strategy_accounting"]
+    assert accounting["status"] == "unavailable"
+    assert accounting["authoritative"] is False
+    assert accounting["reason"] == reason
+    assert payload["summary"]["realized_wallet"] is None
+    assert payload["strategies"][0]["held_capital"] is None
 
 
 def test_capital_summary_reads_projection_clock_and_health_through_named_capabilities() -> None:

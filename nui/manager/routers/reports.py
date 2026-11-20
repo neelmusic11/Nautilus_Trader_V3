@@ -137,6 +137,15 @@ def _exact_money(value) -> str | None:
     return None if decimal_value is None else format(decimal_value, ".18f")
 
 
+_FUTURES_SETTLEMENT_BLOCK_REASONS = frozenset({
+    "reconciliation evidence missing",
+    "source settlement evidence pending",
+    "source settlement deadline expired",
+    "signed margin evidence contradicts wallet state",
+    "source settlement evidence regressed",
+})
+
+
 def _build_strategy_accounting_payload(
     rows: list[dict], *, strategy_accounting_mode: str,
     capital_reservation_mode: str = "off",
@@ -182,10 +191,22 @@ def _build_strategy_accounting_payload(
         projection_age is not None
         and -1 <= projection_age <= display_max_age_seconds
     )
+    health_block_reason = (
+        reservation_health.get("block_reason")
+        if isinstance(reservation_health, dict)
+        else None
+    )
+    settlement_block_reason = (
+        health_block_reason
+        if isinstance(health_block_reason, str)
+        and health_block_reason in _FUTURES_SETTLEMENT_BLOCK_REASONS
+        else None
+    )
     database_ready = (
         bool(metadata.get("projection_display_ready"))
         and coverage_ready
         and projection_fresh
+        and settlement_block_reason is None
     )
     reason = metadata.get("projection_unavailable_reason")
     if not coverage_ready:
@@ -194,6 +215,8 @@ def _build_strategy_accounting_payload(
         reason = "strategy accounting projection timestamp is unavailable"
     elif not projection_fresh:
         reason = "strategy accounting projection is stale"
+    if settlement_block_reason is not None:
+        reason = settlement_block_reason
     if mode == "off":
         status = "off"
         reason = "strategy accounting mode is off"
@@ -269,19 +292,27 @@ def _build_strategy_accounting_payload(
         })
         health = health_by_strategy.get(str(item["strategy_id"]))
         item.update({
-            "net_transfers": health.get("net_transfers") if health else None,
+            "net_transfers": (
+                health.get("net_transfers") if health and authoritative else None
+            ),
             "net_contributed_capital": (
-                health.get("net_contributed_capital") if health else None
+                health.get("net_contributed_capital")
+                if health and authoritative else None
             ),
             "trading_contribution": (
-                health.get("trading_contribution") if health else None
+                health.get("trading_contribution") if health and authoritative else None
             ),
             "downside_unrealized_pnl": (
-                health.get("downside_unrealized_pnl") if health else None
+                health.get("downside_unrealized_pnl")
+                if health and authoritative else None
             ),
-            "held_capital": health.get("held") if health else None,
-            "committed_capital": health.get("committed") if health else None,
-            "max_deployable": health.get("max_deployable") if health else None,
+            "held_capital": health.get("held") if health and authoritative else None,
+            "committed_capital": (
+                health.get("committed") if health and authoritative else None
+            ),
+            "max_deployable": (
+                health.get("max_deployable") if health and authoritative else None
+            ),
             "reservation_health": health.get("reservations") if health else None,
         })
         strategies.append(item)
@@ -321,8 +352,14 @@ def _build_strategy_accounting_payload(
             "id": str(metadata.get("epoch_id")), "state": metadata.get("epoch_state"),
         } if metadata.get("epoch_id") else None),
         "coverage_status": metadata.get("coverage_status"),
-        "unattributed_balance": _exact_money(metadata.get("unattributed_balance")),
-        "rounding_balance": _exact_money(metadata.get("rounding_balance")),
+        "unattributed_balance": (
+            _exact_money(metadata.get("unattributed_balance"))
+            if authoritative else None
+        ),
+        "rounding_balance": (
+            _exact_money(metadata.get("rounding_balance"))
+            if authoritative else None
+        ),
         "projection_as_of": (
             projection_time.astimezone(timezone.utc).isoformat()
             if projection_time is not None else None

@@ -179,6 +179,62 @@ function unavailableResponse() {
   };
 }
 
+function task47UnavailableResponse(reason, {settlementBlocked=true}={}) {
+  const response = displayResponse();
+  Object.assign(response.strategy_accounting, {
+    status:"unavailable",reason,display_ready:false,authoritative:false,
+  });
+  response.strategy_accounting.reservation_health.block_reason = settlementBlocked ? reason : null;
+  for (const health of response.strategy_accounting.reservation_health.strategies) {
+    health.block_reason = settlementBlocked ? reason : null;
+    health.max_deployable = null;
+  }
+  for (const row of response.strategies) {
+    row.availability_status = "unavailable";
+    row.availability_reason = reason;
+  }
+  response.legacy_diagnostics = {
+    label:"legacy journal estimate — not account authority",
+    authority:"diagnostic_only",
+    summary:{
+      allocated_capital:9999,capital_deployed:8888,capital_available:7777,
+      realized_pnl:6666,known_realized_pnl:5555,unrealized_pnl:4444,
+      net_pnl:3333,pnl_7d:2222,status:"unavailable",
+      coverage_status:"INCOMPLETE",projection_unavailable_reason:reason,
+      coverage:{closed_total:1,closed_verified:0,closed_unknown:1,pnl_7d_unknown:1},
+      consistency:{attribution_conflict:false},
+    },strategies:[],
+  };
+  return response;
+}
+
+async function assertTask47UnavailablePortfolioAndAccount(page, shot, reason) {
+  const unavailable = page.getByTestId("strategy-wallets-unavailable");
+  await expect(unavailable).toBeVisible();
+  await expect(unavailable).toContainText(reason);
+  await expect(page.getByTestId("legacy-pnl-unavailable")).toContainText(reason);
+  for (const label of [
+    "Allocated equity", "Allocated free", "Capital deployed",
+    "7d rolling PnL", "Realized PnL", "Unrealized PnL",
+  ]) {
+    const value = page.locator(".kpi").filter({hasText:label}).first().locator(".k-v");
+    await expect(value).toHaveText("—");
+  }
+  await expect(page.locator("body")).not.toContainText("$9,999");
+  await expect(page.locator("body")).not.toContainText("$8,888");
+
+  await shot("before_click_logs_and_reports");
+  await page.getByText("Logs & Reports", {exact:true}).first().click();
+  await shot("after_click_logs_and_reports");
+  await shot("before_click_account");
+  await page.getByRole("button", {name:"Account", exact:true}).click();
+  await shot("after_click_account");
+  await expect(page.getByTestId("account-wallet-balance").locator(".h-v")).toHaveText("—");
+  for (const value of await page.locator(".hl-grid .hl-cell .h-v").allTextContents()) {
+    expect(value.trim()).toBe("—");
+  }
+}
+
 function missingLegacySummaryResponse() {
   return {
     currency: "USDT", conversion_applied: false, account_headline: {},
@@ -444,6 +500,36 @@ test("shadow mode explains why wallets are unavailable without rendering money",
     await expect(allocated).not.toContainText("$123");
   });
 });
+
+for (const scenario of [
+  {
+    name:"task47_pending_settlement_masks_money",
+    reason:"source settlement evidence pending",
+    settlementBlocked:true,
+  },
+  {
+    name:"task47_expired_settlement_masks_money",
+    reason:"source settlement deadline expired",
+    settlementBlocked:true,
+  },
+  {
+    name:"task47_broken_margin_masks_money",
+    reason:"signed margin evidence contradicts wallet state",
+    settlementBlocked:true,
+  },
+  {
+    name:"task47_healthy_attribution_incomplete_masks_money",
+    reason:"strategy attribution coverage is incomplete",
+    settlementBlocked:false,
+  },
+]) {
+  test(`Task 4.7 ${scenario.name} fails closed in Portfolio and Account`, async ({page}) => {
+    const response = task47UnavailableResponse(scenario.reason, scenario);
+    await verifyWalletFlow(page, response, scenario.name, async shot => {
+      await assertTask47UnavailablePortfolioAndAccount(page, shot, scenario.reason);
+    });
+  });
+}
 
 test("display mode fails closed when strategy rows span epochs", async ({page}) => {
   await verifyWalletFlow(page, mixedEpochResponse(), "mixed_epoch_wallets_unavailable", async () => {
