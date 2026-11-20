@@ -1,0 +1,1 @@
+No external design-reference images exist for these deterministic data-state flows; protocol evidence is behavior/state verification, not pixel-reference parity.

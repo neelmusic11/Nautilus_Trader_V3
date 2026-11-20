@@ -1,0 +1,2 @@
+tmp/screenshots/AccountingStrategyWallets/task45_insufficient_house/014_error_insufficient_house.png
+tmp/screenshots/AccountingStrategyWallets/task45_insufficient_strategy_free_capital/014_error_insufficient_strategy_free_capital.png
