@@ -268,6 +268,29 @@ def test_live_watermark_writer_validates_domain_time_identity_and_acl(
             )
             assert spot[:3] == (cursor, None, overlap)
 
+        # A pre-019 owner/manual row may carry a Spot identity.  The protected
+        # update path must actively clear it instead of preserving it.
+        cur.execute("RESET ROLE")
+        cur.execute(
+            """
+            UPDATE public.accounting_ingestion_watermarks
+               SET cursor_venue_identity='legacy-spot-identity'
+             WHERE pool_id=%s AND epoch_id=%s
+               AND source_endpoint='binance_spot:trades:BTCUSDT'
+            """,
+            (spot_pool, spot_epoch),
+        )
+        cur.execute("SET ROLE accounting_ingest")
+        spot_update = _advance(
+            cur,
+            spot_pool,
+            spot_epoch,
+            "binance_spot:trades:BTCUSDT",
+            cursor,
+            overlap,
+        )
+        assert spot_update[1] is None
+
         invalid_calls = (
             (futures_pool, spot_epoch, "binance_fapi_v1_income", cursor, overlap, "task47"),
             (closed_pool, closed_epoch, "binance_fapi_v1_income", cursor, overlap, "task47"),
@@ -279,7 +302,7 @@ def test_live_watermark_writer_validates_domain_time_identity_and_acl(
             (spot_pool, spot_epoch, "binance_spot:deposits", cursor, None, "task47"),
             (spot_pool, spot_epoch, "binance_spot:deposits", "infinity", overlap, "task47"),
             (spot_pool, spot_epoch, "binance_spot:deposits", cursor, "-infinity", "task47"),
-            (spot_pool, spot_epoch, "binance_spot:deposits", cutoff - timedelta(seconds=1), cutoff, "task47"),
+            (spot_pool, spot_epoch, "binance_spot:deposits", cutoff - timedelta(seconds=1), cutoff - timedelta(seconds=1), "task47"),
             (spot_pool, spot_epoch, "binance_spot:deposits", cursor, cursor + timedelta(seconds=1), "task47"),
             (spot_pool, spot_epoch, "binance_spot:deposits", now + timedelta(minutes=1), overlap, "task47"),
             (spot_pool, spot_epoch, "binance_spot:deposits", cursor, overlap, ""),
