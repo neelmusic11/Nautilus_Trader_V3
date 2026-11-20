@@ -63,7 +63,13 @@
 
 - [ ] **Step 1: Prove branch/worktree targets are absent**
 
+Immediately after the reviewer returns CLEAN, write that exact reviewed NT commit to `/tmp/task47-reviewed-plan-head` and record the reviewer verdict beside it. This external lock is created after review to avoid a self-referential commit hash. Every Task 0 block must compare the integration worktree to the locked hash before acting.
+
 ```bash
+set -euo pipefail
+test -s /tmp/task47-reviewed-plan-head
+REVIEWED_NT_TASK47_BASE="$(cat /tmp/task47-reviewed-plan-head)"
+test "$(git rev-parse HEAD)" = "$REVIEWED_NT_TASK47_BASE"
 NT_TASK47_BASE="$(git rev-parse HEAD)"
 test -n "$NT_TASK47_BASE"
 test ! -e /home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement
@@ -75,6 +81,10 @@ test -z "$(git -C /home/neelesh/.config/superpowers/worktrees/Nautilus_Strategie
 - [ ] **Step 2: Create both worktrees from exact reviewed commits**
 
 ```bash
+set -euo pipefail
+test -s /tmp/task47-reviewed-plan-head
+REVIEWED_NT_TASK47_BASE="$(cat /tmp/task47-reviewed-plan-head)"
+test "$(git rev-parse HEAD)" = "$REVIEWED_NT_TASK47_BASE"
 NT_TASK47_BASE="$(git rev-parse HEAD)"
 test -n "$NT_TASK47_BASE"
 git worktree add -b codex/task47-entry-intent-settlement \
@@ -89,8 +99,9 @@ git -C /home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/binance-a
 - [ ] **Step 3: Prove complete cleanliness and record immutable baselines**
 
 ```bash
-git -C /home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement status --porcelain=v1 --untracked-files=all
-git -C /home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/task47-entry-intent-settlement status --porcelain=v1 --untracked-files=all
+set -euo pipefail
+test -z "$(git -C /home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement status --porcelain=v1 --untracked-files=all)"
+test -z "$(git -C /home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/task47-entry-intent-settlement status --porcelain=v1 --untracked-files=all)"
 git -C /home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement rev-parse HEAD^{tree}
 git -C /home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/task47-entry-intent-settlement rev-parse HEAD^{tree}
 ```
@@ -102,6 +113,7 @@ Expected: both status commands emit nothing. Record heads, tree hashes, and immu
 From the fresh NT worktree:
 
 ```bash
+set -euo pipefail
 python3 -m pytest -q \
   tests/accounting/test_018_epoch_owned_accounting_progress.py \
   tests/accounting/test_observation_coordinator.py \
@@ -114,6 +126,7 @@ python3 -m pytest -q \
 From the fresh Strategies worktree:
 
 ```bash
+set -euo pipefail
 PYTHONPATH=/home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/task47-entry-intent-settlement \
 python3 -m pytest -q \
   tests/test_fixed_capital_authorization.py \
@@ -474,7 +487,7 @@ Use `verifyWalletFlow` and exact flow names from the spec. Each Portfolio/Accoun
 
 - [ ] **Step 3: Bootstrap exact Playwright 1.65.0 privately**
 
-Use a fresh `/tmp` runtime and the audited four ignored root links (`.bin/playwright`, `@playwright/test`, `playwright`, `playwright-core`). Verify all resolve to the same 1.65.0 prefix. Do not change `package.json`, lockfiles, or preserved frontend `node_modules`.
+Use a fresh `/tmp` runtime and the audited four ignored root links (`.bin/playwright`, `@playwright/test`, `playwright`, `playwright-core`). Write the exact runtime prefix to `/tmp/task47-playwright-runtime.current`, verify all four links resolve to the same 1.65.0 prefix, and route every Playwright `--output` below the private runtime. Do not change `package.json`, lockfiles, or preserved frontend `node_modules`; never allow the default unignored repository `test-results/` path to materialize.
 
 - [ ] **Step 4: Run backend and UI REDs**
 
@@ -485,6 +498,7 @@ python3 -m pytest -q \
   -k 'settlement or attribution_incomplete' -x
 npx playwright test --config tests/ui/playwright.config.js \
   tests/ui/accounting_strategy_wallets_manager.spec.js \
+  --output="$(cat /tmp/task47-playwright-runtime.current)/test-results-red" \
   --grep 'Task 4.7|settlement|margin'
 ```
 
@@ -503,6 +517,7 @@ python3 -m pytest -q \
   tests/test_frontend_build.py
 npx playwright test --config tests/ui/playwright.config.js \
   tests/ui/accounting_strategy_wallets_manager.spec.js \
+  --output="$(cat /tmp/task47-playwright-runtime.current)/test-results-green" \
   --grep 'Task 4.7|settlement|margin'
 ```
 
@@ -512,13 +527,13 @@ Expected: backend PASS (with only the existing intentional frontend skip, if sti
 
 Remove only `tmp/screenshots/AccountingStrategyWallets`, then run:
 
-`npx playwright test --config tests/ui/playwright.config.js tests/ui/accounting_strategy_wallets_manager.spec.js`
+`npx playwright test --config tests/ui/playwright.config.js tests/ui/accounting_strategy_wallets_manager.spec.js --output="$(cat /tmp/task47-playwright-runtime.current)/test-results-full"`
 
 Expected: all tests PASS; inventory equals one unique directory per UI test (excluding request-only tests); zero unexpected error frames. Visually inspect and hash the decisive pending, expired, margin-BROKEN, and attribution-incomplete Portfolio/Account frames.
 
 - [ ] **Step 8: Remove the temporary Playwright shim/runtime**
 
-Confirm all four links and the temp prefix are absent; preserve frontend `node_modules` and screenshot evidence.
+Confirm all four links, the temp prefix, `/tmp/task47-playwright-runtime.current`, and repository `test-results/` are absent; preserve frontend `node_modules` and screenshot evidence under ignored `tmp/`.
 
 - [ ] **Step 9: Commit consumer/UI proof**
 
@@ -584,13 +599,19 @@ Expected: both PASS at exact clean heads; no Docker build. A failure is correcte
 - Create only after all commands pass: `docs/sys_docs/_forensics/accounting/phase4/task47-offline-repair-verification/` containing the complete raw ledger and `index.json`
 - No product/test edits expected
 
-**Execution contract for Steps 1–7:** Run these steps in one persistent Bash PTY/session. Start the session exactly as Step 1 specifies and do not split later code blocks into fresh shells. `set -euo pipefail` makes any failed producer/tee pipeline terminate the session. `set -x` plus the UTC `PS4` records every command, working directory, and timestamp in the raw session transcript. If the session is lost or any command fails, retain the failed ledger, create a fresh unique ledger, and restart Task 9 from Step 1; never append to or reuse a prior ledger.
+**Execution contract for Steps 1–7:** Run these steps in one persistent Bash PTY/session. Start the session exactly as Step 1 specifies and do not split later code blocks into fresh shells. `set -euo pipefail` makes any failed producer/tee pipeline terminate the session. `set -x` plus the UTC `PS4` records every command, working directory, and timestamp in the raw session transcript. If the session is lost or any command fails, retain the failed ledger; before restarting, move only `/tmp/task47-offline-verification.current` into that failed ledger as `restart-pointer-<UTC>.txt`, then create a fresh unique ledger from Step 1. Never append to or reuse a prior ledger.
 
 - [ ] **Step 1: Create an external durable command ledger and verify clean heads**
 
 ```bash
 NT_TASK47=/home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement
 STRATEGIES_TASK47=/home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/task47-entry-intent-settlement
+if [[ -e /tmp/task47-offline-verification.current ]]; then
+  FAILED_TASK47_LEDGER="$(cat /tmp/task47-offline-verification.current)"
+  test -d "$FAILED_TASK47_LEDGER"
+  mv /tmp/task47-offline-verification.current \
+    "$FAILED_TASK47_LEDGER/restart-pointer-$(date -u +%Y%m%dT%H%M%S.%NZ).txt"
+fi
 test ! -e /tmp/task47-offline-verification.current
 TASK47_LEDGER="$(mktemp -d /tmp/task47-offline-verification.XXXXXXXX)"
 printf '%s\n' "$TASK47_LEDGER" > /tmp/task47-offline-verification.current
@@ -639,6 +660,7 @@ From `$STRATEGIES_TASK47`:
 
 ```bash
 set -o pipefail
+cd "$STRATEGIES_TASK47"
 PYTHONPATH="$STRATEGIES_TASK47" python3 -m pytest -q \
   tests/test_fixed_capital_authorization.py \
   tests/test_capital_reservation_lifecycle.py \
@@ -666,6 +688,7 @@ Expected: PASS and the Strategies head/status is unchanged afterward.
 - [ ] **Step 5: Run deterministic frontend contracts**
 
 ```bash
+cd "$NT_TASK47"
 npm --prefix nui/manager/static/v3 run build |& tee "$TASK47_LEDGER/frontend-build.log"
 git diff --exit-code -- nui/manager/static/v3 |& tee "$TASK47_LEDGER/frontend-diff.log"
 python3 -m pytest -q \
@@ -682,6 +705,7 @@ Bootstrap the same audited private Playwright 1.65.0 runtime/four links from Tas
 ```bash
 npx playwright test --config tests/ui/playwright.config.js \
   tests/ui/accounting_strategy_wallets_manager.spec.js \
+  --output="$TASK47_LEDGER/playwright-test-results" \
   |& tee "$TASK47_LEDGER/playwright-full.log"
 find tmp/screenshots/AccountingStrategyWallets -type f -name '*.png' -print0 \
   | sort -z | xargs -0 sha256sum > "$TASK47_LEDGER/screenshot-sha256.txt"
