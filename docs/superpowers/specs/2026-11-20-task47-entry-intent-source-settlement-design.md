@@ -190,13 +190,17 @@ contains:
 - latest evidence: snapshot ID, expected wallet, observed wallet, difference,
   income coverage watermark, the same margin/payload/token fields, and last-seen
   time; and
-- lifecycle: `PENDING`, `RESOLVED`, or `EXPIRED`, resolution time, and the
-  reconciliation run that resolved or expired it.
+- lifecycle: `PENDING`, `RESOLVED`, or `EXPIRED`, resolution time, the
+  reconciliation run that resolved or expired it, and a constrained terminal
+  block reason for `EXPIRED` evidence.
 
 A partial unique index permits at most one `PENDING` row for a pool/epoch.
 Foreign keys bind every snapshot and reconciliation identity. Exact numeric and
 time constraints reject malformed, non-finite, future, regressing, or
-cross-epoch evidence. Direct table DML is denied to runtime roles.
+cross-epoch evidence. A source-lag `PENDING`/`RESOLVED` row must retain
+`deadline_at = first_seen_at + interval '180 seconds'`; the only zero-duration
+deadline is an already-closed `EXPIRED` row with the constrained immediate-
+contradiction reason. Direct table DML is denied to runtime roles.
 
 Revision 019 removes the generic runtime reconciliation capability and replaces
 it with explicit Spot and Futures APIs. On upgrade it renames the existing
@@ -254,7 +258,14 @@ existing pool/epoch advisory and row-lock order. Under that lock it:
    `STALE`, preserve the original deadline, and keep authorization disabled.
 4. **Margin contradiction:** a wallet tie with nonzero margin difference, a
    violated signed account identity, or unequal wallet/margin deltas is
-   immediate `BROKEN`; it never opens or extends a lag window.
+   immediate `BROKEN`. If a `PENDING` window exists, the same transaction writes
+   its latest signed margin/snapshot/journal evidence, changes it to `EXPIRED`,
+   sets terminal reason `signed margin evidence contradicts wallet state`, and
+   links the new `BROKEN` run, leaving no open window. A first-cycle
+   contradiction creates one already-closed `EXPIRED` audit row with
+   first/resolution time and deadline all set to database now, the same
+   reason/evidence, and the same linked `BROKEN` run. Contradiction never opens
+   or extends `PENDING`.
 5. **Evidence regression or deadline expiry:** mark the window `EXPIRED`, append
    `BROKEN`, and keep authorization disabled.
 
@@ -272,13 +283,32 @@ Expected and observed amounts may change as independently signed evidence
 arrives, but the source/snapshot watermarks must be monotonic and the original
 deadline never moves. Only an exact tie resolves the window. A new mismatch
 after resolution creates a new window. Journal append/reclassification writers
-already share the pool/epoch advisory lock. Revision 019 also adds a fixed-
-search-path trigger on Futures `binance_fapi_v1_income` watermark
-`INSERT`/`UPDATE`/`DELETE` that acquires the same pool/epoch lock before the row
-changes. Therefore no journal, reclassification, or watermark writer can commit
-between the server recomputation and transition. Differential tests require the
-SQL expected-wallet helper and the Python canonical projection to agree for
-baseline, income, correction, and reclassification cases.
+already share the pool/epoch advisory lock. Revision 019 also removes direct
+runtime watermark mutation. It revokes `INSERT`, `UPDATE`, and `DELETE` on
+`public.accounting_ingestion_watermarks` from `accounting_ingest` (retaining the
+existing `SELECT`) and adds the fixed-search-path protected writer
+`public.advance_accounting_ingestion_watermark(uuid,uuid,text,timestamptz,
+timestamptz,timestamptz,text) RETURNS TABLE (cursor_event_time timestamptz,
+cursor_venue_identity text,overlap_boundary timestamptz,last_successful_fetch
+timestamptz,coordinator_revision text)`. Its arguments are pool, epoch, source
+endpoint, cursor time, overlap boundary, successful-fetch time, and coordinator
+revision. It validates the existing Futures/Spot endpoint domain, acquires the
+pool/epoch advisory lock **before** any watermark-row access, derives the stable
+cursor venue identity from durable source events, and performs the monotonic
+upsert. Only `accounting_ingest` gets `EXECUTE`.
+
+All Futures and Spot repository watermark writes, including
+`persist_income_batch(...)`, `persist_spot_batch(...)`, and
+`advance_spot_watermarks(...)`, call this writer instead of direct `ON CONFLICT`
+DML. A row trigger may remain defense-in-depth for owner-only/manual mutations,
+but no runtime lock-order claim depends on it. Reconciliation and watermark
+writers therefore both order advisory lock before watermark row lock, so no
+journal, reclassification, or watermark writer can commit between the server
+recomputation and transition. Downgrade drops the writer and restores the exact
+pre-019 `accounting_ingest` table grants after the revision-019 callers are
+rolled back. Differential tests require the SQL expected-wallet helper and the
+Python canonical projection to agree for baseline, income, correction, and
+reclassification cases.
 
 The remaining named APIs are exact:
 
@@ -327,13 +357,13 @@ the detailed effective reason comes from the three named projections.
 
 Revision 019 owns the new table, private expected-wallet helper, private legacy
 inner function name, Spot wrapper, Futures state-machine function, effective
-state reader, expiry materializer, watermark lock trigger, and the three named
-reader replacements. Revisions 014, 015, and 016 remain byte- and object-hash
+state reader, expiry materializer, protected watermark writer/grants, and the
+three named reader replacements. Revisions 014, 015, and 016 remain byte- and object-hash
 immutable. The migration embeds frozen copies of each reader's exact pre-019
 function definition, owner, and ACL. Downgrade refuses while settlement evidence
 exists; otherwise it first restores those three definitions/owners/ACLs and
 removes their dependency on the effective-state helper, then drops the
-revision-019 APIs/table/helpers/trigger, renames the private legacy inner function
+revision-019 APIs/table/helpers/writer, renames the private legacy inner function
 back to `record_account_reconciliation_run(...)`, restores the exact pre-019
 `accounting_ingest` grant, and leaves Spot/Futures behavior at the pre-upgrade
 contract.
@@ -500,9 +530,18 @@ enforce canary.
   `margin = wallet + unrealized` identity, or inconsistent wallet/margin deltas
   is immediately `BROKEN`. A coherent equal-delta lag becomes `PENDING`, and
   aligned signed income resolves both wallet and margin to exact zero.
+- A coherent mismatch followed before deadline by contradictory signed margin
+  atomically changes the existing window from `PENDING` to `EXPIRED`, links the
+  `BROKEN` run, leaves no open window, and makes all three projections plus the
+  consumer/API return the exact contradiction reason. First-cycle contradiction
+  produces the same closed audit evidence without a transient pending state.
 - Journal append, attribution reclassification, and income-watermark updates are
   tested against reconciliation in both lock orders: the later operation waits,
   then the decision uses the newest committed durable state.
+- Existing-row watermark `UPDATE` is barrier-tested against reconciliation in
+  both commit orders with no deadlock; direct runtime `INSERT`/`UPDATE`/`DELETE`
+  is rejected, and both Futures and Spot repository paths preserve their
+  previous monotonic watermark results through the protected writer.
 - Concurrent coordinators cannot create duplicate windows or race a
   resolve/expire transition.
 - Sanitized funding and commission publication-delay sequences reproduce the
