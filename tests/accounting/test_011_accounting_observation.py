@@ -601,7 +601,7 @@ def test_live_catalog_constraints_privileges_and_safe_downgrade(accounting_pg) -
     assert "refusing downgrade 012: accounting pool identity exists" in refused.stdout + refused.stderr
     with conn.cursor() as cur:
         cur.execute("SELECT version_num FROM alembic_version")
-        assert cur.fetchone()[0] == "018_epoch_owned_progress"
+        assert cur.fetchone()[0] == "019_accounting_source_settlement"
         cur.execute("TRUNCATE venue_account_events, venue_account_snapshots, accounting_ingestion_watermarks, accounting_epochs, accounting_pools CASCADE")
     downgraded = _manager_alembic(name, "downgrade 010_drop_order_attempts_cluster")
     assert downgraded.returncode == 0, downgraded.stdout + downgraded.stderr
