@@ -418,6 +418,7 @@ Create the client order ID once before observe-only evidence reads, compute the 
 Run after each path, in this order:
 
 ```bash
+set -euo pipefail
 python3 -m pytest -q tests/test_strategy_accounting_entry_paths.py -k 's3'
 python3 -m pytest -q tests/test_strategy_accounting_entry_paths.py -k 's4'
 python3 -m pytest -q tests/test_strategy_accounting_entry_paths.py -k 's5'
@@ -492,14 +493,27 @@ Use a fresh `/tmp` runtime and the audited four ignored root links (`.bin/playwr
 - [ ] **Step 4: Run backend and UI REDs**
 
 ```bash
+set -uo pipefail
+TASK47_BACKEND_RED_LOG="$(mktemp /tmp/task47-backend-red.XXXXXXXX.log)"
+TASK47_UI_RED_LOG="$(mktemp /tmp/task47-ui-red.XXXXXXXX.log)"
+set +e
 python3 -m pytest -q \
   tests/accounting/test_strategy_wallet_api.py \
   tests/test_capital_summary_core_projection.py \
-  -k 'settlement or attribution_incomplete' -x
+  -k 'settlement or attribution_incomplete' -x \
+  |& tee "$TASK47_BACKEND_RED_LOG"
+TASK47_BACKEND_RED_STATUS="${PIPESTATUS[0]}"
 npx playwright test --config tests/ui/playwright.config.js \
   tests/ui/accounting_strategy_wallets_manager.spec.js \
   --output="$(cat /tmp/task47-playwright-runtime.current)/test-results-red" \
-  --grep 'Task 4.7|settlement|margin'
+  --grep 'Task 4.7|settlement|margin' \
+  |& tee "$TASK47_UI_RED_LOG"
+TASK47_UI_RED_STATUS="${PIPESTATUS[0]}"
+set -e
+test "$TASK47_BACKEND_RED_STATUS" -ne 0
+test "$TASK47_UI_RED_STATUS" -ne 0
+grep -E 'FAILED|ERROR' "$TASK47_BACKEND_RED_LOG"
+grep -E 'failed|error' "$TASK47_UI_RED_LOG"
 ```
 
 Expected: backend FAIL on missing settlement reason/status propagation and UI FAIL because the fixture/API cannot yet produce the reviewed states safely.
@@ -511,6 +525,7 @@ Update `nui/manager/routers/reports.py` so authoritative money requires effectiv
 - [ ] **Step 6: Run focused backend and UI GREEN**
 
 ```bash
+set -euo pipefail
 python3 -m pytest -q \
   tests/accounting/test_strategy_wallet_api.py \
   tests/test_capital_summary_core_projection.py \
@@ -584,6 +599,7 @@ git commit -m "test(accounting): bind task47 repair release inputs"
 - [ ] **Step 6: Run clean committed-head manifest gates**
 
 ```bash
+set -euo pipefail
 STRATEGIES_REPO=/home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/task47-entry-intent-settlement \
   bash scripts/test-accounting-release.sh --check-planned phase4
 STRATEGIES_REPO=/home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/task47-entry-intent-settlement \
@@ -604,10 +620,15 @@ Expected: both PASS at exact clean heads; no Docker build. A failure is correcte
 - [ ] **Step 1: Create an external durable command ledger and verify clean heads**
 
 ```bash
+set -euo pipefail
 NT_TASK47=/home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement
 STRATEGIES_TASK47=/home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/task47-entry-intent-settlement
 if [[ -e /tmp/task47-offline-verification.current ]]; then
   FAILED_TASK47_LEDGER="$(cat /tmp/task47-offline-verification.current)"
+  case "$FAILED_TASK47_LEDGER" in
+    /tmp/task47-offline-verification.*) ;;
+    *) exit 1 ;;
+  esac
   test -d "$FAILED_TASK47_LEDGER"
   mv /tmp/task47-offline-verification.current \
     "$FAILED_TASK47_LEDGER/restart-pointer-$(date -u +%Y%m%dT%H%M%S.%NZ).txt"
@@ -616,7 +637,6 @@ test ! -e /tmp/task47-offline-verification.current
 TASK47_LEDGER="$(mktemp -d /tmp/task47-offline-verification.XXXXXXXX)"
 printf '%s\n' "$TASK47_LEDGER" > /tmp/task47-offline-verification.current
 PS4='+ $(date -u +%Y-%m-%dT%H:%M:%S.%NZ) cwd=$PWD command: '
-set -euo pipefail
 set -x
 exec > >(tee "$TASK47_LEDGER/session.log") 2>&1
 git -C "$NT_TASK47" status --porcelain=v1 --untracked-files=all | tee "$TASK47_LEDGER/nt-status-before.log"
@@ -773,12 +793,45 @@ End the persistent Steps 1–7 shell so `session.log` is closed and flushed. In 
 Create `docs/sys_docs/_forensics/accounting/phase4/2026-11-20-task47-offline-repair-verification.md` with exact source heads, every command/result/log SHA, screenshot inventory/hash, immutable hashes, explicit no-reference-image status, and the continuing runtime blockers. Stage only the handoff and complete indexed raw bundle, then commit:
 
 ```bash
+set -euo pipefail
 TASK47_LEDGER="$(cat /tmp/task47-offline-verification.current)"
+case "$TASK47_LEDGER" in
+  /tmp/task47-offline-verification.*) ;;
+  *) exit 1 ;;
+esac
 test -d "$TASK47_LEDGER"
 TASK47_BUNDLE=docs/sys_docs/_forensics/accounting/phase4/task47-offline-repair-verification
 test ! -e "$TASK47_BUNDLE"
-# Copy the closed raw ledger byte-for-byte, then create/review index.json and the handoff with apply_patch.
 cp -a -- "$TASK47_LEDGER" "$TASK47_BUNDLE"
+diff -qr --exclude=index.json -- "$TASK47_LEDGER" "$TASK47_BUNDLE"
+```
+
+Now create `index.json` and the Markdown handoff with `apply_patch`; review both. Then validate and commit in a fresh fail-fast shell:
+
+```bash
+set -euo pipefail
+TASK47_LEDGER="$(cat /tmp/task47-offline-verification.current)"
+case "$TASK47_LEDGER" in
+  /tmp/task47-offline-verification.*) ;;
+  *) exit 1 ;;
+esac
+TASK47_BUNDLE=docs/sys_docs/_forensics/accounting/phase4/task47-offline-repair-verification
+test -d "$TASK47_LEDGER"
+test -d "$TASK47_BUNDLE"
+diff -qr --exclude=index.json -- "$TASK47_LEDGER" "$TASK47_BUNDLE"
+test -f "$TASK47_BUNDLE/index.json"
+python3 - "$TASK47_BUNDLE" <<'PY'
+import hashlib, json, pathlib, sys
+bundle = pathlib.Path(sys.argv[1])
+index = json.loads((bundle / "index.json").read_text())
+records = {record["local_file"]: record for record in index["records"]}
+actual = {str(path.relative_to(bundle)) for path in bundle.rglob("*") if path.is_file() and path.name != "index.json"}
+assert set(records) == actual
+for relative, record in records.items():
+    data = (bundle / relative).read_bytes()
+    assert record["bytes"] == len(data)
+    assert record["sha256"] == hashlib.sha256(data).hexdigest()
+PY
 git add \
   docs/sys_docs/_forensics/accounting/phase4/2026-11-20-task47-offline-repair-verification.md \
   docs/sys_docs/_forensics/accounting/phase4/task47-offline-repair-verification
