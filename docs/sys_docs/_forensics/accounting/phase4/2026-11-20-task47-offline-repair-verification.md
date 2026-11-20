@@ -12,9 +12,9 @@ Scope: offline source verification only; no image build, migration, deploy, rest
 - Phase4 build-input tree SHA256: `bbec80e16a24ae017f439883b7378e28cf0d5bb6e7632bfcb35eab7bfe22280c`
 - Persistent verification interval: `2026-11-20T14:20:09.894714794Z` through `2026-11-20T14:51:11.757194002Z`
 - Raw bundle: `task47-offline-repair-verification/`
-- Bundle index SHA256 before documentation commit: `acbac313d26ac4d88d1405100284375163da0f6ff05950c0772f3a47a0ccf73d`
+- Corrected bundle index SHA256: `560ff9d641defd3ed2db7042b34e5ffa20b3b64537357b4eed89608a6b111df6`
 - Bundle inventory: 38 indexed non-index files plus `index.json`; 726,933 bytes at handoff creation.
-- `index.json` records every raw file's semantic role, command/section, UTC timing basis, cwd, exit status, byte count, and SHA256.
+- `index.json` records every raw file's semantic role, command/section, UTC timing basis, cwd, exit status, byte count, and SHA256. Every record is chronologically valid (`started_at_utc <= completed_at_utc`); matching xtrace sections provide actual starts, while two sub-millisecond pipeline cases use the next xtrace event as an explicitly labeled conservative completion bound.
 
 ## Verification results
 
