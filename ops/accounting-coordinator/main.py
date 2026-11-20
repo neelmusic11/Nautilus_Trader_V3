@@ -411,6 +411,7 @@ class ObservationCoordinator:
         self.strategy_accounting_mode = strategy_accounting_mode
         self._risk_timezone_initialized = False
         self._leader = False
+        self._cycle_settlement_block_reason = None
 
     def _publish(self, state, pool_id=None, epoch_id=None, reason=None, **evidence):
         self.repository.publish_component_state(
@@ -419,13 +420,23 @@ class ObservationCoordinator:
         )
 
     def _degraded(self, pool_id, pool_state, reason, epoch_id=None):
-        self.repository.mark_pool_state(pool_id, pool_state, reason)
+        settlement_reason = self._cycle_settlement_block_reason
+        self.repository.mark_pool_state(
+            pool_id,
+            "INELIGIBLE" if settlement_reason is not None else pool_state,
+            settlement_reason or reason,
+        )
         self._publish(
-            "DEGRADED", pool_id=pool_id, epoch_id=epoch_id, reason=reason
+            "DEGRADED", pool_id=pool_id, epoch_id=epoch_id, reason=reason,
+            strategy_display_eligible=(
+                False if settlement_reason is not None else None
+            ),
+            strategy_display_block_reason=settlement_reason,
         )
         return "stale"
 
     def run_once(self) -> str:
+        self._cycle_settlement_block_reason = None
         if not self._leader:
             self._leader = self.repository.try_acquire_leader(self.pool_key)
         if not self._leader:
@@ -435,6 +446,28 @@ class ObservationCoordinator:
                 self.repository, self.risk_timezone,
             )
             self._risk_timezone_initialized = True
+
+        if self.ledger_mode is not None and self.pool_kind == "FUTURES":
+            existing_pool_id = self.repository.pool_id(self.pool_key)
+            existing_epoch = (
+                self.repository.active_epoch(existing_pool_id)
+                if existing_pool_id is not None else None
+            )
+            if existing_pool_id is not None and existing_epoch is not None:
+                expiry = (
+                    self.repository.materialize_futures_source_settlement_expiry(
+                        pool_id=existing_pool_id, epoch_id=existing_epoch.id,
+                    )
+                )
+                if expiry is not None and expiry.effective_status == "BROKEN":
+                    self._cycle_settlement_block_reason = (
+                        expiry.block_reason
+                        or "source settlement deadline expired"
+                    )
+                    self.repository.mark_pool_state(
+                        existing_pool_id, "INELIGIBLE",
+                        self._cycle_settlement_block_reason,
+                    )
 
         observation = self.fetch_account()
         if observation is None:
@@ -593,6 +626,7 @@ class ObservationCoordinator:
                 requests=funding_rate_requests, fetch=self.fetch_funding_rates,
             )
         attribution_status = None
+        settlement_result = None
         if self.ledger_mode is not None and ledger_ready:
             if self.pool_kind != "FUTURES":
                 raise RuntimeError("Spot pool requires the Spot coordinator adapter")
@@ -653,11 +687,10 @@ class ObservationCoordinator:
                     income_watermark_ms=end_ms,
                     lag_ms=max(0, end_ms - observation.fetched_at_ms),
                     strategy_display_eligible=(
-                        attribution_status.authoritative_display_eligible
-                        if attribution_status is not None else None
+                        False if attribution_status is not None else None
                     ),
                     strategy_display_block_reason=(
-                        attribution_status.block_reason
+                        "immutable baseline evidence incomplete"
                         if attribution_status is not None else None
                     ),
                 )
@@ -672,20 +705,20 @@ class ObservationCoordinator:
             signed_readback_at = datetime.fromtimestamp(
                 observation.fetched_at_ms / 1000, tz=timezone.utc
             )
-            reconciliation_id = self.repository.record_reconciliation(
-                epoch_id=epoch_id, currency="USDT", asset="USDT",
-                source_snapshot_id=snapshot_id,
-                expected_amount=result.expected_wallet,
-                observed_amount=result.observed_wallet,
-                source_fresh_at=signed_readback_at,
-                evidence_watermark=rebuilt.content_hash if hasattr(rebuilt, "content_hash") else rebuilt.canonical_bytes().hex(),
-                status=result.status,
-                entry_authorization_enabled=(
-                    self.ledger_mode == "active" and not result.blocked
-                    and epoch.state == "ACTIVE"
-                ),
-                projection_verified=projection_verified,
+            settlement_result = (
+                self.repository.record_futures_reconciliation_with_settlement(
+                    epoch_id=epoch_id, currency="USDT", asset="USDT",
+                    source_snapshot_id=snapshot_id,
+                    projection_assertion=result.expected_wallet,
+                    source_fresh_at=signed_readback_at,
+                    income_covered_through=covered_through,
+                    requested_authorization=(
+                        self.ledger_mode == "active" and epoch.state == "ACTIVE"
+                    ),
+                    projection_verified=projection_verified,
+                )
             )
+            reconciliation_id = settlement_result.reconciliation_run_id
             self.repository.sweep_expired_symbol_risk_configuration_leases(
                 pool_key=self.pool_key,
             )
@@ -720,13 +753,42 @@ class ObservationCoordinator:
                     reconciliation_run_id=reconciliation_id,
                 )
             self.repository.mark_pool_state(
-                pool_id, "INELIGIBLE" if result.blocked else "ELIGIBLE",
-                None if not result.blocked else "ledger reconciliation difference",
+                pool_id,
+                (
+                    "ELIGIBLE"
+                    if settlement_result.effective_status == "HEALTHY"
+                    else "INELIGIBLE"
+                ),
+                (
+                    None
+                    if settlement_result.effective_status == "HEALTHY"
+                    else settlement_result.block_reason
+                    or "Futures source settlement unavailable"
+                ),
             )
         else:
             self.repository.mark_pool_state(
                 pool_id, "RECONSTRUCTING", "approved reconstruction incomplete"
             )
+        if attribution_status is None:
+            strategy_display_eligible = None
+            strategy_display_block_reason = None
+        elif settlement_result is None:
+            strategy_display_eligible = False
+            strategy_display_block_reason = (
+                "Futures source settlement unavailable"
+            )
+        elif settlement_result.effective_status != "HEALTHY":
+            strategy_display_eligible = False
+            strategy_display_block_reason = (
+                settlement_result.block_reason
+                or "Futures source settlement unavailable"
+            )
+        else:
+            strategy_display_eligible = (
+                attribution_status.authoritative_display_eligible
+            )
+            strategy_display_block_reason = attribution_status.block_reason
         self._publish(
             "RUNNING",
             pool_id=pool_id,
@@ -735,14 +797,8 @@ class ObservationCoordinator:
             last_account_read_ms=observation.fetched_at_ms,
             income_watermark_ms=end_ms,
             lag_ms=max(0, end_ms - observation.fetched_at_ms),
-            strategy_display_eligible=(
-                attribution_status.authoritative_display_eligible
-                if attribution_status is not None else None
-            ),
-            strategy_display_block_reason=(
-                attribution_status.block_reason
-                if attribution_status is not None else None
-            ),
+            strategy_display_eligible=strategy_display_eligible,
+            strategy_display_block_reason=strategy_display_block_reason,
         )
         return "leader"
 
@@ -1228,7 +1284,7 @@ class SpotObservationCoordinator:
         signed_readback_at = datetime.fromtimestamp(
             observation.fetched_at_ms / 1000, tz=timezone.utc
         )
-        reconciliation_id = self.repository.record_reconciliation(
+        reconciliation_id = self.repository.record_spot_reconciliation(
             epoch_id=epoch_id, currency="USDT", asset="USDT",
             source_snapshot_id=snapshot_id, expected_amount=result.expected_usdt,
             observed_amount=result.observed_usdt,

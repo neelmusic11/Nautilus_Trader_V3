@@ -974,6 +974,10 @@ class FakeRepository:
         self.calls.append(("leader", pool_key))
         return self.leader
 
+    def pool_id(self, pool_key):
+        self.calls.append(("pool_id", pool_key))
+        return "pool-id"
+
     def initialize_risk_timezone(self, requested_timezone):
         self.calls.append(("timezone", requested_timezone))
         return {
@@ -990,6 +994,12 @@ class FakeRepository:
     def active_epoch(self, pool_id):
         self.calls.append(("epoch", pool_id))
         return self.epoch
+
+    def materialize_futures_source_settlement_expiry(
+        self, *, pool_id, epoch_id,
+    ):
+        self.calls.append(("settlement_expiry", pool_id, epoch_id))
+        return None
 
     def ensure_approved_epoch(self, pool_id):
         self.calls.append(("ensure_epoch", pool_id))
@@ -1036,6 +1046,9 @@ class LedgerFakeRepository(FakeRepository):
         self.reconciliations = []
         self.spot_sources = {}
         self.income_sources = {}
+        self.last_observation = None
+        self.settlement_result = None
+        self.materialized_expiry = None
 
     def approved_active_epoch(self, pool_id, *, pool_kind):
         self.calls.append(("approved_active_epoch", pool_id, pool_kind))
@@ -1050,6 +1063,7 @@ class LedgerFakeRepository(FakeRepository):
 
     def persist_account_snapshot(self, *args, **kwargs):
         super().persist_account_snapshot(*args, **kwargs)
+        self.last_observation = args[2]
         return 41
 
     def persist_income_batch(self, **kwargs):
@@ -1075,12 +1089,85 @@ class LedgerFakeRepository(FakeRepository):
         return tuple(self.journal.values())
 
     def record_reconciliation(self, **kwargs):
+        self.calls.append(("legacy_reconciliation", kwargs))
+        self.reconciliations.append(kwargs)
+        return "legacy-reconciliation-id"
+
+    def record_spot_reconciliation(self, **kwargs):
         self.calls.append((
-            "reconciliation", kwargs["source_fresh_at"],
+            "spot_reconciliation", kwargs["source_fresh_at"],
             kwargs["source_snapshot_id"],
         ))
         self.reconciliations.append(kwargs)
-        return "reconciliation-id"
+        return "spot-reconciliation-id"
+
+    def record_futures_reconciliation_with_settlement(self, **kwargs):
+        self.calls.append((
+            "futures_reconciliation", kwargs["source_fresh_at"],
+            kwargs["source_snapshot_id"], kwargs["income_covered_through"],
+        ))
+        if self.settlement_result is not None:
+            result = self.settlement_result
+        else:
+            observation = self.last_observation
+            expected = kwargs["projection_assertion"]
+            observed = observation.wallet_balance
+            difference = observed - expected
+            expected_margin = expected + observation.total_unrealized_profit
+            observed_margin = observation.total_margin_balance
+            margin_difference = observed_margin - expected_margin
+            contradiction = (
+                observed_margin
+                != observed + observation.total_unrealized_profit
+                or difference != margin_difference
+            )
+            if contradiction:
+                status = "BROKEN"
+                reason = "signed margin evidence contradicts wallet state"
+            elif difference == 0 and margin_difference == 0:
+                status = "HEALTHY"
+                reason = None
+            else:
+                status = "STALE"
+                reason = "source settlement evidence pending"
+            result = repository.FuturesSettlementResult(
+                reconciliation_run_id="futures-reconciliation-id",
+                effective_status=status,
+                settlement_window_id=(
+                    "settlement-window-id" if status != "HEALTHY" else None
+                ),
+                first_seen_at=(kwargs["source_fresh_at"] if status != "HEALTHY" else None),
+                deadline_at=None,
+                effective_expired=status == "BROKEN",
+                block_reason=reason,
+                entry_authorization_enabled=(
+                    kwargs["requested_authorization"] and status == "HEALTHY"
+                ),
+                expected_amount=expected,
+                observed_amount=observed,
+                difference=difference,
+                expected_margin=expected_margin,
+                observed_margin=observed_margin,
+                margin_difference=margin_difference,
+                evidence_watermark=observation.raw_payload_hash,
+            )
+        self.reconciliations.append({
+            **kwargs,
+            "status": result.effective_status,
+            "entry_authorization_enabled": result.entry_authorization_enabled,
+            "expected_amount": result.expected_amount,
+            "observed_amount": result.observed_amount,
+            "evidence_watermark": result.evidence_watermark,
+            "block_reason": result.block_reason,
+            "reconciliation_run_id": result.reconciliation_run_id,
+        })
+        return result
+
+    def materialize_futures_source_settlement_expiry(
+        self, *, pool_id, epoch_id,
+    ):
+        self.calls.append(("settlement_expiry", pool_id, epoch_id))
+        return self.materialized_expiry
 
     def reconcile_symbol_risk_configuration_leases(
         self, *, pool_id, epoch_id, signed_readback_at,
@@ -1120,6 +1207,32 @@ class LedgerFakeRepository(FakeRepository):
 
     def load_spot_sources(self, _epoch_id):
         return tuple(self.spot_sources.values())
+
+
+def _futures_settlement_result(
+    *, status: str, reason: str | None, authorization: bool = False,
+    run_id: str = "db-futures-run",
+) -> repository.FuturesSettlementResult:
+    expected = Decimal("100")
+    observed = Decimal("100") if status == "HEALTHY" else Decimal("101")
+    difference = observed - expected
+    return repository.FuturesSettlementResult(
+        reconciliation_run_id=run_id,
+        effective_status=status,
+        settlement_window_id=None if status == "HEALTHY" else "window-id",
+        first_seen_at=None,
+        deadline_at=None,
+        effective_expired=status == "BROKEN",
+        block_reason=reason,
+        entry_authorization_enabled=authorization,
+        expected_amount=expected,
+        observed_amount=observed,
+        difference=difference,
+        expected_margin=expected,
+        observed_margin=observed,
+        margin_difference=difference,
+        evidence_watermark="account-hash",
+    )
 
 
 def test_passive_follower_makes_no_signed_reads():
@@ -1247,7 +1360,7 @@ def test_shadow_ledger_cycle_is_reachable_replay_safe_and_records_snapshot_recon
     ]) == 2
     first_reconciliation = next(
         index for index, call in enumerate(repo.calls)
-        if call[0] == "reconciliation"
+        if call[0] == "futures_reconciliation"
     )
     first_lease_release = next(
         index for index, call in enumerate(repo.calls)
@@ -1268,6 +1381,208 @@ def test_shadow_ledger_cycle_is_reachable_replay_safe_and_records_snapshot_recon
     assert len([call for call in repo.calls if call[0] == "rebuild"]) == 4
     assert not any(call[0] == "ensure_epoch" for call in repo.calls)
     assert ("state", "ELIGIBLE", None) in repo.calls
+
+
+def test_futures_materializes_expiry_before_account_io_and_preserves_reason():
+    repo = LedgerFakeRepository()
+    repo.materialized_expiry = repository.FuturesSettlementExpiryResult(
+        reconciliation_run_id="expired-run",
+        effective_status="BROKEN",
+        settlement_window_id="expired-window",
+        deadline_at=datetime(2026, 11, 20, 0, 0, tzinfo=timezone.utc),
+        block_reason="source settlement deadline expired",
+    )
+
+    def unavailable_account():
+        repo.calls.append(("external_account",))
+        return None
+
+    coordinator = main.ObservationCoordinator(
+        repository=repo, account_namespace="acct", pool_key="pool",
+        ledger_mode="shadow", pool_kind="FUTURES",
+        fetch_account=unavailable_account,
+        fetch_account_identity=lambda: pytest.fail("identity read must not occur"),
+        fetch_income=lambda **_: pytest.fail("income read must not occur"),
+    )
+
+    assert coordinator.run_once() == "stale"
+    assert repo.calls.index(
+        ("settlement_expiry", "pool-id", "ledger-epoch")
+    ) < repo.calls.index(("external_account",))
+    assert (
+        "state", "INELIGIBLE", "source settlement deadline expired"
+    ) in repo.calls
+    assert repo.calls[-2][0] == "state"
+    assert repo.calls[-2][1:] == (
+        "INELIGIBLE", "source settlement deadline expired",
+    )
+
+
+def test_futures_materialized_expiry_survives_income_outage():
+    repo = LedgerFakeRepository()
+    repo.materialized_expiry = repository.FuturesSettlementExpiryResult(
+        reconciliation_run_id="expired-run",
+        effective_status="BROKEN",
+        settlement_window_id="expired-window",
+        deadline_at=datetime(2026, 11, 20, 0, 0, tzinfo=timezone.utc),
+        block_reason="source settlement deadline expired",
+    )
+    cutoff_ms = int(repository.APPROVED_RECONSTRUCTION_CUTOFF.timestamp() * 1000)
+    coordinator = main.ObservationCoordinator(
+        repository=repo, account_namespace="acct", pool_key="pool",
+        ledger_mode="shadow", pool_kind="FUTURES",
+        fetch_account=lambda: _account(
+            wallet_balance=Decimal("100"), total_margin_balance=Decimal("100"),
+            total_unrealized_profit=Decimal("0"),
+            source_event_time_ms=cutoff_ms + 9_000,
+            fetched_at_ms=cutoff_ms + 9_500,
+        ),
+        fetch_account_identity=lambda: _identity(fetched_at_ms=cutoff_ms + 9_600),
+        fetch_income=lambda **_: None,
+        clock_ms=lambda: cutoff_ms + 10_000,
+        stale_after_ms=1_000_000_000,
+    )
+
+    assert coordinator.run_once() == "stale"
+    assert repo.calls[-2][0] == "state"
+    assert repo.calls[-2][1:] == (
+        "INELIGIBLE", "source settlement deadline expired",
+    )
+    assert repo.reconciliations == []
+
+
+@pytest.mark.parametrize(
+    ("status", "reason", "eligible"),
+    (
+        ("STALE", "source settlement evidence pending", False),
+        ("BROKEN", "signed margin evidence contradicts wallet state", False),
+        ("HEALTHY", None, True),
+    ),
+)
+def test_futures_display_requires_healthy_settlement_and_attribution(
+    status, reason, eligible,
+):
+    repo = LedgerFakeRepository()
+    repo.settlement_result = _futures_settlement_result(
+        status=status, reason=reason,
+    )
+    cutoff_ms = int(repository.APPROVED_RECONSTRUCTION_CUTOFF.timestamp() * 1000)
+    coordinator = main.ObservationCoordinator(
+        repository=repo, account_namespace="acct", pool_key="pool",
+        ledger_mode="shadow", pool_kind="FUTURES",
+        strategy_accounting_mode="shadow",
+        fetch_account=lambda: _account(
+            wallet_balance=Decimal("100"), total_margin_balance=Decimal("100"),
+            total_unrealized_profit=Decimal("0"),
+            source_event_time_ms=cutoff_ms + 9_000,
+            fetched_at_ms=cutoff_ms + 9_500,
+        ),
+        fetch_account_identity=lambda: _identity(fetched_at_ms=cutoff_ms + 9_600),
+        fetch_income=lambda **_: [], clock_ms=lambda: cutoff_ms + 10_000,
+        stale_after_ms=1_000_000_000,
+    )
+
+    assert coordinator.run_once() == "leader"
+    component = [call[1] for call in repo.calls if call[0] == "component"][-1]
+    assert component["strategy_display_eligible"] is eligible
+    assert component["strategy_display_block_reason"] == (
+        None if eligible else reason
+    )
+    assert (
+        "state", "ELIGIBLE" if eligible else "INELIGIBLE", reason
+    ) in repo.calls
+    assert repo.reconciliations[-1]["reconciliation_run_id"] == "db-futures-run"
+    assert not any(call[0] == "legacy_reconciliation" for call in repo.calls)
+
+
+def test_futures_display_requires_attribution_after_healthy_settlement(monkeypatch):
+    class IncompleteAttribution:
+        authoritative_display_eligible = False
+        block_reason = "nonzero HOUSE/UNATTRIBUTED strategy economics"
+
+    monkeypatch.setattr(
+        main, "attribution_readiness", lambda _events: IncompleteAttribution(),
+    )
+    repo = LedgerFakeRepository()
+    repo.settlement_result = _futures_settlement_result(
+        status="HEALTHY", reason=None,
+    )
+    cutoff_ms = int(repository.APPROVED_RECONSTRUCTION_CUTOFF.timestamp() * 1000)
+    coordinator = main.ObservationCoordinator(
+        repository=repo, account_namespace="acct", pool_key="pool",
+        ledger_mode="shadow", pool_kind="FUTURES",
+        strategy_accounting_mode="shadow",
+        fetch_account=lambda: _account(
+            wallet_balance=Decimal("100"), total_margin_balance=Decimal("100"),
+            total_unrealized_profit=Decimal("0"),
+            source_event_time_ms=cutoff_ms + 9_000,
+            fetched_at_ms=cutoff_ms + 9_500,
+        ),
+        fetch_account_identity=lambda: _identity(fetched_at_ms=cutoff_ms + 9_600),
+        fetch_income=lambda **_: [], clock_ms=lambda: cutoff_ms + 10_000,
+        stale_after_ms=1_000_000_000,
+    )
+
+    assert coordinator.run_once() == "leader"
+    component = [call[1] for call in repo.calls if call[0] == "component"][-1]
+    assert component["strategy_display_eligible"] is False
+    assert component["strategy_display_block_reason"] == (
+        "nonzero HOUSE/UNATTRIBUTED strategy economics"
+    )
+
+
+def test_futures_daily_baseline_uses_protected_settlement_run_id():
+    class BaselineRepository(LedgerFakeRepository):
+        def record_daily_baseline(self, **kwargs):
+            self.calls.append(("daily_baseline", kwargs))
+
+    repo = BaselineRepository()
+    repo.settlement_result = _futures_settlement_result(
+        status="HEALTHY", reason=None, run_id="authoritative-db-run",
+    )
+    cutoff_ms = int(repository.APPROVED_RECONSTRUCTION_CUTOFF.timestamp() * 1000)
+    coordinator = main.ObservationCoordinator(
+        repository=repo, account_namespace="acct", pool_key="pool",
+        ledger_mode="shadow", pool_kind="FUTURES",
+        fetch_account=lambda: _account(
+            wallet_balance=Decimal("100"), total_margin_balance=Decimal("100"),
+            total_unrealized_profit=Decimal("0"),
+            source_event_time_ms=cutoff_ms + 9_000,
+            fetched_at_ms=cutoff_ms + 9_500,
+        ),
+        fetch_account_identity=lambda: _identity(fetched_at_ms=cutoff_ms + 9_600),
+        fetch_income=lambda **_: [], clock_ms=lambda: cutoff_ms + 10_000,
+        stale_after_ms=1_000_000_000,
+    )
+
+    assert coordinator.run_once() == "leader"
+    daily = [call[1] for call in repo.calls if call[0] == "daily_baseline"][-1]
+    assert daily["reconciliation_run_id"] == "authoritative-db-run"
+
+
+def test_spot_coordinator_uses_spot_reconciliation_wrapper():
+    repo = LedgerFakeRepository()
+    cutoff_ms = int(repository.APPROVED_RECONSTRUCTION_CUTOFF.timestamp() * 1000)
+    coordinator = main.SpotObservationCoordinator(
+        repository=repo, account_namespace="acct", pool_key="spot-pool",
+        ledger_mode="shadow", markets=(("BTCUSDT", "BTC", "USDT"),),
+        fetch_symbol_universe=lambda: (("BTCUSDT", "BTC", "USDT", "TRADING"),),
+        fetch_account=lambda: SpotAccountObservation(
+            account_uid=123456789,
+            source="binance_api_v3_account", asset="USDT",
+            usdt_free=Decimal("100"), usdt_locked=Decimal("0"), inventory=(),
+            source_event_time_ms=cutoff_ms + 9_000,
+            fetched_at_ms=cutoff_ms + 9_500,
+            raw_payload_hash="spot-wrapper-snapshot",
+        ),
+        fetch_trades=lambda **_: [], fetch_deposits=lambda **_: [],
+        fetch_withdrawals=lambda **_: [], fetch_transfers=lambda **_: [],
+        clock_ms=lambda: cutoff_ms + 10_000,
+    )
+
+    assert coordinator.run_once() == "leader"
+    assert any(call[0] == "spot_reconciliation" for call in repo.calls)
+    assert not any(call[0] == "legacy_reconciliation" for call in repo.calls)
 
 
 def test_captured_income_conflict_never_advances_accounting(monkeypatch):
@@ -2746,7 +3061,7 @@ def test_spot_symbol_sweep_is_bounded_round_robin_and_covers_non_usdt_quotes():
     ]) == 2
     first_reconciliation = next(
         index for index, call in enumerate(repo.calls)
-        if call[0] == "reconciliation"
+        if call[0] == "spot_reconciliation"
     )
     first_expiry_sweep = next(
         index for index, call in enumerate(repo.calls)
