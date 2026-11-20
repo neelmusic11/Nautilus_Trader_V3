@@ -83,6 +83,31 @@ def test_revision_019_locks_exact_signatures_and_acl_lifecycle() -> None:
         assert fragment in source
 
 
+def test_revision_019_binds_each_definer_to_owner_search_path_and_private_acl() -> None:
+    source = _source()
+    signatures = (
+        "record_spot_account_reconciliation_run(uuid,text,text,bigint,numeric,numeric,timestamptz,text,text,boolean)",
+        "record_futures_account_reconciliation_with_settlement(uuid,text,text,bigint,numeric,timestamptz,timestamptz,boolean)",
+        "advance_accounting_ingestion_watermark(uuid,uuid,text,timestamptz,timestamptz,text)",
+        "materialize_futures_source_settlement_expiry(uuid,uuid)",
+    )
+    for signature in signatures:
+        assert (
+            f"{signature} OWNER accounting_owner SECURITY DEFINER "
+            "SET search_path=pg_catalog,public,pg_temp"
+        ) in source
+        assert (
+            f"REVOKE ALL ON FUNCTION public.{signature} FROM "
+            "PUBLIC,accounting_ingest,accounting_coordinator,"
+            "accounting_manager,strategy_user"
+        ) in source
+    assert (
+        "_effective_futures_source_settlement_state_019(uuid,uuid) "
+        "OWNER accounting_owner SECURITY DEFINER "
+        "SET search_path=pg_catalog,public,pg_temp"
+    ) in source
+
+
 def test_revision_014_015_016_remain_byte_immutable() -> None:
     for relative, expected_sha256 in IMMUTABLE_MIGRATIONS.items():
         actual = hashlib.sha256((ROOT / relative).read_bytes()).hexdigest()

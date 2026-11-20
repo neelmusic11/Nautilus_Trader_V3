@@ -46,6 +46,15 @@ CONTRACT_MARKERS = (
     "DOWNGRADE RESTORE record_account_reconciliation_run(uuid,text,text,bigint,numeric,numeric,timestamptz,text,text,boolean) OWNER accounting_owner EXECUTE accounting_ingest",
     "DOWNGRADE RESTORE GRANT SELECT,INSERT,UPDATE ON public.accounting_ingestion_watermarks TO accounting_ingest",
     "DOWNGRADE RESTORE EXACT READER DEFINITIONS OWNERS ACLS BEFORE DROPPING EFFECTIVE HELPER",
+    "record_spot_account_reconciliation_run(uuid,text,text,bigint,numeric,numeric,timestamptz,text,text,boolean) OWNER accounting_owner SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp",
+    "REVOKE ALL ON FUNCTION public.record_spot_account_reconciliation_run(uuid,text,text,bigint,numeric,numeric,timestamptz,text,text,boolean) FROM PUBLIC,accounting_ingest,accounting_coordinator,accounting_manager,strategy_user",
+    "record_futures_account_reconciliation_with_settlement(uuid,text,text,bigint,numeric,timestamptz,timestamptz,boolean) OWNER accounting_owner SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp",
+    "REVOKE ALL ON FUNCTION public.record_futures_account_reconciliation_with_settlement(uuid,text,text,bigint,numeric,timestamptz,timestamptz,boolean) FROM PUBLIC,accounting_ingest,accounting_coordinator,accounting_manager,strategy_user",
+    "advance_accounting_ingestion_watermark(uuid,uuid,text,timestamptz,timestamptz,text) OWNER accounting_owner SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp",
+    "REVOKE ALL ON FUNCTION public.advance_accounting_ingestion_watermark(uuid,uuid,text,timestamptz,timestamptz,text) FROM PUBLIC,accounting_ingest,accounting_coordinator,accounting_manager,strategy_user",
+    "materialize_futures_source_settlement_expiry(uuid,uuid) OWNER accounting_owner SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp",
+    "REVOKE ALL ON FUNCTION public.materialize_futures_source_settlement_expiry(uuid,uuid) FROM PUBLIC,accounting_ingest,accounting_coordinator,accounting_manager,strategy_user",
+    "_effective_futures_source_settlement_state_019(uuid,uuid) OWNER accounting_owner SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp",
 )
 
 
