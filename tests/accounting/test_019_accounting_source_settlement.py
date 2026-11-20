@@ -1536,25 +1536,53 @@ def test_live_terminal_regression_rejects_distinct_older_evidence(
             assert rejected[2] == pending[2]
             assert rejected[6] == "source settlement evidence regressed"
             assert rejected[7] is False
+            assert rejected[8:15] == broken[8:15]
             cur.execute(
                 """
-                SELECT count(*),count(*) FILTER(WHERE status='BROKEN')
-                  FROM public.account_reconciliation_runs
-                 WHERE pool_id=%s AND epoch_id=%s
-                   AND operation_kind='RECONCILIATION'
+                SELECT run.expected_amount,run.observed_amount,
+                       run.observed_amount-run.expected_amount,
+                       run.expected_amount+snapshot.total_unrealized_profit,
+                       snapshot.total_margin_balance,
+                       snapshot.total_margin_balance-(
+                         run.expected_amount+snapshot.total_unrealized_profit),
+                       run.evidence_watermark,snapshot.raw_payload_hash
+                  FROM public.account_reconciliation_runs run
+                  JOIN public.venue_account_snapshots snapshot
+                    ON snapshot.id=run.source_snapshot_id
+                   AND snapshot.pool_id=run.pool_id
+                 WHERE run.id=%s
                 """,
-                (pool_id, epoch_id),
+                (rejected[0],),
             )
-            assert cur.fetchone() == (2, 1)
+            authoritative = cur.fetchone()
+            assert authoritative[:7] == rejected[8:15]
+            assert authoritative[6] == authoritative[7]
             cur.execute(
                 """
-                SELECT count(*),count(*) FILTER(WHERE state='PENDING')
-                  FROM public.accounting_source_settlement_windows
-                 WHERE pool_id=%s AND epoch_id=%s
+                SELECT
+                  (SELECT count(*)
+                     FROM public.account_reconciliation_runs
+                    WHERE pool_id=%s AND epoch_id=%s
+                      AND operation_kind='RECONCILIATION'),
+                  (SELECT count(*)
+                     FROM public.account_reconciliation_runs
+                    WHERE pool_id=%s AND epoch_id=%s
+                      AND operation_kind='RECONCILIATION'
+                      AND status='BROKEN'),
+                  count(*),count(*) FILTER(WHERE state='PENDING')
+                FROM public.accounting_source_settlement_windows
+                WHERE pool_id=%s AND epoch_id=%s
                 """,
-                (pool_id, epoch_id),
+                (
+                    pool_id,
+                    epoch_id,
+                    pool_id,
+                    epoch_id,
+                    pool_id,
+                    epoch_id,
+                ),
             )
-            assert cur.fetchone() == (1, 0)
+            assert cur.fetchone() == (2, 1, 1, 0)
 
 
 def test_live_exact_and_first_contradiction_decisions_are_idempotent(

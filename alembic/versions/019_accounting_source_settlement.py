@@ -582,6 +582,7 @@ DECLARE
  source_watermark public.accounting_ingestion_watermarks%ROWTYPE;
  source_snapshot public.venue_account_snapshots%ROWTYPE;
  terminal_anchor_snapshot public.venue_account_snapshots%ROWTYPE;
+ terminal_decision_snapshot public.venue_account_snapshots%ROWTYPE;
  pending public.accounting_source_settlement_windows%ROWTYPE;
  replay_window public.accounting_source_settlement_windows%ROWTYPE;
  latest_decision public.account_reconciliation_runs%ROWTYPE;
@@ -591,7 +592,7 @@ DECLARE
  v_journal_token text; v_now timestamptz; v_status text; v_reason text;
  v_authorize boolean; v_window_id uuid; v_first timestamptz; v_deadline timestamptz;
  v_expired boolean:=FALSE; v_contradiction boolean; v_regression boolean:=FALSE;
- v_has_pending boolean:=FALSE;
+ v_has_pending boolean:=FALSE; v_has_terminal_floor boolean:=FALSE;
  v_pool_id uuid;
  v_run uuid;
 BEGIN
@@ -685,8 +686,15 @@ BEGIN
     FROM public.venue_account_snapshots snapshot
     WHERE snapshot.id=replay_window.latest_snapshot_id
      AND snapshot.pool_id=domain_pool.id AND snapshot.epoch_id=p_epoch_id;
+    IF FOUND THEN
+     SELECT snapshot.* INTO terminal_decision_snapshot
+     FROM public.venue_account_snapshots snapshot
+     WHERE snapshot.id=terminal_decision.source_snapshot_id
+      AND snapshot.pool_id=domain_pool.id AND snapshot.epoch_id=p_epoch_id;
+     v_has_terminal_floor:=FOUND;
+    END IF;
    END IF;
-   IF FOUND AND (
+   IF v_has_terminal_floor AND (
     source_snapshot.fetched_at<terminal_anchor_snapshot.fetched_at
     OR source_watermark.cursor_event_time<
        replay_window.latest_income_covered_through
@@ -699,10 +707,15 @@ BEGIN
     first_seen_at:=replay_window.first_seen_at;
     deadline_at:=replay_window.deadline_at; effective_expired:=TRUE;
     block_reason:=replay_window.terminal_block_reason;
-    entry_authorization_enabled:=FALSE; expected_amount:=v_expected;
-    observed_amount:=v_observed; difference:=v_difference;
-    expected_margin:=v_expected_margin; observed_margin:=v_observed_margin;
-    margin_difference:=v_margin_difference;
+    entry_authorization_enabled:=FALSE;
+    expected_amount:=terminal_decision.expected_amount;
+    observed_amount:=terminal_decision.observed_amount;
+    difference:=observed_amount-expected_amount;
+    expected_margin:=expected_amount+
+      terminal_decision_snapshot.total_unrealized_profit;
+    observed_margin:=terminal_decision_snapshot.total_margin_balance;
+    margin_difference:=observed_margin-expected_margin;
+    evidence_watermark:=terminal_decision.evidence_watermark;
     RETURN NEXT; RETURN;
    END IF;
   END IF;
