@@ -411,6 +411,7 @@ class ObservationCoordinator:
         self.strategy_accounting_mode = strategy_accounting_mode
         self._risk_timezone_initialized = False
         self._leader = False
+        self._cycle_settlement_effective_status = None
         self._cycle_settlement_block_reason = None
 
     def _publish(self, state, pool_id=None, epoch_id=None, reason=None, **evidence):
@@ -420,10 +421,15 @@ class ObservationCoordinator:
         )
 
     def _degraded(self, pool_id, pool_state, reason, epoch_id=None):
+        settlement_status = self._cycle_settlement_effective_status
         settlement_reason = self._cycle_settlement_block_reason
         self.repository.mark_pool_state(
             pool_id,
-            "INELIGIBLE" if settlement_reason is not None else pool_state,
+            (
+                "STALE" if settlement_status == "STALE"
+                else "INELIGIBLE" if settlement_reason is not None
+                else pool_state
+            ),
             settlement_reason or reason,
         )
         self._publish(
@@ -436,6 +442,7 @@ class ObservationCoordinator:
         return "stale"
 
     def run_once(self) -> str:
+        self._cycle_settlement_effective_status = None
         self._cycle_settlement_block_reason = None
         if not self._leader:
             self._leader = self.repository.try_acquire_leader(self.pool_key)
@@ -459,13 +466,21 @@ class ObservationCoordinator:
                         pool_id=existing_pool_id, epoch_id=existing_epoch.id,
                     )
                 )
-                if expiry is not None and expiry.effective_status == "BROKEN":
+                if expiry is not None and expiry.effective_status != "HEALTHY":
+                    self._cycle_settlement_effective_status = (
+                        expiry.effective_status
+                    )
                     self._cycle_settlement_block_reason = (
                         expiry.block_reason
-                        or "source settlement deadline expired"
+                        or "Futures source settlement unavailable"
                     )
                     self.repository.mark_pool_state(
-                        existing_pool_id, "INELIGIBLE",
+                        existing_pool_id,
+                        (
+                            "STALE"
+                            if expiry.effective_status == "STALE"
+                            else "INELIGIBLE"
+                        ),
                         self._cycle_settlement_block_reason,
                     )
 
@@ -755,8 +770,8 @@ class ObservationCoordinator:
             self.repository.mark_pool_state(
                 pool_id,
                 (
-                    "ELIGIBLE"
-                    if settlement_result.effective_status == "HEALTHY"
+                    "ELIGIBLE" if settlement_result.effective_status == "HEALTHY"
+                    else "STALE" if settlement_result.effective_status == "STALE"
                     else "INELIGIBLE"
                 ),
                 (

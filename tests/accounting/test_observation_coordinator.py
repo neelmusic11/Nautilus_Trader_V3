@@ -1451,6 +1451,50 @@ def test_futures_materialized_expiry_survives_income_outage():
     assert repo.reconciliations == []
 
 
+@pytest.mark.parametrize("outage", ("account", "income"))
+def test_futures_pending_settlement_survives_source_outage(outage):
+    repo = LedgerFakeRepository()
+    repo.materialized_expiry = repository.FuturesSettlementExpiryResult(
+        reconciliation_run_id=None,
+        effective_status="STALE",
+        settlement_window_id="pending-window",
+        deadline_at=datetime(2026, 11, 20, 0, 3, tzinfo=timezone.utc),
+        block_reason="source settlement evidence pending",
+    )
+    cutoff_ms = int(repository.APPROVED_RECONSTRUCTION_CUTOFF.timestamp() * 1000)
+    coordinator = main.ObservationCoordinator(
+        repository=repo, account_namespace="acct", pool_key="pool",
+        ledger_mode="shadow", pool_kind="FUTURES",
+        fetch_account=(
+            (lambda: None)
+            if outage == "account"
+            else lambda: _account(
+                wallet_balance=Decimal("100"),
+                total_margin_balance=Decimal("100"),
+                total_unrealized_profit=Decimal("0"),
+                source_event_time_ms=cutoff_ms + 9_000,
+                fetched_at_ms=cutoff_ms + 9_500,
+            )
+        ),
+        fetch_account_identity=lambda: _identity(fetched_at_ms=cutoff_ms + 9_600),
+        fetch_income=lambda **_: None,
+        clock_ms=lambda: cutoff_ms + 10_000,
+        stale_after_ms=1_000_000_000,
+    )
+
+    assert coordinator.run_once() == "stale"
+    states = [call for call in repo.calls if call[0] == "state"]
+    assert states[-1] == (
+        "state", "STALE", "source settlement evidence pending",
+    )
+    component = [call[1] for call in repo.calls if call[0] == "component"][-1]
+    assert component["strategy_display_eligible"] is False
+    assert component["strategy_display_block_reason"] == (
+        "source settlement evidence pending"
+    )
+    assert repo.reconciliations == []
+
+
 @pytest.mark.parametrize(
     ("status", "reason", "eligible"),
     (
@@ -1488,9 +1532,12 @@ def test_futures_display_requires_healthy_settlement_and_attribution(
     assert component["strategy_display_block_reason"] == (
         None if eligible else reason
     )
-    assert (
-        "state", "ELIGIBLE" if eligible else "INELIGIBLE", reason
-    ) in repo.calls
+    expected_pool_state = (
+        "ELIGIBLE" if status == "HEALTHY"
+        else "STALE" if status == "STALE"
+        else "INELIGIBLE"
+    )
+    assert ("state", expected_pool_state, reason) in repo.calls
     assert repo.reconciliations[-1]["reconciliation_run_id"] == "db-futures-run"
     assert not any(call[0] == "legacy_reconciliation" for call in repo.calls)
 
