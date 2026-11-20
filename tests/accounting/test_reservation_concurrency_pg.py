@@ -59,21 +59,65 @@ def _reconcile(
     source_fresh_at="2026-10-28 00:00:01+00", asset="USDT",
     entry_authorization=True, status="HEALTHY", evidence_watermark=None,
 ):
-    if evidence_watermark is None:
-        cursor.execute(
-            "SELECT raw_payload_hash FROM venue_account_snapshots WHERE id=%s",
-            (snapshot_id,),
-        )
-        evidence_watermark = cursor.fetchone()[0]
     cursor.execute(
-        "SELECT public.record_account_reconciliation_run("
-        "%s,'USDT',%s,%s,%s,%s,%s,%s,%s,%s)",
+        "SELECT p.id,p.pool_kind,e.cutoff_at,e.baseline_wallet,"
+        "s.wallet_balance,s.raw_payload_hash "
+        "FROM accounting_epochs e JOIN accounting_pools p ON p.id=e.pool_id "
+        "JOIN venue_account_snapshots s ON s.id=%s AND s.epoch_id=e.id "
+        "WHERE e.id=%s",
+        (snapshot_id, epoch_id),
+    )
+    pool_id, pool_kind, cutoff_at, baseline, signed_wallet, signed_hash = (
+        cursor.fetchone()
+    )
+    evidence_watermark = evidence_watermark or signed_hash
+    if pool_kind == "SPOT":
+        cursor.execute("SET ROLE accounting_ingest")
+        cursor.execute(
+            "SELECT public.record_spot_account_reconciliation_run("
+            "%s,'USDT',%s,%s,%s,%s,%s,%s,%s,%s)",
+            (
+                epoch_id, asset, snapshot_id, Decimal(expected), Decimal(observed),
+                source_fresh_at, evidence_watermark, status, entry_authorization,
+            ),
+        )
+        value = cursor.fetchone()[0]
+        cursor.execute("RESET ROLE")
+        return value
+
+    assert Decimal(observed) == Decimal(signed_wallet)
+    if baseline is None:
+        cursor.execute(
+            "SELECT COALESCE(sum(amount) FILTER(WHERE event_type<>"
+            "'OPENING_ALLOCATION' AND currency='USDT' AND asset='USDT'),0) "
+            "FROM accounting_journal_events WHERE epoch_id=%s",
+            (epoch_id,),
+        )
+        movement = Decimal(cursor.fetchone()[0])
+        cursor.execute(
+            "UPDATE accounting_epochs SET baseline_wallet=%s,"
+            "baseline_snapshot_id=%s,baseline_source_hash=%s WHERE id=%s",
+            (Decimal(expected) - movement, snapshot_id, signed_hash, epoch_id),
+        )
+    cursor.execute("SET ROLE accounting_ingest")
+    cursor.execute(
+        "SELECT * FROM public.advance_accounting_ingestion_watermark("
+        "%s,%s,'binance_fapi_v1_income',%s,%s,'reservation-test')",
+        (pool_id, epoch_id, source_fresh_at, cutoff_at),
+    )
+    cursor.fetchone()
+    cursor.execute(
+        "SELECT * FROM public.record_futures_account_reconciliation_with_settlement("
+        "%s,'USDT',%s,%s,%s,%s,%s,%s)",
         (
-            epoch_id, asset, snapshot_id, Decimal(expected), Decimal(observed),
-            source_fresh_at, evidence_watermark, status, entry_authorization,
+            epoch_id, asset, snapshot_id, Decimal(expected), source_fresh_at,
+            source_fresh_at, entry_authorization,
         ),
     )
-    return cursor.fetchone()[0]
+    result = cursor.fetchone()
+    cursor.execute("RESET ROLE")
+    assert result[1] == status
+    return result[0]
 
 
 def _entry_intent(
@@ -232,15 +276,23 @@ def _persist_signed_reconciliation(
     snapshot_id = writer.persist_account_snapshot(
         str(pool_id), str(epoch_id), observation, freshness_state="FRESH",
     )
-    writer.record_reconciliation(
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT cursor_event_time FROM accounting_ingestion_watermarks "
+            "WHERE pool_id=%s AND epoch_id=%s "
+            "AND source_endpoint='binance_fapi_v1_income'",
+            (pool_id, epoch_id),
+        )
+        income_covered_through = cursor.fetchone()[0]
+    writer.record_futures_reconciliation_with_settlement(
         epoch_id=str(epoch_id), currency="USDT", asset="USDT",
         source_snapshot_id=snapshot_id,
-        expected_amount=expected_amount, observed_amount=observed_amount,
+        projection_assertion=expected_amount,
         source_fresh_at=datetime.fromtimestamp(
             observation.fetched_at_ms / 1000, tz=timezone.utc,
         ),
-        evidence_watermark=observation.raw_payload_hash,
-        status="HEALTHY", entry_authorization_enabled=entry_authorization,
+        income_covered_through=income_covered_through,
+        requested_authorization=entry_authorization,
         projection_verified=True,
     )
     result = writer.reconcile_capital_reservations(
@@ -2113,7 +2165,7 @@ def _recoverable_orphan_authority_case(cursor, label):
     )
     writer_at = datetime.now(timezone.utc).isoformat()
     writer_snapshot_id = _snapshot(
-        cursor, pool_id, epoch_id, f"{label}-writer", wallet="500",
+        cursor, pool_id, epoch_id, f"{label}-writer", wallet="501",
         fetched_at=writer_at,
         raw_payload={
             "open_orders": [],
@@ -2136,7 +2188,7 @@ def _write_orphan_recovery_authority(cursor, writer, case):
     if writer == "reconciliation":
         _reconcile(
             cursor, case["epoch_id"], case["writer_snapshot_id"],
-            expected="500", observed="500", source_fresh_at=case["writer_at"],
+            expected="500", observed="501", source_fresh_at=case["writer_at"],
             status="STALE", entry_authorization=False,
         )
     elif writer == "pool":
@@ -8870,13 +8922,21 @@ def test_live_signed_reconciliation_releases_lease_through_repository_after_rest
     snapshot_id = writer.persist_account_snapshot(
         str(pool_id), str(epoch_id), observation, freshness_state="FRESH",
     )
-    writer.record_reconciliation(
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT cursor_event_time FROM accounting_ingestion_watermarks "
+            "WHERE pool_id=%s AND epoch_id=%s "
+            "AND source_endpoint='binance_fapi_v1_income'",
+            (pool_id, epoch_id),
+        )
+        income_covered_through = cursor.fetchone()[0]
+    writer.record_futures_reconciliation_with_settlement(
         epoch_id=str(epoch_id), currency="USDT", asset="USDT",
         source_snapshot_id=snapshot_id,
-        expected_amount=Decimal("500"), observed_amount=Decimal("500"),
+        projection_assertion=Decimal("500"),
         source_fresh_at=signed_readback_at,
-        evidence_watermark=observation.raw_payload_hash,
-        status="HEALTHY", entry_authorization_enabled=False,
+        income_covered_through=income_covered_through,
+        requested_authorization=False,
         projection_verified=True,
     )
     assert writer.reconcile_symbol_risk_configuration_leases(

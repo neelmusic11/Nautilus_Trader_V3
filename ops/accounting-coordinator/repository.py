@@ -150,6 +150,34 @@ class PersistedIncomeSource:
         return getattr(self.value, name)
 
 
+@dataclass(frozen=True)
+class FuturesSettlementResult:
+    reconciliation_run_id: str
+    effective_status: str
+    settlement_window_id: str | None
+    first_seen_at: datetime | None
+    deadline_at: datetime | None
+    effective_expired: bool
+    block_reason: str | None
+    entry_authorization_enabled: bool
+    expected_amount: Decimal
+    observed_amount: Decimal
+    difference: Decimal
+    expected_margin: Decimal
+    observed_margin: Decimal
+    margin_difference: Decimal
+    evidence_watermark: str
+
+
+@dataclass(frozen=True)
+class FuturesSettlementExpiryResult:
+    reconciliation_run_id: str | None
+    effective_status: str
+    settlement_window_id: str | None
+    deadline_at: datetime | None
+    block_reason: str | None
+
+
 class AccountingRepository:
     """Narrow single-connection repository owned by the elected writer."""
 
@@ -1948,7 +1976,7 @@ class AccountingRepository:
             for row in event_rows
         )
 
-    def record_reconciliation(
+    def record_spot_reconciliation(
         self, *, epoch_id: str, currency: str, asset: str,
         source_snapshot_id: int, expected_amount: Decimal,
         observed_amount: Decimal, source_fresh_at: datetime,
@@ -1961,7 +1989,7 @@ class AccountingRepository:
             with self.connection.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT public.record_account_reconciliation_run(
+                    SELECT public.record_spot_account_reconciliation_run(
                         %s,%s,%s,%s,%s,%s,%s,%s,%s,%s
                     )::text
                     """,
@@ -1973,8 +2001,83 @@ class AccountingRepository:
                 )
                 row = cur.fetchone()
                 if row is None:
-                    raise RuntimeError("protected reconciliation returned no run")
+                    raise RuntimeError("protected Spot reconciliation returned no run")
                 return str(row[0])
+
+    def record_futures_reconciliation_with_settlement(
+        self, *, epoch_id: str, currency: str, asset: str,
+        source_snapshot_id: int, projection_assertion: Decimal,
+        source_fresh_at: datetime, income_covered_through: datetime,
+        requested_authorization: bool, projection_verified: bool,
+    ) -> FuturesSettlementResult:
+        if not projection_verified:
+            raise RuntimeError("projection rebuild was not verified")
+        with self.connection:
+            with self.connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT * FROM
+                     public.record_futures_account_reconciliation_with_settlement(
+                        %s,%s,%s,%s,%s,%s,%s,%s
+                     )
+                    """,
+                    (
+                        epoch_id, currency, asset, source_snapshot_id,
+                        projection_assertion, source_fresh_at,
+                        income_covered_through, requested_authorization,
+                    ),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise RuntimeError(
+                        "protected Futures reconciliation returned no result"
+                    )
+                return FuturesSettlementResult(
+                    reconciliation_run_id=str(row[0]),
+                    effective_status=str(row[1]),
+                    settlement_window_id=(
+                        str(row[2]) if row[2] is not None else None
+                    ),
+                    first_seen_at=row[3],
+                    deadline_at=row[4],
+                    effective_expired=bool(row[5]),
+                    block_reason=(str(row[6]) if row[6] is not None else None),
+                    entry_authorization_enabled=bool(row[7]),
+                    expected_amount=Decimal(row[8]),
+                    observed_amount=Decimal(row[9]),
+                    difference=Decimal(row[10]),
+                    expected_margin=Decimal(row[11]),
+                    observed_margin=Decimal(row[12]),
+                    margin_difference=Decimal(row[13]),
+                    evidence_watermark=str(row[14]),
+                )
+
+    def materialize_futures_source_settlement_expiry(
+        self, *, pool_id: str, epoch_id: str,
+    ) -> FuturesSettlementExpiryResult | None:
+        with self.connection:
+            with self.connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT * FROM
+                     public.materialize_futures_source_settlement_expiry(%s,%s)
+                    """,
+                    (pool_id, epoch_id),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    return None
+                return FuturesSettlementExpiryResult(
+                    reconciliation_run_id=(
+                        str(row[0]) if row[0] is not None else None
+                    ),
+                    effective_status=str(row[1]),
+                    settlement_window_id=(
+                        str(row[2]) if row[2] is not None else None
+                    ),
+                    deadline_at=row[3],
+                    block_reason=(str(row[4]) if row[4] is not None else None),
+                )
 
     def mark_pool_state(
         self, pool_id: str | None, state: str, reason: str | None = None
