@@ -61,7 +61,7 @@
 - NT: `/home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement`
 - Strategies: `/home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/task47-entry-intent-settlement`
 
-- [ ] **Step 1: Prove branch/worktree targets are absent**
+- [x] **Step 1: Prove branch/worktree targets are absent**
 
 Immediately after the reviewer returns CLEAN, write that exact reviewed NT commit to `/tmp/task47-reviewed-plan-head` and record the reviewer verdict beside it. This external lock is created after review to avoid a self-referential commit hash. Every Task 0 block must compare the integration worktree to the locked hash before acting.
 
@@ -78,7 +78,7 @@ test -z "$(git branch --list codex/task47-entry-intent-settlement)"
 test -z "$(git -C /home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/binance-accounting-phase4-integration branch --list codex/task47-entry-intent-settlement)"
 ```
 
-- [ ] **Step 2: Create both worktrees from exact reviewed commits**
+- [x] **Step 2: Create both worktrees from exact reviewed commits**
 
 ```bash
 set -euo pipefail
@@ -96,7 +96,7 @@ git -C /home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/binance-a
   0aa85dae7a3764c57eda2b80b9249b105c8dabec
 ```
 
-- [ ] **Step 3: Prove complete cleanliness and record immutable baselines**
+- [x] **Step 3: Prove complete cleanliness and record immutable baselines**
 
 ```bash
 set -euo pipefail
@@ -108,7 +108,7 @@ git -C /home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/task47-en
 
 Expected: both status commands emit nothing. Record heads, tree hashes, and immutable revision 014/015/016 Git-object and SHA256 baselines in the external execution ledger. Do not copy any protected forensic files or `test-results/` into the new worktrees.
 
-- [ ] **Step 4: Run focused clean-baseline tests before feature work**
+- [x] **Step 4: Run focused clean-baseline tests before feature work**
 
 From the fresh NT worktree:
 
@@ -151,7 +151,7 @@ After every task commit, stop with both implementation worktrees clean. Reuse th
 - Create: `tests/accounting/test_019_accounting_source_settlement.py`
 - Test: `tests/accounting/test_release_lane.py`
 
-- [ ] **Step 1: Write static tests for exact revision identity and API surface**
+- [x] **Step 1: Write static tests for exact revision identity and API surface**
 
 Assert revision/down-revision, immutable 014/015/016 hashes, exact function signatures, fixed search paths, private/public grants, generic legacy rename/revoke, direct watermark DML revoke, three reader replacements, and downgrade restoration strings.
 
@@ -170,23 +170,23 @@ def test_revision_019_declares_split_reconciliation_and_watermark_authority():
         assert fragment in source
 ```
 
-- [ ] **Step 2: Run the static test and witness RED**
+- [x] **Step 2: Run the static test and witness RED**
 
 Run: `python3 -m pytest -q tests/accounting/test_019_accounting_source_settlement.py -x`
 
 Expected: FAIL because revision 019 does not exist.
 
-- [ ] **Step 3: Add the minimal revision scaffold**
+- [x] **Step 3: Add the minimal revision scaffold**
 
 Create the migration with only revision metadata and named SQL constants/functions sufficient for import; do not implement behavior yet.
 
-- [ ] **Step 4: Re-run the static slice**
+- [x] **Step 4: Re-run the static slice**
 
 Run: `python3 -m pytest -q tests/accounting/test_019_accounting_source_settlement.py -x`
 
 Expected: the API-name test passes; behavioral tests remain absent.
 
-- [ ] **Step 5: Commit the contract scaffold**
+- [x] **Step 5: Commit the contract scaffold**
 
 ```bash
 git add alembic/versions/019_accounting_source_settlement.py tests/accounting/test_019_accounting_source_settlement.py
@@ -201,21 +201,21 @@ git commit -m "test(accounting): define task47 settlement contract"
 - Modify: `ops/accounting-coordinator/repository.py`
 - Modify: `tests/accounting/test_observation_coordinator.py`
 
-- [ ] **Step 1: Add disposable-PostgreSQL RED cases**
+- [x] **Step 1: Add disposable-PostgreSQL RED cases**
 
 Cover exact pool/epoch association, Futures endpoint, signed Spot symbol registry and endpoint allowlist, NULL/infinity/future/before-cutoff/overlap-after-cursor, blank/oversized revision, cursor/overlap regression, cross-domain calls, direct DML denial, Futures identity at/before cursor, and Spot identity NULL. Snapshot the watermark before each invalid call and assert byte-for-byte equality afterward.
 
-- [ ] **Step 2: Run writer tests and witness RED**
+- [x] **Step 2: Run writer tests and witness RED**
 
 Run: `python3 -m pytest -q tests/accounting/test_019_accounting_source_settlement.py -k 'watermark' -x`
 
 Expected: FAIL because the writer/grants do not exist.
 
-- [ ] **Step 3: Implement the six-argument SECURITY DEFINER writer**
+- [x] **Step 3: Implement the six-argument SECURITY DEFINER writer**
 
 The implementation must acquire `lock_accounting_pool_epoch` before watermark-row access, capture `clock_timestamp()` server-side, reject invalid/regressing input, derive only the bounded Futures cursor identity, preserve Spot NULL identity, and return the committed row.
 
-- [ ] **Step 4: Replace repository direct watermark DML**
+- [x] **Step 4: Replace repository direct watermark DML**
 
 Add one private repository helper and call it from `persist_income_batch`, `persist_spot_batch`, and `advance_spot_watermarks`. Preserve the surrounding transaction and source-event conflict checks.
 
@@ -230,13 +230,13 @@ def _advance_ingestion_watermark(self, cur, *, pool_id, epoch_id, endpoint,
     return cur.fetchone()
 ```
 
-- [ ] **Step 5: Run writer and repository GREEN**
+- [x] **Step 5: Run writer and repository GREEN**
 
 Run: `python3 -m pytest -q tests/accounting/test_019_accounting_source_settlement.py tests/accounting/test_observation_coordinator.py -k 'watermark or persist_income_batch or persist_spot_batch'`
 
 Expected: PASS; no direct runtime watermark DML remains in repository code.
 
-- [ ] **Step 6: Commit the writer seam**
+- [x] **Step 6: Commit the writer seam**
 
 ```bash
 git add alembic/versions/019_accounting_source_settlement.py ops/accounting-coordinator/repository.py tests/accounting/test_019_accounting_source_settlement.py tests/accounting/test_observation_coordinator.py
@@ -251,31 +251,31 @@ git commit -m "fix(accounting): serialize ingestion watermarks"
 - Modify: `tests/accounting/test_019_accounting_source_settlement.py`
 - Modify: `tests/accounting/test_reservation_concurrency_pg.py`
 
-- [ ] **Step 1: Add REDs for API/grants/no-window behavior**
+- [x] **Step 1: Add REDs for API/grants/no-window behavior**
 
 Prove direct generic/private Futures calls fail, Spot wrapper returns a run ID unchanged, no-window/no-run is `RECONSTRUCTING`, initial exact tie is `HEALTHY`, and a forged expected amount or stale watermark is rejected.
 
-- [ ] **Step 2: Add REDs for settlement and margin transitions**
+- [x] **Step 2: Add REDs for settlement and margin transitions**
 
 Cover first coherent lag -> PENDING/STALE; repeated lag preserves deadline; aligned income -> RESOLVED/HEALTHY; deadline -> EXPIRED/BROKEN; wallet tie with margin mismatch -> immediate closed EXPIRED/BROKEN; PENDING then contradiction -> no open row and exact contradiction reason.
 
-- [ ] **Step 3: Add REDs for reconciliation row compatibility**
+- [x] **Step 3: Add REDs for reconciliation row compatibility**
 
 Assert `evidence_watermark == locked_snapshot.raw_payload_hash`, symbol-risk lease succeeds after exact healthy settlement, and expiry reuses the same signed snapshot evidence while remaining authorization false.
 
-- [ ] **Step 4: Add SQL-vs-Python expected-wallet differential REDs**
+- [x] **Step 4: Add SQL-vs-Python expected-wallet differential REDs**
 
 In real disposable PostgreSQL, seed the same baseline/journal into the SQL projection and the existing Python ledger oracle. Compare exact Decimal expected wallet for baseline-only, income, correction, and reclassification cases. Include reordered journal insertion and prove the server function uses the final locked durable classification rather than caller input.
 
-- [ ] **Step 5: Add concurrency REDs before production code**
+- [x] **Step 5: Add concurrency REDs before production code**
 
 Barrier-test journal append, income reclassification, existing-row watermark update, and two simultaneous coordinators against reconciliation in both commit orders. Assert the later operation blocks then consumes newest committed state, no deadlock, exactly one open settlement window, one resolution/expiry transition, and no partial/duplicate reconciliation.
 
-- [ ] **Step 6: Add full upgrade/downgrade lifecycle REDs**
+- [x] **Step 6: Add full upgrade/downgrade lifecycle REDs**
 
 Before upgrade, capture catalog/behavior for all three replaced readers, the legacy reconciliation API name/signature/owner/ACL, and the watermark table owner/ACL including `accounting_ingest` DML. After upgrade verify replacements, protected writer/new objects, legacy split/revokes, and direct DML denial. Downgrade with no settlement evidence and assert exact pre-019 definitions, owners, ACLs, dependencies, API name, and watermark DML grant are restored; separately assert downgrade refuses when evidence exists.
 
-- [ ] **Step 7: Run every database RED before production implementation**
+- [x] **Step 7: Run every database RED before production implementation**
 
 ```bash
 python3 -m pytest -q \
@@ -287,15 +287,15 @@ python3 -m pytest -q \
 
 Expected: FAIL on missing table/functions.
 
-- [ ] **Step 8: Implement the migration behavior minimally**
+- [x] **Step 8: Implement the migration behavior minimally**
 
 Implement the table/constraints/index, server expected-wallet helper, generic legacy rename/revoke, Spot wrapper, Futures function, effective reader, expiry materializer, and the three exact reader replacements. The Futures function owns status; callers cannot pass it. It reads the locked watermark/snapshot, computes expected wallet/margin, validates signed margin identity, and returns `reconciliation_run_id` plus all reviewed state fields.
 
-- [ ] **Step 9: Implement typed repository methods**
+- [x] **Step 9: Implement typed repository methods**
 
 Replace `record_reconciliation` with `record_spot_reconciliation` and `record_futures_reconciliation_with_settlement`; add a frozen result dataclass and `materialize_futures_source_settlement_expiry`.
 
-- [ ] **Step 10: Run the complete database GREEN**
+- [x] **Step 10: Run the complete database GREEN**
 
 ```bash
 python3 -m pytest -q \
@@ -306,14 +306,14 @@ python3 -m pytest -q \
 
 Expected: PASS with real disposable PostgreSQL.
 
-- [ ] **Step 11: Commit the database state machine**
+- [x] **Step 11: Commit the database state machine**
 
 ```bash
 git add alembic/versions/019_accounting_source_settlement.py ops/accounting-coordinator/repository.py tests/accounting/test_019_accounting_source_settlement.py tests/accounting/test_reservation_concurrency_pg.py
 git commit -m "feat(accounting): add bounded source settlement"
 ```
 
-- [ ] **Step 12: Run per-task reviews**
+- [x] **Step 12: Run per-task reviews**
 
 At the exact clean commit, request specification conformance review, then quality/security review. Any finding receives a new RED/GREEN commit and re-runs Steps 10–12; never amend.
 
@@ -328,27 +328,27 @@ At the exact clean commit, request specification conformance review, then qualit
 - Modify: `ops/accounting-coordinator/repository.py`
 - Modify: `tests/accounting/test_observation_coordinator.py`
 
-- [ ] **Step 1: Write coordinator REDs**
+- [x] **Step 1: Write coordinator REDs**
 
 Add tests for cycle-start expiry before external fetch; account outage; income outage; no-new-snapshot; restart after deadline; exact run ID passed to daily baseline; Spot wrapper unchanged; pending/expired/margin reasons; and display eligibility equal to `settlement HEALTHY AND attribution ready`.
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
 Run: `python3 -m pytest -q tests/accounting/test_observation_coordinator.py -k 'settlement or expiry or display or spot_reconciliation' -x`
 
 Expected: FAIL because `run_once()` still uses generic reconciliation and attribution-only display.
 
-- [ ] **Step 3: Implement minimal coordinator integration**
+- [x] **Step 3: Implement minimal coordinator integration**
 
 Materialize expiry immediately after pool/epoch resolution and before venue I/O. Call the split Futures/Spot methods, use returned authoritative amounts/status/run ID, mark pool state with exact reason precedence, and compute display eligibility only from healthy settlement plus attribution readiness.
 
-- [ ] **Step 4: Run GREEN and core projection parity**
+- [x] **Step 4: Run GREEN and core projection parity**
 
 Run: `python3 -m pytest -q tests/accounting/test_observation_coordinator.py tests/accounting/test_futures_ledger.py`
 
 Expected: PASS; existing pure-Python reconciliation remains a caller assertion/differential oracle.
 
-- [ ] **Step 5: Commit coordinator integration**
+- [x] **Step 5: Commit coordinator integration**
 
 ```bash
 git add ops/accounting-coordinator/main.py ops/accounting-coordinator/repository.py tests/accounting/test_observation_coordinator.py
@@ -363,27 +363,27 @@ git commit -m "fix(accounting): settle delayed futures evidence"
 - Modify: `strategies/shared/strategy_capital.py`
 - Modify: `tests/test_fixed_capital_authorization.py`
 
-- [ ] **Step 1: Write shared-seam REDs**
+- [x] **Step 1: Write shared-seam REDs**
 
 Cover observe with absent/blocked/malformed/fresh authority; exact authority-free payload; no reservation/claim/lease; write failure diagnostic; enforce denial; byte-identical replay; and no replacement client ID.
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
 Run: `python3 -m pytest -q tests/test_fixed_capital_authorization.py -k 'observe and intent' -x`
 
 Expected: FAIL because observe returns before intent on absent authority.
 
-- [ ] **Step 3: Implement one private normalizer/persister**
+- [x] **Step 3: Implement one private normalizer/persister**
 
 Both `record_shadow_entry_intent` and `prepare_fixed_capital_entry` call the helper. Observe catches only evidence-write failure and always returns the original submitted quantity; enforce retains exact fail-closed behavior.
 
-- [ ] **Step 4: Run GREEN**
+- [x] **Step 4: Run GREEN**
 
 Run: `python3 -m pytest -q tests/test_fixed_capital_authorization.py`
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit shared seam**
+- [x] **Step 5: Commit shared seam**
 
 ```bash
 git add strategies/shared/strategy_capital.py tests/test_fixed_capital_authorization.py
@@ -399,21 +399,21 @@ git commit -m "fix(accounting): persist observational entry intent"
 - Modify: `tests/test_strategy_accounting_entry_paths.py`
 - Modify: path-local S4/S5 tests when needed
 
-- [ ] **Step 1: Expand the six-path RED matrix**
+- [x] **Step 1: Expand the six-path RED matrix**
 
 For each S3/S4/S5/S6/S8/S11 entry, capture the submitted order and recorded intent. Assert one stable ID and exact Decimal quantity/notional equality. Include failure before the seam, persistence failure, failure after the seam, fresh observe authority with evaluated quantity different from legacy submission, and enforce approval.
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
 Run: `python3 -m pytest -q tests/test_strategy_accounting_entry_paths.py`
 
 Expected: FAIL on at least the pre-seam attempt and S4/S5 quantity mismatch cases.
 
-- [ ] **Step 3: Make narrow adapter changes one strategy at a time**
+- [x] **Step 3: Make narrow adapter changes one strategy at a time**
 
 Create the client order ID once before observe-only evidence reads, compute the actual quantity/notional before intent, pass those exact values, narrow catch scopes, and submit the same order object. Do not change signals, sizing, leverage, order class, or route behavior.
 
-- [ ] **Step 4: Run each adapter GREEN before moving on**
+- [x] **Step 4: Run each adapter GREEN before moving on**
 
 Run after each path, in this order:
 
@@ -429,7 +429,7 @@ python3 -m pytest -q tests/test_strategy_accounting_entry_paths.py -k 's11'
 
 Expected: selected strategy cases PASS and no duplicate order.
 
-- [ ] **Step 5: Run the complete Strategies boundary**
+- [x] **Step 5: Run the complete Strategies boundary**
 
 Run:
 
@@ -445,7 +445,7 @@ python3 -m pytest -q \
 
 Expected: PASS.
 
-- [ ] **Step 6: Commit six adapters**
+- [x] **Step 6: Commit six adapters**
 
 ```bash
 git add \
@@ -478,19 +478,19 @@ Record the exact Strategies commit; NT release manifests must bind it and no lat
 - Modify: `tests/ui/accounting_strategy_wallets_manager.spec.js`
 - Modify conditionally: manager fixture/source/dist files listed in the file map
 
-- [ ] **Step 1: Write API/core REDs**
+- [x] **Step 1: Write API/core REDs**
 
 Add pending, effective-expired, margin-BROKEN, cold-start healthy, and healthy-but-attribution-incomplete responses. Assert exact reason precedence, `available=false`, null authoritative money, and no runner/YAML fallback.
 
-- [ ] **Step 2: Add four Playwright protocol RED flows before consumer code**
+- [x] **Step 2: Add four Playwright protocol RED flows before consumer code**
 
 Use `verifyWalletFlow` and exact flow names from the spec. Each Portfolio/Account click must capture before+after, reasons must match, all dependent money must be em dashes, and failures must write the next `NNN_error_*` frame.
 
-- [ ] **Step 3: Bootstrap exact Playwright 1.65.0 privately**
+- [x] **Step 3: Bootstrap exact Playwright 1.65.0 privately**
 
 Use a fresh `/tmp` runtime and the audited four ignored root links (`.bin/playwright`, `@playwright/test`, `playwright`, `playwright-core`). Write the exact runtime prefix to `/tmp/task47-playwright-runtime.current`, verify all four links resolve to the same 1.65.0 prefix, and route every Playwright `--output` below the private runtime. Do not change `package.json`, lockfiles, or preserved frontend `node_modules`; never allow the default unignored repository `test-results/` path to materialize.
 
-- [ ] **Step 4: Run backend and UI REDs**
+- [x] **Step 4: Run backend and UI REDs**
 
 ```bash
 set -uo pipefail
@@ -518,11 +518,11 @@ grep -E 'failed|error' "$TASK47_UI_RED_LOG"
 
 Expected: backend FAIL on missing settlement reason/status propagation and UI FAIL because the fixture/API cannot yet produce the reviewed states safely.
 
-- [ ] **Step 5: Implement only the minimal consumer and fixture changes**
+- [x] **Step 5: Implement only the minimal consumer and fixture changes**
 
 Update `nui/manager/routers/reports.py` so authoritative money requires effective settlement `HEALTHY` plus attribution/freshness and exact reason precedence. Add only the deterministic fixture states required by the RED. Change manager JavaScript only if the RED shows the existing unavailable-money rendering accepts an unsafe shape. If JSX changes, rebuild checked-in Babel dist and require byte parity.
 
-- [ ] **Step 6: Run focused backend and UI GREEN**
+- [x] **Step 6: Run focused backend and UI GREEN**
 
 ```bash
 set -euo pipefail
@@ -538,7 +538,7 @@ npx playwright test --config tests/ui/playwright.config.js \
 
 Expected: backend PASS (with only the existing intentional frontend skip, if still present) and focused Playwright PASS with gap-free frames.
 
-- [ ] **Step 7: Run full clean-root UI**
+- [x] **Step 7: Run full clean-root UI**
 
 Remove only `tmp/screenshots/AccountingStrategyWallets`, then run:
 
@@ -546,11 +546,11 @@ Remove only `tmp/screenshots/AccountingStrategyWallets`, then run:
 
 Expected: all tests PASS; inventory equals one unique directory per UI test (excluding request-only tests); zero unexpected error frames. Visually inspect and hash the decisive pending, expired, margin-BROKEN, and attribution-incomplete Portfolio/Account frames.
 
-- [ ] **Step 8: Remove the temporary Playwright shim/runtime**
+- [x] **Step 8: Remove the temporary Playwright shim/runtime**
 
 Confirm all four links, the temp prefix, `/tmp/task47-playwright-runtime.current`, and repository `test-results/` are absent; preserve frontend `node_modules` and screenshot evidence under ignored `tmp/`.
 
-- [ ] **Step 9: Commit consumer/UI proof**
+- [x] **Step 9: Commit consumer/UI proof**
 
 ```bash
 git add \
@@ -569,34 +569,34 @@ Append `tests/ui/manager_db_fixture_server.py` and only the exact manager source
 - Modify: `tests/accounting/test_release_lane.py`
 - Modify: `scripts/test-accounting-release.sh`
 
-- [ ] **Step 1: Write release-contract REDs**
+- [x] **Step 1: Write release-contract REDs**
 
 Require revision 019, repository/coordinator, API/core/UI tests, every changed strategy adapter/shared test, exact final Strategies head, immutable 014/015/016 hashes, and Task 4.7 prebuild commands. Require the currently deployed observation images to remain historical and never be retagged.
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
 Run: `python3 -m pytest -q tests/accounting/test_release_lane.py -k 'task47 or planned or manifest' -x`
 
 Expected: FAIL on stale source hashes/missing revision and tests.
 
-- [ ] **Step 3: Update only exact hashes/lists/commands**
+- [x] **Step 3: Update only exact hashes/lists/commands**
 
 Do not build an image. Add `--check-planned phase4`/`--verify-build-inputs phase4` coverage for final NT and Strategies inputs and the new UI protocol source.
 
-- [ ] **Step 4: Run unit GREEN while the release-contract files are dirty**
+- [x] **Step 4: Run unit GREEN while the release-contract files are dirty**
 
 Run: `python3 -m pytest -q tests/accounting/test_release_lane.py`
 
 Expected: PASS. Do not run the clean-source manifest commands yet; they must reject a tracked dirty tree.
 
-- [ ] **Step 5: Commit release contract**
+- [x] **Step 5: Commit release contract**
 
 ```bash
 git add scripts/test-accounting-release.sh tests/accounting/test_release_lane.py
 git commit -m "test(accounting): bind task47 repair release inputs"
 ```
 
-- [ ] **Step 6: Run clean committed-head manifest gates**
+- [x] **Step 6: Run clean committed-head manifest gates**
 
 ```bash
 set -euo pipefail
@@ -617,7 +617,7 @@ Expected: both PASS at exact clean heads; no Docker build. A failure is correcte
 
 **Execution contract for Steps 1–7:** Run these steps in one persistent Bash PTY/session. Start the session exactly as Step 1 specifies and do not split later code blocks into fresh shells. `set -euo pipefail` makes any failed producer/tee pipeline terminate the session. `set -x` plus the UTC `PS4` records every command, working directory, and timestamp in the raw session transcript. If the session is lost or any command fails, retain the failed ledger; before restarting, move only `/tmp/task47-offline-verification.current` into that failed ledger as `restart-pointer-<UTC>.txt`, then create a fresh unique ledger from Step 1. Never append to or reuse a prior ledger.
 
-- [ ] **Step 1: Create an external durable command ledger and verify clean heads**
+- [x] **Step 1: Create an external durable command ledger and verify clean heads**
 
 ```bash
 set -euo pipefail
@@ -650,7 +650,7 @@ cd "$NT_TASK47"
 
 Expected: both status logs are empty. Record UTC start/completion, cwd, exact command, exit status, bytes, and SHA256 for every following log. Record immutable 014/015/016 Git objects/SHA256 and absence of disposable containers/build clients before testing.
 
-- [ ] **Step 2: Run complete focused Task 4.7 backend gate**
+- [x] **Step 2: Run complete focused Task 4.7 backend gate**
 
 ```bash
 set -o pipefail
@@ -666,7 +666,7 @@ python3 -m pytest -q \
 
 Expected: PASS; only explicitly known historical warnings.
 
-- [ ] **Step 3: Run full accounting with retained output**
+- [x] **Step 3: Run full accounting with retained output**
 
 ```bash
 python3 -m pytest -q tests/accounting |& tee "$TASK47_LEDGER/full-accounting.log"
@@ -674,7 +674,7 @@ python3 -m pytest -q tests/accounting |& tee "$TASK47_LEDGER/full-accounting.log
 
 Expected: PASS with retained exact output and exit status.
 
-- [ ] **Step 4: Run the exact final Strategies suite**
+- [x] **Step 4: Run the exact final Strategies suite**
 
 From `$STRATEGIES_TASK47`:
 
@@ -705,7 +705,7 @@ PYTHONPATH="$STRATEGIES_TASK47" python3 -m pytest -q \
 
 Expected: PASS and the Strategies head/status is unchanged afterward.
 
-- [ ] **Step 5: Run deterministic frontend contracts**
+- [x] **Step 5: Run deterministic frontend contracts**
 
 ```bash
 cd "$NT_TASK47"
@@ -718,7 +718,7 @@ python3 -m pytest -q \
   |& tee "$TASK47_LEDGER/frontend-contracts.log"
 ```
 
-- [ ] **Step 6: Run the full clean-root Playwright protocol and inventory it**
+- [x] **Step 6: Run the full clean-root Playwright protocol and inventory it**
 
 Bootstrap the same audited private Playwright 1.65.0 runtime/four links from Task 7, remove only `tmp/screenshots/AccountingStrategyWallets`, then:
 
@@ -752,7 +752,7 @@ done < "$TASK47_LEDGER/screenshot-flow-dirs.txt"
 
 Expected: 47 Playwright tests PASS, exactly 46 UI flow directories (one request-only test has no flow), 389 PNGs, gap-free numbering, and only the two pre-existing explicitly expected insufficient-capital error frames. Visually inspect and hash the ten-frame pending, expired, margin-BROKEN, and attribution-incomplete flows, including decisive Portfolio and Account frames. No matching external design-reference images exist for these data-state flows; record that explicitly instead of claiming pixel-reference parity. Remove and prove absent all four private links and the temp runtime afterward.
 
-- [ ] **Step 7: Run exact static/default-off/manifest gates**
+- [x] **Step 7: Run exact static/default-off/manifest gates**
 
 ```bash
 NT_REVIEWED_BASE="$(git merge-base HEAD codex/binance-accounting-phase4-integration)"
@@ -794,7 +794,7 @@ test ! -s "$TASK47_LEDGER/strategies-status-after.log"
 
 Recompute and compare immutable 014/015/016 Git-object and SHA256 baselines, prove both tracked/index states clean, and prove no labelled disposable containers/build clients remain. Do not prune or mutate images/cache in this offline source cycle.
 
-- [ ] **Step 8: Commit one documentation-only evidence handoff**
+- [x] **Step 8: Commit one documentation-only evidence handoff**
 
 End the persistent Steps 1–7 shell so `session.log` is closed and flushed. In a new shell, read and validate the unique ledger pointer, create `docs/sys_docs/_forensics/accounting/phase4/task47-offline-repair-verification/`, and copy the complete ledger into it without editing the raw bytes. Create `index.json` covering every non-index file with semantic name, exact command/section, UTC start/completion basis from `session.log`, cwd, exit status, bytes, and SHA256; assert the index has no missing/stale/unhashed local file. Remove `/tmp/task47-offline-verification.current` only after the committed bundle matches the source ledger byte-for-byte.
 
@@ -849,11 +849,11 @@ git commit -m "docs(accounting): record task47 offline repair proof"
 
 Then rerun `git diff --check`, both clean statuses, immutable comparisons, raw-bundle index completeness/SHA validation, `--check-planned phase4`, and `--verify-build-inputs phase4` at the documentation-only head. Any failure is fixed in a separate commit and all these head/provenance gates repeat.
 
-- [ ] **Step 9: Request fresh sequential final reviews**
+- [x] **Step 9: Request fresh sequential final reviews**
 
 First request a full specification review at exact final heads. Only after CLEAN request a quality/security review. Any finding returns to RED/GREEN in a separate no-amend commit and re-runs affected/full gates.
 
-- [ ] **Step 10: Stop before build/deployment**
+- [x] **Step 10: Stop before build/deployment**
 
 Report the reviewed clean source heads, test counts, screenshot evidence, manifest hashes, and remaining rollout blockers. Do not build, migrate, deploy, restart, reset, change modes, or enable enforcement without a separate explicit checkpoint.
 
@@ -861,13 +861,13 @@ Report the reviewed clean source heads, test counts, screenshot evidence, manife
 
 ## Completion checklist
 
-- [ ] Every production change has a witnessed, correctly failing RED first.
-- [ ] No test was weakened to accommodate implementation.
-- [ ] Spot behavior and watermark identity remain unchanged.
-- [ ] Observe submission behavior is unchanged; intent equals actual submitted ID/quantity/notional.
-- [ ] Futures settlement cannot authorize on caller-selected expected/status/watermark.
-- [ ] Margin contradiction, outage, restart, and concurrency paths are fail-closed.
-- [ ] UI screenshot chains are gap-free and show dashes/no fallback.
-- [ ] Revisions 014/015/016 remain byte/object immutable.
-- [ ] Both repositories are clean and exact release manifests pass.
-- [ ] Deployed `4c4a7fd` runtime remains untouched; hourly monitoring continues.
+- [x] Every production change has a witnessed, correctly failing RED first.
+- [x] No test was weakened to accommodate implementation.
+- [x] Spot behavior and watermark identity remain unchanged.
+- [x] Observe submission behavior is unchanged; intent equals actual submitted ID/quantity/notional.
+- [x] Futures settlement cannot authorize on caller-selected expected/status/watermark.
+- [x] Margin contradiction, outage, restart, and concurrency paths are fail-closed.
+- [x] UI screenshot chains are gap-free and show dashes/no fallback.
+- [x] Revisions 014/015/016 remain byte/object immutable.
+- [x] Both repositories are clean and exact release manifests pass.
+- [x] Deployed `4c4a7fd` runtime remains untouched; hourly monitoring continues.
