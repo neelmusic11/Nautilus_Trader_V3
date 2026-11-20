@@ -734,7 +734,7 @@ find tmp/screenshots/AccountingStrategyWallets -mindepth 1 -maxdepth 1 -type d \
 find tmp/screenshots/AccountingStrategyWallets -type f -name '*error*' \
   | sort > "$TASK47_LEDGER/screenshot-error-frames.txt"
 test "$(find tmp/screenshots/AccountingStrategyWallets -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 46
-test "$(find tmp/screenshots/AccountingStrategyWallets -type f -name '*.png' | wc -l)" -eq 381
+test "$(find tmp/screenshots/AccountingStrategyWallets -type f -name '*.png' | wc -l)" -eq 389
 test "$(find tmp/screenshots/AccountingStrategyWallets -type f -name '*error*' | wc -l)" -eq 2
 grep -Fx 'tmp/screenshots/AccountingStrategyWallets/task45_insufficient_house/014_error_insufficient_house.png' \
   "$TASK47_LEDGER/screenshot-error-frames.txt"
@@ -750,7 +750,7 @@ while IFS= read -r flow_dir; do
 done < "$TASK47_LEDGER/screenshot-flow-dirs.txt"
 ```
 
-Expected: 47 Playwright tests PASS, exactly 46 UI flow directories (one request-only test has no flow), 381 PNGs, gap-free numbering, and only the two pre-existing explicitly expected insufficient-capital error frames. Visually inspect and hash the eight-frame pending, expired, margin-BROKEN, and attribution-incomplete flows, including decisive Portfolio and Account frames. No matching external design-reference images exist for these data-state flows; record that explicitly instead of claiming pixel-reference parity. Remove and prove absent all four private links and the temp runtime afterward.
+Expected: 47 Playwright tests PASS, exactly 46 UI flow directories (one request-only test has no flow), 389 PNGs, gap-free numbering, and only the two pre-existing explicitly expected insufficient-capital error frames. Visually inspect and hash the ten-frame pending, expired, margin-BROKEN, and attribution-incomplete flows, including decisive Portfolio and Account frames. No matching external design-reference images exist for these data-state flows; record that explicitly instead of claiming pixel-reference parity. Remove and prove absent all four private links and the temp runtime afterward.
 
 - [ ] **Step 7: Run exact static/default-off/manifest gates**
 
