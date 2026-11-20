@@ -581,6 +581,7 @@ DECLARE
  domain_epoch public.accounting_epochs%ROWTYPE;
  source_watermark public.accounting_ingestion_watermarks%ROWTYPE;
  source_snapshot public.venue_account_snapshots%ROWTYPE;
+ terminal_anchor_snapshot public.venue_account_snapshots%ROWTYPE;
  pending public.accounting_source_settlement_windows%ROWTYPE;
  replay_window public.accounting_source_settlement_windows%ROWTYPE;
  latest_decision public.account_reconciliation_runs%ROWTYPE;
@@ -661,9 +662,10 @@ BEGIN
     OR source_watermark.cursor_event_time<pending.latest_income_covered_through;
  END IF;
 
- -- Identical evidence that already produced a terminal BROKEN run must not
- -- open a fresh settlement interval.  New journal or income evidence is not
- -- identical and therefore proceeds through a new decision below.
+ -- A terminal BROKEN run owns a monotonic source-evidence floor until a
+ -- genuinely newer snapshot or income cursor arrives.  A different payload
+ -- does not make older evidence new, and journal reclassification alone must
+ -- not reopen a bounded source-settlement interval.
  IF NOT v_has_pending THEN
   SELECT run.* INTO terminal_decision
   FROM public.account_reconciliation_runs run
@@ -672,20 +674,26 @@ BEGIN
   ORDER BY run.created_at DESC,run.id DESC LIMIT 1;
   IF FOUND
    AND terminal_decision.status='BROKEN'
-   AND NOT terminal_decision.entry_authorization_enabled
-   AND terminal_decision.source_snapshot_id=p_source_snapshot_id
-   AND terminal_decision.expected_amount=v_expected
-   AND terminal_decision.observed_amount=v_observed
-   AND terminal_decision.source_fresh_at=source_snapshot.fetched_at
-   AND terminal_decision.evidence_watermark=source_snapshot.raw_payload_hash THEN
+   AND NOT terminal_decision.entry_authorization_enabled THEN
    SELECT settlement.* INTO replay_window
    FROM public.accounting_source_settlement_windows settlement
    WHERE settlement.terminal_reconciliation_run_id=terminal_decision.id
     AND settlement.state='EXPIRED'
-    AND settlement.latest_income_covered_through=source_watermark.cursor_event_time
-    AND settlement.latest_journal_state_token=v_journal_token
-   LIMIT 1;
+   LIMIT 1 FOR UPDATE;
    IF FOUND THEN
+    SELECT snapshot.* INTO terminal_anchor_snapshot
+    FROM public.venue_account_snapshots snapshot
+    WHERE snapshot.id=replay_window.latest_snapshot_id
+     AND snapshot.pool_id=domain_pool.id AND snapshot.epoch_id=p_epoch_id;
+   END IF;
+   IF FOUND AND (
+    source_snapshot.fetched_at<terminal_anchor_snapshot.fetched_at
+    OR source_watermark.cursor_event_time<
+       replay_window.latest_income_covered_through
+    OR (source_snapshot.fetched_at=terminal_anchor_snapshot.fetched_at
+        AND source_watermark.cursor_event_time=
+            replay_window.latest_income_covered_through)
+   ) THEN
     reconciliation_run_id:=terminal_decision.id; effective_status:='BROKEN';
     settlement_window_id:=replay_window.id;
     first_seen_at:=replay_window.first_seen_at;

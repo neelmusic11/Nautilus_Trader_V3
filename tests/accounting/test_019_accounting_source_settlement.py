@@ -1439,6 +1439,124 @@ def test_live_settlement_regression_preserves_latest_monotonic_evidence(
         cur.execute("RESET ROLE")
 
 
+def test_live_terminal_regression_rejects_distinct_older_evidence(
+    accounting_pg,  # noqa: F811
+) -> None:
+    _, conn = accounting_pg
+    with conn.cursor() as cur:
+        for suffix, replay_wallet in (("mismatch", "102"), ("exact", "100")):
+            pool_id, epoch_id, now, _, income_cursor = (
+                _seed_futures_settlement_domain(
+                    cur, key=f"task47-terminal-floor-{suffix}"
+                )
+            )
+            cur.execute(
+                "UPDATE public.accounting_pools SET eligibility_state='ELIGIBLE' "
+                "WHERE id=%s",
+                (pool_id,),
+            )
+            cur.execute(
+                "UPDATE public.accounting_epochs SET state='ACTIVE' WHERE id=%s",
+                (epoch_id,),
+            )
+            latest_fetched = now - timedelta(minutes=2)
+            latest_snapshot = _futures_snapshot(
+                cur,
+                pool_id=pool_id,
+                epoch_id=epoch_id,
+                wallet="101",
+                unrealized="0",
+                margin="101",
+                fetched_at=latest_fetched,
+                payload_hash=f"terminal-floor-{suffix}-t10",
+            )
+            cur.execute("SET ROLE accounting_ingest")
+            pending = _reconcile_futures(
+                cur,
+                epoch_id=epoch_id,
+                snapshot_id=latest_snapshot,
+                expected="100",
+                fetched_at=latest_fetched,
+                income_covered_through=income_cursor,
+                authorize=True,
+            )
+            cur.execute("RESET ROLE")
+            assert pending[1] == "STALE"
+
+            regressed_fetched = now - timedelta(minutes=3)
+            regressed_snapshot = _futures_snapshot(
+                cur,
+                pool_id=pool_id,
+                epoch_id=epoch_id,
+                wallet="101",
+                unrealized="0",
+                margin="101",
+                fetched_at=regressed_fetched,
+                payload_hash=f"terminal-floor-{suffix}-t9",
+            )
+            cur.execute("SET ROLE accounting_ingest")
+            broken = _reconcile_futures(
+                cur,
+                epoch_id=epoch_id,
+                snapshot_id=regressed_snapshot,
+                expected="100",
+                fetched_at=regressed_fetched,
+                income_covered_through=income_cursor,
+                authorize=True,
+            )
+            cur.execute("RESET ROLE")
+            assert broken[1] == "BROKEN"
+            assert broken[6] == "source settlement evidence regressed"
+            assert broken[7] is False
+
+            older_fetched = now - timedelta(minutes=4)
+            older_snapshot = _futures_snapshot(
+                cur,
+                pool_id=pool_id,
+                epoch_id=epoch_id,
+                wallet=replay_wallet,
+                unrealized="0",
+                margin=replay_wallet,
+                fetched_at=older_fetched,
+                payload_hash=f"terminal-floor-{suffix}-t8",
+            )
+            cur.execute("SET ROLE accounting_ingest")
+            rejected = _reconcile_futures(
+                cur,
+                epoch_id=epoch_id,
+                snapshot_id=older_snapshot,
+                expected="100",
+                fetched_at=older_fetched,
+                income_covered_through=income_cursor,
+                authorize=True,
+            )
+            cur.execute("RESET ROLE")
+            assert rejected[0] == broken[0]
+            assert rejected[1] == "BROKEN"
+            assert rejected[2] == pending[2]
+            assert rejected[6] == "source settlement evidence regressed"
+            assert rejected[7] is False
+            cur.execute(
+                """
+                SELECT count(*),count(*) FILTER(WHERE status='BROKEN')
+                  FROM public.account_reconciliation_runs
+                 WHERE pool_id=%s AND epoch_id=%s
+                   AND operation_kind='RECONCILIATION'
+                """,
+                (pool_id, epoch_id),
+            )
+            assert cur.fetchone() == (2, 1)
+            cur.execute(
+                """
+                SELECT count(*),count(*) FILTER(WHERE state='PENDING')
+                  FROM public.accounting_source_settlement_windows
+                 WHERE pool_id=%s AND epoch_id=%s
+                """,
+                (pool_id, epoch_id),
+            )
+            assert cur.fetchone() == (1, 0)
+
+
 def test_live_exact_and_first_contradiction_decisions_are_idempotent(
     accounting_pg,  # noqa: F811
 ) -> None:
