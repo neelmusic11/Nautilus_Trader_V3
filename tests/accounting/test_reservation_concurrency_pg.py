@@ -278,23 +278,42 @@ def _persist_signed_reconciliation(
     )
     with connection.cursor() as cursor:
         cursor.execute(
-            "SELECT cursor_event_time FROM accounting_ingestion_watermarks "
-            "WHERE pool_id=%s AND epoch_id=%s "
-            "AND source_endpoint='binance_fapi_v1_income'",
-            (pool_id, epoch_id),
+            "SELECT p.pool_kind,s.raw_payload_hash,s.fetched_at "
+            "FROM accounting_pools p JOIN venue_account_snapshots s "
+            "ON s.pool_id=p.id WHERE p.id=%s AND s.id=%s",
+            (pool_id, snapshot_id),
         )
-        income_covered_through = cursor.fetchone()[0]
-    writer.record_futures_reconciliation_with_settlement(
-        epoch_id=str(epoch_id), currency="USDT", asset="USDT",
-        source_snapshot_id=snapshot_id,
-        projection_assertion=expected_amount,
-        source_fresh_at=datetime.fromtimestamp(
-            observation.fetched_at_ms / 1000, tz=timezone.utc,
-        ),
-        income_covered_through=income_covered_through,
-        requested_authorization=entry_authorization,
-        projection_verified=True,
-    )
+        pool_kind, snapshot_hash, snapshot_fresh_at = cursor.fetchone()
+    if pool_kind == "SPOT":
+        writer.record_spot_reconciliation(
+            epoch_id=str(epoch_id), currency="USDT", asset="USDT",
+            source_snapshot_id=snapshot_id,
+            expected_amount=expected_amount, observed_amount=observed_amount,
+            source_fresh_at=snapshot_fresh_at,
+            evidence_watermark=snapshot_hash, status="HEALTHY",
+            entry_authorization_enabled=entry_authorization,
+            projection_verified=True,
+        )
+    else:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT cursor_event_time FROM accounting_ingestion_watermarks "
+                "WHERE pool_id=%s AND epoch_id=%s "
+                "AND source_endpoint='binance_fapi_v1_income'",
+                (pool_id, epoch_id),
+            )
+            income_covered_through = cursor.fetchone()[0]
+        writer.record_futures_reconciliation_with_settlement(
+            epoch_id=str(epoch_id), currency="USDT", asset="USDT",
+            source_snapshot_id=snapshot_id,
+            projection_assertion=expected_amount,
+            source_fresh_at=datetime.fromtimestamp(
+                observation.fetched_at_ms / 1000, tz=timezone.utc,
+            ),
+            income_covered_through=income_covered_through,
+            requested_authorization=entry_authorization,
+            projection_verified=True,
+        )
     result = writer.reconcile_capital_reservations(
         pool_id=str(pool_id), epoch_id=str(epoch_id),
     )
@@ -1857,8 +1876,7 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
                         spot_locked=(
                             "1" if scenario == "spot_commitment" else "0"
                         ),
-                        fetched_at=signed_at.isoformat(),
-                        raw_payload=raw_payload,
+                        fetched_at=signed_at.isoformat(), raw_payload=raw_payload,
                     )
                 else:
                     raw_payload = {
@@ -1944,6 +1962,11 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
                         ]
                     snapshot_id = _snapshot(
                         cursor, pool_id, epoch_id, scenario, wallet="500",
+                        freshness=(
+                            "STALE"
+                            if scenario == "unhealthy_reconciliation"
+                            else "FRESH"
+                        ),
                         fetched_at=signed_at.isoformat(), raw_payload=raw_payload,
                     )
                 _reconcile(
@@ -1956,7 +1979,7 @@ def test_orphan_recovery_requires_exact_fresh_signed_flat_proof(
                     ),
                     source_fresh_at=signed_at.isoformat(),
                     status=(
-                        "STALE" if scenario == "unhealthy_reconciliation"
+                        "BROKEN" if scenario == "unhealthy_reconciliation"
                         else "HEALTHY"
                     ),
                     entry_authorization=(
@@ -2734,26 +2757,43 @@ def test_live_symbol_lease_requires_current_exact_signed_exposure_and_replay(
             ),
         )
         for label, instrument, raw_payload, mutation in failure_cases:
-            observed_at = (
-                datetime.now(timezone.utc) - timedelta(minutes=2)
-                if mutation == "stale" else datetime.now(timezone.utc)
-            ).isoformat()
+            observed_at = datetime.now(timezone.utc).isoformat()
+            snapshot_wallet = "499" if mutation == "unhealthy" else "500"
             snapshot_id = _snapshot(
-                cursor, pool_id, epoch_id, f"lease-signed-{label}", wallet="500",
+                cursor, pool_id, epoch_id, f"lease-signed-{label}",
+                wallet=snapshot_wallet,
+                freshness="STALE" if mutation == "stale" else "FRESH",
                 fetched_at=observed_at, raw_payload=raw_payload,
             )
             reconcile_options = {}
-            if mutation == "unhealthy":
+            if mutation == "stale":
                 reconcile_options["status"] = "BROKEN"
+                reconcile_options["entry_authorization"] = False
+            elif mutation == "unhealthy":
+                reconcile_options["status"] = "STALE"
                 reconcile_options["entry_authorization"] = False
             elif mutation == "authorization-off":
                 reconcile_options["entry_authorization"] = False
-            elif mutation == "watermark-mismatch":
-                reconcile_options["evidence_watermark"] = "mismatched-signed-payload"
-            _reconcile(
-                cursor, epoch_id, snapshot_id, expected="500", observed="500",
+            run_id = _reconcile(
+                cursor, epoch_id, snapshot_id, expected="500",
+                observed=snapshot_wallet,
                 source_fresh_at=observed_at, **reconcile_options,
             )
+            if mutation == "watermark-mismatch":
+                cursor.execute(
+                    "DROP TRIGGER trg_protect_account_reconciliation_run "
+                    "ON account_reconciliation_runs",
+                )
+                cursor.execute(
+                    "DROP TRIGGER trg_validate_account_reconciliation_run "
+                    "ON account_reconciliation_runs",
+                )
+                cursor.execute(
+                    "UPDATE account_reconciliation_runs "
+                    "SET evidence_watermark='mismatched-signed-payload' "
+                    "WHERE id=%s",
+                    (run_id,),
+                )
             cursor.execute("SET ROLE strategy_user")
             with pytest.raises(
                 Exception, match="signed symbol exposure evidence is unsafe",
@@ -3118,7 +3158,7 @@ def test_live_signed_exposure_validation_is_strict_only_for_requested_symbol(
         assert cursor.fetchone() == (0,)
 
 
-def test_live_future_signed_exposure_denies_initial_acquire_and_held_replay(
+def test_live_future_signed_exposure_is_rejected_before_authority_mutation(
     accounting_journal_pg,  # noqa: F811
 ):
     _, connection = accounting_journal_pg
@@ -3166,22 +3206,24 @@ def test_live_future_signed_exposure_denies_initial_acquire_and_held_replay(
             cursor, pool_id, epoch_id, "lease-future-proof", wallet="500",
             fetched_at=future_at,
         )
-        _reconcile(
-            cursor, epoch_id, future, expected="500", observed="500",
-            source_fresh_at=future_at,
+        cursor.execute(
+            "SELECT count(*),max(source_snapshot_id) "
+            "FROM account_reconciliation_runs WHERE epoch_id=%s",
+            (epoch_id,),
         )
-        cursor.execute("SET ROLE strategy_user")
-        for instrument in (initial_instrument, replay_instrument):
-            with pytest.raises(
-                Exception, match="signed symbol exposure evidence is unsafe",
-            ):
-                cursor.execute(
-                    "SELECT public.authorize_symbol_risk_configuration("
-                    "%s,%s,%s,'S3','future-proof-runner',"
-                    "clock_timestamp()+interval '4 minutes')",
-                    (reservations[instrument], pool_key, instrument),
-                )
+        before_runs = cursor.fetchone()
+        with pytest.raises(Exception, match="watermark coverage times are invalid"):
+            _reconcile(
+                cursor, epoch_id, future, expected="500", observed="500",
+                source_fresh_at=future_at,
+            )
         cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT count(*),max(source_snapshot_id) "
+            "FROM account_reconciliation_runs WHERE epoch_id=%s",
+            (epoch_id,),
+        )
+        assert cursor.fetchone() == before_runs
         cursor.execute(
             "SELECT count(*) FROM symbol_risk_configuration_leases "
             "WHERE instrument_id=%s", (initial_instrument,),
@@ -4461,10 +4503,11 @@ def test_live_reservation_rejects_two_day_old_authoritative_snapshot(
             cursor, pool_id, epoch_id, "future", wallet="500",
             fetched_at=future_at,
         )
-        _reconcile(
-            cursor, epoch_id, future_snapshot, expected="500", observed="500",
-            source_fresh_at=future_at,
-        )
+        with pytest.raises(Exception, match="watermark coverage times are invalid"):
+            _reconcile(
+                cursor, epoch_id, future_snapshot, expected="500", observed="500",
+                source_fresh_at=future_at,
+            )
         cursor.execute("SET ROLE strategy_user")
         cursor.execute(
             "SELECT max_deployable,block_reason "
@@ -8278,10 +8321,11 @@ def test_live_symbol_lease_release_requires_durable_post_mutation_readback(
                 }],
             },
         )
-        _reconcile(
-            cursor, epoch_id, stale_snapshot, expected="500", observed="500",
-            source_fresh_at=stale_text,
-        )
+        with pytest.raises(Exception, match="watermark coverage must not regress"):
+            _reconcile(
+                cursor, epoch_id, stale_snapshot, expected="500", observed="500",
+                source_fresh_at=stale_text,
+            )
         cursor.execute("SET ROLE accounting_coordinator")
         with pytest.raises(Exception, match="durable signed readback"):
             cursor.execute(
