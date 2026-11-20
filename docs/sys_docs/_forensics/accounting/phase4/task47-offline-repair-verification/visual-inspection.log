@@ -1,0 +1,5 @@
+VISUAL_INSPECTION=PASS
+task47_pending_settlement_masks_money: Portfolio frame006 shows exact pending reason, six strategy-money KPIs and known-realized subtotal as em dashes; Account frame010 shows four authoritative headline values as em dashes.
+task47_expired_settlement_masks_money: Portfolio frame006 shows exact expired reason, six strategy-money KPIs and known-realized subtotal as em dashes; Account frame010 shows four authoritative headline values as em dashes.
+task47_broken_margin_masks_money: Portfolio frame006 shows exact signed-margin contradiction reason, six strategy-money KPIs and known-realized subtotal as em dashes; Account frame010 shows four authoritative headline values as em dashes.
+task47_healthy_attribution_incomplete_masks_money: Portfolio frame006 shows exact attribution-incomplete reason, six strategy-money KPIs and known-realized subtotal as em dashes; Account frame010 shows four authoritative headline values as em dashes.

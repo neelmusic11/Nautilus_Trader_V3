@@ -1,0 +1,20 @@
+++ 2026-11-20T14:45:39.234759685Z cwd=/home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement command: node -p 'require('\''./node_modules/@playwright/test/package.json'\'').version'
++ 2026-11-20T14:45:39.263460909Z cwd=/home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement command: test 1.65.0 = 1.65.0
+++ 2026-11-20T14:45:39.265872803Z cwd=/home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement command: node -p 'require('\''./node_modules/playwright/package.json'\'').version'
++ 2026-11-20T14:45:39.290594337Z cwd=/home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement command: test 1.65.0 = 1.65.0
+++ 2026-11-20T14:45:39.292895539Z cwd=/home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement command: node -p 'require('\''./node_modules/playwright-core/package.json'\'').version'
++ 2026-11-20T14:45:39.322254155Z cwd=/home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement command: test 1.65.0 = 1.65.0
+++ 2026-11-20T14:45:39.324491417Z cwd=/home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement command: node_modules/.bin/playwright --version
++ 2026-11-20T14:45:39.741454012Z cwd=/home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement command: test 'Version 1.65.0' = 'Version 1.65.0'
++ 2026-11-20T14:45:39.743016404Z cwd=/home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement command: for path in node_modules/.bin/playwright node_modules/@playwright/test node_modules/playwright node_modules/playwright-core
++ 2026-11-20T14:45:39.744819708Z cwd=/home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement command: realpath node_modules/.bin/playwright
+/tmp/task47-playwright-runtime.NZii1SCI/node_modules/@playwright/test/cli.js
++ 2026-11-20T14:45:39.747725629Z cwd=/home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement command: for path in node_modules/.bin/playwright node_modules/@playwright/test node_modules/playwright node_modules/playwright-core
++ 2026-11-20T14:45:39.749032849Z cwd=/home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement command: realpath node_modules/@playwright/test
+/tmp/task47-playwright-runtime.NZii1SCI/node_modules/@playwright/test
++ 2026-11-20T14:45:39.751500803Z cwd=/home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement command: for path in node_modules/.bin/playwright node_modules/@playwright/test node_modules/playwright node_modules/playwright-core
++ 2026-11-20T14:45:39.752836109Z cwd=/home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement command: realpath node_modules/playwright
+/tmp/task47-playwright-runtime.NZii1SCI/node_modules/playwright
++ 2026-11-20T14:45:39.755284653Z cwd=/home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement command: for path in node_modules/.bin/playwright node_modules/@playwright/test node_modules/playwright node_modules/playwright-core
++ 2026-11-20T14:45:39.756883425Z cwd=/home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement command: realpath node_modules/playwright-core
+/tmp/task47-playwright-runtime.NZii1SCI/node_modules/playwright-core

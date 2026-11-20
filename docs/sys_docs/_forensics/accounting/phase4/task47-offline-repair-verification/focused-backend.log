@@ -1,0 +1,13 @@
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 91%]
+...................................                                      [100%]
+=============================== warnings summary ===============================
+tests/accounting/test_strategy_wallet_api.py::test_daily_summary_marks_cross_pool_strategy_unavailable
+  /home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement/ops/telegram-relay/daily_summary.py:47: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    today = datetime.datetime.utcnow().strftime("%Y-%m-%d")
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+395 passed, 1 warning in 480.39s (0:08:00)

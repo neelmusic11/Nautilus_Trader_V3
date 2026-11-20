@@ -1,0 +1,54 @@
+
+Running 47 tests using 1 worker
+
+(node:3332069) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+[1/47] tests/ui/accounting_strategy_wallets_manager.spec.js:475:1 › display mode shows one Futures epoch loss ranking with exact three-decimal money
+[2/47] tests/ui/accounting_strategy_wallets_manager.spec.js:493:1 › shadow mode explains why wallets are unavailable without rendering money
+[3/47] tests/ui/accounting_strategy_wallets_manager.spec.js:530:3 › Task 4.7 task47_pending_settlement_masks_money fails closed in Portfolio and Account
+[4/47] tests/ui/accounting_strategy_wallets_manager.spec.js:530:3 › Task 4.7 task47_expired_settlement_masks_money fails closed in Portfolio and Account
+[5/47] tests/ui/accounting_strategy_wallets_manager.spec.js:530:3 › Task 4.7 task47_broken_margin_masks_money fails closed in Portfolio and Account
+[6/47] tests/ui/accounting_strategy_wallets_manager.spec.js:530:3 › Task 4.7 task47_healthy_attribution_incomplete_masks_money fails closed in Portfolio and Account
+[7/47] tests/ui/accounting_strategy_wallets_manager.spec.js:538:1 › display mode fails closed when strategy rows span epochs
+[8/47] tests/ui/accounting_strategy_wallets_manager.spec.js:548:1 › display mode fails closed when row epoch differs from selected epoch
+[9/47] tests/ui/accounting_strategy_wallets_manager.spec.js:558:1 › display mode fails closed when any strategy row lacks pool or epoch scope
+[10/47] tests/ui/accounting_strategy_wallets_manager.spec.js:568:1 › shadow mode cannot become authoritative from contradictory availability flags
+[11/47] tests/ui/accounting_strategy_wallets_manager.spec.js:578:1 › display mode requires an explicit top-level pool and epoch selection
+[12/47] tests/ui/accounting_strategy_wallets_manager.spec.js:588:1 › present capital response without legacy summary fails closed instead of falling back
+[13/47] tests/ui/accounting_strategy_wallets_manager.spec.js:607:1 › unavailable legacy diagnostics mask present money and preserve unknown coverage
+[14/47] tests/ui/accounting_strategy_wallets_manager.spec.js:630:3 › conflict independently masks present legacy diagnostic money
+[15/47] tests/ui/accounting_strategy_wallets_manager.spec.js:630:3 › reason independently masks present legacy diagnostic money
+[16/47] tests/ui/accounting_strategy_wallets_manager.spec.js:644:1 › complete diagnostic zeros remain known zero after loading settles
+[17/47] tests/ui/accounting_strategy_wallets_manager.spec.js:660:1 › JSON arrays and objects cannot become numeric coverage counts
+[18/47] tests/ui/accounting_strategy_wallets_manager.spec.js:673:1 › settled capital summary failure clears authority and never restores runner fallback
+[19/47] tests/ui/accounting_strategy_wallets_manager.spec.js:717:3 › strategy-money cards fail closed for off
+[20/47] tests/ui/accounting_strategy_wallets_manager.spec.js:717:3 › strategy-money cards fail closed for shadow
+[21/47] tests/ui/accounting_strategy_wallets_manager.spec.js:717:3 › strategy-money cards fail closed for display_not_authoritative
+[22/47] tests/ui/accounting_strategy_wallets_manager.spec.js:717:3 › strategy-money cards fail closed for display_not_ready
+[23/47] tests/ui/accounting_strategy_wallets_manager.spec.js:717:3 › strategy-money cards fail closed for display_incomplete_coverage
+[24/47] tests/ui/accounting_strategy_wallets_manager.spec.js:717:3 › strategy-money cards fail closed for display_inactive_epoch
+[25/47] tests/ui/accounting_strategy_wallets_manager.spec.js:734:1 › client-side projection aging revokes strategy-money authority
+[26/47] tests/ui/accounting_strategy_wallets_manager.spec.js:751:1 › stale projection-expiry timer cannot revoke a newer accepted generation
+[27/47] tests/ui/accounting_strategy_wallets_manager.spec.js:776:1 › in-flight refresh cannot suspend expiry of the rendered accepted summary
+[28/47] tests/ui/accounting_strategy_wallets_manager.spec.js:814:1 › never-resolving capital-summary request times out and clears authority
+[29/47] tests/ui/accounting_strategy_wallets_manager.spec.js:830:1 › capital-summary timeout covers a response body that never finishes
+[30/47] tests/ui/accounting_strategy_wallets_manager.spec.js:858:1 › capital-summary timeout covers a stalled auth refresh before replay
+[31/47] tests/ui/accounting_strategy_wallets_manager.spec.js:890:1 › older capital-summary success cannot overwrite a newer failure
+[32/47] tests/ui/accounting_strategy_wallets_manager.spec.js:922:1 › fixed-capital panel requires complete exact targets and two-step confirmation
+[33/47] tests/ui/accounting_strategy_wallets_manager.spec.js:966:3 › allocation_increase preview shows exact basis, delta, and resulting HOUSE
+[34/47] tests/ui/accounting_strategy_wallets_manager.spec.js:966:3 › strategy_to_house_reduction preview shows exact basis, delta, and resulting HOUSE
+[35/47] tests/ui/accounting_strategy_wallets_manager.spec.js:995:1 › stale capital preview is not executed and replacement requires review
+[36/47] tests/ui/accounting_strategy_wallets_manager.spec.js:1038:3 › insufficient_house preview fails closed
+[37/47] tests/ui/accounting_strategy_wallets_manager.spec.js:1038:3 › insufficient_strategy_free_capital preview fails closed
+[38/47] tests/ui/accounting_strategy_wallets_manager.spec.js:1061:1 › held committed and recovery-blocked reservation health stays bounded
+[39/47] tests/ui/accounting_strategy_wallets_manager.spec.js:1088:3 › off reservation mode labels unavailable health and disables reservation actions
+[40/47] tests/ui/accounting_strategy_wallets_manager.spec.js:1088:3 › observe reservation mode labels unavailable health and disables reservation actions
+[41/47] tests/ui/accounting_strategy_wallets_manager.spec.js:1088:3 › enforce reservation mode labels unavailable health and disables reservation actions
+[42/47] tests/ui/accounting_strategy_wallets_manager.spec.js:1114:3 › off reservation mode does not block a fresh fixed-capital preview
+[43/47] tests/ui/accounting_strategy_wallets_manager.spec.js:1114:3 › observe reservation mode does not block a fresh fixed-capital preview
+[44/47] tests/ui/accounting_strategy_wallets_manager.spec.js:1128:1 › proven orphan recovery reuses ConfirmDialog and requires reason
+[45/47] tests/ui/accounting_strategy_wallets_manager.spec.js:1150:1 › Trade Journal distinguishes unknown PnL from known zero
+[46/47] tests/ui/accounting_strategy_wallets_manager.spec.js:1186:1 › disposable DB incident fixture preserves unknown PnL and independent account truth
+[47/47] tests/ui/accounting_strategy_wallets_manager.spec.js:1225:1 › incomplete shared-core PnL fails closed across Portfolio and Account
+  47 passed (2.3m)
