@@ -341,7 +341,10 @@ def test_income_dedup_and_watermark_are_one_transaction_and_exact_decimal():
         covered_through=datetime(2026, 10, 26, 0, 1, tzinfo=timezone.utc),
     )
     event_calls = [c for c in conn.calls if "INSERT INTO public.venue_account_events" in c[0]]
-    watermark_calls = [c for c in conn.calls if "accounting_ingestion_watermarks" in c[0]]
+    watermark_calls = [
+        c for c in conn.calls
+        if "advance_accounting_ingestion_watermark" in c[0]
+    ]
     assert len(event_calls) == 1
     assert event_calls[0][1][9] == Decimal("0.123456789012345678")
     assert "ON CONFLICT" in event_calls[0][0]
@@ -362,11 +365,16 @@ def test_empty_income_interval_advances_coverage_without_event_identity():
     )
     _, params = next(
         call for call in conn.calls
-        if "INSERT INTO public.accounting_ingestion_watermarks" in call[0]
+        if "advance_accounting_ingestion_watermark" in call[0]
     )
-    assert params[3:5] == (covered_through, None)
-    assert isinstance(params[6], datetime) and params[6].tzinfo is not None
-    assert params[6] != covered_through
+    assert params == (
+        "pool-id",
+        "epoch-id",
+        repository.INCOME_SOURCE,
+        covered_through,
+        datetime(2026, 10, 22, 19, 11, 53, tzinfo=timezone.utc),
+        "abc",
+    )
 
 
 def test_failed_event_insert_rolls_back_without_advancing_watermark():
@@ -388,7 +396,9 @@ def test_failed_event_insert_rolls_back_without_advancing_watermark():
             overlap_boundary=datetime.now(timezone.utc),
             covered_through=datetime.now(timezone.utc),
         )
-    assert not any("accounting_ingestion_watermarks" in sql for sql, _ in conn.calls)
+    assert not any(
+        "advance_accounting_ingestion_watermark" in sql for sql, _ in conn.calls
+    )
     assert conn.commits == 0 and conn.rollbacks == 1
 
 
@@ -401,7 +411,9 @@ def test_persisted_identity_with_different_payload_fails_before_watermark():
             overlap_boundary=datetime.now(timezone.utc),
             covered_through=datetime.now(timezone.utc),
         )
-    assert not any("accounting_ingestion_watermarks" in sql for sql, _ in conn.calls)
+    assert not any(
+        "advance_accounting_ingestion_watermark" in sql for sql, _ in conn.calls
+    )
     assert conn.rollbacks == 1
 
 
@@ -790,17 +802,16 @@ def test_repository_advances_existing_spot_watermarks_per_source_and_symbol():
     )
     statements = [
         (sql, params) for sql, params in conn.calls
-        if "accounting_ingestion_watermarks" in sql
+        if "advance_accounting_ingestion_watermark" in sql
     ]
     assert len(statements) == 2
     assert {params[2] for _, params in statements} == {
         "binance_spot:deposits", "binance_spot:trades:ETHUSDT",
     }
     assert all(
-        "ON CONFLICT (pool_id, epoch_id, source_endpoint)" in sql
+        "SELECT * FROM public.advance_accounting_ingestion_watermark" in sql
         for sql, _ in statements
     )
-    assert all("cursor_event_time=EXCLUDED.cursor_event_time" in sql for sql, _ in statements)
 
 
 def test_repository_loads_spot_watermarks_with_literal_like_wildcard():
@@ -867,7 +878,7 @@ def test_repository_commits_complete_spot_raw_source_and_coverage_atomically():
     )
     watermark_index = next(
         index for index, (sql, _) in enumerate(conn.calls)
-        if "INSERT INTO public.accounting_ingestion_watermarks" in sql
+        if "advance_accounting_ingestion_watermark" in sql
     )
     assert source_index < watermark_index
     assert conn.commits == 1

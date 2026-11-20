@@ -2,7 +2,12 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import pytest
+
+from tests.accounting.test_011_accounting_observation import accounting_pg  # noqa: F401
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -117,3 +122,228 @@ def test_revision_014_015_016_remain_byte_immutable() -> None:
     for relative, expected_sha256 in IMMUTABLE_MIGRATIONS.items():
         actual = hashlib.sha256((ROOT / relative).read_bytes()).hexdigest()
         assert actual == expected_sha256, relative
+
+
+def _insert_watermark_domain(cur, *, key: str, kind: str, cutoff: datetime):
+    account_mode = "SINGLE_ASSET" if kind == "FUTURES" else "SPOT"
+    cur.execute(
+        """
+        INSERT INTO public.accounting_pools
+            (pool_key,venue,account_fingerprint,pool_kind,asset,account_mode,
+             eligibility_state)
+        VALUES (%s,'BINANCE',%s,%s,'USDT',%s,'RECONSTRUCTING')
+        RETURNING id
+        """,
+        (key, f"account-{key}", kind, account_mode),
+    )
+    pool_id = cur.fetchone()[0]
+    cur.execute("SELECT public.initialize_accounting_risk_timezone('UTC')")
+    cur.execute(
+        """
+        INSERT INTO public.accounting_epochs
+            (pool_id,state,is_reconstructed,reconstruction_method,cutoff_at,
+             risk_timezone,actor,reason,tie_out_evidence)
+        VALUES (%s,'RECONSTRUCTING',TRUE,'VENUE_INCOME_REPLAY',%s,
+                'UTC','task47-test','watermark writer RED',%s::jsonb)
+        RETURNING id
+        """,
+        (
+            pool_id,
+            cutoff,
+            '{"spot_symbol_registry":[["BTCUSDT","BTC","USDT"]]}'
+            if kind == "SPOT"
+            else "{}",
+        ),
+    )
+    return pool_id, cur.fetchone()[0]
+
+
+def _watermark_state(cur):
+    cur.execute(
+        """
+        SELECT pg_catalog.to_jsonb(watermark)::text
+          FROM public.accounting_ingestion_watermarks watermark
+         ORDER BY pool_id,epoch_id,source_endpoint
+        """
+    )
+    return tuple(row[0] for row in cur.fetchall())
+
+
+def _advance(cur, pool_id, epoch_id, endpoint, cursor, overlap, revision="task47"):
+    cur.execute(
+        """
+        SELECT * FROM public.advance_accounting_ingestion_watermark(
+            %s,%s,%s,%s,%s,%s
+        )
+        """,
+        (pool_id, epoch_id, endpoint, cursor, overlap, revision),
+    )
+    return cur.fetchone()
+
+
+def test_live_watermark_writer_validates_domain_time_identity_and_acl(
+    accounting_pg,  # noqa: F811
+) -> None:
+    """The protected writer is the only runtime path to durable progress."""
+    _, conn = accounting_pg
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(hours=1)
+    with conn.cursor() as cur:
+        futures_pool, futures_epoch = _insert_watermark_domain(
+            cur, key="task47-futures", kind="FUTURES", cutoff=cutoff
+        )
+        spot_pool, spot_epoch = _insert_watermark_domain(
+            cur, key="task47-spot", kind="SPOT", cutoff=cutoff
+        )
+        closed_pool, closed_epoch = _insert_watermark_domain(
+            cur, key="task47-closed", kind="FUTURES", cutoff=cutoff
+        )
+        cur.execute(
+            """
+            UPDATE public.accounting_epochs
+               SET state='CLOSED',closed_at=clock_timestamp()
+             WHERE id=%s
+            """,
+            (closed_epoch,),
+        )
+        cur.execute(
+            """
+            INSERT INTO public.venue_account_events
+                (pool_id,epoch_id,source_endpoint,event_type,asset,symbol,
+                 venue_transaction_id,venue_identity,event_time,fetched_at,
+                 amount,raw_payload_hash,raw_payload)
+            VALUES
+                (%s,%s,'binance_fapi_v1_income','FUNDING_FEE','USDT',NULL,
+                 '1','income-older',%s,%s,0,'hash-older','{}'::jsonb),
+                (%s,%s,'binance_fapi_v1_income','COMMISSION','USDT','BTCUSDT',
+                 '2','income-covered',%s,%s,0,'hash-covered','{}'::jsonb),
+                (%s,%s,'binance_fapi_v1_income','COMMISSION','USDT','BTCUSDT',
+                 '3','income-after-cursor',%s,%s,0,'hash-after','{}'::jsonb)
+            """,
+            (
+                futures_pool,
+                futures_epoch,
+                now - timedelta(minutes=30),
+                now - timedelta(minutes=29),
+                futures_pool,
+                futures_epoch,
+                now - timedelta(minutes=20),
+                now - timedelta(minutes=19),
+                futures_pool,
+                futures_epoch,
+                now - timedelta(minutes=5),
+                now - timedelta(minutes=4),
+            ),
+        )
+
+        cursor = now - timedelta(minutes=10)
+        overlap = now - timedelta(minutes=40)
+        cur.execute("SET ROLE accounting_ingest")
+        futures = _advance(
+            cur, futures_pool, futures_epoch, "binance_fapi_v1_income",
+            cursor, overlap,
+        )
+        assert futures[:3] == (cursor, "income-covered", overlap)
+        assert futures[3] >= now
+        assert futures[4] == "task47"
+        no_new_event = _advance(
+            cur,
+            futures_pool,
+            futures_epoch,
+            "binance_fapi_v1_income",
+            now - timedelta(minutes=8),
+            overlap,
+        )
+        assert no_new_event[1] == "income-covered"
+
+        for endpoint in (
+            "binance_spot:trades:BTCUSDT",
+            "binance_spot:deposits",
+            "binance_spot:withdrawals",
+            "binance_spot:transfers:MAIN_UMFUTURE",
+            "binance_spot:transfers:UMFUTURE_MAIN",
+        ):
+            spot = _advance(
+                cur, spot_pool, spot_epoch, endpoint, cursor, overlap
+            )
+            assert spot[:3] == (cursor, None, overlap)
+
+        invalid_calls = (
+            (futures_pool, spot_epoch, "binance_fapi_v1_income", cursor, overlap, "task47"),
+            (closed_pool, closed_epoch, "binance_fapi_v1_income", cursor, overlap, "task47"),
+            (futures_pool, futures_epoch, "binance_spot:deposits", cursor, overlap, "task47"),
+            (spot_pool, spot_epoch, "binance_fapi_v1_income", cursor, overlap, "task47"),
+            (spot_pool, spot_epoch, "binance_spot:trades:ETHUSDT", cursor, overlap, "task47"),
+            (spot_pool, spot_epoch, "binance_spot:unknown", cursor, overlap, "task47"),
+            (spot_pool, spot_epoch, "binance_spot:deposits", None, overlap, "task47"),
+            (spot_pool, spot_epoch, "binance_spot:deposits", cursor, None, "task47"),
+            (spot_pool, spot_epoch, "binance_spot:deposits", "infinity", overlap, "task47"),
+            (spot_pool, spot_epoch, "binance_spot:deposits", cursor, "-infinity", "task47"),
+            (spot_pool, spot_epoch, "binance_spot:deposits", cutoff - timedelta(seconds=1), cutoff, "task47"),
+            (spot_pool, spot_epoch, "binance_spot:deposits", cursor, cursor + timedelta(seconds=1), "task47"),
+            (spot_pool, spot_epoch, "binance_spot:deposits", now + timedelta(minutes=1), overlap, "task47"),
+            (spot_pool, spot_epoch, "binance_spot:deposits", cursor, overlap, ""),
+            (spot_pool, spot_epoch, "binance_spot:deposits", cursor, overlap, " task47"),
+            (spot_pool, spot_epoch, "binance_spot:deposits", cursor, overlap, "x" * 129),
+            (spot_pool, spot_epoch, "binance_spot:trades:BTCUSDT", cursor - timedelta(seconds=1), overlap, "task47"),
+            (spot_pool, spot_epoch, "binance_spot:trades:BTCUSDT", cursor, overlap - timedelta(seconds=1), "task47"),
+        )
+        for args in invalid_calls:
+            before = _watermark_state(cur)
+            with pytest.raises(Exception):
+                _advance(cur, *args)
+            assert _watermark_state(cur) == before
+
+        try:
+            with pytest.raises(Exception):
+                cur.execute(
+                    """
+                    UPDATE public.accounting_ingestion_watermarks
+                       SET coordinator_revision='bypass'
+                     WHERE pool_id=%s AND epoch_id=%s
+                    """,
+                    (futures_pool, futures_epoch),
+                )
+        finally:
+            cur.execute("RESET ROLE")
+        cur.execute(
+            """
+            SELECT has_table_privilege(
+                       'accounting_ingest',
+                       'public.accounting_ingestion_watermarks','INSERT'),
+                   has_table_privilege(
+                       'accounting_ingest',
+                       'public.accounting_ingestion_watermarks','UPDATE'),
+                   has_table_privilege(
+                       'accounting_ingest',
+                       'public.accounting_ingestion_watermarks','DELETE'),
+                   has_table_privilege(
+                       'accounting_ingest',
+                       'public.accounting_ingestion_watermarks','SELECT')
+            """
+        )
+        assert cur.fetchone() == (False, False, False, True)
+        cur.execute(
+            """
+            SELECT has_table_privilege(
+                       'accounting_coordinator',
+                       'public.accounting_ingestion_watermarks','INSERT'),
+                   has_table_privilege(
+                       'accounting_coordinator',
+                       'public.accounting_ingestion_watermarks','UPDATE'),
+                   has_table_privilege(
+                       'accounting_coordinator',
+                       'public.accounting_ingestion_watermarks','DELETE'),
+                   has_table_privilege(
+                       'accounting_coordinator',
+                       'public.accounting_ingestion_watermarks','SELECT')
+            """
+        )
+        assert cur.fetchone() == (False, False, False, True)
+
+
+def test_repository_watermarks_use_only_the_protected_writer() -> None:
+    source = (ROOT / "ops/accounting-coordinator/repository.py").read_text()
+    assert "def _advance_ingestion_watermark(" in source
+    assert "SELECT * FROM public.advance_accounting_ingestion_watermark(" in source
+    assert "INSERT INTO public.accounting_ingestion_watermarks" not in source

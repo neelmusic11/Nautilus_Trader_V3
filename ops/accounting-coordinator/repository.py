@@ -1057,6 +1057,33 @@ class AccountingRepository:
             raise RuntimeError("persisted accounting source event identity is missing")
         return found
 
+    def _advance_ingestion_watermark(
+        self,
+        cur,
+        *,
+        pool_id: str,
+        epoch_id: str,
+        endpoint: str,
+        cursor_event_time: datetime,
+        overlap_boundary: datetime,
+    ):
+        cur.execute(
+            """
+            SELECT * FROM public.advance_accounting_ingestion_watermark(
+                %s,%s,%s,%s,%s,%s
+            )
+            """,
+            (
+                pool_id,
+                epoch_id,
+                endpoint,
+                cursor_event_time,
+                overlap_boundary,
+                self.revision,
+            ),
+        )
+        return cur.fetchone()
+
     def persist_income_batch(
         self,
         *,
@@ -1074,12 +1101,6 @@ class AccountingRepository:
             unique[event.venue_identity] = event
         ordered = sorted(
             unique.values(), key=lambda item: (item.event_time_ms, item.venue_identity)
-        )
-        cursor_event = covered_through
-        cursor_identity = ordered[-1].venue_identity if ordered else None
-        last_fetch = (
-            _utc_from_ms(max(item.fetched_at_ms for item in ordered))
-            if ordered else datetime.now(timezone.utc)
         )
         with self.connection:
             with self.connection.cursor() as cur:
@@ -1129,46 +1150,13 @@ class AccountingRepository:
                             raise RuntimeError(
                                 "conflicting persisted income payload for stable venue identity"
                             )
-                cur.execute(
-                    """
-                    INSERT INTO public.accounting_ingestion_watermarks
-                        (pool_id, epoch_id, source_endpoint, cursor_event_time,
-                         cursor_venue_identity, overlap_boundary,
-                         last_successful_fetch, coordinator_revision)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (pool_id, epoch_id, source_endpoint) DO UPDATE SET
-                        cursor_event_time=GREATEST(
-                            EXCLUDED.cursor_event_time,
-                            accounting_ingestion_watermarks.cursor_event_time),
-                        cursor_venue_identity=COALESCE((
-                            SELECT event.venue_identity
-                             FROM public.venue_account_events AS event
-                             WHERE event.pool_id=EXCLUDED.pool_id
-                               AND event.epoch_id=EXCLUDED.epoch_id
-                               AND event.source_endpoint=EXCLUDED.source_endpoint
-                             ORDER BY event.event_time DESC,
-                                      event.venue_identity DESC
-                             LIMIT 1
-                        ), accounting_ingestion_watermarks.cursor_venue_identity),
-                        overlap_boundary=GREATEST(
-                            EXCLUDED.overlap_boundary,
-                            accounting_ingestion_watermarks.overlap_boundary),
-                        last_successful_fetch=GREATEST(
-                            EXCLUDED.last_successful_fetch,
-                            accounting_ingestion_watermarks.last_successful_fetch),
-                        coordinator_revision=EXCLUDED.coordinator_revision,
-                        updated_at=clock_timestamp()
-                    """,
-                    (
-                        pool_id,
-                        epoch_id,
-                        INCOME_SOURCE,
-                        cursor_event,
-                        cursor_identity,
-                        overlap_boundary,
-                        last_fetch,
-                        self.revision,
-                    ),
+                self._advance_ingestion_watermark(
+                    cur,
+                    pool_id=pool_id,
+                    epoch_id=epoch_id,
+                    endpoint=INCOME_SOURCE,
+                    cursor_event_time=covered_through,
+                    overlap_boundary=overlap_boundary,
                 )
 
     def persist_spot_batch(
@@ -1303,25 +1291,13 @@ class AccountingRepository:
                 for endpoint, (covered_from_ms, covered_through_ms) in sorted(
                     coverage.items()
                 ):
-                    cur.execute(
-                        """
-                        INSERT INTO public.accounting_ingestion_watermarks
-                            (pool_id, epoch_id, source_endpoint, cursor_event_time,
-                             overlap_boundary, last_successful_fetch,
-                             coordinator_revision)
-                        VALUES (%s,%s,%s,%s,%s,clock_timestamp(),%s)
-                        ON CONFLICT (pool_id, epoch_id, source_endpoint) DO UPDATE SET
-                            cursor_event_time=EXCLUDED.cursor_event_time,
-                            overlap_boundary=EXCLUDED.overlap_boundary,
-                            last_successful_fetch=EXCLUDED.last_successful_fetch,
-                            coordinator_revision=EXCLUDED.coordinator_revision,
-                            updated_at=clock_timestamp()
-                        """,
-                        (
-                            pool_id, epoch_id, endpoint,
-                            _utc_from_ms(covered_through_ms),
-                            _utc_from_ms(covered_from_ms), self.revision,
-                        ),
+                    self._advance_ingestion_watermark(
+                        cur,
+                        pool_id=pool_id,
+                        epoch_id=epoch_id,
+                        endpoint=endpoint,
+                        cursor_event_time=_utc_from_ms(covered_through_ms),
+                        overlap_boundary=_utc_from_ms(covered_from_ms),
                     )
         return ids
 
@@ -1744,25 +1720,13 @@ class AccountingRepository:
                 for endpoint, (covered_from_ms, covered_through_ms) in sorted(
                     coverage.items()
                 ):
-                    cur.execute(
-                        """
-                        INSERT INTO public.accounting_ingestion_watermarks
-                            (pool_id, epoch_id, source_endpoint, cursor_event_time,
-                             overlap_boundary, last_successful_fetch,
-                             coordinator_revision)
-                        VALUES (%s,%s,%s,%s,%s,clock_timestamp(),%s)
-                        ON CONFLICT (pool_id, epoch_id, source_endpoint) DO UPDATE SET
-                            cursor_event_time=EXCLUDED.cursor_event_time,
-                            overlap_boundary=EXCLUDED.overlap_boundary,
-                            last_successful_fetch=EXCLUDED.last_successful_fetch,
-                            coordinator_revision=EXCLUDED.coordinator_revision,
-                            updated_at=clock_timestamp()
-                        """,
-                        (
-                            pool_id, epoch_id, endpoint,
-                            _utc_from_ms(covered_through_ms),
-                            _utc_from_ms(covered_from_ms), self.revision,
-                        ),
+                    self._advance_ingestion_watermark(
+                        cur,
+                        pool_id=pool_id,
+                        epoch_id=epoch_id,
+                        endpoint=endpoint,
+                        cursor_event_time=_utc_from_ms(covered_through_ms),
+                        overlap_boundary=_utc_from_ms(covered_from_ms),
                     )
 
     def spot_watermarks(self, pool_id: str, epoch_id: str) -> dict[str, datetime]:

@@ -41,7 +41,9 @@ def test_repository_never_reads_or_overwrites_another_epoch_watermark() -> None:
     coordinator = _compact(COORDINATOR)
     assert "on conflict (pool_id, source_endpoint)" not in source
     assert "where pool_id=%s and source_endpoint=%s" not in source
-    assert source.count("on conflict (pool_id, epoch_id, source_endpoint)") >= 3
+    assert "insert into public.accounting_ingestion_watermarks" not in source
+    assert "select * from public.advance_accounting_ingestion_watermark(" in source
+    assert source.count("self._advance_ingestion_watermark(") == 3
     assert "def income_watermark(self, pool_id: str, epoch_id: str)" in source
     assert "def spot_watermarks(self, pool_id: str, epoch_id: str)" in source
     assert "income_watermark(pool_id, epoch_id)" in coordinator
@@ -57,7 +59,7 @@ def test_live_same_journal_key_and_watermark_are_isolated_by_epoch(
     postings = [_posting("HOUSE", "HOUSE/UNATTRIBUTED", "UNATTRIBUTED", "1")]
     with connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchone() == ("018_epoch_owned_progress",)
+        assert cursor.fetchone() == ("019_accounting_source_settlement",)
         pool_id, old_epoch_id = _pool_epoch(cursor, "epoch-owned-progress")
         old_journal_id = _append(
             cursor, old_epoch_id, None, "UNATTRIBUTED", "1", postings,

@@ -1,6 +1,8 @@
 """019 — bound Futures source settlement and ingestion-watermark authority."""
 from __future__ import annotations
 
+from alembic import op
+
 
 revision = "019_accounting_source_settlement"
 down_revision = "018_epoch_owned_progress"
@@ -58,11 +60,168 @@ CONTRACT_MARKERS = (
 )
 
 
+_WATERMARK_WRITER = r"""
+CREATE OR REPLACE FUNCTION public.advance_accounting_ingestion_watermark(
+ p_pool_id uuid,p_epoch_id uuid,p_source_endpoint text,
+ p_cursor_event_time timestamptz,p_overlap_boundary timestamptz,
+ p_coordinator_revision text)
+RETURNS TABLE(cursor_event_time timestamptz,cursor_venue_identity text,
+ overlap_boundary timestamptz,last_successful_fetch timestamptz,
+ coordinator_revision text)
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,public,pg_temp
+AS $function$
+DECLARE
+ domain_pool public.accounting_pools%ROWTYPE;
+ domain_epoch public.accounting_epochs%ROWTYPE;
+ current_watermark public.accounting_ingestion_watermarks%ROWTYPE;
+ server_now timestamptz;
+ bounded_identity text;
+ trade_symbol text;
+BEGIN
+ IF p_pool_id IS NULL OR p_epoch_id IS NULL OR p_source_endpoint IS NULL THEN
+  RAISE EXCEPTION 'watermark pool, epoch, and endpoint are required'
+   USING ERRCODE='23502';
+ END IF;
+
+ -- This existing helper validates the pair, then takes the shared transaction
+ -- advisory lock before this function accesses the watermark row.
+ PERFORM public.lock_accounting_pool_epoch(p_pool_id,p_epoch_id);
+ server_now:=clock_timestamp();
+
+ SELECT pool.* INTO domain_pool
+ FROM public.accounting_pools pool WHERE pool.id=p_pool_id FOR UPDATE;
+ SELECT epoch.* INTO domain_epoch
+ FROM public.accounting_epochs epoch
+ WHERE epoch.id=p_epoch_id AND epoch.pool_id=p_pool_id FOR UPDATE;
+ IF NOT FOUND OR domain_epoch.state='CLOSED' THEN
+  RAISE EXCEPTION 'watermark epoch is absent, closed, or outside the pool'
+   USING ERRCODE='23503';
+ END IF;
+
+ IF domain_pool.pool_kind='FUTURES' THEN
+  IF p_source_endpoint IS DISTINCT FROM 'binance_fapi_v1_income' THEN
+   RAISE EXCEPTION 'Futures watermark endpoint is outside its pool domain'
+    USING ERRCODE='23514';
+  END IF;
+ ELSIF domain_pool.pool_kind='SPOT' THEN
+  IF p_source_endpoint LIKE 'binance_spot:trades:%' THEN
+   trade_symbol:=substring(
+    p_source_endpoint FROM length('binance_spot:trades:')+1);
+   IF trade_symbol!~'^[A-Z0-9]{2,64}$'
+    OR pg_catalog.jsonb_typeof(
+      domain_epoch.tie_out_evidence->'spot_symbol_registry')<>'array'
+    OR NOT EXISTS(
+      SELECT 1
+      FROM pg_catalog.jsonb_array_elements(
+       domain_epoch.tie_out_evidence->'spot_symbol_registry') registry(entry)
+      WHERE pg_catalog.jsonb_typeof(entry)='array'
+        AND pg_catalog.jsonb_array_length(entry)=3
+        AND entry->>0=trade_symbol
+    ) THEN
+    RAISE EXCEPTION 'Spot trade watermark symbol lacks signed registry authority'
+     USING ERRCODE='23514';
+   END IF;
+  ELSIF p_source_endpoint NOT IN(
+   'binance_spot:deposits','binance_spot:withdrawals',
+   'binance_spot:transfers:MAIN_UMFUTURE',
+   'binance_spot:transfers:UMFUTURE_MAIN') THEN
+   RAISE EXCEPTION 'Spot watermark endpoint is outside its pool domain'
+    USING ERRCODE='23514';
+  END IF;
+ ELSE
+  RAISE EXCEPTION 'watermark pool kind is unsupported' USING ERRCODE='23514';
+ END IF;
+
+ IF p_cursor_event_time IS NULL OR p_overlap_boundary IS NULL
+  OR NOT pg_catalog.isfinite(p_cursor_event_time)
+  OR NOT pg_catalog.isfinite(p_overlap_boundary)
+  OR p_overlap_boundary<domain_epoch.cutoff_at
+  OR p_overlap_boundary>p_cursor_event_time
+  OR p_cursor_event_time>server_now+interval '1 second' THEN
+  RAISE EXCEPTION 'watermark coverage times are invalid'
+   USING ERRCODE='22007';
+ END IF;
+ IF p_coordinator_revision IS NULL
+  OR p_coordinator_revision IS DISTINCT FROM pg_catalog.btrim(p_coordinator_revision)
+  OR p_coordinator_revision=''
+  OR length(p_coordinator_revision)>128 THEN
+  RAISE EXCEPTION 'watermark coordinator revision is invalid'
+   USING ERRCODE='22023';
+ END IF;
+
+ SELECT watermark.* INTO current_watermark
+ FROM public.accounting_ingestion_watermarks watermark
+ WHERE watermark.pool_id=p_pool_id AND watermark.epoch_id=p_epoch_id
+   AND watermark.source_endpoint=p_source_endpoint
+ FOR UPDATE;
+ IF FOUND AND(
+  p_cursor_event_time<current_watermark.cursor_event_time
+  OR p_overlap_boundary<current_watermark.overlap_boundary) THEN
+  RAISE EXCEPTION 'watermark coverage must not regress' USING ERRCODE='23514';
+ END IF;
+
+ IF domain_pool.pool_kind='FUTURES' THEN
+  SELECT event.venue_identity INTO bounded_identity
+  FROM public.venue_account_events event
+  WHERE event.pool_id=p_pool_id AND event.epoch_id=p_epoch_id
+    AND event.source_endpoint='binance_fapi_v1_income'
+    AND event.event_time<=p_cursor_event_time
+  ORDER BY event.event_time DESC,event.venue_identity DESC LIMIT 1;
+  bounded_identity:=COALESCE(
+   bounded_identity,current_watermark.cursor_venue_identity);
+ ELSE
+  bounded_identity:=NULL;
+ END IF;
+
+ INSERT INTO public.accounting_ingestion_watermarks(
+  pool_id,epoch_id,source_endpoint,cursor_event_time,cursor_venue_identity,
+  overlap_boundary,last_successful_fetch,coordinator_revision,updated_at)
+ VALUES(p_pool_id,p_epoch_id,p_source_endpoint,p_cursor_event_time,
+  bounded_identity,p_overlap_boundary,server_now,p_coordinator_revision,server_now)
+ ON CONFLICT(pool_id,epoch_id,source_endpoint) DO UPDATE SET
+  cursor_event_time=EXCLUDED.cursor_event_time,
+  cursor_venue_identity=EXCLUDED.cursor_venue_identity,
+  overlap_boundary=EXCLUDED.overlap_boundary,
+  last_successful_fetch=EXCLUDED.last_successful_fetch,
+  coordinator_revision=EXCLUDED.coordinator_revision,
+  updated_at=EXCLUDED.updated_at;
+
+ RETURN QUERY SELECT watermark.cursor_event_time,
+  watermark.cursor_venue_identity,watermark.overlap_boundary,
+  watermark.last_successful_fetch,watermark.coordinator_revision
+ FROM public.accounting_ingestion_watermarks watermark
+ WHERE watermark.pool_id=p_pool_id AND watermark.epoch_id=p_epoch_id
+  AND watermark.source_endpoint=p_source_endpoint;
+END
+$function$;
+ALTER FUNCTION public.advance_accounting_ingestion_watermark(
+ uuid,uuid,text,timestamptz,timestamptz,text) OWNER TO accounting_owner;
+REVOKE ALL ON FUNCTION public.advance_accounting_ingestion_watermark(
+ uuid,uuid,text,timestamptz,timestamptz,text)
+ FROM PUBLIC,accounting_ingest,accounting_coordinator,accounting_manager,strategy_user;
+GRANT EXECUTE ON FUNCTION public.advance_accounting_ingestion_watermark(
+ uuid,uuid,text,timestamptz,timestamptz,text) TO accounting_ingest;
+REVOKE INSERT,UPDATE,DELETE ON public.accounting_ingestion_watermarks
+ FROM accounting_ingest;
+GRANT SELECT ON public.accounting_ingestion_watermarks TO accounting_ingest;
+"""
+
+
 def upgrade() -> None:
-    """Refuse execution until revision-019 behavioral tests are implemented."""
-    raise RuntimeError("revision 019 is a contract scaffold, not executable")
+    """Install the first revision-019 protected writer seam."""
+    op.execute("SET LOCAL lock_timeout = '3s'")
+    op.execute(_WATERMARK_WRITER)
 
 
 def downgrade() -> None:
-    """Refuse execution until exact pre-019 restoration is implemented."""
-    raise RuntimeError("revision 019 downgrade is not implemented")
+    """Restore the exact pre-019 watermark authority for this partial seam."""
+    op.execute("SET LOCAL lock_timeout = '3s'")
+    op.execute(
+        """
+        DROP FUNCTION public.advance_accounting_ingestion_watermark(
+         uuid,uuid,text,timestamptz,timestamptz,text);
+        GRANT SELECT,INSERT,UPDATE ON public.accounting_ingestion_watermarks
+         TO accounting_ingest;
+        """
+    )
