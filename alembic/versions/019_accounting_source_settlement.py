@@ -321,7 +321,8 @@ BEGIN
   RAISE EXCEPTION 'source settlement evidence is append-only'
    USING ERRCODE='55000';
  END IF;
- IF NEW.pool_id IS DISTINCT FROM OLD.pool_id
+ IF NEW.id IS DISTINCT FROM OLD.id
+  OR NEW.pool_id IS DISTINCT FROM OLD.pool_id
   OR NEW.epoch_id IS DISTINCT FROM OLD.epoch_id
   OR NEW.first_snapshot_id IS DISTINCT FROM OLD.first_snapshot_id
   OR NEW.first_seen_at IS DISTINCT FROM OLD.first_seen_at
@@ -491,7 +492,6 @@ DECLARE
  v_now timestamptz;
 BEGIN
  PERFORM public.lock_accounting_pool_epoch(p_pool_id,p_epoch_id);
- v_now:=clock_timestamp();
  SELECT pool.* INTO domain_pool FROM public.accounting_pools pool
  WHERE pool.id=p_pool_id FOR UPDATE;
  SELECT epoch.* INTO domain_epoch FROM public.accounting_epochs epoch
@@ -504,6 +504,7 @@ BEGIN
  FROM public.accounting_source_settlement_windows settlement
  WHERE settlement.pool_id=p_pool_id AND settlement.epoch_id=p_epoch_id
   AND settlement.state='PENDING' FOR UPDATE;
+ v_now:=clock_timestamp();
  IF NOT FOUND THEN
   SELECT run.id INTO latest_run_id
   FROM public.account_reconciliation_runs run
@@ -583,6 +584,7 @@ DECLARE
  pending public.accounting_source_settlement_windows%ROWTYPE;
  replay_window public.accounting_source_settlement_windows%ROWTYPE;
  latest_decision public.account_reconciliation_runs%ROWTYPE;
+ terminal_decision public.account_reconciliation_runs%ROWTYPE;
  v_expected numeric; v_observed numeric; v_difference numeric;
  v_expected_margin numeric; v_observed_margin numeric; v_margin_difference numeric;
  v_journal_token text; v_now timestamptz; v_status text; v_reason text;
@@ -599,7 +601,6 @@ BEGIN
    USING ERRCODE='23514';
  END IF;
  PERFORM public.lock_accounting_pool_epoch(v_pool_id,p_epoch_id);
- v_now:=clock_timestamp();
  SELECT pool.* INTO domain_pool FROM public.accounting_pools pool
  WHERE pool.id=v_pool_id FOR UPDATE;
  IF NOT FOUND OR domain_pool.pool_kind<>'FUTURES' THEN
@@ -651,6 +652,7 @@ BEGIN
  WHERE settlement.pool_id=domain_pool.id AND settlement.epoch_id=p_epoch_id
   AND settlement.state='PENDING' FOR UPDATE;
  v_has_pending:=FOUND;
+ v_now:=clock_timestamp();
  -- Snapshot time and income coverage are the monotonic settlement evidence.
  IF v_has_pending THEN
   v_regression:=source_snapshot.fetched_at<(
@@ -659,17 +661,58 @@ BEGIN
     OR source_watermark.cursor_event_time<pending.latest_income_covered_through;
  END IF;
 
- IF NOT v_contradiction AND v_difference=0 AND v_margin_difference=0 THEN
+ -- Identical evidence that already produced a terminal BROKEN run must not
+ -- open a fresh settlement interval.  New journal or income evidence is not
+ -- identical and therefore proceeds through a new decision below.
+ IF NOT v_has_pending THEN
+  SELECT run.* INTO terminal_decision
+  FROM public.account_reconciliation_runs run
+  WHERE run.pool_id=domain_pool.id AND run.epoch_id=p_epoch_id
+   AND run.operation_kind='RECONCILIATION'
+  ORDER BY run.created_at DESC,run.id DESC LIMIT 1;
+  IF FOUND
+   AND terminal_decision.status='BROKEN'
+   AND NOT terminal_decision.entry_authorization_enabled
+   AND terminal_decision.source_snapshot_id=p_source_snapshot_id
+   AND terminal_decision.expected_amount=v_expected
+   AND terminal_decision.observed_amount=v_observed
+   AND terminal_decision.source_fresh_at=source_snapshot.fetched_at
+   AND terminal_decision.evidence_watermark=source_snapshot.raw_payload_hash THEN
+   SELECT settlement.* INTO replay_window
+   FROM public.accounting_source_settlement_windows settlement
+   WHERE settlement.terminal_reconciliation_run_id=terminal_decision.id
+    AND settlement.state='EXPIRED'
+    AND settlement.latest_income_covered_through=source_watermark.cursor_event_time
+    AND settlement.latest_journal_state_token=v_journal_token
+   LIMIT 1;
+   IF FOUND THEN
+    reconciliation_run_id:=terminal_decision.id; effective_status:='BROKEN';
+    settlement_window_id:=replay_window.id;
+    first_seen_at:=replay_window.first_seen_at;
+    deadline_at:=replay_window.deadline_at; effective_expired:=TRUE;
+    block_reason:=replay_window.terminal_block_reason;
+    entry_authorization_enabled:=FALSE; expected_amount:=v_expected;
+    observed_amount:=v_observed; difference:=v_difference;
+    expected_margin:=v_expected_margin; observed_margin:=v_observed_margin;
+    margin_difference:=v_margin_difference;
+    RETURN NEXT; RETURN;
+   END IF;
+  END IF;
+ END IF;
+
+ IF v_has_pending AND v_now>=pending.deadline_at THEN
+  v_status:='BROKEN'; v_reason:='source settlement deadline expired';
+  v_authorize:=FALSE; v_expired:=TRUE;
+ ELSIF NOT v_contradiction AND v_difference=0 AND v_margin_difference=0 THEN
   v_status:='HEALTHY'; v_reason:=NULL;
   v_authorize:=COALESCE(p_requested_authorization,FALSE)
    AND domain_epoch.state='ACTIVE' AND domain_pool.eligibility_state='ELIGIBLE';
  ELSIF v_contradiction THEN
   v_status:='BROKEN'; v_reason:='signed margin evidence contradicts wallet state';
   v_authorize:=FALSE; v_expired:=TRUE;
- ELSIF v_has_pending AND (v_regression OR v_now>=pending.deadline_at) THEN
+ ELSIF v_has_pending AND v_regression THEN
   v_status:='BROKEN';
-  v_reason:=CASE WHEN v_regression THEN 'source settlement evidence regressed'
-   ELSE 'source settlement deadline expired' END;
+  v_reason:='source settlement evidence regressed';
   v_authorize:=FALSE; v_expired:=TRUE;
  ELSE
   v_status:='STALE'; v_reason:='source settlement evidence pending';

@@ -570,11 +570,12 @@ def _insert_expired_pending_window(
     epoch_id,
     snapshot_id,
     income_covered_through: datetime,
+    age_seconds: int = 181,
 ):
     cur.execute(
         """
         WITH timing AS (
-          SELECT clock_timestamp()-interval '181 seconds' AS first_seen_at
+          SELECT clock_timestamp()-(%s*interval '1 second') AS first_seen_at
         )
         INSERT INTO public.accounting_source_settlement_windows(
           pool_id,epoch_id,first_snapshot_id,latest_snapshot_id,first_seen_at,
@@ -611,6 +612,7 @@ def _insert_expired_pending_window(
         RETURNING id,first_seen_at,deadline_at
         """,
         (
+            age_seconds,
             pool_id,
             epoch_id,
             income_covered_through,
@@ -831,6 +833,7 @@ def test_live_settlement_table_rejects_nonfinite_and_blank_evidence(
             "first_snapshot_payload_hash=' '",
             "latest_journal_state_token=''",
             "first_seen_at=first_seen_at-interval '1 second'",
+            "id=gen_random_uuid()",
         ):
             cur.execute("SAVEPOINT invalid_settlement_evidence")
             with pytest.raises(Exception):
@@ -1131,6 +1134,29 @@ def test_live_effective_state_and_expiry_materializer_are_db_clock_owned(
             (materialized[0],),
         )
         assert cur.fetchone() == (1, "materializer-lag", "materializer-lag")
+        cur.execute("SET ROLE accounting_ingest")
+        replayed = _reconcile_futures(
+            cur,
+            epoch_id=epoch_id,
+            snapshot_id=lag_snapshot,
+            expected="100",
+            fetched_at=lag_fetched,
+            income_covered_through=income_cursor,
+        )
+        assert replayed[0] == materialized[0]
+        assert replayed[1] == "BROKEN"
+        assert replayed[2] == pending_id
+        assert replayed[6] == "source settlement deadline expired"
+        cur.execute("RESET ROLE")
+        cur.execute(
+            """
+            SELECT count(*),count(*) FILTER(WHERE state='PENDING')
+              FROM public.accounting_source_settlement_windows
+             WHERE pool_id=%s AND epoch_id=%s
+            """,
+            (pool_id, epoch_id),
+        )
+        assert cur.fetchone() == (1, 0)
 
 
 def test_live_materializer_does_not_replay_historical_expiry_after_recovery(
@@ -1195,6 +1221,138 @@ def test_live_materializer_does_not_replay_historical_expiry_after_recovery(
         )
         assert cur.fetchone() is None
         cur.execute("RESET ROLE")
+
+
+def test_live_late_exact_evidence_cannot_resolve_expired_pending_window(
+    accounting_pg,  # noqa: F811
+) -> None:
+    _, conn = accounting_pg
+    with conn.cursor() as cur:
+        pool_id, epoch_id, now, _, income_cursor = (
+            _seed_futures_settlement_domain(cur, key="task47-late-exact")
+        )
+        fetched = now - timedelta(minutes=2)
+        snapshot_id = _futures_snapshot(
+            cur,
+            pool_id=pool_id,
+            epoch_id=epoch_id,
+            wallet="100",
+            unrealized="0",
+            margin="100",
+            fetched_at=fetched,
+            payload_hash="late-exact",
+        )
+        pending_id, _, _ = _insert_expired_pending_window(
+            cur,
+            pool_id=pool_id,
+            epoch_id=epoch_id,
+            snapshot_id=snapshot_id,
+            income_covered_through=income_cursor,
+        )
+        cur.execute("SET ROLE accounting_ingest")
+        result = _reconcile_futures(
+            cur,
+            epoch_id=epoch_id,
+            snapshot_id=snapshot_id,
+            expected="100",
+            fetched_at=fetched,
+            income_covered_through=income_cursor,
+            authorize=True,
+        )
+        assert result[1] == "BROKEN"
+        assert result[2] == pending_id
+        assert result[5] is True
+        assert result[6] == "source settlement deadline expired"
+        assert result[7] is False
+        cur.execute("RESET ROLE")
+
+
+def test_live_deadline_is_sampled_after_reconciliation_and_materializer_lock_waits(
+    accounting_pg,  # noqa: F811
+) -> None:
+    _, admin = accounting_pg
+
+    def race(*, key: str, materialize: bool):
+        with admin.cursor() as cur:
+            pool_id, epoch_id, now, _, income_cursor = (
+                _seed_futures_settlement_domain(cur, key=key)
+            )
+            fetched = now - timedelta(minutes=2)
+            snapshot_id = _futures_snapshot(
+                cur,
+                pool_id=pool_id,
+                epoch_id=epoch_id,
+                wallet="100" if not materialize else "101",
+                unrealized="0",
+                margin="100" if not materialize else "101",
+                fetched_at=fetched,
+                payload_hash=f"{key}-snapshot",
+            )
+            pending_id, _, _ = _insert_expired_pending_window(
+                cur,
+                pool_id=pool_id,
+                epoch_id=epoch_id,
+                snapshot_id=snapshot_id,
+                income_covered_through=income_cursor,
+                age_seconds=177,
+            )
+
+        locker = _connect_like(admin)
+        worker = _connect_like(admin)
+        entered = Event()
+
+        def decide():
+            with worker.cursor() as cur:
+                cur.execute("SET ROLE accounting_ingest")
+                entered.set()
+                if materialize:
+                    cur.execute(
+                        "SELECT * FROM public.materialize_futures_source_settlement_expiry(%s,%s)",
+                        (pool_id, epoch_id),
+                    )
+                    return cur.fetchone()
+                return _reconcile_futures(
+                    cur,
+                    epoch_id=epoch_id,
+                    snapshot_id=snapshot_id,
+                    expected="100",
+                    fetched_at=fetched,
+                    income_covered_through=income_cursor,
+                    authorize=True,
+                )
+
+        try:
+            with locker.cursor() as cur:
+                cur.execute(
+                    "SELECT id FROM public.accounting_source_settlement_windows "
+                    "WHERE id=%s FOR UPDATE",
+                    (pending_id,),
+                )
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                future = executor.submit(decide)
+                assert entered.wait(timeout=2)
+                time.sleep(0.25)
+                assert future.done() is False
+                time.sleep(3.25)
+                locker.commit()
+                result = future.result(timeout=5)
+                worker.commit()
+            assert result[1] == "BROKEN"
+            assert result[2] == pending_id
+            if materialize:
+                assert result[4] == "source settlement deadline expired"
+            else:
+                assert result[5] is True
+                assert result[6] == "source settlement deadline expired"
+                assert result[7] is False
+        finally:
+            locker.rollback()
+            worker.rollback()
+            locker.close()
+            worker.close()
+
+    race(key="task47-lock-deadline-reconcile", materialize=False)
+    race(key="task47-lock-deadline-materializer", materialize=True)
 
 
 def test_live_settlement_regression_preserves_latest_monotonic_evidence(
@@ -1265,6 +1423,20 @@ def test_live_settlement_regression_preserves_latest_monotonic_evidence(
             income_cursor,
             "EXPIRED",
         )
+        cur.execute("SET ROLE accounting_ingest")
+        replayed = _reconcile_futures(
+            cur,
+            epoch_id=epoch_id,
+            snapshot_id=older_snapshot,
+            expected="100",
+            fetched_at=older_fetched,
+            income_covered_through=income_cursor,
+        )
+        assert replayed[0] == broken[0]
+        assert replayed[1] == "BROKEN"
+        assert replayed[2] == pending[2]
+        assert replayed[6] == "source settlement evidence regressed"
+        cur.execute("RESET ROLE")
 
 
 def test_live_exact_and_first_contradiction_decisions_are_idempotent(
