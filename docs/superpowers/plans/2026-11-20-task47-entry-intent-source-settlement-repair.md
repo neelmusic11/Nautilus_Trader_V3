@@ -75,6 +75,8 @@ test -z "$(git -C /home/neelesh/.config/superpowers/worktrees/Nautilus_Strategie
 - [ ] **Step 2: Create both worktrees from exact reviewed commits**
 
 ```bash
+NT_TASK47_BASE="$(git rev-parse HEAD)"
+test -n "$NT_TASK47_BASE"
 git worktree add -b codex/task47-entry-intent-settlement \
   /home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement \
   "$NT_TASK47_BASE"
@@ -579,19 +581,30 @@ Expected: both PASS at exact clean heads; no Docker build. A failure is correcte
 
 **Files:**
 - Create only after all commands pass: `docs/sys_docs/_forensics/accounting/phase4/2026-11-20-task47-offline-repair-verification.md`
+- Create only after all commands pass: `docs/sys_docs/_forensics/accounting/phase4/task47-offline-repair-verification/` containing the complete raw ledger and `index.json`
 - No product/test edits expected
+
+**Execution contract for Steps 1–7:** Run these steps in one persistent Bash PTY/session. Start the session exactly as Step 1 specifies and do not split later code blocks into fresh shells. `set -euo pipefail` makes any failed producer/tee pipeline terminate the session. `set -x` plus the UTC `PS4` records every command, working directory, and timestamp in the raw session transcript. If the session is lost or any command fails, retain the failed ledger, create a fresh unique ledger, and restart Task 9 from Step 1; never append to or reuse a prior ledger.
 
 - [ ] **Step 1: Create an external durable command ledger and verify clean heads**
 
 ```bash
 NT_TASK47=/home/neelesh/.config/superpowers/worktrees/NT-V3/task47-entry-intent-settlement
 STRATEGIES_TASK47=/home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/task47-entry-intent-settlement
-TASK47_LEDGER=/tmp/task47-offline-verification-$(git -C "$NT_TASK47" rev-parse --short=12 HEAD)
-mkdir -p "$TASK47_LEDGER"
+test ! -e /tmp/task47-offline-verification.current
+TASK47_LEDGER="$(mktemp -d /tmp/task47-offline-verification.XXXXXXXX)"
+printf '%s\n' "$TASK47_LEDGER" > /tmp/task47-offline-verification.current
+PS4='+ $(date -u +%Y-%m-%dT%H:%M:%S.%NZ) cwd=$PWD command: '
+set -euo pipefail
+set -x
+exec > >(tee "$TASK47_LEDGER/session.log") 2>&1
 git -C "$NT_TASK47" status --porcelain=v1 --untracked-files=all | tee "$TASK47_LEDGER/nt-status-before.log"
 git -C "$STRATEGIES_TASK47" status --porcelain=v1 --untracked-files=all | tee "$TASK47_LEDGER/strategies-status-before.log"
+test ! -s "$TASK47_LEDGER/nt-status-before.log"
+test ! -s "$TASK47_LEDGER/strategies-status-before.log"
 git -C "$NT_TASK47" rev-parse HEAD HEAD^{tree} | tee "$TASK47_LEDGER/nt-head-tree.log"
 git -C "$STRATEGIES_TASK47" rev-parse HEAD HEAD^{tree} | tee "$TASK47_LEDGER/strategies-head-tree.log"
+cd "$NT_TASK47"
 ```
 
 Expected: both status logs are empty. Record UTC start/completion, cwd, exact command, exit status, bytes, and SHA256 for every following log. Record immutable 014/015/016 Git objects/SHA256 and absence of disposable containers/build clients before testing.
@@ -676,26 +689,40 @@ find tmp/screenshots/AccountingStrategyWallets -mindepth 1 -maxdepth 1 -type d \
   | sort > "$TASK47_LEDGER/screenshot-flow-dirs.txt"
 find tmp/screenshots/AccountingStrategyWallets -type f -name '*error*' \
   | sort > "$TASK47_LEDGER/screenshot-error-frames.txt"
+test "$(find tmp/screenshots/AccountingStrategyWallets -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 46
+test "$(find tmp/screenshots/AccountingStrategyWallets -type f -name '*.png' | wc -l)" -eq 381
+test "$(find tmp/screenshots/AccountingStrategyWallets -type f -name '*error*' | wc -l)" -eq 2
+grep -Fx 'tmp/screenshots/AccountingStrategyWallets/task45_insufficient_house/014_error_insufficient_house.png' \
+  "$TASK47_LEDGER/screenshot-error-frames.txt"
+grep -Fx 'tmp/screenshots/AccountingStrategyWallets/task45_insufficient_strategy_free_capital/014_error_insufficient_strategy_free_capital.png' \
+  "$TASK47_LEDGER/screenshot-error-frames.txt"
+while IFS= read -r flow_dir; do
+  expected=1
+  while IFS= read -r png; do
+    number="$(basename "$png" | cut -d_ -f1)"
+    test "$number" = "$(printf '%03d' "$expected")"
+    expected=$((expected + 1))
+  done < <(find "$flow_dir" -maxdepth 1 -type f -name '*.png' | sort)
+done < "$TASK47_LEDGER/screenshot-flow-dirs.txt"
 ```
 
-Expected: PASS, one unique directory per UI test except request-only tests, only explicitly expected error frames, and decisive Portfolio/Account frames visually inspected. Remove and prove absent all four private links and the temp runtime afterward.
+Expected: 47 Playwright tests PASS, exactly 46 UI flow directories (one request-only test has no flow), 381 PNGs, gap-free numbering, and only the two pre-existing explicitly expected insufficient-capital error frames. Visually inspect and hash the eight-frame pending, expired, margin-BROKEN, and attribution-incomplete flows, including decisive Portfolio and Account frames. No matching external design-reference images exist for these data-state flows; record that explicitly instead of claiming pixel-reference parity. Remove and prove absent all four private links and the temp runtime afterward.
 
 - [ ] **Step 7: Run exact static/default-off/manifest gates**
 
 ```bash
-python3 -m ruff check \
-  alembic/versions/019_accounting_source_settlement.py \
-  ops/accounting-coordinator/repository.py \
-  ops/accounting-coordinator/main.py \
-  nui/manager/routers/reports.py \
-  tests/accounting/test_019_accounting_source_settlement.py \
-  tests/accounting/test_observation_coordinator.py \
-  tests/accounting/test_reservation_concurrency_pg.py
-python3 -m py_compile \
-  alembic/versions/019_accounting_source_settlement.py \
-  ops/accounting-coordinator/repository.py \
-  ops/accounting-coordinator/main.py \
-  nui/manager/routers/reports.py
+NT_REVIEWED_BASE="$(git merge-base HEAD codex/binance-accounting-phase4-integration)"
+test -n "$NT_REVIEWED_BASE"
+mapfile -d '' NT_CHANGED_PY < <(git diff --diff-filter=ACMR --name-only -z "$NT_REVIEWED_BASE"..HEAD -- '*.py')
+test "${#NT_CHANGED_PY[@]}" -gt 0
+python3 -m ruff check "${NT_CHANGED_PY[@]}"
+python3 -m py_compile "${NT_CHANGED_PY[@]}"
+cd "$STRATEGIES_TASK47"
+mapfile -d '' STRATEGIES_CHANGED_PY < <(git diff --diff-filter=ACMR --name-only -z 0aa85dae7a3764c57eda2b80b9249b105c8dabec..HEAD -- '*.py')
+test "${#STRATEGIES_CHANGED_PY[@]}" -gt 0
+python3 -m ruff check "${STRATEGIES_CHANGED_PY[@]}"
+python3 -m py_compile "${STRATEGIES_CHANGED_PY[@]}"
+cd "$NT_TASK47"
 node --check tests/ui/accounting_strategy_wallets_manager.spec.js
 bash -n scripts/test-accounting-release.sh
 git diff --check
@@ -707,20 +734,35 @@ python3 -m pytest -q \
   tests/test_sdk_settings.py::test_phase3_strategy_accounting_mode_rejects_unsupported_values
 STRATEGIES_REPO="$STRATEGIES_TASK47" bash scripts/test-accounting-release.sh --check-planned phase4
 STRATEGIES_REPO="$STRATEGIES_TASK47" bash scripts/test-accounting-release.sh --verify-build-inputs phase4
+git status --porcelain=v1 --untracked-files=all | tee "$TASK47_LEDGER/nt-status-after.log"
+git -C "$STRATEGIES_TASK47" status --porcelain=v1 --untracked-files=all | tee "$TASK47_LEDGER/strategies-status-after.log"
+test ! -s "$TASK47_LEDGER/nt-status-after.log"
+test ! -s "$TASK47_LEDGER/strategies-status-after.log"
 ```
 
 Recompute and compare immutable 014/015/016 Git-object and SHA256 baselines, prove both tracked/index states clean, and prove no labelled disposable containers/build clients remain. Do not prune or mutate images/cache in this offline source cycle.
 
 - [ ] **Step 8: Commit one documentation-only evidence handoff**
 
-Create `docs/sys_docs/_forensics/accounting/phase4/2026-11-20-task47-offline-repair-verification.md` with exact source heads, every command/result/log SHA, screenshot inventory/hash, immutable hashes, and the continuing runtime blockers. Stage only that file and commit:
+End the persistent Steps 1–7 shell so `session.log` is closed and flushed. In a new shell, read and validate the unique ledger pointer, create `docs/sys_docs/_forensics/accounting/phase4/task47-offline-repair-verification/`, and copy the complete ledger into it without editing the raw bytes. Create `index.json` covering every non-index file with semantic name, exact command/section, UTC start/completion basis from `session.log`, cwd, exit status, bytes, and SHA256; assert the index has no missing/stale/unhashed local file. Remove `/tmp/task47-offline-verification.current` only after the committed bundle matches the source ledger byte-for-byte.
+
+Create `docs/sys_docs/_forensics/accounting/phase4/2026-11-20-task47-offline-repair-verification.md` with exact source heads, every command/result/log SHA, screenshot inventory/hash, immutable hashes, explicit no-reference-image status, and the continuing runtime blockers. Stage only the handoff and complete indexed raw bundle, then commit:
 
 ```bash
-git add docs/sys_docs/_forensics/accounting/phase4/2026-11-20-task47-offline-repair-verification.md
+TASK47_LEDGER="$(cat /tmp/task47-offline-verification.current)"
+test -d "$TASK47_LEDGER"
+TASK47_BUNDLE=docs/sys_docs/_forensics/accounting/phase4/task47-offline-repair-verification
+test ! -e "$TASK47_BUNDLE"
+# Copy the closed raw ledger byte-for-byte, then create/review index.json and the handoff with apply_patch.
+cp -a -- "$TASK47_LEDGER" "$TASK47_BUNDLE"
+git add \
+  docs/sys_docs/_forensics/accounting/phase4/2026-11-20-task47-offline-repair-verification.md \
+  docs/sys_docs/_forensics/accounting/phase4/task47-offline-repair-verification
+git diff --cached --check -- ':!docs/sys_docs/_forensics/accounting/phase4/task47-offline-repair-verification/*.log'
 git commit -m "docs(accounting): record task47 offline repair proof"
 ```
 
-Then rerun `git diff --check`, both clean statuses, immutable comparisons, `--check-planned phase4`, and `--verify-build-inputs phase4` at the documentation-only head. Any failure is fixed in a separate commit and all these head/provenance gates repeat.
+Then rerun `git diff --check`, both clean statuses, immutable comparisons, raw-bundle index completeness/SHA validation, `--check-planned phase4`, and `--verify-build-inputs phase4` at the documentation-only head. Any failure is fixed in a separate commit and all these head/provenance gates repeat.
 
 - [ ] **Step 9: Request fresh sequential final reviews**
 
