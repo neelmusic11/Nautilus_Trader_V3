@@ -937,6 +937,7 @@ def test_phase4_task47_repair_manifest_binds_final_cross_repo_sources(
         "tests/accounting/test_capital_transfers_atomic.py",
         "tests/accounting/test_observation_coordinator.py",
         "tests/accounting/test_reservation_concurrency_pg.py",
+        "tests/accounting/test_restart_same_epoch.py",
         "tests/accounting/test_strategy_wallet_api.py",
         "tests/test_capital_summary_core_projection.py",
         "tests/ui/accounting_strategy_wallets_manager.spec.js",
@@ -987,8 +988,10 @@ def test_phase4_task47_repair_commands_pin_reviewed_heads_and_no_build(
         assert marker in result.stdout or marker in lane
     repair_listing = result.stdout.split("phase4-task47-repair-backend", 1)[1]
     assert "alembic/versions/019_accounting_source_settlement.py" in repair_listing
+    assert "tests/accounting/test_012_accounting_journal.py" in repair_listing
     assert "tests/accounting/test_observation_coordinator.py" in repair_listing
     assert "tests/accounting/test_reservation_concurrency_pg.py" in repair_listing
+    assert "tests/accounting/test_restart_same_epoch.py" in repair_listing
     assert "tests/accounting/test_strategy_wallet_api.py" in repair_listing
     assert "tests/test_capital_summary_core_projection.py" in repair_listing
     assert "tests/ui/accounting_strategy_wallets_manager.spec.js" in repair_listing

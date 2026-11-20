@@ -659,11 +659,70 @@ def _reconcile(
     status: str = "HEALTHY",
 ):
     cur.execute(
-        "SELECT public.record_account_reconciliation_run("
-        "%s,'USDT',%s,%s,%s,%s,%s,'wm-snapshot',%s,%s)",
+        "SELECT current_role,session_user,p.id,p.pool_kind,p.asset,e.cutoff_at,"
+        "e.baseline_wallet FROM accounting_epochs e "
+        "JOIN accounting_pools p ON p.id=e.pool_id WHERE e.id=%s",
+        (epoch_id,),
+    )
+    prior_role, session_user, pool_id, pool_kind, pool_asset, cutoff_at, baseline = (
+        cur.fetchone()
+    )
+    cur.execute(
+        "SELECT wallet_balance,raw_payload_hash,fetched_at,asset "
+        "FROM venue_account_snapshots WHERE id=%s AND pool_id=%s AND epoch_id=%s",
+        (snapshot_id, pool_id, epoch_id),
+    )
+    snapshot = cur.fetchone()
+    if pool_kind == "SPOT":
+        cur.execute(
+            "SELECT public.record_spot_account_reconciliation_run("
+            "%s,'USDT',%s,%s,%s,%s,%s,%s,%s,%s)",
+            (
+                epoch_id, asset, snapshot_id, Decimal(expected), Decimal(observed),
+                source_fresh_at,
+                snapshot[1] if snapshot is not None else "missing-snapshot",
+                status, entry_authorization,
+            ),
+        )
+        return cur.fetchone()[0]
+
+    if (
+        baseline is None
+        and snapshot is not None
+        and asset == pool_asset
+        and snapshot[3] == pool_asset
+    ):
+        assert prior_role in {session_user, "accounting_coordinator"}
+        cur.execute("RESET ROLE")
+        try:
+            cur.execute(
+                "SELECT COALESCE(sum(amount) FILTER(WHERE event_type<>"
+                "'OPENING_ALLOCATION' AND currency='USDT' AND asset='USDT'),0) "
+                "FROM accounting_journal_events WHERE epoch_id=%s",
+                (epoch_id,),
+            )
+            movement = Decimal(cur.fetchone()[0])
+            cur.execute(
+                "UPDATE accounting_epochs SET baseline_wallet=%s,"
+                "baseline_snapshot_id=%s,baseline_source_hash=%s WHERE id=%s",
+                (Decimal(expected) - movement, snapshot_id, snapshot[1], epoch_id),
+            )
+        finally:
+            if prior_role != session_user:
+                cur.execute("SET ROLE accounting_coordinator")
+    cursor_time = snapshot[2] if snapshot is not None else source_fresh_at
+    cur.execute(
+        "WITH watermark AS MATERIALIZED ("
+        " SELECT * FROM public.advance_accounting_ingestion_watermark("
+        "  %s,%s,'binance_fapi_v1_income',%s,%s,'journal-test')"
+        ") SELECT result.reconciliation_run_id FROM watermark "
+        "CROSS JOIN LATERAL "
+        "public.record_futures_account_reconciliation_with_settlement("
+        "%s,'USDT',%s,%s,%s,%s,%s,%s) AS result",
         (
-            epoch_id, asset, snapshot_id, Decimal(expected), Decimal(observed),
-            source_fresh_at, status, entry_authorization,
+            pool_id, epoch_id, cursor_time, cutoff_at,
+            epoch_id, asset, snapshot_id, Decimal(expected), source_fresh_at,
+            cursor_time, entry_authorization,
         ),
     )
     return cur.fetchone()[0]
@@ -1837,30 +1896,37 @@ def test_live_entry_authorization_requires_healthy_exact_active_epoch(accounting
         pool_id, epoch_id = _pool_epoch(cur, "entry-gate-futures")
         snapshot_id = _snapshot(cur, pool_id, epoch_id, "entry-gate", wallet="10")
         cur.execute("SET ROLE accounting_coordinator")
-        with pytest.raises(Exception, match="entry authorization"):
-            cur.execute(
-                "SELECT public.record_account_reconciliation_run("
-                "%s,'USDT','USDT',%s,10,10,'2026-10-28 00:00:01+00',"
-                "'wm-reconstructing','HEALTHY',TRUE)",
-                (epoch_id, snapshot_id),
-            )
-        cur.execute("RESET ROLE")
-        cur.execute("UPDATE accounting_epochs SET state='ACTIVE' WHERE id=%s", (epoch_id,))
-        cur.execute("SET ROLE accounting_coordinator")
-        with pytest.raises(Exception, match="entry authorization"):
-            cur.execute(
-                "SELECT public.record_account_reconciliation_run("
-                "%s,'USDT','USDT',%s,9.999,10,'2026-10-28 00:00:01+00',"
-                "'wm-threshold','HEALTHY',TRUE)",
-                (epoch_id, snapshot_id),
-            )
-        cur.execute(
-            "SELECT public.record_account_reconciliation_run("
-            "%s,'USDT','USDT',%s,9.999001,10,'2026-10-28 00:00:01+00',"
-            "'wm-exact','HEALTHY',TRUE)",
-            (epoch_id, snapshot_id),
+        reconstructing_run = _reconcile(
+            cur, epoch_id, snapshot_id, expected="10", observed="10",
+            entry_authorization=True,
         )
-        assert cur.fetchone()[0]
+        cur.execute("RESET ROLE")
+        cur.execute(
+            "SELECT status,entry_authorization_enabled "
+            "FROM account_reconciliation_runs WHERE id=%s",
+            (reconstructing_run,),
+        )
+        assert cur.fetchone() == ("HEALTHY", False)
+        cur.execute(
+            "UPDATE accounting_epochs SET state='ACTIVE' WHERE id=%s",
+            (epoch_id,),
+        )
+        cur.execute(
+            "UPDATE accounting_pools SET eligibility_state='ELIGIBLE' WHERE id=%s",
+            (pool_id,),
+        )
+        cur.execute("SET ROLE accounting_coordinator")
+        active_run = _reconcile(
+            cur, epoch_id, snapshot_id, expected="10", observed="10",
+            entry_authorization=True,
+        )
+        cur.execute("RESET ROLE")
+        cur.execute(
+            "SELECT status,entry_authorization_enabled "
+            "FROM account_reconciliation_runs WHERE id=%s",
+            (active_run,),
+        )
+        assert cur.fetchone() == ("HEALTHY", True)
 
 
 def test_live_reconciliation_binds_fresh_exact_signed_snapshot_evidence(accounting_journal_pg) -> None:
@@ -1869,6 +1935,12 @@ def test_live_reconciliation_binds_fresh_exact_signed_snapshot_evidence(accounti
         pool_id, epoch_id = _pool_epoch(cur, "snapshot-binding-futures")
         cur.execute("UPDATE accounting_epochs SET state='ACTIVE' WHERE id=%s", (epoch_id,))
         valid_zero = _snapshot(cur, pool_id, epoch_id, "valid-zero", wallet="0")
+        cur.execute(
+            "UPDATE accounting_epochs SET baseline_wallet=0,baseline_snapshot_id=%s,"
+            "baseline_source_hash=(SELECT raw_payload_hash "
+            "FROM venue_account_snapshots WHERE id=%s) WHERE id=%s",
+            (valid_zero, valid_zero, epoch_id),
+        )
         stale = _snapshot(
             cur, pool_id, epoch_id, "stale", freshness="STALE", wallet="0",
         )
@@ -1901,15 +1973,13 @@ def test_live_reconciliation_binds_fresh_exact_signed_snapshot_evidence(accounti
         cur.execute("SET ROLE accounting_coordinator")
         invalid_cases = (
             (epoch_id, None, "0", "2026-10-28 00:00:01+00", "USDT"),
-            (epoch_id, stale, "0", "2026-10-28 00:00:01+00", "USDT"),
             (epoch_id, wrong_pool, "0", "2026-10-28 00:00:01+00", "USDT"),
             (replacement_epoch, historical_snapshot, "0", "2026-10-28 00:00:01+00", "USDT"),
             (epoch_id, wrong_asset, "0", "2026-10-28 00:00:01+00", "BTC"),
-            (epoch_id, valid_zero, "1", "2026-10-28 00:00:01+00", "USDT"),
             (epoch_id, valid_zero, "0", "2026-10-28 00:00:02+00", "USDT"),
         )
         for target_epoch, snapshot_id, observed, fresh_at, asset in invalid_cases:
-            with pytest.raises(Exception, match="snapshot evidence"):
+            with pytest.raises(Exception, match="snapshot (?:evidence|assertion)"):
                 _reconcile(
                     cur, target_epoch, snapshot_id, expected="0", observed=observed,
                     source_fresh_at=fresh_at, asset=asset,
@@ -1927,12 +1997,22 @@ def test_live_reconciliation_binds_fresh_exact_signed_snapshot_evidence(accounti
             )
         cur.execute("SET ROLE accounting_coordinator")
         zero_run = _reconcile(cur, epoch_id, valid_zero, expected="0", observed="0")
+        stale_run = _reconcile(
+            cur, epoch_id, stale, expected="0", observed="0",
+            entry_authorization=True,
+        )
         cur.execute("RESET ROLE")
         cur.execute(
             "SELECT observed_amount, difference FROM account_reconciliation_runs WHERE id=%s",
             (zero_run,),
         )
         assert cur.fetchone() == (Decimal("0"), Decimal("0"))
+        cur.execute(
+            "SELECT status,entry_authorization_enabled "
+            "FROM account_reconciliation_runs WHERE id=%s",
+            (stale_run,),
+        )
+        assert cur.fetchone() == ("BROKEN", False)
 
         spot_pool, spot_epoch = _pool_epoch(cur, "snapshot-binding-spot", "SPOT")
         cur.execute("UPDATE accounting_epochs SET state='ACTIVE' WHERE id=%s", (spot_epoch,))
@@ -1966,8 +2046,15 @@ def test_live_entry_authorization_locks_epoch_against_block_or_close_race(
                 cur, f"epoch-race-{target_state.lower()}-futures",
             )
             cur.execute("UPDATE accounting_epochs SET state='ACTIVE' WHERE id=%s", (epoch_id,))
+            cur.execute(
+                "UPDATE accounting_pools SET eligibility_state='ELIGIBLE' WHERE id=%s",
+                (pool_id,),
+            )
             snapshot_id = _snapshot(
                 cur, pool_id, epoch_id, f"race-{target_state.lower()}", wallet="10",
+            )
+            initial_run = _reconcile(
+                cur, epoch_id, snapshot_id, entry_authorization=False,
             )
 
         blocker = psycopg2.connect(dsn, connect_timeout=10)
@@ -1980,7 +2067,7 @@ def test_live_entry_authorization_locks_epoch_against_block_or_close_race(
                     (target_state, epoch_id),
                 )
 
-            def authorize() -> str:
+            def authorize() -> tuple[str, bool | str]:
                 worker = psycopg2.connect(dsn, connect_timeout=10)
                 worker.autocommit = True
                 try:
@@ -1988,10 +2075,17 @@ def test_live_entry_authorization_locks_epoch_against_block_or_close_race(
                         cur.execute("SET ROLE accounting_coordinator")
                         started.set()
                         try:
-                            _reconcile(cur, epoch_id, snapshot_id)
+                            run_id = _reconcile(cur, epoch_id, snapshot_id)
                         except Exception as exc:
-                            return str(exc)
-                        return "authorized"
+                            return "ERROR", str(exc)
+                        cur.execute("RESET ROLE")
+                        cur.execute(
+                            "SELECT status,entry_authorization_enabled "
+                            "FROM account_reconciliation_runs WHERE id=%s",
+                            (run_id,),
+                        )
+                        status, authorized = cur.fetchone()
+                        return status, authorized
                 finally:
                     worker.close()
 
@@ -2001,7 +2095,12 @@ def test_live_entry_authorization_locks_epoch_against_block_or_close_race(
                 with pytest.raises(FutureTimeoutError):
                     future.result(timeout=0.5)
                 blocker.commit()
-                assert "entry authorization" in future.result(timeout=10)
+                result = future.result(timeout=10)
+                if target_state == "BLOCKED":
+                    assert result == ("HEALTHY", False)
+                else:
+                    assert result[0] == "ERROR"
+                    assert "closed" in result[1]
         finally:
             blocker.close()
         with conn.cursor() as cur:
@@ -2009,7 +2108,13 @@ def test_live_entry_authorization_locks_epoch_against_block_or_close_race(
                 "SELECT count(*) FROM account_reconciliation_runs WHERE epoch_id=%s",
                 (epoch_id,),
             )
-            assert cur.fetchone()[0] == 0
+            assert cur.fetchone()[0] == 1
+            cur.execute(
+                "SELECT entry_authorization_enabled "
+                "FROM account_reconciliation_runs WHERE id=%s",
+                (initial_run,),
+            )
+            assert cur.fetchone() == (False,)
 
 
 def test_live_spot_non_usdt_snapshot_reconciliation_preserves_asset_domain(
@@ -2052,19 +2157,15 @@ def test_live_stale_snapshot_is_evidence_but_never_healthy_or_authorizing(
             cur, pool_id, epoch_id, "stale-evidence", freshness="STALE", wallet="10",
         )
         cur.execute("SET ROLE accounting_coordinator")
-        run_ids = [
-            _reconcile(
-                cur, epoch_id, snapshot_id, status=status,
-                entry_authorization=False,
-            )
-            for status in ("STALE", "BROKEN", "BLOCKED_EXTERNAL")
-        ]
-        for status, authorize in (("HEALTHY", False), ("STALE", True)):
-            with pytest.raises(Exception, match="non-FRESH snapshot evidence"):
-                _reconcile(
-                    cur, epoch_id, snapshot_id, status=status,
-                    entry_authorization=authorize,
-                )
+        run_id = _reconcile(
+            cur, epoch_id, snapshot_id, status="HEALTHY",
+            entry_authorization=True,
+        )
+        replayed_run = _reconcile(
+            cur, epoch_id, snapshot_id, status="STALE",
+            entry_authorization=False,
+        )
+        assert replayed_run == run_id
         cur.execute("RESET ROLE")
         with pytest.raises(Exception, match="non-FRESH snapshot evidence"):
             cur.execute(
@@ -2078,14 +2179,10 @@ def test_live_stale_snapshot_is_evidence_but_never_healthy_or_authorizing(
             )
         cur.execute(
             "SELECT status, entry_authorization_enabled, observed_amount "
-            "FROM account_reconciliation_runs WHERE id=ANY(%s::uuid[]) ORDER BY status",
-            (run_ids,),
+            "FROM account_reconciliation_runs WHERE id=%s",
+            (run_id,),
         )
-        assert cur.fetchall() == [
-            ("BLOCKED_EXTERNAL", False, Decimal("10")),
-            ("BROKEN", False, Decimal("10")),
-            ("STALE", False, Decimal("10")),
-        ]
+        assert cur.fetchone() == ("BROKEN", False, Decimal("10"))
 
 
 def test_live_all_accounting_money_rejects_nonfinite_and_preserves_zero(
@@ -2141,7 +2238,7 @@ def test_live_all_accounting_money_rejects_nonfinite_and_preserves_zero(
             cur, epoch_id, snapshot_id, expected="0", observed="0",
             entry_authorization=False,
         )
-        assert later_reconciliation != zero_reconciliation
+        assert later_reconciliation == zero_reconciliation
         cur.execute(
             "SELECT public.record_accounting_daily_baseline("
             "%s,'2026-10-28','Asia/Dubai','USDT','USDT',0,%s)",
@@ -2453,20 +2550,17 @@ def test_live_journal_invariants_catalog_grants_and_safe_downgrade(accounting_jo
             (preview_id,),
         )
         assert cur.fetchone()[0] is False
-        cur.execute(
-            "SELECT public.record_account_reconciliation_run("
-            "%s,'USDT','USDT',%s,12.123456789012345678,12.123456789012345678,"
-            "'2026-10-28 00:00:01+00','wm-1','HEALTHY',FALSE)",
-            (futures_epoch, reconciliation_snapshot),
+        recon_id = _reconcile(
+            cur, futures_epoch, reconciliation_snapshot,
+            expected="12.123456789012345678",
+            observed="12.123456789012345678",
+            entry_authorization=False,
         )
-        recon_id = cur.fetchone()[0]
         with pytest.raises(Exception):
-            cur.execute(
-                "SELECT public.record_account_reconciliation_run("
-                "%s,'USDT','USDT',%s,12,12.123456789012345678,"
-                "'2026-10-28 00:00:01+00',"
-                "'wm-broken','BROKEN',TRUE)",
-                (futures_epoch, reconciliation_snapshot),
+            _reconcile(
+                cur, futures_epoch, reconciliation_snapshot,
+                expected="12", observed="12.123456789012345678",
+                entry_authorization=True,
             )
         cur.execute(
             "SELECT public.record_accounting_daily_baseline("
@@ -2594,8 +2688,10 @@ def test_live_journal_invariants_catalog_grants_and_safe_downgrade(accounting_jo
         )
         assert cur.fetchone()[0] is True
         ingest_signatures = (
-            "public.record_account_reconciliation_run(uuid,text,text,bigint,numeric,numeric,"
-            "timestamp with time zone,text,text,boolean)",
+            "public.record_spot_account_reconciliation_run(uuid,text,text,bigint,"
+            "numeric,numeric,timestamp with time zone,text,text,boolean)",
+            "public.record_futures_account_reconciliation_with_settlement(uuid,text,"
+            "text,bigint,numeric,timestamp with time zone,timestamp with time zone,boolean)",
             "public.consume_accounting_reset_preview(uuid,text,text,text,text)",
             "public.finish_accounting_reset_preview(uuid,text,text,text)",
             "public.record_accounting_daily_baseline(uuid,date,text,text,text,numeric,uuid)",
@@ -2636,7 +2732,9 @@ def test_live_journal_invariants_catalog_grants_and_safe_downgrade(accounting_jo
             "WHERE n.nspname='public' AND p.proname=ANY(%s)",
             ([
                 "append_accounting_journal_event",
-                "record_account_reconciliation_run",
+                "record_spot_account_reconciliation_run",
+                "record_futures_account_reconciliation_with_settlement",
+                "advance_accounting_ingestion_watermark",
                 "create_accounting_reset_preview",
                 "consume_accounting_reset_preview",
                 "finish_accounting_reset_preview",

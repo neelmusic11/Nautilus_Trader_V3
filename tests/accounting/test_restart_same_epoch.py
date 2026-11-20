@@ -66,6 +66,12 @@ class DurableEpochStore:
     def ensure_pool(self, **_kwargs):
         return "pool-id"
 
+    def pool_id(self, _pool_key):
+        return "pool-id"
+
+    def materialize_futures_source_settlement_expiry(self, **_kwargs):
+        return None
+
     def active_epoch(self, _pool_id):
         return self.epoch
 

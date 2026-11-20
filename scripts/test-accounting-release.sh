@@ -227,9 +227,11 @@ PHASE4_TASK45_FRONTEND_TESTS=(
 )
 
 PHASE4_TASK47_REPAIR_TESTS=(
+  tests/accounting/test_012_accounting_journal.py
   tests/accounting/test_019_accounting_source_settlement.py
   tests/accounting/test_observation_coordinator.py
   tests/accounting/test_reservation_concurrency_pg.py
+  tests/accounting/test_restart_same_epoch.py
   tests/accounting/test_strategy_wallet_api.py
   tests/test_capital_summary_core_projection.py
   tests/accounting/test_release_lane.py
@@ -397,7 +399,7 @@ PHASE4_TASK47_REPAIR_NT_SOURCE_SHA256=(
   "nui/manager/static/v3/components/v3_app.jsx=264350478bdbf73adbbdf6594e310745bccebeb8b5fe4dcf52def9d97d3c2b13"
   "nui/manager/static/v3/dist/v3_app.js=3d7a7b51b7461a01978b30cab0ca5deea099e83396d60829c10aebd03ab30c6b"
   "tests/accounting/test_011_accounting_observation.py=539cc430be8a7777b2f690aa236decb9c9dec8d0b7d92bc4ea0e6936e3a9bf08"
-  "tests/accounting/test_012_accounting_journal.py=4217660afc6e08b169ba4bd99c8aa913fcb54749c70b0d27f68e614ce3c4d0ad"
+  "tests/accounting/test_012_accounting_journal.py=c1c8e1f4ef08020c204e2f7f80d581de0129872d7f1481ebd26f50bbdeace0fa"
   "tests/accounting/test_014_strategy_accounting.py=8fc688bdf5bc463eba830cb354bf288f7f46880b97d6917165f5d0f419d44412"
   "tests/accounting/test_015_nui_pnl_misattribution.py=3b7802be57cfe6d11a7e5b427cce233de1c2d406a0c81e55152dea985f10911f"
   "tests/accounting/test_017_epoch_scoped_accounting_ingestion.py=d517fa9bff43b71bfba663bb138ef1d0950919ec1a0aaf0ac90e0849de0946fb"
@@ -406,6 +408,7 @@ PHASE4_TASK47_REPAIR_NT_SOURCE_SHA256=(
   "tests/accounting/test_capital_transfers_atomic.py=d4706f15f87299f278f03e0297fa366c3980887c0c1a0ee066c0ab045cf2917a"
   "tests/accounting/test_observation_coordinator.py=72099b0c45ee4023d9ef2c24d21da0715672b8218d9ed59c4f3e9377ae9c5400"
   "tests/accounting/test_reservation_concurrency_pg.py=bd8c18f26935c91917f17d89ff7af8aba459fce7a7ad159bc0583789462c5842"
+  "tests/accounting/test_restart_same_epoch.py=60d3d428047a3203785e0cf5f090e3956c47bf883aacf560c9180bcf498a34a2"
   "tests/accounting/test_strategy_wallet_api.py=51fcd6da6c830d5c49836acb61908d4b389e48d1f6ede66736900dd8a784b5ab"
   "tests/test_capital_summary_core_projection.py=e7b795ec1150d5f74b23d813686b09a0267ee608204795d43892562cbd6abd79"
   "tests/ui/accounting_strategy_wallets_manager.spec.js=5b728a5d1c9d0394e30416a43ceac867f3b58316d60171a777c8949b56c451e8"
