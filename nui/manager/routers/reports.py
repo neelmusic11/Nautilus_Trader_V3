@@ -145,6 +145,40 @@ _FUTURES_SETTLEMENT_BLOCK_REASONS = frozenset({
     "source settlement evidence regressed",
 })
 
+_RESERVATION_HEALTH_MONEY_FIELDS = (
+    "opening_allocation",
+    "net_transfers",
+    "net_contributed_capital",
+    "trading_contribution",
+    "realized_wallet",
+    "downside_unrealized_pnl",
+    "held",
+    "committed",
+    "max_deployable",
+)
+
+
+def _public_reservation_health(
+    reservation_health: dict | None, *, authoritative: bool,
+) -> dict | None:
+    """Copy bounded control evidence while masking unavailable money."""
+    if not isinstance(reservation_health, dict) or authoritative:
+        return reservation_health
+    public_health = dict(reservation_health)
+    strategies = reservation_health.get("strategies")
+    if isinstance(strategies, list):
+        public_strategies = []
+        for strategy in strategies:
+            if not isinstance(strategy, dict):
+                public_strategies.append(strategy)
+                continue
+            public_strategy = dict(strategy)
+            for field in _RESERVATION_HEALTH_MONEY_FIELDS:
+                public_strategy[field] = None
+            public_strategies.append(public_strategy)
+        public_health["strategies"] = public_strategies
+    return public_health
+
 
 def _build_strategy_accounting_payload(
     rows: list[dict], *, strategy_accounting_mode: str,
@@ -365,7 +399,10 @@ def _build_strategy_accounting_payload(
             if projection_time is not None else None
         ),
         "display_max_age_seconds": display_max_age_seconds,
-        "reservation_health": reservation_health,
+        "reservation_health": _public_reservation_health(
+            reservation_health,
+            authoritative=authoritative,
+        ),
     }
     return {"strategy_accounting": strategy_accounting, "summary": totals, "strategies": strategies}
 

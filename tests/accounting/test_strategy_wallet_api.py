@@ -208,6 +208,15 @@ def test_task47_settlement_state_masks_authoritative_money_with_exact_precedence
     assert accounting["rounding_balance"] is None
     assert payload["summary"]["allocated_capital"] is None
     assert payload["summary"]["realized_wallet"] is None
+    nested_health = accounting["reservation_health"]["strategies"][0]
+    for field in (
+        "opening_allocation", "net_transfers", "net_contributed_capital",
+        "trading_contribution", "realized_wallet", "downside_unrealized_pnl",
+        "held", "committed", "max_deployable",
+    ):
+        assert nested_health[field] is None, field
+    assert nested_health["block_reason"] == settlement_reason
+    assert nested_health["reservations"] == []
     strategy = payload["strategies"][0]
     for field in (
         "opening_allocation", "frozen_allocated_budget", "realized_wallet",
@@ -216,6 +225,10 @@ def test_task47_settlement_state_masks_authoritative_money_with_exact_precedence
         "max_deployable",
     ):
         assert strategy[field] is None, field
+    assert _task47_reservation_health(
+        reason=settlement_reason,
+        now=now,
+    )["strategies"][0]["realized_wallet"] == "598.030"
 
 
 def test_task47_cold_start_healthy_settlement_preserves_authoritative_money() -> None:

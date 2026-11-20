@@ -222,6 +222,10 @@ async function assertTask47UnavailablePortfolioAndAccount(page, shot, reason) {
   }
   await expect(page.locator("body")).not.toContainText("$9,999");
   await expect(page.locator("body")).not.toContainText("$8,888");
+  await expect(page.locator("body")).not.toContainText("$5,555");
+  await expect(page.locator("body")).not.toContainText("$4,444");
+  await expect(page.locator("body")).not.toContainText("$3,333");
+  await expect(page.locator("body")).not.toContainText("$2,222");
 
   await shot("before_click_logs_and_reports");
   await page.getByText("Logs & Reports", {exact:true}).first().click();
@@ -1253,7 +1257,8 @@ test("incomplete shared-core PnL fails closed across Portfolio and Account", asy
         await expect(unavailable).toContainText("Closed PnL coverage 1/2 verified/total");
         await expect(unavailable).toContainText("1 unknown closed");
         await expect(unavailable).toContainText("1 unknown in rolling 7d");
-        await expect(unavailable).toContainText("Known realized subtotal -$17");
+        await expect(unavailable).toContainText("Known realized subtotal —");
+        await expect(unavailable).not.toContainText("-$17");
 
         for (const label of [
           "Allocated free", "Capital deployed", "7d rolling PnL",

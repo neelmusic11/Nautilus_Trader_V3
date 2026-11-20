@@ -172,6 +172,12 @@ def test_task47_settlement_block_reason_precedes_attribution_and_masks_health_mo
     assert strategy["held_capital"] is None
     assert strategy["committed_capital"] is None
     assert strategy["max_deployable"] is None
+    nested = payload["strategy_accounting"]["reservation_health"]["strategies"][0]
+    for field in (
+        "held", "committed", "max_deployable",
+    ):
+        assert nested[field] is None
+    assert nested["block_reason"] == settlement_reason
 
 
 def test_capital_summary_trade_date_override_remains_strategy_owned_and_fail_closed():

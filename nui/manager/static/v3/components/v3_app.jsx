@@ -672,7 +672,16 @@ function AggKpi({compact=false}){
   const unavailableReason = missingLegacySummary
     ? "Capital summary diagnostic payload is unavailable"
     : (diagnosticCap.projection_unavailable_reason || null);
-  const knownRealized = diagnosticNum("known_realized_pnl");
+  const strategyAuthorityReason = String(strategyAccounting.reason || "");
+  const task47StrategyMoneyBlocked = [
+    "reconciliation evidence missing",
+    "source settlement evidence pending",
+    "source settlement deadline expired",
+    "signed margin evidence contradicts wallet state",
+    "source settlement evidence regressed",
+    "strategy attribution coverage is incomplete",
+  ].includes(strategyAuthorityReason);
+  const knownRealized = task47StrategyMoneyBlocked ? null : diagnosticNum("known_realized_pnl");
   const diagnosticUnavailable = missingLegacySummary || (hasLegacySummary && (
     diagnosticStatus === "unavailable" || coverageStatus !== "COMPLETE"
     || attributionConflict || unavailableReason != null || coverageCountsUnknown
