@@ -288,14 +288,39 @@ runtime watermark mutation. It revokes `INSERT`, `UPDATE`, and `DELETE` on
 `public.accounting_ingestion_watermarks` from `accounting_ingest` (retaining the
 existing `SELECT`) and adds the fixed-search-path protected writer
 `public.advance_accounting_ingestion_watermark(uuid,uuid,text,timestamptz,
-timestamptz,timestamptz,text) RETURNS TABLE (cursor_event_time timestamptz,
+timestamptz,text) RETURNS TABLE (cursor_event_time timestamptz,
 cursor_venue_identity text,overlap_boundary timestamptz,last_successful_fetch
 timestamptz,coordinator_revision text)`. Its arguments are pool, epoch, source
-endpoint, cursor time, overlap boundary, successful-fetch time, and coordinator
-revision. It validates the existing Futures/Spot endpoint domain, acquires the
-pool/epoch advisory lock **before** any watermark-row access, derives the stable
-cursor venue identity from durable source events, and performs the monotonic
-upsert. Only `accounting_ingest` gets `EXECUTE`.
+endpoint, cursor time, overlap boundary, and coordinator revision; successful-
+fetch time is server-owned `clock_timestamp()` captured after the advisory lock.
+Only `accounting_ingest` gets `EXECUTE`.
+
+Before any row mutation the writer validates all of the following and raises on
+failure, leaving no insert/update residue:
+
+- the pool and non-closed epoch exist and have the exact pool/epoch association;
+- `FUTURES` accepts only `binance_fapi_v1_income`; `SPOT` accepts only the
+  existing `binance_spot:trades:<canonical-symbol>`,
+  `binance_spot:deposits`, `binance_spot:withdrawals`, and
+  `binance_spot:transfers:MAIN_UMFUTURE` or
+  `binance_spot:transfers:UMFUTURE_MAIN` domains, with the trade symbol present
+  in the epoch's signed registry;
+- cursor and overlap times are non-null, finite, and obey
+  `epoch.cutoff_at <= overlap_boundary <= cursor_event_time <= server_now + 1s`;
+- coordinator revision is trimmed, nonblank, and no longer than 128 characters;
+  and
+- against an existing row, cursor time and overlap boundary are each
+  non-regressing. A stale call is rejected rather than silently retained with
+  `GREATEST`.
+
+After validation it acquires the pool/epoch advisory lock **before** selecting or
+upserting the watermark row, revalidates the locked row/current epoch, and writes
+`last_successful_fetch=server_now`. Cursor identity preserves existing semantics:
+for Futures it is the greatest durable `binance_fapi_v1_income` event by
+`(event_time,venue_identity)` whose `event_time <= cursor_event_time`, falling
+back to the existing identity when the covered window contains no event; for
+every Spot endpoint it remains SQL `NULL` on insert and update. No Spot event
+identity is inferred across endpoint/time boundaries.
 
 All Futures and Spot repository watermark writes, including
 `persist_income_batch(...)`, `persist_spot_batch(...)`, and
@@ -542,6 +567,11 @@ enforce canary.
   both commit orders with no deadlock; direct runtime `INSERT`/`UPDATE`/`DELETE`
   is rejected, and both Futures and Spot repository paths preserve their
   previous monotonic watermark results through the protected writer.
+- Direct protected-writer tests reject NULL/infinite/future/before-cutoff times,
+  overlap-after-cursor, blank/oversized revision, cursor/overlap regression,
+  cross-pool epoch, and pool-kind/endpoint mismatch with byte-for-byte unchanged
+  watermark state. Futures identity is bounded to the latest durable income row
+  at/before the cursor; Spot identity remains NULL for every approved endpoint.
 - Concurrent coordinators cannot create duplicate windows or race a
   resolve/expire transition.
 - Sanitized funding and commission publication-delay sequences reproduce the
