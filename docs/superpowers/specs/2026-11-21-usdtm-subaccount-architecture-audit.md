@@ -6,6 +6,9 @@
 **Decision boundary:** the target decisions in section 10 were confirmed by the user
 on 2026-11-21 and adversarially reviewed. This document still does not authorize
 implementation, migration, provisioning, funding, deployment, or live trading.
+**Executable plan:**
+[`2026-11-21-usdtm-subaccount-master-implementation-plan.md`](../plans/2026-11-21-usdtm-subaccount-master-implementation-plan.md)
+is the single consolidated checklist; the earlier proposal is retained as a summary.
 
 ## Executive conclusion
 

@@ -1,7 +1,9 @@
 # NT-V3 per-strategy Binance account migration proposal
 
-**Status:** architecture decisions confirmed and adversarially reviewed; detailed
-implementation planning remains a separate, unapproved next step.
+**Status:** architecture decisions confirmed and adversarially reviewed. This
+proposal is retained as the architecture summary, but its execution sequencing is
+superseded by the checklist in
+[`2026-11-21-usdtm-subaccount-master-implementation-plan.md`](2026-11-21-usdtm-subaccount-master-implementation-plan.md).
 **Source audit:** [`2026-11-21-usdtm-subaccount-architecture-audit.md`](../specs/2026-11-21-usdtm-subaccount-architecture-audit.md)
 **Safety boundary:** no migration, account creation, transfer, key creation, image build, database change, deployment, restart, or order action is authorized by this document.
 
@@ -535,7 +537,5 @@ tests cannot prove Binance publication timing.
 
 ## Required next step
 
-The eight architecture decisions are confirmed and the adversarial corrections are
-incorporated. The next step is a separate detailed implementation plan with exact
-files, migrations, tests, commit boundaries, demo gates, rollback packets, and a
-fresh review. Do not begin feature development or migration from this proposal alone.
+Use the master implementation plan linked above. Do not begin feature development,
+account mutation, migration, or deployment from this architecture summary alone.
