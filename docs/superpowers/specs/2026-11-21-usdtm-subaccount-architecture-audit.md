@@ -3,7 +3,9 @@
 **Date:** 2026-11-21
 **Audit base:** NT-V3 `999254fdf76b5f88262421252af369d4aedebc31`; Nautilus Strategies `1f40e1b779cff9789bec382081040adf329f483e`
 **Scope:** read-only architecture and code audit. No image build, database migration, deployment, restart, order action, account mutation, or production-code change was performed.
-**Decision boundary:** this document recommends a target architecture and records unresolved product choices. It does not authorize implementation or migration.
+**Decision boundary:** the target decisions in section 10 were confirmed by the user
+on 2026-11-21 and adversarially reviewed. This document still does not authorize
+implementation, migration, provisioning, funding, deployment, or live trading.
 
 ## Executive conclusion
 
@@ -282,7 +284,7 @@ notional limit, not NT-V3's aggregate fixed-capital/gross-exposure policy. Nativ
 parity can replace cross-strategy reservation machinery, but it cannot by itself
 enforce the $400 deployable budget or aggregate $1,200 ceiling when profit remains
 in the account. A minimal per-account budget/exposure gate remains unless a reviewed
-sweep policy makes the physical balance itself the complete cap.
+policy explicitly constrains it; the target compounding design retains this gate.
 
 Upgrade position:
 
@@ -396,13 +398,13 @@ account truth, while journal-derived PnL and deployable capital remain unavailab
 
 The physical controls are:
 
-- fund each Futures account with $400;
+- begin each Futures epoch with an explicitly approved $400 capital base;
 - configure and verify isolated single-asset USDT margin, expected position mode,
   and maximum leverage 3x for every enabled symbol;
 - enforce gross exposure as absolute open positions plus pending
   exposure-increasing orders across all symbols and hedge sides, using conservative
   prices and excluding valid reduce-only exits;
-- cap that exposure using the exact equation below;
+- cap that exposure using the exact dynamic equation below;
 - do not make positive unrealized PnL deployable;
 - reject Multi-Assets/Portfolio Margin and exclude the default 5,000 USDC from
   collateral, deployable capital and consolidated totals unless the user explicitly
@@ -410,34 +412,94 @@ The physical controls are:
 - no manual or second-bot trading on a bound account;
 - preserve protective exits when new entries are blocked.
 
-The fixed-cap equation counts pending orders once:
+Compounding is one bounded scalar risk-ceiling policy per immutable
+strategy/account/epoch binding, not a virtual wallet. The user controls whether it is
+enabled and, per strategy, its interval, UTC anchor, maximum compounded capital,
+maximum leverage (never above 3x), and hard gross-exposure maximum. No strategy may
+self-increase these values. There is no inferred fleet default: every binding records
+an explicit enabled/disabled choice. When enabled, revisions occur automatically;
+enabling without all limits is invalid.
+
+Positive economics become deployable only at the first durable `SETTLED` account
+tie at or after the nominal interval boundary. The revision stores both nominal and
+effective times. Missed intervals collapse into one catch-up revision, and the next
+positive increase is not eligible until one full configured interval after the prior
+positive revision's effective time; delayed settlement can never cause back-to-back
+catch-up increases. A timer or successful query alone never proves source
+completeness.
+
+The transition is exact. `C_raw` is signed internal capital state and
+`C=max(0,min(hard_capital_maximum,C_raw))` is the deployable ceiling. For newly
+economically effective signed events after the stored journal checkpoint, add the
+sum of negative amounts immediately to `C_raw` and accumulate positive amounts in
+`pending_positive`. Corrections are ordinary newly effective signed events. At an
+eligible `SETTLED` interval, set
+`C_raw := min(hard_capital_maximum, C_raw + pending_positive)` once, then clear the
+pending accumulator. A loss beyond the former ceiling therefore becomes a carried
+deficit that future positive economics must fully recover before `C` rises above
+zero. Any max-clamped remainder stays retained but nondeployable and is not
+resurrected by a later policy change. Each event batch and each eligible interval—
+applied, empty, or max-clamped—advances an immutable exact journal/boundary checkpoint,
+so restart and replay cannot count an event twice.
+Commission and funding use their economically effective signed amounts; unknown
+currency, missing valuation, suspense, or an unresolved correction blocks an upward
+revision.
+
+The dynamic cap counts pending orders once:
 
 ```text
-A = min($400, approved net contributed capital)
-R = cumulative realized trade PnL + funding - fees since epoch start
+C_raw = signed append-only compounded-capital state
+C = max(0, min(user hard capital maximum, C_raw))
 U = signed unrealized PnL
-E = max(0, min(A, A + R + min(U, 0)))
+E = max(0, C + min(U, 0))
 G = sum(abs(marked open-position notional))
     + sum(conservatively priced pending exposure-increasing order notional)
 
-require G <= min($1,200, 3 × E)
+require G <= min(user hard gross maximum, user leverage maximum × E)
 ```
 
-Transfers affect `A`, not `R`; positive unrealized PnL and retained realized profit
-do not increase `E`; valid reduce-only exits do not increase `G`. Native margin and
-available-balance checks remain additional constraints. The journal must still tie
-signed wallet and margin independently of this risk-budget equation.
+The initial canary policy starts with `$400` capital and `$1,200` gross. Compounding can raise
+both only within the explicit per-strategy hard maxima; retaining a permanent
+`$1,200` hard maximum makes capital above `$400` non-deployable by design. Positive
+unrealized PnL never raises `E`; negative unrealized PnL is an immediate haircut.
+Valid reduce-only exits do not increase `G`. Native margin and available-balance
+checks remain additional constraints.
 
-Use one thin entry adapter around public NautilusTrader APIs. `ENTRY_INTENT` can
-remain an append-only audit record keyed by client order ID, but it is no longer the
-ownership authority. Client-order, venue-order, trade and fill identities remain
-necessary for dedupe, recovery and audit.
+Manual treasury movements are separate from compounding and use one predeclared
+treasury window: enter `REDUCING`, cancel increases, reconcile flat/orderless, promote
+to attested `HALTED`, record the expected asset/direction/amount/expiry, and attest
+withdrawable cash before the user acts directly in Binance. After the transfer, the
+observer must match and classify it, reconcile `SETTLED`, and create any approved
+capital contribution/reduction revision before reactivation. A profit sweep is not
+PnL and may leave the ceiling unchanged only when the pre- and post-transfer signed
+cash/margin proofs support it. Unknown or unannounced movement blocks entries. Default
+demo balances remain excluded baseline. A reset closes the old epoch and starts a new
+policy/checkpoint stream; capital, PnL, and high-water marks do not silently carry over.
 
-The failure policy remains a user decision. The recommended minimum is to durably
-queue exact client-order ID and economics locally/native before submit and replicate
-asynchronously, so a central PostgreSQL outage is not a second execution authority.
-If compliance requires synchronous central evidence, database unavailability must
-explicitly block the entry rather than silently degrading to best effort.
+Every ceiling revision is append-only, idempotent, scoped to binding and epoch, and
+fenced by policy version/hash plus the exact journal checkpoint. Order intent and
+pending exposure admission share that revision fence under the existing pool/epoch
+serialization primitive. Do not reuse the shared-account capital-adjustment function:
+its STRATEGY/HOUSE transfer postings and allocation-cache rewrites would misclassify
+earned PnL and recreate the virtual-wallet model. Reuse only its proven locking,
+version/hash, watermark, and replay patterns. A downward revision cancels unfilled
+exposure-increasing orders and retains their holds until cancellation or fill is
+proven. Existing positions are not forcibly liquidated solely because the ceiling
+fell; they remain entry-blocked/`REDUCING` with exact reduce-only exits available.
+Compounding revisions never reset drawdown or loss state.
+
+Use one thin entry adapter around public NautilusTrader APIs. `ENTRY_INTENT` remains
+append-only synchronous pre-entry evidence and a live/enforce admission prerequisite,
+keyed by the stable client order ID. It is not the ownership authority or a substitute for native
+order idempotency or reconciliation. In live/enforce mode, failure to persist the
+exact ID, quantity, notional, and authority evidence blocks the new entry. In
+shadow/observe mode, failure is logged and the observed submission remains unchanged.
+Cancels, protective exits, emergency reductions, and retirement exits never depend
+on `ENTRY_INTENT`. Restart never routes an unmatched intent automatically; native
+order reconciliation and the stable client order ID remain authoritative. This
+preserves current behavior
+(`Nautilus_Strategies@1f40e1b:strategies/shared/strategy_capital.py:1072-1189,1281-1305`)
+without adding an outbox or a second event system.
 
 Legacy ownership claims remain only while a shared-account epoch is active; an
 exclusive account does not need them. Cross-strategy reservation machinery remains
@@ -445,8 +507,8 @@ until a pinned official core and every order path prove equivalent cumulative
 pending-order and margin behavior. After parity, native RiskEngine may own venue
 balance/margin reservation, but NT-V3 must retain a small per-account gate that
 atomically measures open plus pending gross exposure against the dynamic fixed cap.
-It can be removed only if an approved sweep policy makes the physical account
-balance itself enforce the same limit.
+This gate remains part of the target even when physical balance or treasury policy is
+more restrictive.
 
 ### 5.4 Lifecycle and auto-remediation
 
@@ -455,20 +517,38 @@ narrow supervisor may own Docker/container privileges. Telegram calls the manage
 and never writes the registry or database directly.
 
 ```text
-PROVISIONED → ATTESTING → HALTED ↔ RUNNING → REDUCING → HALTED/RETIRED
+PROVISIONED → ATTESTING → HALTED ↔ RUNNING → REDUCING → ATTESTING → HALTED/RETIRED
                           account guard: SETTLED / UNSETTLED / BLOCKED
 ```
 
-Startup begins `ATTESTING`, disconnected from strategy execution, until durable
+Startup begins `ATTESTING` with entry generation disabled; the execution client may
+connect only for identity, reconciliation, cancellation, and exact exits until durable
 desired state, signed identity, native reconciliation and account authority are
-loaded. `REDUCING` is the entry-blocked state when reduce-only exits must remain
-available. `HALTED` is terminal only when the account is flat/orderless or verified
-venue-native protection exists; native NT HALTED denies new submissions, including
-strategy-managed reduce-only closes. If control state is unavailable with
-unprotected exposure, do not start the entry strategy: alert and enter a separately
-reviewed recovery path. Container restart policy handles process crashes but never
-changes desired state. Kill-switch and drawdown actions are durable transitions,
-not best-effort writes with cooldown masking.
+loaded. Every emergency, kill, drawdown breach, and retirement begins with one
+durable `REDUCING` transition. It blocks entries and increases, cancels
+exposure-increasing regular/algo orders, retains valid reduce-only protection while
+flattening, and reconciles partial fills. `HALTED` is permitted only after a single
+fenced attestation generation proves fresh signed account identity, zero positions,
+zero regular/algo orders, successful native reconciliation, no pending submit/cancel/
+close work, and zero position/open-order margin liability. Enqueue or HTTP success is
+not proof. Delayed fee/funding journal rows may leave accounting `UNSETTLED`, but do
+not prevent `HALTED` once execution is conclusively flat; they do prevent reactivation,
+sweep, and epoch close until settled.
+
+Native NT HALTED denies new submissions, including strategy-managed reduce-only
+closes. There is therefore no venue-protection exception to the flat/orderless HALTED
+predicate. If control state is unavailable, startup must apply native `REDUCING`/
+`ATTESTING` before strategy callbacks or submission and may remain connected only for
+reconciliation and exact exits; it must never inherit NT's default ACTIVE state.
+Container restart policy handles process crashes but never changes desired state.
+Kill-switch and drawdown actions are durable transitions, not best-effort writes with
+cooldown masking.
+
+The current fork's REDUCING checks aggregate net direction and can be unsafe for
+hedge-mode legs. Until a pinned core/adapter proves parity, every emergency submit or
+modify must be explicitly `reduce_only`, bound to the exact account, `PositionId`,
+and `positionSide`, and proven unable to cross or flip the leg. Hedge-mode migration
+is blocked if that proof is unavailable.
 
 Fleet kill is an audited fan-out of per-strategy transitions; it is never described
 as atomic. Strategy removal is: block entries, keep/execute reviewed exit policy,
@@ -506,7 +586,7 @@ transfer valuation are established.
 | **Keep** | one process/container/node per strategy; pool/epoch; signed identity and snapshots; raw venue events; append-only journal/corrections; overlap ingestion; baseline/close; wallet+margin reconciliation; native NT cache/portfolio/risk/reconciliation; client/order/fill identity; desired-state latch; audit trail; per-account drawdown; historical readers |
 | **Simplify** | accounting authority to `SETTLED/UNSETTLED/BLOCKED`; lifecycle separately to `ATTESTING/RUNNING/REDUCING/HALTED/RETIRED`; one lifecycle writer; one entry adapter; manager to DB-only monitoring; immutable image/config/credential binding; fleet commands to audited fan-out |
 | **Stop writing for isolated-account epochs** | percentage/fixed virtual allocations; HOUSE/RESERVE as a virtual owner; cross-strategy ownership claims; HOUSE-to-strategy reclassification; funding allocation across strategies; virtual-wallet shadows; cross-strategy symbol leases and bootstrap claims; duplicated component/display reason state |
-| **Retire after parity proof** | cross-strategy reservation/claim authority (retain one minimal per-account aggregate budget/exposure gate unless profits are swept); PG-to-execution recovery bridge; private core patches; sidecar monkeypatches; relay restart/kill writer; manager global Binance key; mutable bind-mounted product code; operational `latest` tags |
+| **Retire after parity proof** | cross-strategy reservation/claim authority (retain one minimal per-account dynamic budget/exposure gate); PG-to-execution recovery bridge; private core patches; sidecar monkeypatches; relay restart/kill writer; manager global Binance key; mutable bind-mounted product code; operational `latest` tags |
 | **Retain for history only** | old shared-account tables, migrations, audit rows, and reports for closed legacy epochs |
 
 `HOUSE` should cease to mean “an unknown strategy owner” for new exclusive accounts.
@@ -548,11 +628,10 @@ Recommended initial mechanism:
 7. Automate provisioning only after the current master account's product entitlement,
    demo support, KYC constraints, and key-permission behavior are confirmed.
 
-If automated rebalancing is later approved, first prove that this Binance account
-tier can create a credential with the required transfer permission and no trading
-permission. Only then use a separate treasury service/credential. “Transfer-only”
-is a desired least-privilege property, not an assumed Binance guarantee. A strategy
-trade key must never be allowed to withdraw or perform treasury transfers.
+Treasury remains a direct user action in the Binance account. NT-V3 may observe,
+classify, and require explicit acknowledgement of the resulting transfer, but it does
+not create, approve, or execute treasury transfers. A strategy trade key must never
+be allowed to withdraw or perform treasury transfers.
 
 ## 8. Compatibility and regression assessment
 
@@ -566,7 +645,7 @@ trade key must never be allowed to withdraw or perform treasury transfers.
 | Historical accounting | old epochs used virtual ownership | close, freeze and retain; never rewrite history into sub-accounts |
 | Drawdown | transfers can look like PnL | exclude deposits/withdrawals/transfers from performance/HWM |
 | Funding/fees | publication can lag wallet | overlap ingestion and `UNSETTLED`; no false completeness |
-| Emergency actions | automatic flatten can increase loss | explicit policy; preserve protective exits by default |
+| Emergency actions | HALTED can strand exits; REDUCING can increase a hedge leg if identity is ambiguous | durable REDUCING first; cancel increases; exact reduce-only account/PositionId/side proof; fenced flat/orderless attestation before HALTED |
 | Consolidation | pool sums can hide stale/missing accounts | per-account rows, oldest as-of, stale counts, no averaged ratios |
 | NT upgrade | private patches and RC behavior | public-adapter parity; pinned official stable; demo canary |
 
@@ -589,35 +668,32 @@ orchestrator:
 The common principle is an independently restartable execution unit with isolated
 state and account authority, plus centralized read-only monitoring.
 
-## 10. Fundamental decisions required before implementation
+## 10. Confirmed architecture decisions
 
-1. **Strict account exclusivity.** Recommended: a bound account may be used by one
-   strategy/LiveNode only, with no manual trading and no second bot.
-2. **S11 product.** Recommended: preserve S11 as Spot on a dedicated Spot account;
-   do not silently convert it to Futures.
-3. **Treasury policy.** Recommended: begin with read-only consolidated monitoring and
-   manually approved transfers. Add a separate treasury service only if Binance
-   proves a transfer-capable, non-trading credential for this account tier.
-4. **Emergency policy.** Recommended: ordinary risk breach blocks new entries and
-   entry orders while preserving protective exits. Market flatten is a separate,
-   explicit break-glass policy.
-5. **Fixed-capital behavior.** Recommended: physically fund $400 and cap Futures at
-   $1,200 gross. Decide whether profits remain in the account but are non-deployable,
-   or are periodically swept; do not recreate a general virtual-wallet system.
-6. **Core-upgrade timing.** Recommended: first move to a thin public adapter and prove
-   v1 parity; develop/test against official v2 separately; move real money only on a
-   stable final release after demo parity.
-7. **Pre-trade intent durability.** Recommended: require the client-order ID and
-   exact economics to be durably queued before submission, preferably through native
-   persisted order events or a minimal local outbox, then replicate asynchronously
-   to PostgreSQL. Account ownership no longer depends on `ENTRY_INTENT`, so a central
-   PostgreSQL outage need not become a second execution authority. Confirm whether
-   compliance instead requires synchronous central persistence and fail-closed entry.
-8. **Legacy cutover outage.** Recommended: approve one planned globally quiescent
-   shared-account cutover—block all legacy entries, flatten/reconcile the entire
-   cross-collateral account, and close its epochs before extracting capital. The
-   only alternative is a separately reviewed residual collateral/margin proof for
-   every remaining strategy, which is materially more complex and not recommended.
+1. **Strict account exclusivity:** one bound strategy/LiveNode per account, with no
+   manual trading and no second bot.
+2. **S11 product:** preserve S11 as Spot on a dedicated Spot account; do not silently
+   convert it to Futures.
+3. **Treasury:** the user performs every treasury transfer directly in Binance.
+   NT-V3 observes and classifies it but has no treasury execution credential.
+4. **Emergency lifecycle:** every emergency enters `REDUCING`; only the sole lifecycle
+   authority may promote a fenced, freshly attested flat/orderless account to
+   `HALTED`.
+5. **Capital:** start from the approved $400 base and support automatic, bounded,
+   per-strategy compounding at a user-configured fixed interval. Positive realized
+   economics wait for a `SETTLED` interval; losses and negative unrealized PnL reduce
+   admission conservatively. Hard capital/gross/leverage maxima are mandatory.
+6. **Core upgrade:** isolate accounts and reduce adapters first on the current pinned
+   core; upgrade last, after stable official NT and separate parity/demo proof.
+7. **Pre-trade intent:** preserve current synchronous semantics—live/enforce blocks a
+   new entry if exact `ENTRY_INTENT` persistence fails; shadow/observe logs and
+   continues; every exit path bypasses it. Add no new outbox during migration.
+8. **Legacy cutover:** use one planned globally quiescent shared-account cutover,
+   then activate isolated accounts sequentially. Do not implement residual shared-
+   collateral extraction logic.
 
-No architectural implementation should start until these decisions are confirmed
-and the phased proposal is converted into a detailed, testable implementation plan.
+The adversarial review adds mandatory gates rather than new services: exact hedge-leg
+reduce-only proof, one flat/orderless attestation generation, bounded/idempotent
+compounding revisions, and revision-fenced pending exposure. The architecture is now
+decision-complete. The next artifact is a separate detailed implementation plan;
+this audit still authorizes no feature development or migration.
