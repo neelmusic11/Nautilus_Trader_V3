@@ -1,11 +1,16 @@
 # NT-V3 Binance sub-account architecture audit
 
 **Date:** 2026-11-21
+**Adversarial correction revision:** 2026-11-22
 **Audit base:** NT-V3 `999254fdf76b5f88262421252af369d4aedebc31`; Nautilus Strategies `1f40e1b779cff9789bec382081040adf329f483e`
 **Scope:** read-only architecture and code audit. No image build, database migration, deployment, restart, order action, account mutation, or production-code change was performed.
 **Decision boundary:** the target decisions in section 10 were confirmed by the user
-on 2026-11-21 and adversarially reviewed. This document still does not authorize
-implementation, migration, provisioning, funding, deployment, or live trading.
+on 2026-11-21. A second code-level adversarial review of the consolidated plan and
+the exact proposed upstream core was completed on 2026-11-22. The user approved the
+corrected authority, settlement, capital, lifecycle, and release design, including a
+temporary v1.224 exact-leg REDUCING backport and canary-calibrated source-finality
+horizon. This document still does not authorize implementation, migration,
+provisioning, funding, deployment, or live trading.
 **Executable plan:**
 [`2026-11-21-usdtm-subaccount-master-implementation-plan.md`](../plans/2026-11-21-usdtm-subaccount-master-implementation-plan.md)
 is the single consolidated checklist; the earlier proposal is retained as a summary.
@@ -35,6 +40,42 @@ This is a structural simplification, not a recommendation to remove accounting o
 risk controls. A sub-account prevents one strategy from spending another strategy's
 funds; it does not make exchange evidence instantaneous, eliminate restart recovery,
 or replace an execution risk engine.
+
+### Second-adversarial-review correction ledger
+
+The consolidated plan at NT-V3 `902fc592227a5844fd1790db8d51c69c278e17a7`
+was not implementation-ready. The following corrections are authoritative and
+replace any conflicting earlier wording in this document or the retained proposal:
+
+1. The runtime/bootstrap safety boundary precedes lifecycle and emergency work.
+   Native REDUCING must be installed before connection, state publication, strategy
+   callbacks, or any submission-capable path; every RiskEngine reset reapplies it.
+2. The currently pinned v1.224 core and proposed upstream core have different
+   REDUCING behavior. v1.224 uses unsafe aggregate-net direction for Hedge legs;
+   upstream `056f31ebd43d84df9a3afde2e58ef2167759d061` validates an exact single
+   position. The approved bridge is a narrow, temporary v1.224 exact-leg backport,
+   never an adapter bypass or temporary ACTIVE state.
+3. Physical exclusivity is a database invariant across strategy, pool, epoch,
+   environment, account kind, and signed fingerprint. Duplicated manifest strings
+   are not identity proof.
+4. Settlement and execution attestations are immutable evidence revisions with exact
+   generations, composite evidence references, and hashes. Boolean reconciliation or
+   a pending-command count cannot authorize lifecycle promotion.
+5. Binance exposes no authoritative income-publication-complete watermark. Positive
+   compounding starts disabled; a demo canary measures publication lag and a separate
+   approval selects a versioned finality horizon. Negative economics apply when
+   durably observed.
+6. Capital corrections reverse the original event's recorded disposition. They are
+   not ordinary signed events after a clamp. Contributions, reductions, and profit
+   sweeps are explicit treasury revisions bounded by signed usable collateral.
+7. Model-v2 virtual-write retirement is installed and database-gated before any
+   model-v2 canary or cutover activation.
+8. Lifecycle recovery is reconcile-to-goal. Unchanged evidence never creates a new
+   repair episode, lifecycle transition, order, or incident; ambiguous submissions
+   retain one deterministic identity until conclusively reconciled.
+9. Observer concurrency, account request weight, credential permissions, per-symbol
+   leverage/margin mode, lock order, and downgrade refusal are release-gated system
+   properties rather than runbook assumptions.
 
 ## 1. Original intent versus actual system
 
@@ -342,19 +383,30 @@ strategy state:
 ```text
 binding_id (immutable primary key)
 strategy_id (stable identity; one ACTIVE binding by partial uniqueness)
-account fingerprint / UID + environment (one ACTIVE binding by partial uniqueness)
-pool_id and epoch_id (immutable for this binding)
-account type: USDT-M Futures or Spot
-expected position mode
+pool_id and epoch_id (immutable composite accounting domain)
+signed account fingerprint / UID + environment (derived from the bound pool)
+account type: USDT-M Futures or Spot (must match the pool)
+expected account, position, and collateral modes
+declared instrument universe and per-symbol leverage/margin policy hash
 account-model version
 status: ACTIVE or TOMBSTONED
 ```
 
-Keep rotations and operations outside that immutable row: append-only deployment
-revisions hold the image/config and credential references; a small current-state row
-holds mutable desired lifecycle state and limits. A deployment revision points back
-to the binding and epoch. Reset or migration creates a new binding row after the old
-row is closed/tombstoned; it never mutates historical account or epoch identity.
+An ACTIVE binding is unique by strategy, pool, epoch, and physical account identity.
+`(epoch_id,pool_id)` is a composite foreign key to the accounting domain. The signed
+fingerprint, environment, account kind, asset, and modes are not independently
+trusted manifest fields; protected writers derive or compare them to the referenced
+pool and signed evidence. A second strategy cannot bind the same pool or epoch under
+a different fingerprint string.
+
+Keep rotations and operations outside that immutable row. Append-only deployment
+revisions hold image/config/artifact digests. Append-only credential revisions hold
+only an immutable secret-version reference, expected permission mask, signed account
+identity, and verification evidence—never secret material. Desired lifecycle, limits,
+execution attestation, and settlement are separate append-only generations. Reset or
+migration creates a new binding only after the old epoch is closed and binding is
+tombstoned; it never mutates historical account or epoch identity. A downgrade must
+refuse when authoritative model-v2 rows exist instead of deleting them.
 
 At startup the runner must authenticate, obtain signed account identity, and compare
 it to this binding before enabling entries. A mismatch is a hard stop. The manager
@@ -369,6 +421,13 @@ secret broker. Option B is only a later optimization if measured process cost
 justifies its new concurrency and secret-loading complexity. In either case, prefer
 a separate read-only key where Binance permits and grant no transfer/withdraw
 authority.
+
+Observer ownership is explicit. Exactly one ACTIVE observer may write a pool; an
+optional deployment declared as STANDBY is passive and unhealthy if it writes. An
+unexpected lock loser is not reported healthy. Per-account polling uses jitter,
+bounded backoff, observed rate-limit headers, and a fleet request-weight budget. The
+offline gate must prove worst-case steady state and restart-burst capacity before a
+canary can start.
 
 ### 5.2 Accounting
 
@@ -396,6 +455,27 @@ No query endpoint can prove that Binance has finished publishing rows. Therefore
 remain one unsettled episode anchored to the account evidence; they do not create
 serial authorization windows. Fresh wallet and margin may be displayed as signed
 account truth, while journal-derived PnL and deployable capital remain unavailable.
+
+The authority is durable: one append-only settlement episode identifies binding,
+pool, epoch, first observed contradiction/publication lag, and coverage-policy
+version. Each evidence revision references the exact signed snapshot, reconciliation
+run, journal checkpoint, endpoint/page coverage, source-as-of interval, and evidence
+hash. Sequential venue reads are bracketed into one fenced evidence generation; a
+mode, identity, order, position, or server-time change across the bracket invalidates
+the generation rather than producing a synthetic atomic snapshot.
+
+Source availability, snapshot freshness, ordinary publication lag, integrity
+contradiction, and episode age are separate inputs. Publication lag remains stable
+`UNSETTLED`; persistent contradiction or the configured maximum episode age escalates
+once to `BLOCKED`. Recovery is an explicit reviewed revision. Retries with identical
+evidence do not renew a timer, create another episode, or emit another incident.
+
+Positive-profit finality is deliberately staged. Automatic positive compounding is
+disabled for the first canary. The canary records observed publication delays and
+coverage failures; a later user approval selects a versioned horizon and safety
+margin. Until then, positive economics remain pending even when wallet equations tie.
+Negative economics reduce authority as soon as they are durably observed. The system
+does not claim exact source completeness where the venue exposes no such signal.
 
 ### 5.3 Risk and order handling
 
@@ -431,19 +511,29 @@ positive revision's effective time; delayed settlement can never cause back-to-b
 catch-up increases. A timer or successful query alone never proves source
 completeness.
 
-The transition is exact. `C_raw` is signed internal capital state and
-`C=max(0,min(hard_capital_maximum,C_raw))` is the deployable ceiling. For newly
-economically effective signed events after the stored journal checkpoint, add the
-sum of negative amounts immediately to `C_raw` and accumulate positive amounts in
-`pending_positive`. Corrections are ordinary newly effective signed events. At an
-eligible `SETTLED` interval, set
-`C_raw := min(hard_capital_maximum, C_raw + pending_positive)` once, then clear the
-pending accumulator. A loss beyond the former ceiling therefore becomes a carried
-deficit that future positive economics must fully recover before `C` rises above
-zero. Any max-clamped remainder stays retained but nondeployable and is not
-resurrected by a later policy change. Each event batch and each eligible interval—
-applied, empty, or max-clamped—advances an immutable exact journal/boundary checkpoint,
-so restart and replay cannot count an event twice.
+The transition is exact. `C_raw` is signed internal capital entitlement and
+`C=max(0,min(hard_capital_maximum,C_raw))` is the policy ceiling before the signed
+collateral constraint. Newly observed negative economics reduce `C_raw` immediately;
+ordinary positive economics enter `pending_positive`. At an eligible, approved
+finality interval, positive economics first recover a carried deficit, then increase
+deployable capital to the hard maximum, and finally enter a retained but explicitly
+nondeployable clamped bucket.
+
+Every source event stores its ordered disposition components: immediate capital
+delta, pending positive, deficit recovery, deployed positive, and clamped
+nondeployable positive. A correction references that source lineage and reverses the
+original components in reverse application order. Thus a correction first removes
+still-pending or max-clamped profit before it can reduce deployed capital; a
+correction of a previously applied loss restores that exact loss without waiting for
+a compounding interval. Partial corrections consume a deterministic prefix of the
+recorded reverse disposition. An unrelated equal loss remains an ordinary loss. This
+prevents a max-clamped `+100` followed by its exact `-100` correction from incorrectly
+reducing an unchanged $400 policy to $300.
+
+Each event batch and each eligible interval—applied, empty, pending, or max-clamped—
+advances an immutable journal/boundary checkpoint, so restart and replay cannot count
+an event twice. The ledger stores finite fixed-precision amounts and exact correction
+lineage; it never reconstructs disposition from the current aggregate balance.
 Commission and funding use their economically effective signed amounts; unknown
 currency, missing valuation, suspense, or an unresolved correction blocks an upward
 revision.
@@ -466,7 +556,11 @@ both only within the explicit per-strategy hard maxima; retaining a permanent
 `$1,200` hard maximum makes capital above `$400` non-deployable by design. Positive
 unrealized PnL never raises `E`; negative unrealized PnL is an immediate haircut.
 Valid reduce-only exits do not increase `G`. Native margin and available-balance
-checks remain additional constraints.
+checks remain additional constraints. Admission also uses a signed usable-collateral
+ceiling after existing margin, reservations, noneligible assets, and unknown treasury
+movement. The implementation must prove that negative unrealized PnL is not counted
+twice between `E` and the venue collateral projection. Policy entitlement can never
+authorize more risk than the signed account can support.
 
 Manual treasury movements are separate from compounding and use one predeclared
 treasury window: enter `REDUCING`, cancel increases, reconcile flat/orderless, promote
@@ -490,6 +584,16 @@ exposure-increasing orders and retains their holds until cancellation or fill is
 proven. Existing positions are not forcibly liquidated solely because the ceiling
 fell; they remain entry-blocked/`REDUCING` with exact reduce-only exits available.
 Compounding revisions never reset drawdown or loss state.
+
+Pending gross exposure is an identity-deduplicated projection, not a sum of unrelated
+counts. It covers HELD/SUBMITTING/SUBMITTED reservations, RiskEngine and ExecEngine
+queues, both throttlers, execution-client tasks, cache inflight and pending-cancel
+orders, emulated/bracket children, exec-algorithm spawns, ambiguous submissions,
+venue regular/algo orders, and partial remainders. Stable client order identity plus
+reservation/venue identity prevents double counting. Holds remain until fill,
+cancellation, rejection, expiry, or reconciliation evidence conclusively releases
+them. A mark-price move above the cap blocks increases and cancels pending increases;
+it does not fabricate a policy revision.
 
 Use one thin entry adapter around public NautilusTrader APIs. `ENTRY_INTENT` remains
 append-only synchronous pre-entry evidence and a live/enforce admission prerequisite,
@@ -538,6 +642,23 @@ not proof. Delayed fee/funding journal rows may leave accounting `UNSETTLED`, bu
 not prevent `HALTED` once execution is conclusively flat; they do prevent reactivation,
 sweep, and epoch close until settled.
 
+The runtime safety boundary is installed before this state machine is used. On the
+pinned v1.224 core, RiskEngine starts ACTIVE and its native REDUCING check uses
+aggregate net direction, which is unsafe for simultaneous Hedge legs. Before
+lifecycle or emergency work, implement a narrow temporary backport of the pinned
+upstream exact-position predicate. It admits only a logical reduce-only single order
+whose command/order instrument and account match, whose cached order resolves to the
+exact open PositionId, whose side opposes that leg, and whose quantity cannot cross
+or flip it. Order lists remain denied. Binance Hedge payloads send the exact
+`positionSide` and omit the venue wire `reduceOnly` field while preserving logical
+reduce-only intent. The adapter never bypasses RiskEngine and never toggles ACTIVE.
+
+Immediately after RiskEngine construction—and before connection, state publication,
+reconciliation callbacks, actors, or strategies—the runner applies native REDUCING.
+Every engine reset reapplies the durable desired state before submissions can resume.
+The temporary patch is recorded with a source hash and parity suite, then removed
+when the official upstream core supplies the equivalent behavior.
+
 Native NT HALTED denies new submissions, including strategy-managed reduce-only
 closes. There is therefore no venue-protection exception to the flat/orderless HALTED
 predicate. If control state is unavailable, startup must apply native `REDUCING`/
@@ -548,10 +669,34 @@ Kill-switch and drawdown actions are durable transitions, not best-effort writes
 cooldown masking.
 
 The current fork's REDUCING checks aggregate net direction and can be unsafe for
-hedge-mode legs. Until a pinned core/adapter proves parity, every emergency submit or
-modify must be explicitly `reduce_only`, bound to the exact account, `PositionId`,
-and `positionSide`, and proven unable to cross or flip the leg. Hedge-mode migration
-is blocked if that proof is unavailable.
+hedge-mode legs. The temporary backport plus adapter must prove account, PositionId,
+positionSide, opposite side, quantity, outstanding-exit leaves, and no-cross/no-flip
+semantics before a Hedge-mode migration. The proof is serialized by
+`(account,instrument,positionSide)` so two retries cannot independently close and
+reverse the same leg.
+
+Execution reconciliation produces a typed coverage attestation, not a success
+boolean. It covers both Hedge legs, balances and liabilities, local risk/execution
+queues, standard and safety throttlers, client tasks, cache inflight/cancel state,
+emulator and exec-algorithm work, restored/lost and ambiguous submissions, and venue
+regular/algo orders. Each category records completeness, as-of interval, count/hash,
+and report health; `PARTIAL`, missing, timeout, `None`, or a crossed evidence
+generation blocks promotion.
+
+`HALTED` consumes one exact immutable execution attestation. `RUNNING` consumes one
+atomic expected-generation CAS over the current binding, deployment, credential,
+lifecycle, execution-attestation, settlement, capital-policy, and drawdown revisions.
+It also requires no unknown treasury movement and an explicit terminal-latch reset.
+No CLI, relay, runner, or container restart path may bypass this predicate.
+
+Emergency/add/upgrade/remove are durable reconcile-to-goal workflows using the
+existing lifecycle revisions and command table, not a new workflow engine. On every
+restart, REDUCING plus non-flat evidence resumes the same goal and deterministic
+command/order identities. Terminal command exhaustion leaves REDUCING plus one
+incident; it never marks the goal complete. Identical evidence causes bounded
+backoff only—no new lifecycle revision, incident, order, settlement window, or
+BROKEN/repaired loop. An ambiguous ACK becomes `UNKNOWN_SUBMISSION` and is queried by
+the same client order ID before any retry.
 
 Fleet kill is an audited fan-out of per-strategy transitions; it is never described
 as atomic. Strategy removal is: block entries, keep/execute reviewed exit policy,
@@ -581,6 +726,17 @@ included. Store the timezone, session boundary, baseline and baseline-reset reas
 Realized-only wallet equity remains a diagnostic, not the live-loss authority. Spot
 drawdown remains unavailable until complete inventory, opening cost basis and
 transfer valuation are established.
+
+Drawdown references the same settled cashflow cohort as capital authority. A wallet
+movement without classified transfer/economic evidence makes drawdown unavailable,
+blocks entries, and cannot itself fire a loss breach. Drawdown breach is a durable
+manager-owned REDUCING goal and never automatically resets after price recovery.
+
+All protected writers follow one documented advisory/row lock order: physical
+account/pool, epoch, binding, lifecycle, capital-policy, then reservation/order
+identity. Tests deliberately interleave these operations in both call orders. A
+timeout or deadlock retry reuses the same request identity and never weakens the
+activation predicate.
 
 ## 6. Keep, simplify, and retire
 
@@ -650,7 +806,9 @@ be allowed to withdraw or perform treasury transfers.
 | Funding/fees | publication can lag wallet | overlap ingestion and `UNSETTLED`; no false completeness |
 | Emergency actions | HALTED can strand exits; REDUCING can increase a hedge leg if identity is ambiguous | durable REDUCING first; cancel increases; exact reduce-only account/PositionId/side proof; fenced flat/orderless attestation before HALTED |
 | Consolidation | pool sums can hide stale/missing accounts | per-account rows, oldest as-of, stale counts, no averaged ratios |
-| NT upgrade | private patches and RC behavior | public-adapter parity; pinned official stable; demo canary |
+| Observer fleet | per-account polling multiplies IP/key request weight and restart bursts | jitter/backoff, rate-header telemetry, worst-case fleet budget, canary exit gate |
+| Credentials | a secret reference can rotate to a different key or permission set | immutable secret-version reference plus signed identity and permission attestation |
+| NT upgrade | temporary v1.224 exact-leg backport and other private patches can drift | exact upstream-semantic parity, patch manifest, pinned official stable, explicit patch removal, separate demo canary |
 
 ## 9. Industry comparison
 
@@ -682,21 +840,37 @@ state and account authority, plus centralized read-only monitoring.
 4. **Emergency lifecycle:** every emergency enters `REDUCING`; only the sole lifecycle
    authority may promote a fenced, freshly attested flat/orderless account to
    `HALTED`.
-5. **Capital:** start from the approved $400 base and support automatic, bounded,
-   per-strategy compounding at a user-configured fixed interval. Positive realized
-   economics wait for a `SETTLED` interval; losses and negative unrealized PnL reduce
-   admission conservatively. Hard capital/gross/leverage maxima are mandatory.
+5. **Capital:** start from the approved $400 base and support bounded per-strategy
+   compounding at a user-configured fixed interval only after source-finality policy
+   approval. The first canary runs with automatic positive compounding disabled and
+   measures publication lag. Losses and negative unrealized PnL reduce admission
+   conservatively. Corrections reverse original event disposition. Hard capital,
+   signed collateral, gross, and leverage maxima are mandatory.
 6. **Core upgrade:** isolate accounts and reduce adapters first on the current pinned
-   core; upgrade last, after stable official NT and separate parity/demo proof.
+   core. Before lifecycle/emergency work, add the approved narrow v1.224 exact-leg
+   REDUCING backport with upstream-semantic parity tests. Upgrade the full core last,
+   after stable official NT and separate parity/demo proof, and remove the backport.
 7. **Pre-trade intent:** preserve current synchronous semantics—live/enforce blocks a
    new entry if exact `ENTRY_INTENT` persistence fails; shadow/observe logs and
    continues; every exit path bypasses it. Add no new outbox during migration.
 8. **Legacy cutover:** use one planned globally quiescent shared-account cutover,
    then activate isolated accounts sequentially. Do not implement residual shared-
    collateral extraction logic.
+9. **Evidence authority:** execution and accounting promotions consume immutable,
+   exact-generation attestations; booleans, counts, query-end cursors, enqueue success,
+   HTTP success, and container state are never sufficient authority.
+10. **Reactivation:** RUNNING is one manager-owned CAS over current identity,
+    deployment, credential, execution, settlement, capital, drawdown, and treasury
+    evidence. No component automatically re-enables after recovery.
+11. **Write ordering:** model-v2 virtual-write retirement and database activation
+    gate precede the canary and every model-v2 epoch activation.
+12. **Operational ownership:** one ACTIVE observer writes each pool; duplicate writers,
+    request-weight exhaustion, per-symbol mode drift, unknown external orders, and
+    destructive downgrade are hard release blockers.
 
-The adversarial review adds mandatory gates rather than new services: exact hedge-leg
-reduce-only proof, one flat/orderless attestation generation, bounded/idempotent
-compounding revisions, and revision-fenced pending exposure. The architecture is now
-decision-complete. The next artifact is a separate detailed implementation plan;
-this audit still authorizes no feature development or migration.
+The two adversarial reviews add mandatory evidence and ordering gates rather than new
+services: exact Hedge-leg reduce-only proof, one flat/orderless attestation generation,
+durable settlement episodes, correction-aware bounded capital, complete pending
+exposure, monotonic recovery goals, and model-v2 write retirement before activation.
+The architecture is decision-complete for the implementation-plan rewrite. This
+audit still authorizes no feature development, migration, provisioning, or live action.
