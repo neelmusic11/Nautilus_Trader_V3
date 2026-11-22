@@ -89,10 +89,12 @@ The executable sequence remains:
 2. persist the non-authoritative bootstrap goal and unbound pool;
 3. run the exclusive read-only bootstrap observer;
 4. obtain signed identity, mode, coverage, flatness, and orderlessness evidence;
-5. atomically create the model-v2 epoch, ACTIVE binding, deployment and credential
-   authority, ATTESTING lifecycle revision, and ACTIVE observer assignment;
+5. atomically create the model-v2 epoch, ACTIVE binding, deployment revision, verified
+   observer-credential revision, ATTESTING lifecycle revision with no execution-
+   credential authority yet, and ACTIVE observer assignment;
 6. start the runner hard-REDUCING with callbacks/submission disabled;
-7. verify the execution credential and reconcile all local and venue work;
+7. verify the execution credential, append its verified credential revision without
+   granting entry authority, and reconcile all local and venue work;
 8. attain HALTED through a fenced execution attestation;
 9. observe and settle the user-controlled funding contribution;
 10. prove capital, collateral, drawdown, treasury, and continuous authority; and
@@ -143,44 +145,69 @@ The shared authority is the git-tracked file:
 
 `docs/superpowers/startup/usdtm-subaccount-migration/IMPLEMENTATION_CONTEXT.md`
 
-Codex persistent memory stores only a concise project pointer and durable working
-preferences. It does not duplicate active task state, evidence, or the plan.
+The project-specific Codex memory record stores only the repository identifier, this
+context path, and an explicit `NON_AUTHORITATIVE_POINTER_ONLY` marker. It contains no
+preferences, task state, decision, invariant, baseline, evidence, or plan excerpt.
+General user preferences, if retained at all, live outside the project memory record.
 
 ### 4.1 Required context fields
 
 The file contains:
 
-- monotonic context revision, update time, writer, and content hash;
+- monotonic context revision, parent revision, parent committed context Git blob OID,
+  update time, and writer;
 - current objective and explicit non-goals;
 - approved decisions and immutable safety invariants;
 - exact NT-V3, Strategies, core, schema, artifact, and policy baselines;
 - current task, completed prerequisites, and next safe action;
-- owned files, branches, commits, remote branches, and PRs;
+- owned files, product/evidence commits through the previous checkpoint, remote
+  branches, and PRs;
 - tests and evidence completed and still required;
 - blockers, assumptions, stop conditions, and pending approvals;
-- agent assignments and the context revision/hash they consumed;
+- frozen agent-batch assignments and the task-scoped authority/ownership digest each
+  worker consumed;
 - free disk space, projected peak, and any storage intervention state; and
 - proposed context deltas returned by agents but not yet accepted.
 
-The primary agent is the sole writer. Subagents read the current revision and return a
-small proposed delta with evidence references. They never edit the context file.
+The context does not store a hash of its own bytes. The current content identity is the
+Git blob OID computed from the exact file at dispatch/checkpoint time. Each revision
+records only its parent committed blob OID, avoiding a self-referential hash.
+
+The primary agent is the sole logical writer. A small Python-standard-library updater
+enforces this mechanically with an exclusive repository lock, expected-revision and
+expected-parent-blob CAS, required-section validation, same-directory temporary write,
+`fsync`, and atomic `os.replace`. A stale CAS or unavailable lock fails without changing
+the file. Subagents read the committed context revision/blob and return a small proposed
+delta with evidence references; they never edit the context file.
 
 ### 4.2 Update and compaction protocol
 
 The primary agent updates the context:
 
-- after every material decision, reviewed task, or commit;
-- before and after an agent handoff;
+- after every material decision and reviewed task boundary;
+- before dispatching an assignment batch and after returned results are accepted;
 - before pausing, ending a session, or deliberately compacting/summarizing context;
 - when the environment signals approaching context pressure; and
 - whenever authority, blockers, repository state, or the next safe action changes.
 
+One checkpoint records product/evidence and remote history only through its parent
+state; it is not required to record its own commit or push. After task push and draft-PR
+creation, one bounded metadata checkpoint may record the product commit, remote branch,
+and PR. That metadata checkpoint is terminal bookkeeping and is not followed by another
+checkpoint merely to record itself. This defines closure and prevents an infinite
+commit/push-recording chain.
+
 Automatic compaction may occur without an actionable pre-hook. To make that safe, the
-context is also checkpointed at every material boundary rather than waiting for the
-last possible token. After any unexpected compaction or new session, work stops until
-the primary agent reloads the context, reads the targeted plan section, and reconciles
-`git status`, current branch, recent commits, remote state, agent ownership, and pending
-approvals. Any mismatch becomes a recorded blocker, not an inferred continuation.
+context is checkpointed at every material boundary rather than waiting for the last
+possible token. After any unexpected compaction or new session, work stops until the
+primary agent validates required sections, monotonic revision, and parent blob; reloads
+the targeted plan section; and reconciles `git status`, branch, recent commits, remote
+state, ownership, and approvals. If the worktree context is missing, invalid, truncated,
+or has a broken parent chain, do not infer or repair from conversation memory. Recover
+the last valid committed context blob with Git, preserve the invalid file as evidence
+without exposing secrets, and create a new CAS-validated corrective revision that
+records the discrepancy. A primary-agent handoff uses the same recovery procedure plus
+an explicit handoff revision naming the successor; until accepted, no successor writes.
 
 ## 5. Agentic orchestration and token discipline
 
@@ -195,9 +222,13 @@ Agent orchestration is a development practice only. It does not add a product se
 - An explorer answers a narrow codebase question without editing.
 - A reviewer receives clean, precise evidence and remains independent of the author.
 
-Only one agent writes a given file or responsibility at a time. Recursive delegation is
-prohibited unless the plan explicitly requires it. Use the minimum number of agents
-needed for independent work or review.
+Only one agent writes a given file or responsibility at a time. Before parallel
+dispatch, the primary freezes the complete non-overlapping assignment batch in one
+context revision. Each assignment receives a task-scoped authority/ownership digest
+over its objective, paths, prohibited actions, base commit, and required evidence.
+No new assignment is added until that batch returns or is explicitly revoked in a new
+revision. Recursive delegation is prohibited unless the plan explicitly requires it.
+Use the minimum number of agents needed for independent work or review.
 
 ### 5.2 Handoff packet
 
@@ -207,19 +238,28 @@ Every delegated task supplies:
 - exact paths and responsibility boundary;
 - prohibited files/actions;
 - base commit and branch;
-- canonical context path, revision, and hash;
+- canonical context path, revision, committed Git blob OID, batch ID, and assignment
+  authority/ownership digest;
 - relevant spec and plan sections;
 - expected tests, commands, and output format; and
 - the required context delta and evidence references on return.
 
-An agent that observes a changed context revision, overlapping ownership, dirty
-unexpected file, missing evidence, or broader required scope stops and reports it.
+An unrelated context revision does not invalidate an already frozen assignment. An
+agent stops when its assignment digest is revoked or changed, its owned paths overlap,
+its base commit/authority inputs change, the file state is unexpectedly dirty, evidence
+is missing, or broader scope is required. On return it reports the consumed batch,
+revision/blob, and assignment digest. The primary accepts or rejects the result against
+that exact authority and writes the “after handoff” checkpoint only after accepting the
+result, never immediately after dispatch.
 
 ### 5.3 Token-efficient evidence practice
 
 - Read the context index first, then only relevant plan/spec/code ranges.
 - Prefer `rg`, targeted line ranges, exact symbols, and capped command output.
-- Store large logs and evidence as files with hashes; return paths and decisive excerpts.
+- Capture logs/evidence first into a restrictive `0700` staging directory with `0600`
+  files and redaction enabled. Secret-scan before accepting, naming, referencing, or
+  committing the evidence. Accepted evidence uses a content-addressed immutable name;
+  the primary and reviewer recompute its hash before relying on it.
 - Do not paste full conversation history into agent prompts.
 - Do not repeatedly reread unchanged whole documents or repositories.
 - Return findings, diffs, commands, exit codes, unresolved risks, and a proposed context
@@ -227,23 +267,41 @@ unexpected file, missing evidence, or broader required scope stops and reports i
 - Reuse an existing agent for a genuinely related follow-up; use a fresh reviewer when
   independence matters.
 
+If a secret is detected, quarantine the staged object, do not echo the value or unsafe
+excerpt, block the task, and request user-directed remediation. Quarantine is retained
+until manual intervention under the storage policy; agents do not delete it.
+
 ## 6. Storage management
 
 Storage cleanup is manual-intervention-only.
 
-### 6.1 Preflight
+### 6.1 Covered operations and preflight
 
-Before every wheel/image build or storage-heavy integration run, record:
+A storage-bearing operation includes clone/fetch, worktree creation, dependency or tool
+installation, source/archive/model download, unpack, compilation, wheel/image build or
+load, database fixture or volume creation, containerized test, log/evidence capture,
+artifact copy/export, and any integration run expected to grow persistent files.
+
+Before every covered operation, record for each destination filesystem—including the
+workspace, temporary directory, artifact/wheel destination, database storage, and the
+Docker root reported by the engine:
 
 - filesystem free bytes and percentage;
 - Docker image, container, volume, and build-cache inventory;
-- worktree and existing wheel/artifact sizes;
+- worktree, download, fixture, log, and existing wheel/artifact sizes;
 - retained rollback and evidence materials; and
 - a conservative projected peak for the planned operation.
 
-If current free space is below 10 GB, or the projected peak would leave less than
-10 GB, stop before the operation and request manual intervention. Unknown projected
-usage is itself a reason to request direction before a large build.
+If any target filesystem has less than 10 GB free, or the projected peak would leave
+less than 10 GB, stop before the operation and request manual intervention. Unknown
+projected usage is itself a reason to request direction before a large operation.
+
+Long operations recheck actual and revised projected remaining space at bounded phase
+transitions: after checkout/download, dependency installation, unpack/compile, wheel,
+image layers, fixture/volume creation, test execution, and evidence capture as
+applicable. If actual or projected free space crosses below 10 GB in flight, stop at the
+next safe boundary, preserve the exact inventory, and request manual intervention. Do
+not attempt to reclaim space automatically.
 
 ### 6.2 Prohibited automatic action
 
@@ -260,6 +318,14 @@ Current artifacts, last-known-good rollback artifacts, signed evidence, required
 fixtures, and reproducibility materials are protected. An old item becomes a candidate
 only after reference checks prove no active deployment, rollback packet, open PR,
 worktree, audit, or test depends on it.
+
+Containerized and disposable-PostgreSQL tests use unique labels and may safely stop
+their processes, but they do not use `--rm`, `docker rm`, volume removal, Compose
+destruction, prune, or equivalent deletion. At test completion they emit the exact
+residual container/volume inventory and block the cleanup gate. The user removes those
+objects manually; a separate read-only verification then proves zero residual labeled
+objects before the task can complete. The master plan's existing zero-residual
+requirement is interpreted as this post-intervention proof, not automatic teardown.
 
 ## 7. Reuse-first implementation rules
 
@@ -286,16 +352,28 @@ layer. Thin adapters isolate external APIs and retain compatibility tests.
 Use one branch and pull request per independently reviewable plan task.
 
 - Branch from the exact reviewed base using `codex/<task-name>`.
+- Start a dependent task only after every predecessor PR has been separately authorized,
+  merged in the defined order, and the new base/context has been reconciled. No implicit
+  stacked PRs are allowed.
+- Keep at most one active context-writing task branch per repository. Parallel agents
+  collaborate inside that task's frozen assignment batch rather than opening competing
+  context branches.
 - Use small conventional commits that identify the task, context revision, and evidence.
 - Do not amend or rewrite a commit after evidence review; add a corrective commit.
 - Never force-push, push directly to the protected/default branch, or mix unrelated
   changes.
 - Open a draft PR after the first coherent commit and push each reviewed checkpoint.
-- Cross-repository tasks use separate linked PRs with exact counterpart references.
+- A logical task that must change multiple repositories is the explicit exception to
+  “one PR”: it uses one linked PR per affected repository, records compatibility commits
+  in every PR, defines merge order and rollback, and is incomplete until all required
+  predecessor PRs are merged and the baselines are refreshed.
 - Before pushing, reconcile remote state, verify branch/diff scope, run the task checks,
-  update the canonical context, and scan for secrets/generated artifacts.
-- After pushing, record the remote branch, commit, PR, and evidence in the context and
-  implementation ledger.
+  create the CAS-validated pre-push context checkpoint, and scan evidence and the Git
+  index for secrets/generated artifacts.
+- After the product/evidence push and draft-PR creation, create at most one bounded
+  metadata checkpoint recording the product commits, remote branches, PRs, and evidence
+  in the context and implementation ledger. Push that checkpoint to the same PR; it is
+  not required to record its own commit or push.
 - Mark ready only after independent review and full evidence.
 
 Push, draft-PR creation, ready-for-review transition, merge, deployment, branch deletion,
@@ -312,16 +390,21 @@ The master implementation plan will:
 - make onboarding explicit in the manifest, compatibility, Add-goal, release, and
   canary tasks;
 - make offboarding explicit in the Remove goal and acceptance matrix;
-- add context-hash, handoff, storage, reuse, push, and PR evidence to every task ledger;
+- add context revision/parent-blob/CAS, assignment digest, storage, reuse, push, and PR
+  evidence to every task ledger;
 - extend the release gate with non-destructive context/storage/build checks; and
 - make a task incomplete while its context, evidence, ownership, remote history, or
   storage headroom is unknown.
 
-Required adversarial tests include stale context after compaction, a worker using a
-superseded context hash, concurrent file ownership, missing context delta, build below
-the 10 GB threshold, unknown projected peak, embedded cleanup commands, unnecessary
+Required adversarial tests include stale/truncated context after compaction, CAS races,
+broken parent blobs, primary handoff, two workers in one frozen batch, unrelated context
+revision versus changed assignment digest, concurrent file ownership, missing context
+delta, every covered operation below the 10 GB current/projected threshold, in-flight
+estimate drift, unknown projected peak, embedded cleanup commands, manual residual-
+container verification, secret-bearing evidence quarantine without echo, unnecessary
 dependency introduction, onboarding interruption at every durable boundary, offboarding
-restart with retained protection, rejected force-push/history rewrite, and a PR that
+restart with retained protection, dependent-task start before predecessor merge,
+cross-repository merge ordering, rejected force-push/history rewrite, and a PR that
 cannot trace its exact plan task and evidence.
 
 The target result is not more machinery. It is one durable direction of travel: agents
