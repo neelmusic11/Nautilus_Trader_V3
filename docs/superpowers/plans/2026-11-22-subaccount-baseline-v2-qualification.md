@@ -4,7 +4,7 @@
 
 **Goal:** Qualify the exact deployed NT-V3 source revision on a clean GitHub branch, correct only reproduced governance/portability defects, and produce a reviewable draft baseline PR without changing runtime or trading behavior.
 
-**Architecture:** Preserve `82c903c..4c4a7fd` as recovered historical lineage and place every new change after `4c4a7fd` behind a frozen, content-addressed failure manifest. Keep the existing `Accounting release contract` check name, but give the baseline-v2 pull request a static-only route that cannot build images, wheels, containers, or frontend bundles. Resolve repository-local defects additively; fail closed on the private companion-repository gate until an exact remote revision and CI read authorization exist.
+**Architecture:** Preserve `82c903c..4c4a7fd` as recovered historical lineage and place every new change after `4c4a7fd` behind a frozen, content-addressed failure manifest. Keep the existing required-check names, but give the baseline-v2 pull request and its later separately authorized, ancestry-preserving first merge push a static-only route that cannot build images, wheels, containers, or frontend bundles. Resolve repository-local defects additively; fail closed on the private companion-repository gate until an exact remote revision and CI read authorization exist.
 
 **Tech Stack:** Git/GitHub Actions, Python 3.12 standard library, pytest, existing PyYAML/Ruff dependencies, Bash static syntax checks, Markdown/JSON governance records.
 
@@ -19,7 +19,14 @@
 
 The preserved `codex/subaccount-architecture-audit` branch and closed PR #149 are
 forensic inputs only. No file, test, hash, approval, or commit unique to that lineage is
-current authority merely because it exists there.
+current authority merely because it exists there. Nothing from it may enter this branch
+by merge, cherry-pick, patch application, or copied implementation; it may be read only
+for explicitly identified forensic comparison.
+
+**No-loop retry rule:** never retry an unchanged failed command. Preserve its command,
+status, redacted output, and evidence digest; retry only after recording the material
+input or state change that could alter the outcome. Repeated unchanged failure is a
+blocker, not a repair loop.
 
 ## Chunk 1: Qualification, Corrections, and Draft-PR Gate
 
@@ -284,6 +291,7 @@ TOP_LEVEL_FIELDS = {
     "baseline",
     "evidence_run_id",
     "safe_nodeids_sha256",
+    "ast_inventory_path",
     "ast_inventory_sha256",
     "entries",
 }
@@ -355,6 +363,7 @@ def test_failure_manifest_is_frozen_and_complete() -> None:
     assert ids == sorted(ids)
     assert re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}", manifest["evidence_run_id"])
     assert DIGEST.fullmatch(manifest["safe_nodeids_sha256"])
+    assert manifest["ast_inventory_path"] == "accounting_static_ast_inventory.json"
     assert DIGEST.fullmatch(manifest["ast_inventory_sha256"])
     for entry in entries:
         assert set(entry) == ENTRY_FIELDS
@@ -461,7 +470,8 @@ include—only after transitive classifier approval—the existing source/schema
 `test_hard_do_not_create_registry`, `test_phase3_hard_do_not_create_registry`, and
 `test_designated_reuse_seams_remain_canonical`, because the original baseline
 source/schema workflow step will be disabled on this route. Store the sorted call-graph
-inventory, per-node disposition, classifier version, and classifier hash as evidence.
+inventory, per-node disposition, classifier version, and classifier hash as the
+mode-`0600` evidence object `accounting_static_ast_inventory.json` beneath the run root.
 Write only the sorted, unique, fully qualified proven-safe node IDs to
 `ACCOUNTING_STATIC_NODEIDS.txt`; manually compare it with `--collect-only` output before
 acceptance.
@@ -558,7 +568,9 @@ Use schema version 1 with the exact baseline tuple and these seven entries:
 | `CI-XREPO-002` | Task 4.7 dereferences private unpushed Strategies revisions | `STOP_FOR_AMENDMENT` | `tests/accounting/test_release_lane.py`, `.github/workflows/ci.yml` |
 
 The manifest top level contains exactly `schema_version`, `frozen`, `baseline`,
-`evidence_run_id`, `safe_nodeids_sha256`, `ast_inventory_sha256`, and `entries`.
+`evidence_run_id`, `safe_nodeids_sha256`, `ast_inventory_path`,
+`ast_inventory_sha256`, and `entries`. `ast_inventory_path` is exactly the basename
+`accounting_static_ast_inventory.json`.
 Each entry contains exactly `id`, exact `command`, `failed_predicate`,
 `affected_paths`, `allowed_paths`, nonzero `red_exit_status`, basename-only
 `red_evidence_path`, exact `red_sha256`, `disposition`, initial resolution/GREEN
@@ -607,7 +619,7 @@ Expected: selected tests pass. `test_failure_manifest_is_exit_ready` remains RED
 
 - [ ] **Step 7: Anchor immutable manifest fields to the introducing Git object**
 
-Record the full SHA of the commit just created. Before any correction, add `MANIFEST_INTRODUCING_COMMIT = "<full-sha>"` to the governance test. Load the original manifest and marker with `git show <full-sha>:<path>`. Define the only mutable entry fields as `disposition`, `resolution`, `green_exit_status`, `green_evidence_path`, and `green_sha256`. Assert canonical equality between the introducing commit and current manifest for every other byte of logical data: `schema_version`, `frozen`, the complete baseline tuple, `evidence_run_id`, safe-node digest, AST/call-graph inventory digest, entry order, IDs, commands, predicates, affected/allowed paths, RED statuses/paths/digests, and contract digests. Also recompute the current safe-node file digest and require it to equal the anchored manifest value, require the referenced AST evidence object to match its anchored digest, and require the marker bytes to match the introducing commit exactly. This Git object—not a digest stored beside mutable data—is the external frozen anchor.
+Record the full SHA of the commit just created. Before any correction, add `MANIFEST_INTRODUCING_COMMIT = "<full-sha>"` to the governance test. Load the original manifest and marker with `git show <full-sha>:<path>`. Define the only mutable entry fields as `disposition`, `resolution`, `green_exit_status`, `green_evidence_path`, and `green_sha256`. Assert canonical equality between the introducing commit and current manifest for every other byte of logical data: `schema_version`, `frozen`, the complete baseline tuple, `evidence_run_id`, safe-node digest, AST/call-graph inventory path and digest, entry order, IDs, commands, predicates, affected/allowed paths, RED statuses/paths/digests, and contract digests. Also recompute the current safe-node file digest and require it to equal the anchored manifest value, require the exact basename-only AST evidence object to match its anchored digest, and require the marker bytes to match the introducing commit exactly. This Git object—not a digest stored beside mutable data—is the external frozen anchor.
 
 Run the new test RED before inserting the full SHA, then GREEN afterward, and commit only the test:
 
@@ -631,7 +643,9 @@ All later manifest transitions may change only the five named mutable fields. Th
 
 - [ ] **Step 1: Keep the existing required-check names and classify exactly two static-only events**
 
-Retain all three existing check names. Add one independent `baseline-route` job named `Classify baseline v2 CI route`. Its checkout uses `fetch-depth: 0`; its fail-closed classifier step has `id: classify`; and the job exposes `static_route: ${{ steps.classify.outputs.static_route }}`. The step defaults that output to `false` and changes it to `true` only for either:
+Retain all three existing check names. Add one independent `baseline-route` job named `Classify baseline v2 CI route`. Before checkout, it runs a standard-library/free-space preflight against `$HOME`, `$RUNNER_TEMP`, and the workspace parent with a conservative 2 GiB full-history-checkout peak and a 10 GiB projected-free floor. Only then does checkout run with `fetch-depth: 0`. Its fail-closed classifier step has `id: classify`, and the job exposes `static_route: ${{ steps.classify.outputs.static_route }}`. The classifier has three outcomes: `true` for a fully proven baseline event, `false` for a fully proven ordinary event, and a nonzero job failure for an intended/candidate baseline event whose proof is incomplete or contradictory. A failed classifier causes its dependent jobs to be skipped and the required check to fail; it must never fall through to the heavy route.
+
+It outputs `true` only for either:
 
 1. a pull request to `main` whose exact head ref is `codex/subaccount-baseline-v2`, whose head repository is the current repository rather than a fork, whose checked-out Git history contains `146c6c048b7421b447c8a4334f07460983d8c467` as an ancestor, and whose marker file is exact; or
 2. a push to `refs/heads/main` with present, non-zero `before` and `after` SHAs where `before` is an ancestor of `after`, both `4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6` and `146c6c048b7421b447c8a4334f07460983d8c467` are ancestors of `after`, and `git diff --diff-filter=A "$before" "$after" -- docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_MAIN_PUSH_MARKER.json` proves that exact path was added by this push and the added file is exact.
@@ -649,16 +663,16 @@ The classifier must use Python standard-library JSON parsing, reject unknown/mis
 }
 ~~~
 
-It must leave the output false for every other event, including a fork PR, replaced/unrelated branch history, missing deployed/design ancestry, marker existence without addition, marker modification, deletion, later `main` pushes, a branch push, non-ancestor push endpoints, an all-zero or missing endpoint SHA, malformed JSON, altered values, missing Git history, or any classifier error. A failure to prove the exact event is never a reason to select the static route.
+It outputs `false` only for a conclusively non-candidate event: another PR head, a non-`main` push, or a later ancestry-preserving `main` push that does not change the marker. It exits nonzero for an exact-name baseline PR from a fork or with replaced/unrelated history, absent deployed/design ancestry, a missing/malformed/altered marker, or missing Git history. On `main`, it exits nonzero for non-ancestor or missing/all-zero endpoints, any marker change other than its one exact first addition, an added marker with wrong bytes or ancestry, or any classifier error. Marker existence without a change on a later valid `main` push is ordinary and selects the heavy route. No ambiguous state may output either route.
 
-Make both `test` and `accounting-contract` depend on `baseline-route` in addition to their current dependency and set this job environment from its immutable output:
+Make `lint` depend on `baseline-route`. Make both `test` and `accounting-contract` depend on `baseline-route` in addition to `lint`. Set this job environment in all three consumers from the immutable output:
 
 ~~~yaml
 env:
   NTV3_BASELINE_STATIC_ROUTE: ${{ needs.baseline-route.outputs.static_route }}
 ~~~
 
-Do not use `GITHUB_ENV` to transfer the route decision across jobs; it is job-local. The `lint` job remains an always-run static check and does not consume the decision.
+Do not use `GITHUB_ENV` to transfer the route decision across jobs; it is job-local. In each consumer, put a static-route headroom preflight **before checkout**, covering that job's own `$HOME`, `$RUNNER_TEMP`, and workspace filesystem with a conservative 2 GiB checkout-plus-step peak and the 10 GiB projected-free floor. In `lint`, put the heavy inverse condition on only `shellcheck (advisory)` so its `apt-get` storage/network mutation is unreachable on the baseline route; `bash -n every shell script` and `docker compose config validation` remain the required static lint contract.
 
 In `test`, put this condition on the existing `Install pytest` and `Run static-only migration tests` steps. In `accounting-contract`, put it on the existing general dependency, Playwright, source/schema reuse, phase1, and phase2 steps:
 
@@ -666,7 +680,7 @@ In `test`, put this condition on the existing `Install pytest` and `Run static-o
 if: ${{ env.NTV3_BASELINE_STATIC_ROUTE != 'true' }}
 ~~~
 
-Preserve every existing non-baseline command byte-for-byte. In each of `test` and `accounting-contract`, add a static-route storage preflight which measures the filesystems containing `$HOME`, `$RUNNER_TEMP`, and the workspace, reserves a conservative 2 GiB peak, and requires at least 10 GiB projected free on each. Each job then installs the exact binary-only dependencies below because Actions jobs do not share Python environments:
+Preserve every existing non-baseline command byte-for-byte. Each of `test` and `accounting-contract` installs the exact binary-only dependencies below because Actions jobs do not share Python environments:
 
 ~~~yaml
       - name: Install baseline v2 binary-only test dependencies
@@ -733,7 +747,7 @@ if: ${{ always() && env.NTV3_BASELINE_STATIC_ROUTE != 'true' }}
 
 The source/schema reuse step is excluded on exactly the two proven baseline events because its current command lacks cache and secure-temp controls. Its three selected node IDs are required in the safe-node allowlist and run inside the guarded static step. Both original migration steps and accounting heavy steps remain unchanged for every other PR and push, including every later `main` push.
 
-Extend the governance tests to parse the singleton classifier and both consuming jobs by exact name. Assert output/dependency/environment wiring, all inverse/static conditions, artifact `always()` conjunction, per-job exact binary-only pins/no pip upgrade/no manager requirements, per-filesystem storage predicates, run-specific secure temp/cache flags, and absence of prohibited commands. Require both static pytest commands to use `python3`, `PYTHONDONTWRITEBYTECODE=1`, `-p no:cacheprovider`, and `--basetemp`; no baseline-routed step may use bare `pip`, bare `pytest`, or `python`. Exercise the classifier as a pure testable function: accept only the exact internal PR and first marker-adding, ancestry-preserving `main` push; reject a fork PR, missing deployed/design ancestry, rewritten/non-ancestor endpoints, marker existence, modification, deletion, later pushes, another branch, missing/all-zero endpoints, shallow/missing history, malformed/unknown marker fields, altered marker bytes, and classifier errors. Assert the safe-node file is sorted and unique; every node exists; `test_ntcore_wheel_builder_isolates_parallel_exports` and every phase execution node are absent; the three source/schema nodes are present; and the AST/process classifier rejects every build/wheel/container/runtime entry point plus every unprovable dynamic process invocation.
+Extend the governance tests to parse the singleton classifier and all three consuming jobs by exact name. Assert pre-checkout storage ordering in every job, output/dependency/environment wiring, the baseline-route exclusion of advisory `apt-get`, all inverse/static conditions, artifact `always()` conjunction, per-job exact binary-only pins/no pip upgrade/no manager requirements, per-filesystem storage predicates, run-specific secure temp/cache flags, and absence of prohibited commands. Require both static pytest commands to use `python3`, `PYTHONDONTWRITEBYTECODE=1`, `-p no:cacheprovider`, and `--basetemp`; no baseline-routed step may use bare `pip`, bare `pytest`, or `python`. Exercise the classifier as a pure three-outcome function: return static only for the exact internal PR and first marker-adding, ancestry-preserving `main` push; return ordinary only for clearly unrelated events and later unchanged-marker `main` pushes; raise/block for a fork using the reserved head name, missing deployed/design ancestry, rewritten/non-ancestor endpoints, marker modification/deletion/bad addition, missing/all-zero required endpoints, shallow/missing history on a candidate event, malformed/unknown marker fields, altered marker bytes, and classifier errors. Assert a blocked classifier cannot start any consumer. Assert the safe-node file is sorted and unique; every node exists; `test_ntcore_wheel_builder_isolates_parallel_exports` and every phase execution node are absent; the three source/schema nodes are present; and the AST/process classifier rejects every build/wheel/container/runtime entry point plus every unprovable dynamic process invocation.
 
 - [ ] **Step 2: Run the no-build route contract**
 
