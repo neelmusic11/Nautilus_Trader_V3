@@ -1,6 +1,6 @@
 # NT-V3 Context Authority and Whole-System Validity Audit Design
 
-**Status:** user-approved design; implementation-plan integration pending
+**Status:** user-approved design; integrated into the master plan and reciprocal audit
 
 **Date:** 2026-11-22
 
@@ -461,6 +461,9 @@ evidence. Needing hidden session knowledge is a failed context test.
 `task-context-gate.py start` issues an immutable receipt bound to:
 
 - task/audit IDs and exact contract hashes;
+- exact execution-phase/sub-gate ID when a task has separately authorized phases, plus
+  that phase's start predicates, accepted prior-phase exit evidence, prohibited later-
+  phase actions, and terminal checkpoint; one phase receipt cannot authorize another;
 - repository base, HEAD, tree, branch, remote, and PR state;
 - exact authority-document blobs and lock;
 - exact state-model blob/SHA/schema/limits/expected fixed-point digest and exact

@@ -653,11 +653,16 @@ narrow supervisor may own Docker/container privileges. Telegram calls the manage
 and never writes the registry or database directly.
 
 ```text
-PROVISIONED → ATTESTING → HALTED ↔ RUNNING → REDUCING → ATTESTING → HALTED/RETIRED
-                          account guard: SETTLED / UNSETTLED / BLOCKED
+pre-binding bootstrap goal (not lifecycle)
+    → ACTIVE binding at ATTESTING → HALTED ↔ RUNNING → REDUCING
+    → ATTESTING → HALTED/RETIRED
+      account guard: SETTLED / UNSETTLED / BLOCKED
 ```
 
-Startup begins `ATTESTING` with entry generation disabled; the execution client may
+The bootstrap goal and unbound pool authorize no trading or accounting and are never a
+`PROVISIONED` binding state. The first binding lifecycle revision is `ATTESTING` only
+after signed observer proof and atomic ACTIVE binding creation. Startup begins
+`ATTESTING` with entry generation disabled; the execution client may
 connect only for identity, reconciliation, cancellation, and exact exits until durable
 desired state, signed identity, native reconciliation and account authority are
 loaded. Every emergency, kill, drawdown breach, and retirement begins with one
@@ -717,6 +722,25 @@ atomic expected-generation CAS over the current binding, deployment, credential,
 lifecycle, execution-attestation, settlement, capital-policy, and drawdown revisions.
 It also requires no unknown treasury movement and an explicit terminal-latch reset.
 No CLI, relay, runner, or container restart path may bypass this predicate.
+
+Migration 021 persists each successful activation in an append-only
+`strategy_running_authority_revisions` row containing composite foreign keys to the
+exact lifecycle, deployment, execution and observer credential, execution-attestation,
+settlement, capital-policy, drawdown, and treasury revisions. The protected function
+appends that row and the RUNNING lifecycle generation atomically. Every admission hold
+persists the selected running-authority revision and the same constituent FK tuple;
+neither a boolean, aggregate generation, nor tuple hash without constituent FKs is
+sufficient. Superseding any constituent invalidates the tuple and every new increase.
+
+The base model-v2 migration creates an append-only `account_drawdown_revisions`
+provider relation keyed by binding and revision and foreign-keyed to the exact
+binding/pool/epoch and accepted settlement-revision domain. It begins empty. Capital
+admission and lifecycle code are installed deny-only against that seam: an absent,
+UNAVAILABLE, stale, or BREACHED revision denies entry and RUNNING. The later signed
+drawdown task supplies the sole protected writer and integration proof. This ordering
+allows the manager-only desired-lifecycle writer and native fail-close foundation to be
+established before capital admission without inventing a permissive placeholder or a
+circular dependency on the later drawdown implementation.
 
 RUNNING is not a lifetime authorization token. Every exposure-increasing submit,
 order list, modify/replace, emulator or bracket child, execution-algorithm spawn, and
