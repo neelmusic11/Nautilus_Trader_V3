@@ -477,6 +477,24 @@ margin. Until then, positive economics remain pending even when wallet equations
 Negative economics reduce authority as soon as they are durably observed. The system
 does not claim exact source completeness where the venue exposes no such signal.
 
+After approval, every positive source event records its venue economic-effective
+time, first durable observation time, coverage-policy version, and evidence generation.
+For an authoritative generation, define a trusted venue-time bracket and a maturity
+cutoff equal to its closing server time minus the approved publication horizon,
+safety margin, and maximum accepted clock skew. A positive event may leave
+`pending_positive` only when its effective time is at or before that cutoff, it has
+also remained durably observed through the policy's minimum stability dwell, every
+required source page/gap check for the generation succeeded, and the account is
+`SETTLED`. Missing/invalid source time never matures automatically. The capital
+revision stores the exact cutoff and policy version it consumed.
+
+A horizon-policy change re-evaluates every still-pending positive event under the
+current approved policy; it never retroactively undeploys an applied event or silently
+grandfathers a weaker horizon. Shortening the horizon requires the same explicit user
+approval as enabling it. Late arrival, reordered pages, boundary equality, clock
+skew, restart, replay, and policy-version changes are mandatory tests. `SETTLED` or a
+compounding interval alone can never authorize an upward revision.
+
 ### 5.3 Risk and order handling
 
 The physical controls are:
@@ -595,6 +613,17 @@ cancellation, rejection, expiry, or reconciliation evidence conclusively release
 them. A mark-price move above the cap blocks increases and cancels pending increases;
 it does not fabricate a policy revision.
 
+Model-v2 does not reuse revision 016 reservations. Those rows require a legacy
+strategy ownership claim and cross-strategy lease, so every revision 016 reservation,
+claim, and lease writer is dispatched to model-v1 only and database-rejects a
+model-v2 epoch. Before model-v2 activation, migration 021 supplies a smaller
+account-owned admission hold keyed by binding, epoch, immutable request ID, and stable
+client order ID. It has no allocation, HOUSE owner, ownership claim, or symbol lease.
+Its monotonic states cover HELD, SUBMITTING, SUBMITTED, UNKNOWN_SUBMISSION, and
+RELEASED, with append-only transition evidence. Holds participate in the pending
+gross projection and remain until conclusive fill, cancellation, rejection, expiry,
+or reconciliation evidence releases them.
+
 Use one thin entry adapter around public NautilusTrader APIs. `ENTRY_INTENT` remains
 append-only synchronous pre-entry evidence and a live/enforce admission prerequisite,
 keyed by the stable client order ID. It is not the ownership authority or a substitute for native
@@ -609,11 +638,11 @@ preserves current behavior
 without adding an outbox or a second event system.
 
 Legacy ownership claims remain only while a shared-account epoch is active; an
-exclusive account does not need them. Cross-strategy reservation machinery remains
-until a pinned official core and every order path prove equivalent cumulative
-pending-order and margin behavior. After parity, native RiskEngine may own venue
-balance/margin reservation, but NT-V3 must retain a small per-account gate that
-atomically measures open plus pending gross exposure against the dynamic fixed cap.
+exclusive account does not need them. Revision 016 allocation, claim, reservation,
+and lease machinery remains only for active model-v1/shared-account epochs and is
+retained for their history. Model-v2 uses only the account-owned admission hold above.
+Even after native RiskEngine parity, NT-V3 retains this small per-account gate to
+atomically measure open plus pending gross exposure against the dynamic fixed cap.
 This gate remains part of the target even when physical balance or treasury policy is
 more restrictive.
 
@@ -688,6 +717,26 @@ atomic expected-generation CAS over the current binding, deployment, credential,
 lifecycle, execution-attestation, settlement, capital-policy, and drawdown revisions.
 It also requires no unknown treasury movement and an explicit terminal-latch reset.
 No CLI, relay, runner, or container restart path may bypass this predicate.
+
+RUNNING is not a lifetime authorization token. Every exposure-increasing submit,
+order list, modify/replace, emulator or bracket child, execution-algorithm spawn, and
+recovered retry must consume a current model-v2 admission hold plus the exact current
+authority-generation tuple. A protected database operation creates or advances the
+hold only while those generations still satisfy the global activation predicate. In
+the runner, one serialized runtime gate applies authority invalidations and performs
+the final generation/hold check immediately before enqueueing the command into
+RiskEngine; restored work is never automatically resubmitted around that gate.
+
+If settlement becomes UNSETTLED/BLOCKED, signed collateral or capital falls below
+authority, drawdown becomes unavailable/breached, treasury becomes unknown, identity
+or modes drift, execution coverage becomes incomplete, or any consumed generation is
+superseded, the runner fail-closes its effective native state to REDUCING under that
+same gate and requests the manager's durable REDUCING transition. This local
+fail-close is enforcement, not a second lifecycle writer: it cannot write desired
+state or restore ACTIVE. Already admitted/inflight increasing commands retain their
+holds and are cancelled or conclusively reconciled. Recovery requires a new
+manager-owned RUNNING CAS and a newly consumed generation; no successful poll,
+container restart, price recovery, or evidence refresh silently reactivates entries.
 
 Emergency/add/upgrade/remove are durable reconcile-to-goal workflows using the
 existing lifecycle revisions and command table, not a new workflow engine. On every
