@@ -2,7 +2,10 @@
 
 **Adversarial correction revision:** 2026-11-22
 
-> **For agentic workers:** REQUIRED: Use superpowers:subagent-driven-development (if subagents available) or superpowers:executing-plans to implement this plan. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED: Use superpowers:subagent-driven-development
+> (if subagents are available) or superpowers:executing-plans, subject to the frozen
+> assignment-batch and canonical-context controls in Section 5. Steps use checkbox
+> (`- [ ]`) syntax for tracking.
 
 **Goal:** Replace shared-account virtual ownership with one exclusive Binance account
 per strategy while preserving history, strategy behavior, signed accounting, bounded
@@ -13,6 +16,8 @@ venue account binding. The current pool/epoch/snapshot/event/journal spine remai
 one observer container per account derives only `SETTLED`, `UNSETTLED`, or `BLOCKED`.
 The manager is the sole lifecycle writer, the existing `ntv3 strategy` CLI remains
 the operator interface, and a thin SDK adapter contains all NautilusTrader coupling.
+Development-agent coordination is repository governance only; it adds no runtime
+orchestrator or trading authority.
 
 **Tech Stack:** Python 3.12, PostgreSQL 16/Alembic, Docker Compose, NautilusTrader,
 Binance USDT-M Futures and Spot APIs, FastAPI, pytest, Ruff, Bash release gates.
@@ -24,6 +29,7 @@ Binance USDT-M Futures and Spot APIs, FastAPI, pytest, Ruff, Bash release gates.
 This is the only executable implementation plan for the migration. It integrates:
 
 - the approved [architecture audit](../specs/2026-11-21-usdtm-subaccount-architecture-audit.md);
+- the approved [development governance and strategy lifecycle design](../specs/2026-11-22-development-governance-and-strategy-lifecycle-design.md);
 - the independently approved second-audit correction at NT-V3 `00e1a2a`;
 - the retained [migration proposal](2026-11-21-usdtm-subaccount-migration-proposal.md);
 - the Task 4.7 source-settlement lessons in
@@ -33,7 +39,7 @@ This is the only executable implementation plan for the migration. It integrates
 - the current pinned Strategies behavior at
   `Nautilus_Strategies@1f40e1b779cff9789bec382081040adf329f483e`;
 - the current audited NT-V3 documentation baseline
-  `ce4ea5edb6febfdcb7e55a8eb08138b61ee1f0fc`;
+  `b69f6c6` (including the corrected governance design);
 - the official NautilusTrader capability audit pinned to upstream
   `056f31ebd43d84df9a3afde2e58ef2167759d061`.
 
@@ -169,7 +175,33 @@ revisions. The overlay is generated output, not a second editable registry.
 - `tests/test_nt_runtime_adapter.py`.
 - `tests/test_core_reducing_backport_contract.py`.
 - `tests/migration/test_isolated_account_compatibility.py`.
+- `tests/test_development_governance_contract.py` — canonical context, assignment,
+  storage, evidence, reuse, and Git-history contract tests.
+- `scripts/update-implementation-context.py` — Python-standard-library-only locked,
+  CAS-validated canonical context updater and validator.
+- `scripts/check-development-storage.py` — Python-standard-library-only operation/
+  filesystem projection, phase recheck, receipt, and read-only residual verifier.
+- `scripts/resolve-development-scope.py` — deterministic context/base/dossier-bound
+  NUL-safe test and changed-Python scope manifest generator.
+- `scripts/check-python-syntax.py` — in-memory `compile()` validation from the accepted
+  scope manifest without creating or overwriting bytecode caches.
 - `docs/superpowers/startup/usdtm-subaccount-migration/implementation-ledger.md`.
+- `docs/superpowers/startup/usdtm-subaccount-migration/IMPLEMENTATION_CONTEXT.md` —
+  sole authoritative resumable development context.
+- `docs/superpowers/startup/usdtm-subaccount-migration/DEVELOPMENT_GOVERNANCE.md` —
+  operational agent, evidence, storage, dependency, and Git procedure.
+- `docs/superpowers/startup/usdtm-subaccount-migration/development-storage-budgets.json`
+  — reviewed conservative profiles and target filesystems for covered operations.
+- `docs/superpowers/startup/usdtm-subaccount-migration/development-test-scope.json` —
+  cumulative task-to-test ownership and dossier-suite selection contract.
+- `docs/superpowers/startup/usdtm-subaccount-migration/destructive-path-inventory.md`
+  — exact transitive release/test/build call graph, remediated paths, and excluded
+  destructive operational scripts.
+- `docs/superpowers/startup/usdtm-subaccount-migration/STRATEGY_ONBOARDING_OFFBOARDING.md`
+  — operator and developer lifecycle runbook.
+- `docs/superpowers/startup/usdtm-subaccount-migration/strategies/<strategy-id>.md`
+  — immutable-hash-addressed onboarding/offboarding dossier per retained strategy;
+  create concrete records only through Task 1 validation.
 - `docs/superpowers/startup/usdtm-subaccount-migration/manual-demo-canary.md`.
 - `docs/superpowers/startup/usdtm-subaccount-migration/manual-treasury-window.md`.
 
@@ -190,6 +222,12 @@ revisions. The overlay is generated output, not a second editable registry.
 - `ops/telegram-relay/bot_handler.py`, `kill_switch_daemon.py`,
   `auto_remediation.py`.
 - `scripts/test-accounting-release.sh`, `tests/accounting/test_release_lane.py`.
+- `scripts/build-nautilus-wheel.sh`,
+  `tests/accounting/test_011_accounting_observation.py`, and
+  `tests/accounting/test_012_accounting_journal.py` in Task 0 before any required
+  invocation, solely to remove automatic storage cleanup and add labelled residuals.
+- Modify in Task 0: `runner/Dockerfile.ntcore-wheel` and `runner/Dockerfile`, solely to
+  retain package indexes/installers and remove their automatic cache/temp deletion.
 - The exact active entry adapters in the Strategies repository only after adapter
   contract tests exist: S3, S4, S5, S6, S8, S11, and S1 if it remains deployed.
 
@@ -215,8 +253,38 @@ revisions. The overlay is generated output, not a second editable registry.
 Each task below must complete these lanes in order. A checked implementation box is
 invalid unless the matching evidence exists.
 
-- [ ] **Discovery:** record exact HEAD/tree, relevant definitions, current callers,
-  ACLs, downgrade dependencies, and dirty/untracked state in the implementation ledger.
+**One-time Task 0 genesis exception:** because no canonical context or updater exists
+yet, Task 0 begins with a read-only bootstrap packet binding the approved base, current
+branch/status, exact Task 0 files, user approvals, non-goals, and measured/projected
+storage. Capture it in a `0700` staging directory with `0600` files, redact/scan before
+reference, and bind its SHA-256 without echoing secrets. Create or select the
+`codex/task-0-development-governance` worktree before the first edit. The updater's
+locked `init` command performs CAS-on-absence and creates
+revision 1 with explicit `parent_revision: GENESIS` and `parent_blob: GENESIS`; it
+rejects reinitialization and concurrent initialization. Commit revision 1 and import
+the bootstrap packet into it. From that commit onward every Section 5 lane applies
+normally; no other task or context revision may use the genesis exception. This first
+focused-reviewed coherent bootstrap commit is the sole permitted partial-task commit
+before the full Task 0 lanes and contains only the updater, storage/scope/syntax
+checkers, their RED/GREEN tests, genesis context, budget/scope profiles, and initial
+ledger/runbooks needed to resume.
+
+- [ ] **Authority/context:** validate the committed canonical context revision, parent
+  blob chain, branch, task, ownership, approvals, and repository state before work.
+  Recover an invalid/missing/truncated context from the last valid committed Git blob;
+  never reconstruct authority from conversation memory.
+- [ ] **Discovery/reuse:** record exact HEAD/tree, relevant definitions, current
+  callers, ACLs, downgrade dependencies, dirty/untracked state, and a reuse inventory
+  in the ledger. Select in order: reviewed project module, public NautilusTrader API,
+  Python/Rust standard library at an existing boundary, pinned dependency, then a
+  small focused module. A new dependency requires a gap analysis, exact pin,
+  license/security/failure/owner review, and a RED proving it is necessary.
+- [ ] **Storage preflight:** for every storage-bearing operation, measure all target
+  filesystems and Docker storage, inventory retained objects, and conservatively
+  project peak use. If current or projected remaining free space is below 10 GB, or
+  projection is unknown for a large operation, stop and request manual intervention.
+  Recheck at bounded phases; never automatically delete, prune, garbage-collect, or
+  overwrite storage artifacts.
 - [ ] **RED:** add a focused failing test that proves the intended boundary and run
   it with `-x`; retain exact output and exit status.
 - [ ] **Minimal implementation:** change only named files; do not add convenience
@@ -225,50 +293,271 @@ invalid unless the matching evidence exists.
   lane under `set -o pipefail` when piped.
 - [ ] **Adversarial:** test stale, missing, duplicated, reordered, concurrent,
   permission-denied, timeout, restart, and replay behavior appropriate to the task.
-- [ ] **Audit:** run Ruff/compile/Bash checks, `git diff --check`, secret scan, exact
-  file-scope check, immutable migration hashes, and a fresh spec then quality review.
-- [ ] **Documentation:** append task ID, commit, behavior, files, tests, invariants,
-  rollback, evidence hashes, and reviewer verdict to the implementation ledger.
-- [ ] **Commit:** one reviewed task per commit; no amend after evidence review.
+- [ ] **Evidence:** stage logs in a `0700` directory with `0600` files, redact and
+  secret-scan before acceptance/reference/commit, then use immutable content-addressed
+  names. The primary and reviewer recompute hashes. Secret detection quarantines and
+  blocks without echoing values; quarantine removal is manual only.
+- [ ] **Audit:** run Ruff/compile/Bash checks, `git diff --check`, secret/generated-
+  artifact scan, exact file-scope check, immutable migration hashes, and a fresh spec
+  then quality review.
+- [ ] **Pre-push documentation:** append task ID, parent commit/tree, planned product
+  commit, behavior, files, tests, invariants, rollback, evidence hashes, reviewer
+  verdict, context revision/blob, assignment digest, disk headroom, and branch to the
+  ledger; set product commit, remote, and PR fields that do not yet exist to `PENDING`.
+- [ ] **Context checkpoint:** the primary agent alone updates
+  `IMPLEMENTATION_CONTEXT.md` through the locked expected-revision/parent-blob CAS
+  before compaction/session end, every material boundary, agent batch, and push. A
+  checkpoint records its parent product/evidence history and never recursively records
+  its own commit. Subagents return proposed deltas and never edit the file.
+- [ ] **Commit/push/draft PR:** use one `codex/<task-name>` branch and one reviewable
+  PR per task, small conventional commits, no amend after evidence review, no force
+  push, and no default-branch push. Reconcile/scan before each push; open a draft PR
+  after the first coherent commit and push reviewed checkpoints. One bounded terminal
+  context-and-ledger metadata checkpoint replaces `PENDING` with the product commit,
+  remote branch, and PR, is pushed to that same PR, and does not record its own metadata
+  commit or push. Ready-for-review, merge, deployment, branch/tag
+  deletion remain separately authorized; storage cleanup is user-only and is never
+  performed by an agent or automation.
 - [ ] **Handover:** state what is safe, what remains disabled, exact next prerequisite,
-  and whether any external/user action is required.
+  whether external/user action is required, and any exact residual-storage inventory.
+
+A dependent task starts only after every predecessor PR is separately authorized and
+merged in the specified order, then its base and context are reconciled. Implicit
+stacked PRs are prohibited. Keep at most one active context-writing task branch per
+repository. A cross-repository task uses one linked PR per repository, records
+compatibility commits, merge order, and rollback, and is incomplete until all required
+predecessors are merged and baselines refreshed.
+
+Parallel development is allowed only for one frozen, non-overlapping assignment batch
+recorded in one context revision. Each worker receives a digest over objective, owned
+paths, prohibited actions, base commit, and required evidence. Unrelated context
+updates do not invalidate that digest; changed/revoked authority, overlap, dirty state,
+missing evidence, or broadened scope does. The primary writes the after-handoff
+checkpoint only after accepting results. Recursive delegation is prohibited unless a
+task explicitly requires it.
+
+For token and testing accuracy, every agent reads the context index first and then only
+the relevant plan/spec/code ranges; uses exact paths, symbols, commits, `rg`, targeted
+line ranges, and capped output; never pastes full conversation history or repeatedly
+rereads unchanged repositories; and returns findings, diffs, commands, exit codes,
+unresolved risks, evidence references, and a proposed context delta. Reuse an existing
+agent only for a genuinely related follow-up and use a fresh reviewer when independence
+matters. Compact summaries never replace committed evidence or the canonical context.
+
+Storage-bearing operations are clone/fetch, worktree creation, dependency/tool
+installation, source/archive/model download or unpack, compilation, wheel/image build
+or load, database fixture/volume creation, containerized tests, log/evidence capture,
+artifact copy/export, and integration runs expected to grow persistent data. Measure
+the workspace, temporary, artifact/wheel, database, and engine-reported Docker-root
+filesystems applicable to the operation.
+
+When intervention is needed, emit candidates with exact path/object ID, size, owner,
+last known use, reproducibility, active deployment/rollback/open-PR/worktree/audit/test
+references, and estimated reclaim. Current artifacts, the last-known-good rollback,
+signed evidence, required fixtures, and reproducibility materials are protected. An old
+item is only a candidate after those reference checks are empty; the user decides and
+performs removal, then the primary remeasures before work resumes.
+
+All Python test/import commands set `PYTHONDONTWRITEBYTECODE=1` and disable pytest's
+cache provider, including Python invoked in spawned containers. Ruff uses `--no-cache`.
+Syntax validation uses in-memory `compile()` through the accepted scope manifest,
+never `py_compile`. Phase A inventories
+`.ruff_cache`, `__pycache__`, and `*.pyc` and rejects any new or modified unmanaged
+cache; no command deletes a pre-existing cache.
 
 Use this ledger row format:
 
 ```markdown
-| Task | Commit/tree | Behavior changed | Files | RED/GREEN/regression |
-| Invariants/ACL | Rollback | Evidence SHA256 | Spec review | Quality review |
+| Task/branch/PR | Commit/tree | Context revision/parent blob | Assignment digest |
+| Behavior/files | RED/GREEN/regression | Invariants/ACL | Reuse/dependencies |
+| Storage free/projected/residuals | Rollback | Evidence SHA256 | Reviews/verdict |
 ```
 
 If a task changes UI output, use the repository Playwright auto-screenshot protocol:
 capture after every action, before+after every click, an error frame on failure, a
 gap-free inventory, PNG hashes, and visual review of decisive frames.
 
+### Strategy onboarding and offboarding methodology
+
+Onboarding and offboarding extend the manifest and durable Add/Remove goals; they are
+not alternate deployment paths. The detailed operator procedure lives in
+`STRATEGY_ONBOARDING_OFFBOARDING.md` and must remain consistent with Tasks 1, 11, 12,
+13, and 15.
+
+Before onboarding product edits, record the strategy owner, Futures/Spot variant,
+instruments and cadence, persistence, every entry/modify/child/retry/exit and protection
+path, dependencies/public APIs/baselines, expected account/key/mode/capital/risk
+contract, rollback, and offboarding owner. Freeze golden behavior for signals, sizing,
+selection, state, command identity, intent, protection, partial fills, unknown ACKs,
+emergency exits, and reports. Run, in order, manifest/static, strategy golden, adapter/
+native-risk, accounting/capital/drawdown/lifecycle, restart/replay/concurrency/fault,
+content-addressed wheel/image, and separately authorized flat-demo gates. Failure leaves
+the strategy unbound or durably nontrading; a generated overlay, image, container, or
+enqueue is not completion.
+
+Offboarding begins with a durable Remove goal and manager-owned REDUCING, blocks every
+increase, reconciles all local/venue/ambiguous work, performs exact-leg exits through
+native risk, and retains verified protection until flat. An independent observer proves
+flat/orderless/quiescent/liability-free HALTED; then trade-key revocation, a user-only
+sweep, signed settlement, epoch closure, process stop, observer-key revocation, RETIRED,
+and binding tombstone occur in order. Restart resumes the same goal without duplicate
+orders, incidents, transitions, or repair loops. History and required rollback/audit
+artifacts are never deleted by offboarding.
+
 ## Chunk 1: Offline foundations
 
-### Task 0: Freeze baselines and create the implementation ledger
+### Task 0: Freeze baselines and establish development governance
 
 **Files:**
 - Create: `docs/superpowers/startup/usdtm-subaccount-migration/implementation-ledger.md`
-- Modify: none outside documentation
+- Create: `docs/superpowers/startup/usdtm-subaccount-migration/IMPLEMENTATION_CONTEXT.md`
+- Create: `docs/superpowers/startup/usdtm-subaccount-migration/DEVELOPMENT_GOVERNANCE.md`
+- Create: `docs/superpowers/startup/usdtm-subaccount-migration/STRATEGY_ONBOARDING_OFFBOARDING.md`
+- Create: `docs/superpowers/startup/usdtm-subaccount-migration/development-storage-budgets.json`
+- Create: `docs/superpowers/startup/usdtm-subaccount-migration/development-test-scope.json`
+- Create: `docs/superpowers/startup/usdtm-subaccount-migration/destructive-path-inventory.md`
+- Create: `scripts/update-implementation-context.py`
+- Create: `scripts/check-development-storage.py`
+- Create: `scripts/resolve-development-scope.py`
+- Create: `scripts/check-python-syntax.py`
+- Create: `tests/test_development_governance_contract.py`
+- Modify: `scripts/build-nautilus-wheel.sh`, `scripts/test-accounting-release.sh`
+- Modify: `tests/accounting/test_release_lane.py`
+- Modify: `tests/accounting/test_011_accounting_observation.py`
+- Modify: `tests/accounting/test_012_accounting_journal.py`
+- Modify: `runner/Dockerfile.ntcore-wheel`, `runner/Dockerfile`
 
-- [ ] Create clean NT-V3 and Strategies implementation worktrees from the exact
-  reviewed heads; reject any intervening product drift until it is separately audited.
-- [ ] Record NT-V3 HEAD/tree, Strategies HEAD/tree, current NT wheel/version, image
-  digests, migration head, 014/015/016 hashes, and every deployed account model.
-- [ ] Record the four Task 4.7 runtime defects as historical evidence, not as target
-  architecture requirements: missing deployed intent evidence, source-lag races,
-  relay pause privilege failure, and stale S11 equity authority.
-- [ ] Prove no production/runtime action occurred.
-- [ ] Commit: `docs(subaccounts): start isolated-account implementation ledger`.
+The canonical context has required sections for monotonic revision/parent revision/
+parent committed blob/writer/time; objective and non-goals; approved decisions and
+immutable invariants; exact repository/core/schema/artifact/policy baselines; current
+task, prerequisites, owned files, previous product/evidence commits, remotes/PRs, and
+next safe action; completed/required tests and evidence; blockers, assumptions, stop
+conditions, and approvals; frozen assignment batches/digests and proposed returned
+deltas; and per-filesystem free/projected storage plus intervention state.
 
-**Exit:** reproducible clean baselines and an empty product diff.
+- [ ] **Step 0 — genesis ceremony:** before any edit, capture the Section 5 bootstrap
+  packet with read-only Git/approval/storage commands, verify the exact reviewed base,
+  and create/select `codex/task-0-development-governance`. The packet authorizes only
+  the Task 0 files above. Do not create an unused Strategies worktree; record its exact
+  baseline and create a task branch there only when a later task must edit it.
+- [ ] **Step 1 — RED context schema/genesis:** fail missing/duplicate sections,
+  non-monotonic
+  revisions, wrong parent revision, broken/uncommitted parent blob OID, unknown writer,
+  stale branch/task/baseline, and a project Codex-memory record containing anything
+  beyond repository ID, canonical context path, and
+  `NON_AUTHORITATIVE_POINTER_ONLY`. Test locked CAS-on-absence `init`, explicit GENESIS
+  parents, concurrent initialization, and rejected reinitialization.
+- [ ] **Step 2 — locked updater and storage checker:** implement both scripts with the
+  Python standard library
+  only. Use `fcntl.flock` on a lock below the exact `git rev-parse --git-common-dir` so
+  every worktree shares one exclusive repository lock; require expected revision and
+  expected parent committed Git blob; validate required sections; write a same-directory
+  temporary file; `fsync` it; atomically `os.replace`; `fsync` the parent directory;
+  and fail without mutation on stale CAS, invalid input, or unavailable lock. Expose
+  explicit `init --context PATH --input PATH`, `validate --context PATH`, and `update
+  --context PATH --expected-revision N --expected-parent-blob OID --input PATH`
+  commands. The context stores its parent committed blob OID, never a self-hash.
+  Initialize revision 1 from the bootstrap packet, write the initial ledger row with
+  product commit/remote/PR `PENDING`, commit the coherent updater/checker/context
+  bootstrap, push it, open the Task 0 draft PR, and only then enter the normal context
+  protocol. Defer the single terminal metadata checkpoint until Step 9.
+- [ ] **Step 2a — operation receipts:** implement storage `preflight`, `recheck`, and
+  `verify` commands. Each receipt binds a unique operation/run ID, reviewed budget
+  profile, target paths/filesystems including Docker root where applicable, free bytes/
+  percentage, projected peak and remaining bytes, inventory hashes, phase, context
+  revision/blob, and time. A long operation must recheck at its named bounded phases;
+  a fresh receipt is required for every covered command. Receipt creation is
+  non-destructive and fails closed below 10 GB or on unknown large-operation peak.
+  The reviewed budget JSON names every Section 7 profile and all checkout/download,
+  install, unpack/compile, wheel, image, fixture/volume, test, evidence, copy/export,
+  and integration profiles used by the plan; a missing profile is a hard failure.
+- [ ] **Step 2b — deterministic scope:** implement the NUL-safe scope resolver and
+  in-memory syntax checker with Python standard library only. Bind the exact context
+  revision/blob, reconciled task base/head, current task, cumulative test mapping, and
+  dossier-declared Strategies suites into an immutable content-addressed JSON manifest.
+  Reject a future or unmerged non-current creator, nonexistent selected path, path
+  escape, stale base/context, empty required category, or duplicate suite. Manifest
+  creation prints only its accepted absolute content-addressed path;
+  `emit-file --kind ... --nul --receipt-dir ...` creates an immutable content-addressed
+  NUL file and prints only its path for `nt-focused-tests`, `nt-changed-python`,
+  `strategies-suites`, and `strategies-changed-python`. The syntax checker accepts only
+  that manifest and writes no `.pyc`. Test/suite kinds include creators that are either
+  merged predecessors or the current task and reject only future or unmerged non-current
+  creators; they are repository/dossier scoped and may be outside the current diff.
+  Changed-Python kinds alone are constrained to the current task's owned diff.
+- [ ] **Step 3 — RED recovery/compaction:** cover missing, truncated, malformed, and
+  broken-chain context; unexpected compaction; deliberate pre-compaction checkpoint;
+  successor-primary handoff; and crash before/after replace. Recovery stops work,
+  preserves invalid evidence without exposing secrets, restores the last valid
+  committed blob through Git, reconciles status/branch/commits/remotes/ownership/
+  approvals, and creates one corrective CAS revision. Conversation memory is not an
+  authority source.
+- [ ] **Step 4 — RED orchestration:** cover two workers in one frozen non-overlapping
+  batch, authority/ownership digest validation, unrelated context revision, changed or
+  revoked digest, concurrent ownership, dirty base, recursive delegation, missing
+  returned delta, and primary acceptance before after-handoff checkpoint. Subagents
+  cannot write the context. Compute each digest as SHA-256 over UTF-8 canonical JSON
+  with sorted keys and compact separators containing task, objective, exact owned and
+  prohibited paths/actions, base commit, batch ID, and required evidence.
+- [ ] **Step 5 — RED storage/evidence:** enumerate every covered operation and target
+  filesystem; reject current or projected remaining space below 10 GB, unknown large-
+  operation peak, in-flight drift below threshold, and embedded automatic cleanup.
+  Verify secure staging permissions, redaction-before-reference, secret quarantine
+  without echo, content-addressed immutable acceptance, and independent hash check.
+  Tests may stop processes but must leave exact residual inventories for user cleanup.
+- [ ] **Step 5a — remediate all pre-release destructive paths:** before executing any
+  legacy accounting compatibility, wheel, image, or release command, freeze its static
+  transitive call graph in `destructive-path-inventory.md`. Convert the complete known
+  participating set—`scripts/build-nautilus-wheel.sh`,
+  `scripts/test-accounting-release.sh`, `tests/accounting/test_release_lane.py`,
+  `tests/accounting/test_011_accounting_observation.py`, and
+  `tests/accounting/test_012_accounting_journal.py`—to content-addressed/non-overwriting
+  staging plus uniquely labelled stopped residuals and exact inventories. Remove
+  automatic `--rm`, container/volume destruction, wheelhouse/release-context deletion,
+  and test expectations that require them. Convert `runner/Dockerfile.ntcore-wheel`
+  current `/var/lib/apt/lists` and `/tmp/rustup-init` deletion sites and
+  `runner/Dockerfile` equivalents to retained inputs with recorded materials, hashes,
+  and increased projected image/storage budgets. Statically prove
+  destructive operational scripts outside this set are never invoked. Discovery of
+  another participating file stops for a plan-scope correction before editing or
+  execution. Add the release script's basic `--verify-governance`, run-ID-bound
+  `--inventory-residuals`, and `--finalize-manual-residuals` modes here so Tasks 0–11
+  can close the same manual Phase A/B protocol; Task 12 extends their checks rather
+  than introducing them.
+- [ ] **Step 6 — RED Git/dependency governance:** reject an unnecessary dependency,
+  unpinned/unreviewed dependency, wrong branch, force/default-branch push, amend/history
+  rewrite after review, unmerged predecessor start, competing context branches,
+  unlinked cross-repository PRs, missing push/draft PR, and a PR that cannot trace its
+  exact task/context/evidence. Verify the single bounded post-PR metadata checkpoint.
+- [ ] **Step 7 — initialize authority:** import the bootstrap packet and record NT-V3/
+  Strategies heads/trees, current NT wheel/version, image digests, migration head,
+  immutable migration hashes, account models, free/projected storage, branch/remotes,
+  approvals, and next action. Record the four Task 4.7 defects as history, not target
+  requirements.
+- [ ] **Step 8 — runbooks/pointer:** write the development and lifecycle runbooks and,
+  only if project-specific Codex memory is configured, write its pointer-only record at
+  the dynamically discovered supported location. Never hardcode a user/global memory
+  path or copy task state, decisions, invariants, evidence, plan text, or preferences.
+- [ ] **Step 9 — GREEN/review/history:** run only remediated paths, with a fresh storage
+  receipt for each command, then the focused contract tests, validator, static call-
+  graph/destructive-command/cache scans, deterministic-scope and in-memory-syntax
+  tests, and two independent reviews; prove no runtime/
+  trading action occurred. Write the pre-push ledger/context checkpoint with the
+  existing remote/PR and final product commit `PENDING`; commit
+  `docs(subaccounts): establish isolated-account governance`, push the task branch, and
+  update the existing draft PR. Write and push exactly one bounded metadata checkpoint
+  that fills the product commit, remote, and PR but does not record its own commit/push.
+
+**Exit:** reproducible clean baselines, mechanically recoverable context authority,
+actionable lifecycle/governance runbooks, remediated prerequisite test/build paths, and
+an empty trading/runtime-product diff.
 
 ### Task 1: Lock the declarative manifest contract
 
 **Files:**
 - Create: `strategy-manifests/schema.json`
 - Create: `strategy-manifests/README.md`
+- Create: `docs/superpowers/startup/usdtm-subaccount-migration/strategies/<strategy-id>.md`
 - Create: `tests/test_strategy_manifest_contract.py`
 - Modify: `ntv3/strategy/validate.py`
 
@@ -283,6 +572,9 @@ account_mode: SINGLE_ASSET
 account_fingerprint: "sha256:<expected-signed-identity>"
 pool_key: s4_ralli_v1_demo_usdtm
 bootstrap_state: ATTESTING
+onboarding_record:
+  path: docs/superpowers/startup/usdtm-subaccount-migration/strategies/s4_ralli_v1.md
+  sha256: "sha256:<reviewed-dossier>"
 runner_image: "registry/nt-v3-runner@sha256:<digest>"
 strategy_artifact: "registry/s4-ralli@sha256:<digest>"
 execution_secret_version_ref: binance_demo_s4_trade_v1
@@ -331,9 +623,19 @@ Spot omits `position_mode`, `margin_mode`, collateral/leverage fields, and Futur
 gross-leverage policy. Futures omits `spot_authority`, inventory/cost-basis fields, and
 Spot notional policy.
 
+The dossier is non-secret, reviewable input to validation, not runtime authority. It
+records the accountable and offboarding owners, product/instrument/cadence contract,
+state persistence, every entry/modify/child/retry/exit/protection path, dependency and
+reuse inventory, public API/baseline, behavior-golden evidence, account/key/mode/
+capital/risk expectations and acceptance/rollback/offboarding responsibilities. The
+manifest binds the SHA-256 of the exact reviewed dossier bytes; the dossier does not
+contain a self-referential hash. Neither file may contain secret values.
+
 - [ ] RED common: reject unknown keys, secret values, mutable tags, an empty/undeclared
   instrument universe, inconsistent instrument-policy hashes, missing hard maxima,
-  inferred compounding defaults, and any bootstrap state other than `ATTESTING`.
+  inferred compounding defaults, missing/stale/mismatched onboarding dossier, missing
+  behavioral/dependency/reuse/offboarding fields, and any bootstrap state other than
+  `ATTESTING`.
 - [ ] RED Futures variant: require FUTURES/SINGLE_ASSET/USDT, HEDGE, per-symbol ISOLATED
   margin, per-symbol and policy leverage no greater than 3, and hard gross maximum;
   reject every Spot-only field.
@@ -515,7 +817,9 @@ strategy_settlement_revisions(
   unbound-pool workflow record. A failed pre-binding bootstrap is retained evidence and
   therefore blocks downgrade. Otherwise raise deterministically without deleting rows.
 - [ ] **Step 8 — GREEN:** rerun focused migration tests, then current 011/012/016/019
-  suites and release-lane manifest checks.
+  suites and release-lane manifest checks, each under its own Task 0 storage receipt.
+  The remediated 011/012 container paths emit labelled residual inventories and use the
+  Phase A/manual-action/Phase B closure; they never auto-remove containers or volumes.
 - [ ] **Step 9 — review/commit:** record exact schema/ACL hashes and commit
   `feat(accounting): add isolated account authority schema`.
 - [ ] Commit: `feat(accounting): add isolated strategy account bindings`.
@@ -549,7 +853,8 @@ mutating an active shared-account epoch.
 - [ ] Preserve prepare-only default; remove/forbid `--force` for live manifests rather
   than allowing validation bypass. A later explicit manager action starts the unit.
 - [ ] GREEN CLI and overlay tests; run `docker compose config` only against fake secret
-  references and never start services.
+  references and never start services. Use a fresh Task 0 storage receipt for each test
+  group and Compose validation.
 - [ ] Commit: `feat(strategy): render isolated runner observer units`.
 
 **Exit:** adding an account requires no fleet image change, shared secret, or new
@@ -589,7 +894,7 @@ single-position semantics.
   wrong account/instrument/PositionId, same-side, oversize, missing position, and
   order-list cases.
 - [ ] **Step 3 — run RED:** run the focused vendored risk test and retain the expected
-  aggregate-net failures for simultaneous Hedge legs.
+  aggregate-net failures for simultaneous Hedge legs under a fresh storage receipt.
 - [ ] **Step 4 — minimal backport:** change only the REDUCING single-order predicate;
   do not upgrade the core, expose a bypass, or broaden permitted order lists.
 - [ ] **Step 5 — adapter/wire matrix RED:** assert duplicate outstanding exit leaves
@@ -613,10 +918,12 @@ single-position semantics.
   every exit bypasses intent persistence but never bypasses RiskEngine.
 - [ ] **Step 11 — GREEN/regression:** run vendored risk, Binance Futures, adapter, all
   affected Strategies, save/load, restart, unavailable-control, and static private-
-  import/node-kernel-mutation bans. Then build the vendored core wheel with
-  `make -C nautilus_core build-wheel`, install that exact wheel into a disposable
-  environment with the source tree absent from import resolution, assert the imported
-  RiskEngine extension path/hash belongs to the wheel, and rerun the exact-leg contract
+  import/node-kernel-mutation bans. Under fresh Task 0 receipts and bounded compile/
+  wheel/install/test rechecks, build the vendored core wheel into a new content-
+  addressed destination without deleting or overwriting another wheelhouse, install
+  that exact wheel into a retained uniquely labelled disposable environment with the
+  source tree absent from import resolution, assert the imported RiskEngine extension
+  path/hash belongs to the wheel, and rerun the exact-leg contract
   there. A source-tree `.pyx` test alone is not release evidence.
 - [ ] **Step 12 — manifest/commit:** record the temporary patch hash and removal
   condition in `PATCHES.md`; commit NT-V3 and Strategies separately and cross-record
@@ -923,10 +1230,12 @@ driven by stale registry data, and cannot auto-reenable after recovery.
 - Modify: `ntv3/strategy/deploy.py`, `_lifecycle.py`, `_manager_client.py`
 - Modify: `nui/manager/lifecycle.py`, goal/strategy routes, and focused API tests
 
-- [ ] **Step 1 — RED operation identity:** persist one non-authoritative bootstrap goal
-  containing the validated manifest hash, expected fingerprint, immutable secret/
-  digest refs, and one operation identity before generating or starting anything;
-  duplicate invocation resumes the same goal.
+- [ ] **Step 1 — onboarding/operation identity:** require the reviewed dossier and
+  manifest hashes plus the complete Task 1 behavior-golden and reuse/dependency
+  evidence. Persist one non-authoritative bootstrap goal containing those hashes,
+  expected fingerprint, immutable secret/digest refs, and one operation identity before
+  generating or starting anything; duplicate invocation resumes the same goal. A
+  dossier/manifest/baseline drift creates no account authority.
 - [ ] **Step 2 — ordered bootstrap:** create an unbound account pool reserved by that
   goal and start only a one-shot, read-only bootstrap observer under an exclusive goal
   lease. Do not create an epoch, binding, deployment, credential authority, ACTIVE
@@ -959,15 +1268,16 @@ driven by stale registry data, and cannot auto-reenable after recovery.
 - [ ] **Step 7 — RED crash/failure matrix:** restart before/after every durable write,
   bootstrap lease/read, binding transaction, assigned observer start, and runner start;
   cover wrong identity, mode/permission drift, rotated secret ref, duplicate observer,
-  stale generation, partial unit generation, and transfer while no observer owns the
-  accounting domain.
+  stale generation, partial unit generation, changed dossier/behavior baseline, and
+  transfer while no observer owns the accounting domain. Assert no interruption
+  creates duplicate authority, lifecycle revision, order, incident, or repair loop.
 - [ ] **Step 8 — failed bootstrap:** remain nontrading; stop generated processes and
   retain the failed bootstrap goal/evidence. Before binding, mark the unbound pool
   unusable; after binding, close an unused epoch when safe and tombstone the binding
   through reviewed durable transitions. Never delete evidence or reuse the account for
   another strategy.
-- [ ] **Step 9 — GREEN/commit:** run Add goal, manifest, deployment, lifecycle,
-  observer, restart, and rollback tests; commit
+- [ ] **Step 9 — GREEN/commit:** run Add goal, onboarding runbook, manifest,
+  golden-behavior, deployment, lifecycle, observer, restart, and rollback tests; commit
   `feat(strategy): add durable isolated account goal`.
 
 **Exit:** the canary can be created without an identity/binding/observer chicken-and-
@@ -978,32 +1288,60 @@ egg gap, and no runner becomes entry-capable before signed physical authority ex
 **Files:**
 - Modify: `scripts/test-accounting-release.sh`
 - Modify: `tests/accounting/test_release_lane.py`
+- Modify: `tests/test_development_governance_contract.py`
 - Create: `docs/superpowers/startup/usdtm-subaccount-migration/manual-demo-canary.md`
 - Create: `docs/superpowers/startup/usdtm-subaccount-migration/manual-treasury-window.md`
 - Create: `docs/superpowers/startup/usdtm-subaccount-migration/finality-horizon-review.md`
 
+- [ ] **Step 0 — governance gate:** validate the canonical context revision/parent blob,
+  task branch, ownership/assignment digests, predecessor-merge state, reuse/dependency
+  assessment, evidence hashes/permissions/scans, remote/PR trace, and no stale or
+  conflicting context-writing branch. Fail missing, malformed, truncated, or broken-
+  chain context rather than reconstructing it from ambient session state. Implement as
+  `scripts/test-accounting-release.sh --verify-governance phase4`.
 - [ ] **Step 1 — shared prebuild gate:** every build-capable runner/observer action
-  invokes the same 020/021/022, core patch, adapter, Strategies, settlement, capital,
-  hold, lifecycle, durable Add goal, emergency, drawdown, and compatibility test graph
-  before build, including the isolated compiled-wheel exact-leg contract.
+  invokes the same governance, onboarding dossier/golden behavior, 020/021/022, core
+  patch, adapter, Strategies, settlement, capital, hold, lifecycle, durable Add goal,
+  emergency, drawdown, and compatibility graph before build, including the isolated
+  compiled-wheel exact-leg contract.
 - [ ] **Step 2 — immutable materials:** bind NT-V3/Strategies heads and trees, core and
   patch hashes, migration and immutable 014/015/016/019 hashes, manifest/config/
   artifact/image/wheel materials, secret-version refs, and policy versions.
 - [ ] **Step 2a — release wheel lineage:** through the same runner release build path,
-  reject a nonempty/stale wheelhouse, build/copy exactly one reviewed core wheel, record
-  its hash, run the exact-leg contract against that installed wheel with source fallback
+  use a new content-addressed destination, reject a nonempty/stale wheelhouse without
+  deleting or overwriting it, build/copy exactly one reviewed core wheel, record its
+  hash, run the exact-leg contract against that installed wheel with source fallback
   disabled, build the final runner image, then assert inside the image that the imported
   RiskEngine extension path and hash derive from that wheel. Any source-tree import,
-  extra wheel candidate, or hash mismatch blocks build/canary.
+  extra wheel candidate, hash mismatch, or unreviewed storage artifact blocks build/
+  canary and emits a manual-intervention inventory.
 - [ ] **Step 3 — static bypass tests:** fail direct private-core imports, runner
   `node.kernel` mutation outside the adapter, mutable tags, product-code mounts,
-  model-v2 legacy writers, direct lifecycle writers, and build paths that skip tests.
+  model-v2 legacy writers, direct lifecycle writers, build paths that skip tests,
+  redundant framework/dependency introduction, and any agent/script/test/release/hook
+  path that deletes, prunes, garbage-collects, auto-removes, or overwrites storage
+  objects. Include `--rm`, container/volume removal, Compose destruction, prune, cache/
+  wheelhouse/worktree/log/artifact/evidence deletion, in-image cache/temp deletion,
+  and equivalent APIs without exception. Also fail Python bytecode/pytest/Ruff cache
+  writes and any unresolved test/file placeholder.
 - [ ] **Step 4 — concurrency/fault gate:** run lock-order interleavings, admission
   races, restart at every durable workflow boundary, unknown ACK, PARTIAL/missing
   coverage, evidence-generation crossing, and no-loop assertions.
 - [ ] **Step 5 — fleet rate budget:** calculate endpoint weight by account/key/UID/IP
   scope for steady state and simultaneous restart, then simulate jitter/backoff and
   prove configured headroom using observed headers. Unknown scope blocks canary.
+- [ ] **Step 5a — storage budget:** before and at applicable checkout/download,
+  dependency-install, unpack/compile, wheel, image-layer/load, fixture/volume, test, and
+  evidence boundaries, measure workspace, temporary, artifact/wheel, database, and
+  engine-reported Docker-root filesystems. Record existing worktrees/downloads/
+  fixtures/logs/artifacts, protected rollback/evidence objects, current free bytes and
+  percentage, conservative projected peak, and revised in-flight estimate. Current or
+  projected remaining space below 10 GB—or unknown peak for a large operation—stops at
+  the next safe boundary and requests manual intervention; no automatic reclaim occurs.
+  Compose Task 0's receipt checker; do not add a second storage mechanism. Implement
+  read-only `--verify-storage-preflight phase4` and extend the existing
+  `--inventory-residuals`/`--finalize-manual-residuals` run-ID-bound modes with full
+  release evidence; none removes or mutates external storage objects.
 - [ ] **Step 6 — manual canary packet:** no secrets; include entitlement, signed stable
   identity, product/account modes, permission mask, IP restriction, ACTIVE observer
   ownership, flat/orderless/quiescent attestation, $400 policy, rollback, and stop
@@ -1015,8 +1353,26 @@ egg gap, and no runner becomes entry-capable before signed physical authority ex
 - [ ] **Step 8 — finality packet:** automatic positive compounding disabled; define
   evidence collected for effective-time/first-seen lag, clock skew, gaps, stability
   dwell, late arrivals, coverage failures, and policy approval after canary.
-- [ ] **Step 9 — run/review:** execute the full offline gate, secret scan, artifact
-  inventory, disposable-PG cleanup, spec review, and quality review. Stop before build.
+- [ ] **Step 9 — secure evidence/manual residual gate:** capture evidence through the
+  restrictive staging/redaction/scan/content-addressed/hash-verification path. Tests
+  may stop uniquely labelled disposable PostgreSQL/container processes but leave the
+  exact container/volume/image/cache inventory and block. The user alone removes
+  candidates; Phase B runs only read-only run-ID-bound residual, headroom, context,
+  evidence, and reference verification and must not rerun the Phase A tests. It proves
+  zero residual labelled objects and at least 10 GB current/projected headroom. Any
+  source/product change or mutation of Phase A evidence invalidates the run and requires
+  a new Phase A/run ID. The only allowed intervening context changes are CAS-validated
+  metadata revisions recording `WAITING_FOR_MANUAL_CLEANUP` and the user's resulting
+  inventory; Phase B proves their ancestry and unchanged authority/baselines. Then run
+  spec and quality reviews. Stop before any separately authorized build or live action.
+- [ ] **Step 9a — adversarial governance matrix:** cover stale/truncated context, CAS
+  and lock races, broken parent blob, primary handoff, two frozen-batch workers,
+  unrelated context revision versus changed digest, overlapping paths, missing returned
+  delta, all storage thresholds and in-flight estimate drift, secret quarantine without
+  echo, unnecessary dependency, predecessor-not-merged, wrong cross-repo merge order,
+  force/history rewrite, missing push/draft PR, untraceable task evidence, stale or
+  incomplete deterministic scope, not-yet-merged test selection, and unmanaged Python/
+  Ruff cache creation.
 - [ ] **Step 10 — commit:** `test(release): gate isolated account architecture`.
 
 **Exit:** all offline authority, compatibility, concurrency, failure, and capacity
@@ -1029,9 +1385,12 @@ creates/enables the demo sub-account and keys. Funding occurs only after the ass
 observer owns the accounting domain. Never display secret values.
 
 - [ ] **Step 1 — preflight:** exact reviewed heads/trees and digests, clean worktrees,
-  no target tags/containers, complete rollback packet, entitlement and rate budget.
+  no conflicting target tags/containers, complete onboarding dossier/behavior freeze,
+  context/PR/rollback packet, entitlement and rate budget, and the Task 12 storage
+  measurement with at least 10 GB current and projected remaining on every target.
 - [ ] **Step 2 — build:** build exactly reviewed content-addressed artifacts after the
-  shared prebuild gate using Task 12's clean wheelhouse/release path; record the tested
+  shared prebuild gate using Task 12's new content-addressed wheel destination; record
+  the tested
   core-wheel and in-image extension hashes/paths plus all labels/materials. Reuse an
   unchanged image only by exact digest; stale wheelhouse or source fallback stops.
 - [ ] **Step 3 — user boundary:** user provides immutable trade/read secret-version
@@ -1066,8 +1425,12 @@ observer owns the accounting domain. Never display secret values.
 - [ ] **Step 11 — stop rules:** any identity/permission/mode, legacy-write, accounting,
   coverage, hold, order, Hedge-exit, lifecycle, rate-budget, or no-loop discrepancy
   leaves the canary REDUCING/HALTED and blocks further activation.
-- [ ] **Step 12 — evidence/cleanup:** retain raw logs, signed extracts, image/container
-  inventory, lifecycle/goal/attestation IDs, incident/no-op counts, and cleanup proof.
+- [ ] **Step 12 — evidence/residual inventory:** retain securely accepted raw logs,
+  signed extracts, image/container/volume/cache inventory, lifecycle/goal/attestation
+  IDs, incident/no-op counts, and storage measurements. Stop processes safely but do
+  not auto-remove anything. If residuals or storage intervention remain, return their
+  exact IDs/paths/sizes/references for user action and require a separate read-only
+  zero-residual/headroom verification before completion.
 - [ ] **Step 13 — independent review:** commit evidence only after review; never infer
   fleet authorization from canary success.
 
@@ -1123,12 +1486,15 @@ versioned, empirically supported bounded assumption—never by query-end or SETT
   proves flat HALTED → revoke the trade key while retaining the read-only observer key
   → user sweep in a declared window → observer classifies and settles the sweep → close
   epoch → stop runner and observer → revoke the observer key → manager records terminal
-  lifecycle RETIRED → tombstone binding. History is never deleted.
+  lifecycle RETIRED → tombstone binding. Preserve the onboarding dossier, behavior
+  baselines, signed evidence, reports, goal history, artifact digests, rollback/audit
+  references, and Git/PR lineage. Offboarding never deletes storage objects or history.
 - [ ] **Step 4 — replay identity:** every goal and command step uses the same immutable
   operation ID plus expected binding/lifecycle/deployment/credential revisions.
 - [ ] **Step 5 — RED interruption matrix:** crash before/after each durable write and
   external command, duplicate invocation, stale generation, missing/rotated secret,
-  wrong digest, unclassified transfer, observer loss, unknown ACK, and failed cleanup.
+  wrong digest, unclassified transfer, observer loss, unknown ACK, retained-protection
+  restart, storage threshold/intervention, and residual objects awaiting manual cleanup.
 - [ ] **Step 6 — terminal failure:** remain in the safe durable state with one incident;
   never auto-resume the previous RUNNING state or mark the goal complete.
 - [ ] **Step 7 — GREEN/commit:** CLI/API/lifecycle/goal tests and offline simulated
@@ -1225,7 +1591,8 @@ reviewed first. Require a final stable release; no real-money RC.
 - [ ] **Step 7 — retire private hooks:** remove vendored/private factory/provider
   patches only after each replacement has independent parity evidence.
 - [ ] **Step 8 — patch manifest:** update `nautilus_core/PATCHES.md` to exact remaining
-  active patches or delete fork documentation when the fork is gone.
+  active patches and preserve a retired-patch history when the fork is gone; do not
+  erase the audit trail.
 
 **Exit:** the temporary safety patch is removed, official core behavior owns the exact
 predicate, and the core remains a pinned replaceable dependency behind the adapter.
@@ -1256,62 +1623,170 @@ Before any real-money activation, all rows must have retained evidence:
 | Treasury | user-only Binance action; predeclared flat window; classified revision, collateral proof, explicit reactivation |
 | Observer fleet | exactly one ACTIVE writer; unexpected follower unhealthy; steady/restart request-weight budget with telemetry/jitter/backoff |
 | Model dispatch | migration 022 installed before activation; zero model-v2 allocation/HOUSE/claim/revision-016/lease/reclassification writes |
-| Strategy lifecycle | add/upgrade/remove replay-idempotent and per-unit |
+| Onboarding | hash-bound product dossier, reuse/dependency assessment, frozen strategy behavior, ordered Add goal, full test ladder, and explicit RUNNING CAS |
+| Offboarding | durable Remove goal, manager REDUCING, exact exits with retained protection, observer-proven closure, user sweep, settlement, RETIRED/tombstone, no history/artifact deletion |
+| Strategy lifecycle | add/upgrade/remove replay-idempotent and per-unit; interruption cannot create a duplicate transition/order/incident/repair loop |
 | Historical reports | model-v1 golden outputs unchanged |
 | Deployment | immutable digests; clean single-wheel lineage through final image; no source fallback, stale wheelhouse, product bind mount, or `latest` release proof |
 | NT upgrade | upstream exact-leg/public-adapter parity, actual in-image extension/hash proof, temporary backport removal proof, rollback on final stable release |
+| Canonical context | sole primary writer; locked revision/parent-blob CAS; atomic update; committed-blob recovery; pointer-only Codex memory; checkpoint before compaction/material boundaries |
+| Agent orchestration | one frozen non-overlapping batch; task-scoped ownership digests; accepted delta before handoff checkpoint; no recursive delegation or overlapping writer |
+| Evidence | `0700` staging/`0600` files; redact/scan before reference; immutable content-addressed names; two hash checks; secret quarantine without echo |
+| Reuse/dependencies | reviewed project/public API/native library first; every new dependency has RED gap, pin, license/security/failure/owner review |
+| Storage | every covered operation measures all target filesystems/current and projected peak; below 10 GB or unknown large peak stops for manual action; no automatic reclaim; read-only zero-residual proof after user cleanup |
+| Git/GitHub | one `codex/` task branch/PR; predecessor merged before dependent start; linked cross-repo order; reviewed pushes/draft PR; no force/default push or post-review rewrite |
 
 ## 7. Commands required at every final offline checkpoint
 
-Run from a persistent shell with `set -Eeuo pipefail`; change directories explicitly.
-Exact node lists grow as tasks add tests, but may never omit these boundaries:
+One final checkpoint is the retained union of Phase A and Phase B below. Run from a
+persistent shell with `set -Eeuo pipefail`; change directories explicitly. Every
+storage-bearing command gets its own run-ID-bound receipt and reviewed budget profile;
+long operations also call `recheck` at the phase boundaries declared in that profile.
+`development-test-scope.json` is cumulative: Tasks 0–11 select test files and Strategies
+suites whose creator is either the current task or a merged predecessor recorded in the
+canonical context. A future or unmerged non-current creator is excluded and rejected if
+selected; cumulative test/suite paths are not constrained to the current owned diff.
+From Task 12 onward the complete listed architecture categories and release modes are
+mandatory. Every accepted scope manifest binds the exact base/head/context and dossier,
+so no implementer chooses ad hoc “affected” files or suites.
+
+**Phase A — tests and residual inventory:** set a new immutable run ID and a secure
+evidence directory whose accepted files use content-addressed names. The final command
+records the Phase A hashes and state `WAITING_FOR_MANUAL_CLEANUP` and exits successfully
+as a capture operation, but the task is not complete and automation must stop.
 
 ```bash
 cd "$NT_WORKTREE"
-pytest -q -p no:cacheprovider \
-  tests/accounting/test_020_isolated_strategy_accounts.py \
-  tests/accounting/test_021_account_capital_policy.py \
-  tests/accounting/test_022_account_model_v2_dispatch.py \
-  tests/accounting/test_evidence_generation.py \
-  tests/accounting/test_observation_coordinator.py \
-  tests/accounting/test_settlement_projection.py \
-  tests/accounting/test_spot_authority.py \
-  tests/test_core_reducing_backport_contract.py \
-  tests/test_strategy_add_goal.py \
-  tests/test_strategy_manifest_contract.py \
-  tests/test_strategy_lifecycle_attestation.py \
-  tests/test_nt_runtime_adapter.py \
-  tests/migration/test_isolated_account_compatibility.py -x
+RUN_ID="${NTV3_RUN_ID:?set a new reviewed immutable run ID}"
+RECEIPT_DIR="${NTV3_EVIDENCE_DIR:?set the secure evidence directory}"
+CONTEXT="$NT_WORKTREE/docs/superpowers/startup/usdtm-subaccount-migration/IMPLEMENTATION_CONTEXT.md"
+export PYTHONDONTWRITEBYTECODE=1
+storage_preflight() {
+  python "$NT_WORKTREE/scripts/check-development-storage.py" preflight \
+    --operation-id "$RUN_ID:$1" --profile "$1" --context "$CONTEXT" \
+    --receipt-dir "$RECEIPT_DIR"
+}
+
+python scripts/update-implementation-context.py validate \
+  --context "$CONTEXT"
+storage_preflight final-scope-manifest
+SCOPE_MANIFEST="$(python scripts/resolve-development-scope.py create \
+  --context "$CONTEXT" --run-id "$RUN_ID" --receipt-dir "$RECEIPT_DIR")"
+storage_preflight final-scope-nt-focused
+NT_FOCUSED_FILE="$(python scripts/resolve-development-scope.py emit-file \
+  --manifest "$SCOPE_MANIFEST" --kind nt-focused-tests --nul \
+  --receipt-dir "$RECEIPT_DIR")"
+storage_preflight final-scope-nt-changed
+NT_CHANGED_FILE="$(python scripts/resolve-development-scope.py emit-file \
+  --manifest "$SCOPE_MANIFEST" --kind nt-changed-python --nul \
+  --receipt-dir "$RECEIPT_DIR")"
+storage_preflight final-scope-strategies-suites
+STRATEGY_SUITES_FILE="$(python scripts/resolve-development-scope.py emit-file \
+  --manifest "$SCOPE_MANIFEST" --kind strategies-suites --nul \
+  --receipt-dir "$RECEIPT_DIR")"
+storage_preflight final-scope-strategies-changed
+STRATEGY_CHANGED_FILE="$(python scripts/resolve-development-scope.py emit-file \
+  --manifest "$SCOPE_MANIFEST" --kind strategies-changed-python --nul \
+  --receipt-dir "$RECEIPT_DIR")"
+mapfile -d '' -t NT_FOCUSED_TESTS < "$NT_FOCUSED_FILE"
+mapfile -d '' -t NT_CHANGED_PY < "$NT_CHANGED_FILE"
+mapfile -d '' -t STRATEGY_SUITES < "$STRATEGY_SUITES_FILE"
+mapfile -d '' -t STRATEGY_CHANGED_PY < "$STRATEGY_CHANGED_FILE"
+bash -n scripts/test-accounting-release.sh
+bash scripts/test-accounting-release.sh --verify-governance phase4
+storage_preflight final-focused-tests
+pytest -q -p no:cacheprovider "${NT_FOCUSED_TESTS[@]}" -x
+storage_preflight final-accounting-tests
 pytest -q -p no:cacheprovider tests/accounting -x
+storage_preflight final-release-lane-tests
 pytest -q -p no:cacheprovider tests/accounting/test_release_lane.py -x
+storage_preflight final-core-tests
 pytest -q -p no:cacheprovider \
   nautilus_core/tests/unit_tests/risk/test_engine.py \
   nautilus_core/tests/integration_tests/adapters/binance/test_execution_futures.py -x
-ruff check <all changed Python files>
-python -m py_compile <all changed Python files>
-bash -n scripts/test-accounting-release.sh
+if ((${#NT_CHANGED_PY[@]})); then
+  storage_preflight final-lint
+  ruff check --no-cache "${NT_CHANGED_PY[@]}"
+fi
+storage_preflight final-compile
+python scripts/check-python-syntax.py --manifest "$SCOPE_MANIFEST" --repo nt
+storage_preflight final-release-plan-check
 bash scripts/test-accounting-release.sh --check-planned phase4
+storage_preflight final-build-input-verification
 bash scripts/test-accounting-release.sh --verify-build-inputs phase4
+storage_preflight final-core-wheel-verification
 bash scripts/test-accounting-release.sh --verify-core-wheel phase4
 git diff --check
 git status --short
 
-cd "$STRATEGIES_WORKTREE"
-pytest -q -p no:cacheprovider <all affected strategy/shared/adapter suites> -x
-ruff check --select E9,F63,F7,F82 <all changed strategy Python files>
-python -m py_compile <all changed strategy Python files>
+if ((${#STRATEGY_SUITES[@]})); then
+  cd "$STRATEGIES_WORKTREE"
+  storage_preflight final-strategies-tests
+  pytest -q -p no:cacheprovider "${STRATEGY_SUITES[@]}" -x
+  if ((${#STRATEGY_CHANGED_PY[@]})); then
+    storage_preflight final-strategies-lint
+    ruff check --no-cache --select E9,F63,F7,F82 "${STRATEGY_CHANGED_PY[@]}"
+  fi
+  storage_preflight final-strategies-compile
+  python "$NT_WORKTREE/scripts/check-python-syntax.py" \
+    --manifest "$SCOPE_MANIFEST" --repo strategies
+  git diff --check
+  git status --short
+fi
+
+cd "$NT_WORKTREE"
+storage_preflight final-residual-inventory
+bash scripts/test-accounting-release.sh --inventory-residuals phase4 \
+  --run-id "$RUN_ID" --receipt-dir "$RECEIPT_DIR"
+```
+
+The user now performs any selected cleanup manually. Do not rerun Phase A to finalize
+the same run. After the user reports completion, run only Phase B with the exact same
+run ID and evidence directory.
+
+**Phase B — read-only manual-intervention finalization:** this phase starts no test,
+build, database fixture, or container and never mutates an external storage object; it
+may append only immutable receipt/finalization evidence. It verifies the immutable
+Phase A hashes, exact labelled residual set, protected-reference inventory, allowed
+context ancestry, and a fresh post-intervention storage receipt. It succeeds only with
+zero labelled residuals and at least 10 GB current and projected remaining on every
+target filesystem.
+
+```bash
+cd "$NT_WORKTREE"
+RUN_ID="${NTV3_RUN_ID:?reuse the exact Phase A run ID}"
+RECEIPT_DIR="${NTV3_EVIDENCE_DIR:?reuse the exact Phase A evidence directory}"
+CONTEXT="$NT_WORKTREE/docs/superpowers/startup/usdtm-subaccount-migration/IMPLEMENTATION_CONTEXT.md"
+export PYTHONDONTWRITEBYTECODE=1
+python scripts/update-implementation-context.py validate --context "$CONTEXT"
+python scripts/check-development-storage.py preflight \
+  --operation-id "$RUN_ID:manual-finalization" --profile manual-finalization \
+  --context "$CONTEXT" --receipt-dir "$RECEIPT_DIR"
+bash scripts/test-accounting-release.sh --finalize-manual-residuals phase4 \
+  --run-id "$RUN_ID" --receipt-dir "$RECEIPT_DIR"
+python scripts/check-development-storage.py verify \
+  --run-id "$RUN_ID" --phase manual-finalization --receipt-dir "$RECEIPT_DIR"
+bash scripts/test-accounting-release.sh --verify-governance phase4 --run-id "$RUN_ID"
 git diff --check
 git status --short
 ```
 
-Disposable PostgreSQL tests must assert zero residual containers. UI changes require
-the screenshot protocol. Build lanes run only after their task's explicit checkpoint.
-Runtime/demo/live steps never run merely because offline tests passed.
+Containerized/disposable-PostgreSQL tests may stop uniquely labelled processes but may
+not use automatic removal, Compose destruction, prune, or equivalent deletion. Phase A
+emits an exact residual inventory; Phase B is the only zero-residual verifier. UI
+changes require the screenshot protocol. Build lanes run only after their task's
+explicit checkpoint. Runtime/demo/live steps never run merely because offline tests
+passed.
 
 ## 8. Rollback packets
 
 Every deployable task must retain:
 
+- canonical context revision/parent blob, assignment authority digest, branch/remote/
+  PR, predecessor/merge order, and the exact last accepted evidence hashes;
+- per-filesystem free/projected storage, protected and residual inventories, manual
+  intervention state, and read-only post-intervention verification;
+- reuse inventory and any pinned dependency gap/license/security/failure/owner record;
 - exact previous and new image/wheel/artifact digests;
 - manifest/deployment/lifecycle generations;
 - database upgrade proof and the exact downgrade boundary: downgrade succeeds only
@@ -1326,6 +1801,11 @@ Every deployable task must retain:
 - rollback commands that return to the previous reviewed desired state;
 - proof rollback does not merge isolated accounts or rewrite history.
 
+Rollback commands may select a retained reviewed artifact but never automatically
+delete, prune, overwrite, or garbage-collect storage. If rollback would leave less than
+10 GB current or projected free space, it stops for manual intervention before the
+storage-bearing operation.
+
 Before isolated epoch activation, rollback may return to the reviewed shared-account
 deployment only while its legacy epoch remains open and globally consistent. After an
 isolated epoch opens, rollback halts/reconciles/closes that isolated epoch; it never
@@ -1335,6 +1815,20 @@ merges balances or history back into the shared account.
 
 The program is complete only when:
 
+- every strategy has a reviewed hash-bound onboarding dossier and behavior freeze, and
+  every removed strategy completed the durable protection-preserving offboarding
+  sequence with history retained;
+- the canonical context validates against its committed parent chain, contains the
+  final baselines/evidence/approvals/next state, has no stale agent ownership, and the
+  project Codex memory (if configured) is pointer-only;
+- every task has its one-task branch, reviewed commits/pushes, draft/ready PR evidence,
+  required predecessor merges, and linked cross-repository ordering without force or
+  default-branch pushes;
+- all target filesystems have at least 10 GB current and projected remaining space,
+  storage candidates were handled only by the user, and a read-only check proves no
+  residual labelled test objects;
+- accepted evidence is redacted, secret-scanned, content-addressed, permission-safe,
+  and independently hash-verified, with no unresolved quarantine;
 - every retained strategy has one exclusive signed account binding and immutable unit;
 - add/upgrade/remove affects only the selected strategy;
 - lifecycle and accounting have one authority each;
