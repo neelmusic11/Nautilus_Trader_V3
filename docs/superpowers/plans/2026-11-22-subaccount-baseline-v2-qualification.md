@@ -30,6 +30,15 @@ installs schema-v2 authority. The v2 lock binds its predecessor, the amended doc
 bytes, and the expanded path contract. No corrective command may resume between those
 two commits.
 
+The pre-classifier audit preserved v2 and found one ambiguity before classifier code or
+manifest creation: the blanket fallback wording also covered the mandated auditor's
+bounded read-only `root.rglob("*")` error branch. Lock v2 remains immutable at
+`e604fe9c34972f86f36c3407c55e8b68d319a78b` / blob
+`16f0e3298c1753ff2508c9ce2cfad0940ee64c43` / byte SHA-256
+`a08a301c320cc48583561f55a54b6f5b9043d7d4c4d0a7dc75a34b94ff2aa384`.
+A second documentation-source/direct-child transition installs schema-v3 authority and
+recursively binds both earlier locks.
+
 The repository-local Phase-A migration inventory runs the NT-V3 NT004 node and its
 positive control, but not the companion node. The companion node becomes exact manifest
 contract `CI-XREPO-003` and runs only in Task 6 against the same exact, clean
@@ -40,8 +49,10 @@ The accounting AST classifier may traverse the existing fixed
 `_boundary_auditor` bridge only when both source files and the literal target/symbols are
 hash-bound, the complete reachable graph is classified, and the only additional process
 records are exact read-only `git -C <repo-root> rev-parse --show-toplevel` and
-`git -C <repo-root> ls-files -z`. Every unresolved import, changed bridge, fallback,
-unknown helper, or unproved process remains unsafe.
+`git -C <repo-root> ls-files -z`. The only eligible fallback is the hash-bound
+`_runtime_source_files` exception branch's bounded read-only `root.rglob("*")`, which
+must be recorded in the inventory. Every unresolved import, changed bridge, other
+fallback, unknown helper, write-capable path, or unproved process remains unsafe.
 
 ## Canonical Recovery Authority
 
@@ -192,8 +203,8 @@ Until then, PLAN-T00 and all later migration tasks remain disabled.
 - `docs/superpowers/startup/subaccount-baseline-v2/INITIAL_EXECUTION_CHECKLIST.md` — implementation and stop-gate checklist.
 - `docs/superpowers/startup/subaccount-baseline-v2/RISK_SNAPSHOT.md` — risk, prohibitions, rollback, and residual blockers.
 
-**Authority inputs:** v1 bytes remain immutable in their bound Git objects; preserve the
-current bytes byte-for-byte after the v2 lock-transition commit:
+**Authority inputs:** earlier bytes remain immutable in their bound Git objects;
+preserve the current bytes byte-for-byte after the v3 lock-transition commit:
 
 - `docs/superpowers/specs/2026-11-23-subaccount-baseline-v2-governance-amendment-design.md`
 - `docs/superpowers/plans/2026-11-22-subaccount-baseline-v2-qualification.md`
@@ -342,6 +353,21 @@ the bound v1 blob; in the child, it must equal current v2 bytes. Governance test
 prove the original v1 direct-child introduction independently and identify exactly one
 v2 direct-child transition satisfying those predicates. A merge, extra path, different
 parent, predecessor drift, multiple candidate, or byte mismatch stops.
+
+- [ ] **Step 3B: Install the pre-classifier schema-v3 clarification**
+
+Preserve the exact v2 authority source, transition commit, lock blob, and byte SHA-256
+recorded above. Commit only the clarified design and plan; that commit becomes the v3
+authority source and must still contain the exact v2 lock bytes. Its direct child changes
+only the lock path to canonical schema-v3 JSON. The v3 predecessor object contains the
+exact v2 schema version, v2 authority-source commit/tree, v2 transition commit, v2 lock
+blob, and prefixed byte SHA-256. The v3 lock binds the new document hashes/blobs and the
+same 16-path contract.
+
+Governance tests load and validate v1, v2, and v3 recursively. They prove the v1 path
+introduction and exactly one direct-child transition for each successor; every
+transition's parent must equal its authority source and change only the lock path. Do not
+resume classifier or manifest work between the documentation and lock commits.
 
 - [ ] **Step 4: Create the evidence and secure pytest directories without exposing a broad target**
 
@@ -784,13 +810,13 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
 ~~~
 
 The literal `EXPECTED_CONTRACTS` mapping above is normative. Do not generate it from the
-manifest. Add authority tests in the same RED: recompute the v2 lock's exact document
+manifest. Add authority tests in the same RED: recompute the current lock's exact document
 SHA-256 values and Git blob IDs from its authority-source commit; require its final path
 array and digest to equal the Task-7 literal; independently verify the v1 direct-child
-path introduction and its exact bound bytes; resolve exactly one direct-child,
-single-parent v2 lock transition from those v1 bytes to current bytes; require that
-transition to change only the lock path; and reject zero/multiple candidates, a merge,
-document drift, predecessor drift, path drift, and digest drift. A manifest
+path introduction and its exact bound bytes; recursively verify the v2 and v3
+single-parent direct-child lock transitions; require each transition to change only the
+lock path; and reject zero/multiple candidates, a merge, document drift, predecessor
+drift, path drift, and digest drift. A manifest
 `contract_sha256` is only an additional corruption check and never substitutes for
 comparison to the literal mapping.
 
@@ -861,9 +887,11 @@ only when both source hashes, the literal path, and the literal auditor name
 (`audit_hard_do_not_create_registry` or `audit_accounting_reuse`) are bound; both
 modules' full reachable graphs are traversed; and its only process records resolve to
 exact read-only `git -C <repo-root> rev-parse --show-toplevel` or
-`git -C <repo-root> ls-files -z`. Reject a changed bridge, fallback traversal,
-unresolved symbol/value, additional import, or any other process form. Never special
-case a node ID to bypass graph classification.
+`git -C <repo-root> ls-files -z`. The only approved fallback is the hash-bound
+`_runtime_source_files` exception branch's bounded read-only `root.rglob("*")`; record
+that branch in every affected node inventory. Reject a changed bridge, any other
+fallback, unresolved symbol/value, additional import, write-capable filesystem behavior,
+or any other process form. Never special case a node ID to bypass graph classification.
 
 Explicitly exclude `test_ntcore_wheel_builder_isolates_parallel_exports` and the
 currently known phase execution-mode call sites near lines 1637, 1660, 2005, 2035,
@@ -1068,7 +1096,8 @@ git add tests/test_subaccount_baseline_v2_governance.py \
 git commit -m "test(governance): freeze baseline v2 failure scope"
 ~~~
 
-Expected: selected tests pass. `test_failure_manifest_is_exit_ready` remains RED while either cross-repository entry is `STOP_FOR_AMENDMENT`.
+Expected: selected tests pass. `test_failure_manifest_is_exit_ready` remains RED while
+any cross-repository entry is `STOP_FOR_AMENDMENT`.
 
 - [ ] **Step 7: Anchor immutable manifest fields to the introducing Git object**
 
@@ -1224,7 +1253,30 @@ Preserve every existing non-baseline command byte-for-byte. Each of `test` and `
 
 Do not upgrade pip, install `pytest-timeout`, install `nui/manager/requirements.txt`, or name any direct dependency outside that exact pair on this route. Transitive dependencies must also resolve as binaries or installation fails. Record the resolved package set after `pip check`.
 
-In `test`, add a run-specific mode-`0700` pytest root and a `Baseline v2 static migration contract` step with the exact existing migration file list, but invoke it as:
+In both `test` and `accounting-contract`, independently add the exact secure-root step
+shown below after that job's static checkout/dependency installation and before its sole
+static pytest process. It creates a fresh child and exports the child—not the retained
+parent—as `PYTEST_BASETEMP`. Jobs do not share the directory. Never reuse or delete the
+child:
+
+~~~yaml
+      - name: Prepare baseline v2 secure pytest root
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          secure_root="${HOME}/.cache/ntv3-baseline-pytest/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          install -d -m 0700 "$secure_root"
+          [[ "$secure_root" = /* && -d "$secure_root" && ! -L "$secure_root" ]]
+          [[ "$(stat -c '%u:%a' "$secure_root")" = "$(id -u):700" ]]
+          pytest_child="$(mktemp -d -p "$secure_root" 'pytest.XXXXXXXX')"
+          [[ "$pytest_child" = "$secure_root"/* && -d "$pytest_child" && ! -L "$pytest_child" ]]
+          [[ "$(stat -c '%u:%a' "$pytest_child")" = "$(id -u):700" ]]
+          printf 'PYTEST_BASETEMP=%s\n' "$pytest_child" >> "$GITHUB_ENV"
+~~~
+
+In `test`, add a `Baseline v2 static migration contract` step with the exact existing
+migration file list, but invoke it as:
 
 ~~~bash
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider \
@@ -1245,18 +1297,10 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider \
   tests/test_nt004_no_v1_imports.py::test_nt004_has_teeth
 ~~~
 
-In `accounting-contract`, add:
+In `accounting-contract`, add the static test step after its independent secure-root
+step:
 
 ~~~yaml
-      - name: Prepare baseline v2 secure pytest root
-        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          secure_root="${HOME}/.cache/ntv3-baseline-pytest/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          install -d -m 0700 "$secure_root"
-          printf 'PYTEST_BASETEMP=%s\n' "$secure_root" >> "$GITHUB_ENV"
-
       - name: Baseline v2 static accounting contract
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
         shell: bash
@@ -1621,7 +1665,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -q \
   tests/test_subaccount_baseline_v2_governance.py::test_failure_manifest_is_exit_ready
 ~~~
 
-Expected: PASS. If either cross-repository entry remains `STOP_FOR_AMENDMENT`, stop.
+Expected: PASS. If any cross-repository entry remains `STOP_FOR_AMENDMENT`, stop.
 
 - [ ] **Step 2: Run all accepted static categories**
 
@@ -1706,8 +1750,8 @@ PY
 ~~~
 
 Run the governance tests that recompute the authority-source tree, both document hashes
-and Git blobs, v1 predecessor bytes and introduction, current authority-lock bytes,
-unique direct-child v2 lock-transition commit, marker
+and Git blobs, the v1 introduction, the v2 predecessor transition, current
+authority-lock bytes, the unique direct-child v3 lock-transition commit, marker
 projection, manifest introducing-state constants, current immutable projection, and the
 exact final path digest. Run the classifier event-matrix suite twice in fresh processes
 and require byte-identical result digests. Zero/multiple lock anchors, incomplete event

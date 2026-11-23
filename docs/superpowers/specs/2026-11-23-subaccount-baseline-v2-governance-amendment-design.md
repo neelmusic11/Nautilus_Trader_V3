@@ -18,6 +18,15 @@ lock v1 remains an immutable predecessor. A new documentation-source commit foll
 by a single-purpose direct-child lock-transition commit installs authority lock v2;
 neither commit discards, rewrites, or retroactively edits v1.
 
+The pre-classifier audit then found one ambiguity in v2 wording: its generic rejection
+of a fallback filesystem walk also described the existing auditor's bounded, read-only
+`root.rglob("*")` error branch. Authority lock v2 remains preserved at transition
+commit `e604fe9c34972f86f36c3407c55e8b68d319a78b`, blob
+`16f0e3298c1753ff2508c9ce2cfad0940ee64c43`, and byte SHA-256
+`a08a301c320cc48583561f55a54b6f5b9043d7d4c4d0a7dc75a34b94ff2aa384`.
+A second documentation-source/direct-child transition installs lock v3 and narrows the
+rule without permitting a new import, process, path, write, or node-ID exception.
+
 The amendment is documentation and governance work only. It authorizes no image,
 wheel, container, frontend, release, accounting compatibility, venue, runtime,
 deployment, migration, or trading action. The deployed system and its supported data
@@ -60,8 +69,8 @@ fully enforce its own fail-closed claims:
 - Prove the initial failure manifest matches the eight normative contracts before its
   immutable projection is anchored.
 - Prevent credential-bearing values from reaching terminal output or accepted evidence.
-- Preserve authority lock v1 by exact commit, blob, and SHA-256 while installing one
-  content-addressed v2 successor with an auditable direct-parent transition.
+- Preserve every authority-lock version by exact commit, blob, and SHA-256 while
+  installing each successor through an auditable direct-parent transition.
 - Separate the always-local NT004 scan and positive control from the companion NT004
   scan; run the latter only against the exact clean companion commit authorized later.
 - Permit only the fixed, hash-bound accounting `conftest.py` bridge and continue to
@@ -91,13 +100,14 @@ introducing commit `35c59cc46d4f3d1fec801e1a74c4fa7e5b091fa6`, blob
 `eda3aa77ac6b1ee41076ae8627f7db8d73d56b62`, and byte SHA-256
 `e3bb954fca9326bf3510dd8dfebd546d6bf6f3e843437723730a6bbcbd6a505d`.
 
-The authorized successor lock contains exactly:
+Authority lock v2 is preserved at the tuple stated above and recursively binds v1. The
+current authorized successor lock contains exactly:
 
-- `schema_version` equal to `2`;
+- `schema_version` equal to `3`;
 - `lineage` equal to `codex/subaccount-baseline-v2`;
 - `runtime_authority` equal to `false`;
-- a `predecessor` object containing the exact v1 schema version, authority-source
-  commit/tree, lock-introducing commit, lock blob, and prefixed byte SHA-256 above;
+- a `predecessor` object containing the exact v2 schema version, authority-source
+  commit/tree, lock-transition commit, lock blob, and prefixed byte SHA-256 above;
 - exact GitHub-main and deployed-anchor commit/tree tuples;
 - the authority-source commit and tree that contain the reviewed amendment design and
   canonical plan;
@@ -106,18 +116,21 @@ The authorized successor lock contains exactly:
   locked deployed anchor, not the much larger recovered `main..deployed` range) and its
   canonical SHA-256 digest.
 
-The v2 authority-source commit is the reviewed documentation commit immediately
+The current authority-source commit is the reviewed documentation commit immediately
 preceding the lock-transition commit. In that source commit the lock path must still
-contain the exact v1 bytes. The v2 transition commit must have exactly one parent, that
-parent must be the v2 authority-source commit, and it may change only the lock path. Its
+contain the exact predecessor bytes. The current transition commit must have exactly one
+parent, that parent must be the current authority-source commit, and it may change only
+the lock path. Its
 lock blob must equal the current lock blob. The anchor resolver enumerates the ancestry
-path from the v2 authority-source commit, selects the commit whose sole parent's lock
-blob equals the bound v1 blob and whose own lock blob equals the current v2 blob, and
+path from the current authority-source commit, selects the commit whose sole parent's
+lock blob equals the bound predecessor blob and whose own lock blob equals the current
+blob, and
 requires exactly one candidate. Zero candidates, multiple candidates, a merge, a
 non-direct parent, an additional changed path, or differing bytes is a hard failure.
-Governance tests also load v1 with `git show <v1-introducing-commit>:<path>`, verify its
-blob and byte digest, and prove the original v1 direct-child introduction from its own
-authority source. The lock never claims to contain its own v2 transition commit ID.
+Governance tests recursively load v2 and v1 with `git show`, verify their blobs and byte
+digests, and prove the original v1 introduction plus every direct-child transition from
+its own authority source. The lock never claims to contain its own current transition
+commit ID.
 
 The future main-push marker copies the authority-source tuple, current lock-transition commit,
 lock digest, both document digests, and changed-path digest. A copied or regenerated
@@ -247,10 +260,12 @@ auditor name in `{audit_hard_do_not_create_registry, audit_accounting_reuse}`, t
 of both modules' reachable call graphs, and constant resolution of every process record.
 The only extra process argv forms permitted through that bridge are exact read-only
 `git -C <repo-root> rev-parse --show-toplevel` and
-`git -C <repo-root> ls-files -z`. A changed bridge, unknown symbol, unresolved value,
-fallback filesystem walk, additional import, shell string, environment-dependent argv,
-or other process API is unsafe. This is a semantic classifier rule, not a node-ID
-exception.
+`git -C <repo-root> ls-files -z`. The sole fallback eligible for approval is the
+hash-bound `_runtime_source_files` exception branch's bounded, read-only
+`root.rglob("*")`; it is recorded explicitly in the inventory and cannot launch a
+process, escape `root`, or write. A changed bridge, unknown symbol, unresolved value,
+any other fallback, additional import, shell string, environment-dependent argv, or
+other process API is unsafe. This is a semantic classifier rule, not a node-ID exception.
 
 ### 7. Pre-output sanitation and no-echo scanning
 
