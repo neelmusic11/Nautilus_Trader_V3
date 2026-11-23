@@ -158,10 +158,11 @@ exercise that exact companion commit. This two-stage transition is mandatory: sc
 v6 authorizes creation; schema v7 identifies the resulting immutable object. It avoids
 self-reference and moving-ref authority.
 
-The authorized remediation completed on the new ref without modifying the schema-v5
-branch. Its exact commit is `f1134fd041cf020e49cd81ea6ce22e0c68fe718c`, tree
+The first authorized remediation object completed on the new ref without modifying the
+schema-v5 branch. Its exact commit is
+`f1134fd041cf020e49cd81ea6ce22e0c68fe718c`, tree
 `192e980de03b4aa038c7fc2499653e4cbde845fc`. The remote ref was independently resolved
-to that commit and the checkout was clean. The retained evidence set is:
+to that commit and the checkout was clean. Its retained evidence set is:
 
 - RED contract: `s99-composition-red-pytest.txt`, SHA-256
   `f8d5d0edc0aed1a86a7f86868130ad9c3cd42431a2e27bcd5b52d585b0905cb9`;
@@ -175,8 +176,53 @@ to that commit and the checkout was clean. The retained evidence set is:
 - the five exact Task-6 nodes GREEN: `task6-companion-remediation-green.txt`,
   SHA-256 `bd85106c30e6316e6e0ce42000316059045e3600d64667fb0763a5b1c24a4372`.
 
-Every file is mode `0600` under the retained run evidence directory. Install schema v7
-with this exact tuple and evidence before resuming the pending NT-V3 Task-6 edits.
+Every file is mode `0600` under the retained run evidence directory. Schema v7 bound
+this exact tuple and evidence before the pending NT-V3 Task-6 edits resumed.
+
+The required second sequential code/test/safety review then rejected that first object.
+It proved two behavior-preservation gaps inside the same authorized S99 composition
+seam: removing `OrderLifecycleMixin` also removed the FILLED, REJECTED, CANCELED, and
+EXPIRED audit-log calls from S99's local handlers, and constructing
+`DailyPnLKillService` from `config.daily_kill_threshold` activated configuration that
+the retired mixin path never assigned and therefore changed non-default entry-gate
+behavior from the legacy effective `0.08`. The failed review is a hard-gate RED; schema
+v7 and commit `f1134fd041cf020e49cd81ea6ce22e0c68fe718c` remain immutable historical
+evidence and are not final operational authority.
+
+The user authorized the companion remediation amendment. Under the existing schema-v6
+two-path allowlist, write a stronger import-free AST contract first. It must require the
+legacy-effective `DailyPnLKillService(threshold=0.08)` construction and exact ordered
+log, `super()`, and fill-handler statements for the four local terminal-event handlers.
+Then make only those demonstrated source corrections. Do not add paths, change any
+signal/order/position algorithm, activate a configuration field, or invoke the strategy.
+
+The additive correction is exact commit
+`6459d02e87c91940a77d3e11556e36595e1b28d8`, tree
+`2ce59d12ecb54960e3cfef664e4eaab9933386b0`, on the same remediation ref. The remote
+ref was independently resolved to that commit, its parent is the schema-v7 object, its
+complete base-to-head diff remains exactly the authorized two paths, and the checkout
+is clean. The additional retained evidence is:
+
+- strengthened contract RED: `s99-review-remediation-contract-red.txt`, SHA-256
+  `fa559492b5c4899a9d95fcf1e62b0dcd8b25245c6e71db85f9cf7eefaa8f0967`;
+- focused contract/syntax/lint GREEN: `s99-review-remediation-green.txt`, SHA-256
+  `7207e708b290d0b5ed2c8d820d40882e62bf521c3c3ea13282a4da21016fc3e1`;
+- combined S99 contract and shared-forwarder GREEN:
+  `s99-review-remediation-affected-green.txt`, SHA-256
+  `08efff54f3be5754a4d91701d1d3c8c94eef6825e0a33aa05cb088a48a80143e`;
+- no-echo secret scan GREEN: `s99-review-remediation-secret-scan.txt`, SHA-256
+  `8fe618bca7588d980ec560877ac1b3875050c88a9807b6f0ca946c6a53ad2ad5`;
+  and
+- the five exact Task-6 nodes GREEN against the corrected commit:
+  `task6-companion-parity-remediation-green.txt`, SHA-256
+  `805bfda7963db0912948be3ed0a0271e9643b96f33215d2fa725eb559b301ffb`.
+
+Install a documentation-source/direct-child schema-v8 transition before changing any
+NT-V3 pin. Schema v8 recursively preserves schema v7, replaces the operational
+`companion_authority` with the corrected commit/tree above, and binds both the original
+and review-remediation evidence sets. The workflow, marker, manifest, and tests may use
+the corrected object only after that lock-only child is committed and independently
+recomputed. This is an additive successor, not a rewrite or retry of schema v7.
 
 ## Canonical Recovery Authority
 
@@ -1786,11 +1832,11 @@ or token-value inspection stops.
 The first selected object was subsequently proved unsuitable by the exact static nodes:
 it failed three of five checks. The Phase-4 base identified by the v6 amendment passes
 four of five and exposes one bounded S99 architecture defect. Therefore Steps 3-6 below
-remain suspended against the schema-v5 object. Execute the v6/v7 S99 remediation
-sequence above first. After schema v7, every occurrence of the companion ref, commit,
-tree, and authority-lock version in Steps 3-6 is resolved from and must equal schema v7;
-the schema-v5 tuple in the historical paragraph above is retained only as the original
-attempt record and must not be used operationally.
+remain suspended against the schema-v5 object. Execute the v6/v7 S99 remediation and
+the schema-v8 review-remediation successor sequence above first. After schema v8, every
+occurrence of the companion ref, commit, tree, and authority-lock version in Steps 3-6
+is resolved from and must equal schema v8; the schema-v5 and schema-v7 tuples are
+retained only as historical attempt records and must not be used operationally.
 
 - [ ] **Step 3: After authorization, write RED portability tests**
 
@@ -1801,7 +1847,7 @@ uses the existing NT004 implementation and exclusions unchanged.
 
 - [ ] **Step 4: Provision the exact read-only checkout in CI**
 
-Remeasure the companion checkout parent filesystem and include a conservative clone peak first. Use `actions/checkout@v4` with `repository: neelmusic11/Nautilus_Strategies`, exact full commit `f1134fd041cf020e49cd81ea6ce22e0c68fe718c` in `ref`, relative `path`, `persist-credentials: false`, and only `${{ secrets.NAUTILUS_STRATEGIES_READ_TOKEN }}` in the checkout `token` input. Export `STRATEGIES_REPO` and `STRATEGIES_COMMIT`; the latter equals the exact commit from schema-v7 authority. Never select a moving branch or local path, expose the token to a shell environment, or retain checkout credentials.
+Remeasure the companion checkout parent filesystem and include a conservative clone peak first. Use `actions/checkout@v4` with `repository: neelmusic11/Nautilus_Strategies`, exact full commit `6459d02e87c91940a77d3e11556e36595e1b28d8` in `ref`, relative `path`, `persist-credentials: false`, and only `${{ secrets.NAUTILUS_STRATEGIES_READ_TOKEN }}` in the checkout `token` input. Export `STRATEGIES_REPO` and `STRATEGIES_COMMIT`; the latter equals the exact commit from schema-v8 authority. Never select a moving branch or local path, expose the token to a shell environment, or retain checkout credentials.
 Place the checkout and the five exact companion node invocations only in the static
 `accounting-contract` route, after its dependency, storage, and binary-dependency gates.
 The ordinary route remains byte-for-byte unchanged. Hosted execution uses the same

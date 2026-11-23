@@ -62,13 +62,24 @@ documentation-source/direct-child schema-v7 transition binds the resulting exact
 commit/tree as operational companion authority. The existing companion branches and
 all earlier locks remain immutable.
 
-The authorized branch now exists at exact commit
+The first authorized branch object exists at exact commit
 `f1134fd041cf020e49cd81ea6ce22e0c68fe718c`, tree
-`192e980de03b4aa038c7fc2499653e4cbde845fc`, and its remote ref resolves to that same
-object. The two-path diff, clean checkout, static AST contract, shared-forwarder suite,
-Ruff/syntax gates, and all five exact Task-6 companion nodes are GREEN. Schema v7 may
-therefore bind that immutable tuple and the evidence digests listed in the canonical
-plan.
+`192e980de03b4aa038c7fc2499653e4cbde845fc`, and schema v7 immutably records it. The
+required second sequential review rejected it because four local terminal-order
+handlers lost the legacy lifecycle audit call and its daily-kill service activated a
+configuration value that the retired mixin path never assigned. Schema v7 remains
+historical evidence; it is not the final operational companion authority.
+
+The user authorized correction under the same two-path amendment boundary. The
+corrected additive successor is exact commit
+`6459d02e87c91940a77d3e11556e36595e1b28d8`, tree
+`2ce59d12ecb54960e3cfef664e4eaab9933386b0`, and the remote ref resolves to that same
+object. Its exact ordered-handler AST contract preserves FILLED, REJECTED, CANCELED,
+and EXPIRED audit logging before `super()` delegation, and it preserves the legacy
+effective daily-kill threshold `0.08` without activating the previously unwired config
+field. The complete base-to-head diff remains the same two authorized paths. A
+documentation-source/direct-child schema-v8 transition must bind this object and its
+new RED/GREEN evidence before any NT-V3 workflow, marker, manifest, or test pin changes.
 
 The NT-V3 portion of the amendment remains documentation and governance work. The only
 companion-source authority is the two-path S99 structural remediation defined below.
@@ -250,6 +261,32 @@ The schema-v7 operational tuple is repository `neelmusic11/Nautilus_Strategies`,
 `NAUTILUS_STRATEGIES_READ_TOKEN`. Its `companion_validation_evidence` object contains
 the five basename/SHA-256 pairs in the canonical plan and no secret value, raw output,
 or workstation path.
+
+### 1B. Review-remediation successor authority
+
+Schema v8 preserves schema v7 as its exact predecessor and records why the schema-v7
+object failed the mandatory second review. It changes no remediation repository, ref,
+base, allowlist, prohibition, runtime authority, or NT-V3 changed-path contract. It
+replaces only the operational companion commit/tree with
+`6459d02e87c91940a77d3e11556e36595e1b28d8` /
+`2ce59d12ecb54960e3cfef664e4eaab9933386b0` and extends
+`companion_validation_evidence` with the five review-remediation basename/digest pairs
+listed in the canonical plan. The corrected commit must be a normal descendant of the
+schema-v7 object, the remote ref must resolve exactly, and the complete diff from the
+schema-v6 base must remain exactly the same two paths.
+
+The stronger contract requires the literal legacy-effective service threshold `0.08`
+and the exact ordered lifecycle-log, `super()`, and existing fill-handler statements.
+Removing the log call, moving it after delegation, changing the threshold back to the
+config field, expanding scope, or weakening the exact AST comparison fails. The
+contract remains import-free and static. No S99 strategy import/execution, venue access,
+build, image, container, wheel, release, deployment, or trading action is authorized.
+
+Schema v8 is installed by one documentation-source commit followed by one direct-child
+lock-only commit. After independent recomputation, NT-V3 may update the exact workflow,
+marker, manifest, and governance tests to the schema-v8 tuple. The schema-v7 lock and
+its companion object remain immutable and auditable; schema v8 is an additive
+behavior-preservation correction, not a history rewrite.
 
 The S99 code change is architectural substitution only. It replaces the four deprecated
 behavior-mixin bases with the repository's existing three forwarding bases and four
