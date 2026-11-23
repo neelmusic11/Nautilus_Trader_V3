@@ -1,6 +1,6 @@
-# Subaccount Baseline V2 Qualification Implementation Plan
+# Subaccount Baseline V2 Canonical Recovery and Qualification Plan
 
-> **For agentic workers:** REQUIRED: Use superpowers:executing-plans to implement this plan. The approved recovery design permits read-only reviewers but keeps the primary as the only implementation writer before the later PLAN-T00 GENESIS. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **Canonical authority:** This document combines the approved baseline-v2 recovery design and its executable qualification plan. Use `superpowers:executing-plans` to implement it. Read-only reviewers are permitted, but the primary remains the only implementation writer before the later PLAN-T00 GENESIS. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Qualify the exact deployed NT-V3 source revision on a clean GitHub branch, correct only reproduced governance/portability defects, and produce a reviewable draft baseline PR without changing runtime or trading behavior.
 
@@ -10,23 +10,120 @@
 
 ---
 
-**Serial authority boundary:** the only valid lineage is:
+## Canonical Recovery Authority
 
-1. merge this baseline qualification as its own PR after separate authorization;
-2. reconstruct and merge the architecture authority from that new `main` in a fresh,
-   non-stacked PR with newly computed document and reciprocal-contract hashes; then
-3. create PLAN-T00 from the merged architecture-authority commit and tree.
+### Status and rationale
 
-The preserved `codex/subaccount-architecture-audit` branch and closed PR #149 are
-forensic inputs only. No file, test, hash, approval, or commit unique to that lineage is
-current authority merely because it exists there. Nothing from it may enter this branch
-by merge, cherry-pick, patch application, or copied implementation; it may be read only
-for explicitly identified forensic comparison.
+This is the single authoritative document for the new subaccount development lineage.
+It governs recovery from the last merged GitHub baseline to the exact deployed source
+revision, qualification of that revision, and later reconstruction of architecture
+authority on clean history. It does not redesign the approved subaccount product
+architecture.
+
+The repository has three distinct states, recorded exactly under **Verified starting
+facts** below: merged `main`, the deployed-source anchor 220 commits ahead, and a
+superseded architecture lineage another 56 commits ahead. Neither starting from `main`
+alone nor merging the old architecture branch preserves both deployed provenance and a
+reviewable authority boundary. Treating them as interchangeable would erase provenance
+and create an implicit stacked change.
+
+This document does not authorize deployment, process/container restart, venue access,
+account mutation, trading, image or wheel build, release execution, migration edits,
+PLAN-T00 implementation, marking a PR ready, or merging a PR. Each requires its own
+explicit authorization and passing gates.
+
+### Settled decisions
+
+1. The replacement lineage is `codex/subaccount-baseline-v2`, created from exact
+   GitHub `main` and advanced by fast-forward only to deployed revision
+   `4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6`.
+2. All 220 intervening commits remain intact. They are not rebased, squashed,
+   cherry-picked, amended, or reconstructed.
+3. `codex/subaccount-architecture-audit`, its commits, and closed draft PR #149 remain
+   preserved forensic evidence; they are not current authority and are never rewritten
+   or deleted by this plan.
+4. The 56 post-deployment commits are excluded from baseline v2. They may be read for
+   explicitly identified forensic comparison but may not enter this lineage by merge,
+   cherry-pick, patch application, or copied implementation without separate review.
+5. Baseline defects are corrected only by small additive commits after a complete
+   failure/scope inventory is reproduced and frozen on the exact v2 baseline. No test,
+   validator, invariant, or stop condition may be weakened.
+6. Qualification never changes the running system. The source branch is provenance for
+   the deployed revision, not authority to redeploy it.
+7. Architecture authority is reconstructed only after this baseline is accepted and
+   merged. PLAN-T00 may start only after that separate authority is revalidated and
+   merged with new commit, tree, document, audit, and reciprocal-contract hashes.
+
+### Serial recovery architecture
+
+```mermaid
+flowchart LR
+    MAIN["Merged GitHub main\n82c903c"] -->|"preserved fast-forward history"| DEPLOYED["Baseline v2\n4c4a7fd"]
+    DEPLOYED -->|"additive qualification fixes"| BASEPR["Baseline reconciliation PR"]
+    BASEPR -->|"separate merge authorization"| AUTH["Fresh architecture-authority branch"]
+    AUTH -->|"new hashes + reciprocal audit"| AUTHPR["Architecture authority PR"]
+    AUTHPR -->|"merge required"| T00["Fresh PLAN-T00 branch"]
+    OLD["Old branch / PR #149"] -. "forensic evidence only" .-> AUTH
+```
+
+- **Phase A — baseline reconciliation:** inventory provenance, image labels/digests,
+  recovered paths and immutable migrations, repository-local and cross-repository
+  assumptions, reproduced static CI failures, storage, secrets, and scope. Freeze the
+  content-addressed failure manifest before correction. Review evidence separates
+  recovered history `82c903c..4c4a7fd` from corrections `4c4a7fd..baseline-tip`.
+- **Phase B — architecture-authority reconstruction:** after Phase A merges, start a
+  fresh non-stacked branch from the resulting `main`; compare preserved forensic
+  evidence explicitly, retain settled product decisions, update provenance, recompute
+  every authority and reciprocal-contract hash, rerun the whole-system audit, obtain
+  independent architecture/specification review, and merge through its own PR.
+- **Phase C — PLAN-T00:** only after Phase B merges, create a fresh Task-0 branch from
+  the exact merged authority. PLAN-T00 retains its hard gate, GENESIS, evidence,
+  receipt, state-machine, and Phase A/B requirements.
+
+### Qualification invariants
+
+- Provenance binds full commit/tree IDs, merge-base and ahead/behind counts, the old
+  preserved tip/tree, image IDs/digests and revision labels, collection commands, and
+  redacted evidence hashes. Image labels are supporting evidence, never proof that an
+  entire running filesystem equals a Git tree; unresolved drift is recorded.
+- Evidence uses a `0700` root and `0600` files. Acceptance requires redaction, no-echo
+  secret scanning, and independent SHA-256 verification. A detected secret is
+  quarantined and blocks progress.
+- Each correction requires a reproduced RED/static predicate, the smallest demonstrated
+  change, and focused GREEN evidence using repository code and existing dependencies.
+  The frozen manifest cannot be narrowed and every entry needs an evidence-backed final
+  disposition.
+- Required `Nautilus_Strategies` checks use a declared exact revision and CI-provisioned
+  checkout or a separately approved content-addressed fixture. Operator-specific paths,
+  silent skips, and moving refs are prohibited.
+- Accepted validation is limited to provenance/history/scope checks, focused and
+  affected static tests, Bash syntax, in-memory Python syntax, cache-disabled Ruff and
+  pytest, secret/diff/immutable-source checks, independent reviews, and draft-PR CI.
+  A clean CI runner is the portability authority; hosted differences are fixed through
+  secure provisioning, never bypassed.
+- No live/demo venue, runtime, build, release, image, wheel, container, strategy, or
+  accounting-mode command may run. Trading, order, position, lifecycle, accounting,
+  capital, settlement, reconciliation, drawdown, and recovery behavior remain unchanged.
+- Before storage-bearing work, measure each affected filesystem and conservatively
+  estimate peak growth. Less than 10 GiB projected free or unknown large-operation peak
+  stops work. No automatic cleanup, pruning, cache deletion, broad recursive deletion,
+  or residual removal is permitted.
+- Before merge, rollback is branch abandonment. After a future merge, rollback is an
+  additive revert of corrective commits; recovered deployed history is never rewritten.
 
 **No-loop retry rule:** never retry an unchanged failed command. Preserve its command,
 status, redacted output, and evidence digest; retry only after recording the material
 input or state change that could alter the outcome. Repeated unchanged failure is a
 blocker, not a repair loop.
+
+### Whole-recovery exit criteria
+
+The recovery is complete only after baseline provenance and corrections are independently
+reviewed; every frozen-manifest entry is resolved; required CI passes without bypasses;
+no prohibited runtime/build/trading/migration action occurred; the baseline PR is merged
+through separately authorized normal review; a fresh architecture-authority PR is
+revalidated and merged; and PLAN-T00 starts from that resulting exact merged authority.
+Until then, PLAN-T00 and all later migration tasks remain disabled.
 
 ## Chunk 1: Qualification, Corrections, and Draft-PR Gate
 
@@ -34,7 +131,7 @@ blocker, not a repair loop.
 
 - GitHub `main`: commit `82c903c940788573a5a4fbfd79d31b1a532bffe2`, tree `ef639624f19466d796faf17327d0e8162ef1d032`.
 - Deployed source anchor: commit `4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6`, tree `8e30117f9974fb59b35c587cd131dcca64252c17`, 220 commits ahead of `main`.
-- V2 design commit: `146c6c048b7421b447c8a4334f07460983d8c467`, parent `4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6`, tree `1e4cea6d087fb89910e0dcc45e0aa96ea9e7607b`.
+- Canonical recovery origin commit: `146c6c048b7421b447c8a4334f07460983d8c467`, parent `4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6`, tree `1e4cea6d087fb89910e0dcc45e0aa96ea9e7607b`; its design content is consolidated into this canonical document.
 - Superseded authority: commit `964fa955bed25995c0f820ac4dfae73fdf0ad632`, tree `b9a3bafc1aa16366ebd92eb94c277a83984343b2`; draft PR #149 is closed and its branch is preserved.
 - Current v2 branch: `codex/subaccount-baseline-v2`; it has no remote branch or PR at plan-writing time.
 - Existing pull-request CI invokes `scripts/test-accounting-release.sh phase1` and `phase2`; those modes build Docker images and run containers after their static sections. They are prohibited for this baseline qualification.
@@ -57,7 +154,7 @@ blocker, not a repair loop.
 - `.github/workflows/ci.yml` — preserve the existing job/check, but use a static-only baseline-v2 PR route and one-shot first-merge route with a secure pytest base directory.
 - `tests/test_s1_strategy_plugin_layout.py` — classify the existing Spot accounting coordinator as a platform service.
 - `tests/test_b3_s2_build_anywhere.py` — assert the current hash-locked local-core install contract semantically rather than requiring the stale one-command spelling.
-- `README.md` — link every non-exempt committed Markdown document, including this plan and the approved v2 design.
+- `README.md` — link every non-exempt committed Markdown document, including this canonical baseline-v2 document.
 - `tests/accounting/test_release_lane.py` — remove workstation paths only after the companion-repository gate supplies an exact remote revision and CI checkout path.
 - The new startup records — transition entries and record checkpoints only with evidence hashes.
 
@@ -167,7 +264,7 @@ Redact credential-bearing URLs if any. Before the manifest exists, invoke the Ta
 - build_container_wheel_release_allowed: no
 - exact_main_commit/tree: ...
 - exact_deployed_anchor_commit/tree: ...
-- exact_v2_design/plan commits: ...
+- exact_canonical_recovery_origin/current_commits: ...
 - exact_old_branch_tip/tree: ...
 - exact_main_to_deployed_merge_base: ...
 - recovered_range_changed_paths_sha256: ...
@@ -841,7 +938,7 @@ Expected: PASS.
 
 - [ ] **Step 5: Add explicit README links**
 
-Extend the documentation table with direct links for every filename reported by the focused RED, including the accounting design/phase plans, four accounting runbooks, existing startup handoff, v2 design, and this plan. Do not exempt active documents or weaken `test_every_committed_doc_referenced_in_readme`.
+Extend the documentation table with direct links for every filename reported by the focused RED, including the accounting design/phase plans, four accounting runbooks, existing startup handoff, and this canonical baseline-v2 document. Do not exempt active documents or weaken `test_every_committed_doc_referenced_in_readme`.
 
 - [ ] **Step 6: Run focused and full static migration GREEN**
 
@@ -1064,7 +1161,6 @@ expected = {
     ".github/workflows/ci.yml",
     "README.md",
     "docs/superpowers/plans/2026-11-22-subaccount-baseline-v2-qualification.md",
-    "docs/superpowers/specs/2026-11-22-subaccount-baseline-v2-design.md",
     "docs/superpowers/startup/subaccount-baseline-v2/ACCOUNTING_STATIC_NODEIDS.txt",
     "docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_MAIN_PUSH_MARKER.json",
     "docs/superpowers/startup/subaccount-baseline-v2/FAILURE_SCOPE_MANIFEST.json",
@@ -1131,7 +1227,7 @@ print("secret_scan=PASS")
 PY
 ~~~
 
-Run this exact operator-path guard over implementation/workflow/startup candidates, not the design and plan documents that describe the rejected legacy path:
+Run this exact operator-path guard over implementation/workflow/startup candidates, not this canonical document, which describes the rejected legacy path:
 
 ~~~bash
 if rg -n '/home/neelesh|\.config/superpowers/worktrees' \
