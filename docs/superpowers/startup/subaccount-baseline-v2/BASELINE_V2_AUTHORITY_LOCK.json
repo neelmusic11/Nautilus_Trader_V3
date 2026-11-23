@@ -1,14 +1,14 @@
 {
   "authority_source": {
-    "commit": "6b111dd7f4c3ee9a54ecf9ca0a796135ff26d5f6",
-    "tree": "3c5e350942ea16fb6a71f3609576b2c9860b53b8"
+    "commit": "025dbd7925b2a45eda151c955e44ae53d37d7d46",
+    "tree": "283f707c57396e1982b7fab8bb34038578f12fbd"
   },
   "companion_authority": {
-    "commit": "1f40e1b779cff9789bec382081040adf329f483e",
+    "commit": "f1134fd041cf020e49cd81ea6ce22e0c68fe718c",
     "read_secret_name": "NAUTILUS_STRATEGIES_READ_TOKEN",
-    "ref": "refs/heads/codex/task47-entry-intent-settlement",
+    "ref": "refs/heads/codex/baseline-v2-s99-remediation",
     "repository": "neelmusic11/Nautilus_Strategies",
-    "tree": "100ac0143a533046fe49ecb6199ce525006684c6"
+    "tree": "192e980de03b4aa038c7fc2499653e4cbde845fc"
   },
   "companion_remediation_authority": {
     "allowed_changed_paths": [
@@ -34,20 +34,27 @@
     "runtime_authority": false,
     "target_ref": "refs/heads/codex/baseline-v2-s99-remediation"
   },
+  "companion_validation_evidence": {
+    "s99-composition-red-pytest.txt": "sha256:f8d5d0edc0aed1a86a7f86868130ad9c3cd42431a2e27bcd5b52d585b0905cb9",
+    "s99-forwarders-green.txt": "sha256:827f56da9b1fdeb91b717b53f5c16d853002568a82118a477e5267b98005612e",
+    "s99-precommit-green.txt": "sha256:7186f904c9b3c153f242b1f6f84e8bc3e39fccae1eefd53fd915a064217cd759",
+    "s99-static-validation-after-f541.txt": "sha256:0a59836ecd733d70df001ab5a1483784a6728b46e9f6988ae94cec9060cd5119",
+    "task6-companion-remediation-green.txt": "sha256:bd85106c30e6316e6e0ce42000316059045e3600d64667fb0763a5b1c24a4372"
+  },
   "deployed_anchor": {
     "commit": "4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6",
     "tree": "8e30117f9974fb59b35c587cd131dcca64252c17"
   },
   "documents": [
     {
-      "blob": "5901b30dbc27e8300cc4e5950b183bded8f49c60",
+      "blob": "bb1d3d5043a1708d513be4ad9d0da74a38d3a4ba",
       "path": "docs/superpowers/plans/2026-11-22-subaccount-baseline-v2-qualification.md",
-      "sha256": "sha256:5737529667cf42c559acdf03f7984fa40ee2455db05f100eea03a725b1671b41"
+      "sha256": "sha256:63d62af8fa66c2b0fa94e7346ada1f9940d453d07e74df18460ac83c501f0b7f"
     },
     {
-      "blob": "8387c26116f026ceee198e4e3b0054d9e077235a",
+      "blob": "4b21533365e385e8c618687bd8f79e7593a7a233",
       "path": "docs/superpowers/specs/2026-11-23-subaccount-baseline-v2-governance-amendment-design.md",
-      "sha256": "sha256:f79e359d183ac8669d299de1819b0be806fb4efac3158b4d22a68a024eb00866"
+      "sha256": "sha256:c8f0b72b7e5e9a1dcaf46f6ac756c0816e7113035b0c7d8884e3723cca5bbcce"
     }
   ],
   "final_changed_paths": [
@@ -76,15 +83,15 @@
   "github_repository": "neelmusic11/Nautilus_Trader_V3",
   "lineage": "codex/subaccount-baseline-v2",
   "predecessor": {
-    "authority_lock_blob": "f6f662ac0be9ca03b9902484e8249668ab53226d",
-    "authority_lock_sha256": "sha256:aeaaa957b4c0b0d9f6a574db629ee0235e3f9848f525688ad9ee8a0235573694",
-    "authority_lock_transition_commit": "22d74fdbeb08e34149dd35b3940f8273602d8395",
+    "authority_lock_blob": "30bda3fa6063b6e97b982e1a395c43c8f67a1dbd",
+    "authority_lock_sha256": "sha256:669c42c55035d6fd76e37564fe83351880e5ff8a32e8d8c3622df54e7f1d7bf3",
+    "authority_lock_transition_commit": "a9e614b29e03dd13bf5cd4fc60da238ab367a977",
     "authority_source": {
-      "commit": "1345108f9b5d0a3936e2243f1194d502b962f930",
-      "tree": "e5aa8554f4204c447df3ce798d4339bc8657bf1e"
+      "commit": "6b111dd7f4c3ee9a54ecf9ca0a796135ff26d5f6",
+      "tree": "3c5e350942ea16fb6a71f3609576b2c9860b53b8"
     },
-    "schema_version": 5
+    "schema_version": 6
   },
   "runtime_authority": false,
-  "schema_version": 6
+  "schema_version": 7
 }
