@@ -20,7 +20,13 @@ LOCK_PATH = LOCK.relative_to(ROOT).as_posix()
 RELEASE_LANE = ROOT / "tests/accounting/test_release_lane.py"
 ACCOUNTING_CONFTEST = ROOT / "tests/accounting/conftest.py"
 RELEASE_LANE_SHA256 = (
+    "sha256:789580fb9d892349d8e17e40b38770c6343f4718ce5c55bd8bb562add9d51fbf"
+)
+FROZEN_RELEASE_LANE_SHA256 = (
     "sha256:9f3450cbfacc3b2957c3a74fe4498650bf1c6685f3b7c3470027d666487b6535"
+)
+FROZEN_AST_INVENTORY_SHA256 = (
+    "sha256:bc2d9619d5e15ed69ae1b364caef7d79ad9d70b3fb369527c0d9639726d86554"
 )
 ACCOUNTING_CONFTEST_SHA256 = (
     "sha256:0c34261ca71f664f51597feb972c9d51708f7deb304992b0f3c318b988793e42"
@@ -43,8 +49,83 @@ DEPLOYED = "4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6"
 DEPLOYED_TREE = "8e30117f9974fb59b35c587cd131dcca64252c17"
 MAIN = "82c903c940788573a5a4fbfd79d31b1a532bffe2"
 MAIN_TREE = "ef639624f19466d796faf17327d0e8162ef1d032"
-AUTHORITY_SOURCE = "38949b5333b2d250f41e877ac4d834e14cfe8fc2"
-AUTHORITY_SOURCE_TREE = "6b948b3cbb93ef30bbca8b2d9812f5269c261ac5"
+GITHUB_REPOSITORY = "neelmusic11/Nautilus_Trader_V3"
+COMPANION_AUTHORITY = {
+    "commit": "f1134fd041cf020e49cd81ea6ce22e0c68fe718c",
+    "read_secret_name": "NAUTILUS_STRATEGIES_READ_TOKEN",
+    "ref": "refs/heads/codex/baseline-v2-s99-remediation",
+    "repository": "neelmusic11/Nautilus_Strategies",
+    "tree": "192e980de03b4aa038c7fc2499653e4cbde845fc",
+}
+COMPANION_REMEDIATION_AUTHORITY = {
+    "allowed_changed_paths": [
+        "strategies/S99/doomed/Doomed_NT.py",
+        "tests/test_s99_composition_contract.py",
+    ],
+    "allowed_changed_paths_sha256": (
+        "sha256:3b0a649eb958f68c0828208f99e3e814fb44002cacb8053d33e23678df2d2dc4"
+    ),
+    "base_commit": "0aa85dae7a3764c57eda2b80b9249b105c8dabec",
+    "base_tree": "2a350f7351397bdc22f96a7e935d3c5fdb703f2a",
+    "failure_evidence_sha256": (
+        "sha256:bdf91a4aea115a12a8e4f591611ae1e93f677c458e74a5e7b86df4c99d575e74"
+    ),
+    "prohibited_actions": [
+        "accounting_compatibility",
+        "build",
+        "container",
+        "deployment",
+        "image",
+        "release",
+        "strategy_execution",
+        "venue_access",
+        "wheel",
+    ],
+    "repository": "neelmusic11/Nautilus_Strategies",
+    "runtime_authority": False,
+    "target_ref": "refs/heads/codex/baseline-v2-s99-remediation",
+}
+COMPANION_VALIDATION_EVIDENCE = {
+    "s99-composition-red-pytest.txt": (
+        "sha256:f8d5d0edc0aed1a86a7f86868130ad9c3cd42431a2e27bcd5b52d585b0905cb9"
+    ),
+    "s99-forwarders-green.txt": (
+        "sha256:827f56da9b1fdeb91b717b53f5c16d853002568a82118a477e5267b98005612e"
+    ),
+    "s99-precommit-green.txt": (
+        "sha256:7186f904c9b3c153f242b1f6f84e8bc3e39fccae1eefd53fd915a064217cd759"
+    ),
+    "s99-static-validation-after-f541.txt": (
+        "sha256:0a59836ecd733d70df001ab5a1483784a6728b46e9f6988ae94cec9060cd5119"
+    ),
+    "task6-companion-remediation-green.txt": (
+        "sha256:bd85106c30e6316e6e0ce42000316059045e3600d64667fb0763a5b1c24a4372"
+    ),
+}
+AUTHORITY_SOURCE = "025dbd7925b2a45eda151c955e44ae53d37d7d46"
+AUTHORITY_SOURCE_TREE = "283f707c57396e1982b7fab8bb34038578f12fbd"
+V7_LOCK_TRANSITION_COMMIT = "f4843727d276e24e53a2688a3932a527f9ae1d13"
+V6_AUTHORITY_SOURCE = "6b111dd7f4c3ee9a54ecf9ca0a796135ff26d5f6"
+V6_AUTHORITY_SOURCE_TREE = "3c5e350942ea16fb6a71f3609576b2c9860b53b8"
+V6_LOCK_TRANSITION_COMMIT = "a9e614b29e03dd13bf5cd4fc60da238ab367a977"
+V6_LOCK_BLOB = "30bda3fa6063b6e97b982e1a395c43c8f67a1dbd"
+V6_LOCK_SHA256 = (
+    "sha256:669c42c55035d6fd76e37564fe83351880e5ff8a32e8d8c3622df54e7f1d7bf3"
+)
+V5_AUTHORITY_SOURCE = "1345108f9b5d0a3936e2243f1194d502b962f930"
+V5_AUTHORITY_SOURCE_TREE = "e5aa8554f4204c447df3ce798d4339bc8657bf1e"
+V5_LOCK_TRANSITION_COMMIT = "22d74fdbeb08e34149dd35b3940f8273602d8395"
+V5_LOCK_BLOB = "f6f662ac0be9ca03b9902484e8249668ab53226d"
+V5_LOCK_SHA256 = (
+    "sha256:aeaaa957b4c0b0d9f6a574db629ee0235e3f9848f525688ad9ee8a0235573694"
+)
+V4_AUTHORITY_SOURCE = "38949b5333b2d250f41e877ac4d834e14cfe8fc2"
+V4_AUTHORITY_SOURCE_TREE = "6b948b3cbb93ef30bbca8b2d9812f5269c261ac5"
+V4_LOCK_TRANSITION_COMMIT = "149f2e94fba4800372bff74ab68bc1466aaa60ee"
+V4_LOCK_BLOB = "830ebb614fd7f8b3baaaf5ed413489d8f0242bcd"
+V4_LOCK_SHA256 = (
+    "sha256:939a42fff5876f996fc9d544c7a3a3912b13d47828a62beb1b0c58d3801db0ca"
+)
 V3_AUTHORITY_SOURCE = "49604bcd3268804422c4be0bc523b740eae97381"
 V3_AUTHORITY_SOURCE_TREE = "10acb6d7f3a8e3a058ccbd2584600fedc8a4128b"
 V3_LOCK_TRANSITION_COMMIT = "0a641867288dae391b407303348ecda0f887bf69"
@@ -67,6 +148,10 @@ V1_LOCK_SHA256 = (
     "sha256:e3bb954fca9326bf3510dd8dfebd546d6bf6f3e843437723730a6bbcbd6a505d"
 )
 MANIFEST_INTRODUCING_COMMIT = "04d345052f2959262a17c9b599e9a3f40bb5ae74"
+V2_MARKER_BLOB = "13590ac754b82fde973890474a3f8730bd32aa67"
+V2_MARKER_SHA256 = (
+    "sha256:73834ef2919b3bf872f9f013d5cac9696db9c528e7502de092a313cbf249c1b9"
+)
 AUTHORITY_DOCUMENTS = (
     "docs/superpowers/plans/2026-11-22-subaccount-baseline-v2-qualification.md",
     "docs/superpowers/specs/2026-11-23-subaccount-baseline-v2-governance-amendment-design.md",
@@ -189,7 +274,7 @@ def _classify_baseline_event(event: dict[str, object]) -> str:
     """
 
     reserved_head = "codex/subaccount-baseline-v2"
-    repository = "neelmusic11/NT-V3"
+    repository = GITHUB_REPOSITORY
     full_sha = re.compile(r"[0-9a-f]{40}\Z")
 
     def valid_endpoint(name: str) -> bool:
@@ -731,7 +816,7 @@ def _accounting_ast_inventory() -> dict[str, object]:
         )
     return {
         "classifier_sha256": _classifier_sha256(),
-        "classifier_version": "baseline-v2-static-ast-v1",
+        "classifier_version": "baseline-v2-static-ast-v2",
         "records": records,
         "schema_version": 1,
         "sources": {
@@ -774,26 +859,31 @@ def _validate_authority_lock(lock: dict) -> None:
         "lineage",
         "runtime_authority",
         "predecessor",
+        "github_repository",
         "github_main",
         "deployed_anchor",
         "authority_source",
         "documents",
+        "companion_authority",
+        "companion_remediation_authority",
+        "companion_validation_evidence",
         "final_changed_paths",
         "final_changed_paths_sha256",
     }
-    assert lock["schema_version"] == 4
+    assert lock["schema_version"] == 7
     assert lock["lineage"] == "codex/subaccount-baseline-v2"
     assert lock["runtime_authority"] is False
     assert lock["predecessor"] == {
-        "authority_lock_blob": V3_LOCK_BLOB,
-        "authority_lock_sha256": V3_LOCK_SHA256,
-        "authority_lock_transition_commit": V3_LOCK_TRANSITION_COMMIT,
+        "authority_lock_blob": V6_LOCK_BLOB,
+        "authority_lock_sha256": V6_LOCK_SHA256,
+        "authority_lock_transition_commit": V6_LOCK_TRANSITION_COMMIT,
         "authority_source": {
-            "commit": V3_AUTHORITY_SOURCE,
-            "tree": V3_AUTHORITY_SOURCE_TREE,
+            "commit": V6_AUTHORITY_SOURCE,
+            "tree": V6_AUTHORITY_SOURCE_TREE,
         },
-        "schema_version": 3,
+        "schema_version": 6,
     }
+    assert lock["github_repository"] == GITHUB_REPOSITORY
     assert lock["github_main"] == {"commit": MAIN, "tree": MAIN_TREE}
     assert lock["deployed_anchor"] == {
         "commit": DEPLOYED,
@@ -803,6 +893,11 @@ def _validate_authority_lock(lock: dict) -> None:
         "commit": AUTHORITY_SOURCE,
         "tree": AUTHORITY_SOURCE_TREE,
     }
+    assert lock["companion_authority"] == COMPANION_AUTHORITY
+    assert lock["companion_remediation_authority"] == (
+        COMPANION_REMEDIATION_AUTHORITY
+    )
+    assert lock["companion_validation_evidence"] == COMPANION_VALIDATION_EVIDENCE
     assert _git("rev-parse", f"{AUTHORITY_SOURCE}^{{tree}}") == AUTHORITY_SOURCE_TREE
     documents = lock["documents"]
     assert [item["path"] for item in documents] == list(AUTHORITY_DOCUMENTS)
@@ -962,10 +1057,115 @@ def test_authority_lock_has_one_direct_child_anchor() -> None:
         V3_LOCK_TRANSITION_COMMIT,
     ) == LOCK_PATH
 
-    transitions = _lock_transition_commits(
-        AUTHORITY_SOURCE, V3_LOCK_BLOB, LOCK.read_bytes(), "HEAD"
+    v4_bytes = _git_bytes("show", f"{V4_LOCK_TRANSITION_COMMIT}:{LOCK_PATH}")
+    assert _git("rev-parse", f"{V4_LOCK_TRANSITION_COMMIT}:{LOCK_PATH}") == (
+        V4_LOCK_BLOB
     )
-    assert len(transitions) == 1
+    assert "sha256:" + hashlib.sha256(v4_bytes).hexdigest() == V4_LOCK_SHA256
+    v4 = json.loads(v4_bytes)
+    assert v4["schema_version"] == 4
+    assert v4["authority_source"] == {
+        "commit": V4_AUTHORITY_SOURCE,
+        "tree": V4_AUTHORITY_SOURCE_TREE,
+    }
+    assert v4["predecessor"] == {
+        "authority_lock_blob": V3_LOCK_BLOB,
+        "authority_lock_sha256": V3_LOCK_SHA256,
+        "authority_lock_transition_commit": V3_LOCK_TRANSITION_COMMIT,
+        "authority_source": {
+            "commit": V3_AUTHORITY_SOURCE,
+            "tree": V3_AUTHORITY_SOURCE_TREE,
+        },
+        "schema_version": 3,
+    }
+    v4_transitions = _lock_transition_commits(
+        V4_AUTHORITY_SOURCE, V3_LOCK_BLOB, v4_bytes, "HEAD"
+    )
+    assert v4_transitions == [V4_LOCK_TRANSITION_COMMIT]
+    assert _git("rev-parse", f"{V4_LOCK_TRANSITION_COMMIT}^") == V4_AUTHORITY_SOURCE
+    assert _git(
+        "diff-tree",
+        "--no-commit-id",
+        "--name-only",
+        "-r",
+        V4_LOCK_TRANSITION_COMMIT,
+    ) == LOCK_PATH
+
+    v5_bytes = _git_bytes("show", f"{V5_LOCK_TRANSITION_COMMIT}:{LOCK_PATH}")
+    assert _git("rev-parse", f"{V5_LOCK_TRANSITION_COMMIT}:{LOCK_PATH}") == (
+        V5_LOCK_BLOB
+    )
+    assert "sha256:" + hashlib.sha256(v5_bytes).hexdigest() == V5_LOCK_SHA256
+    v5 = json.loads(v5_bytes)
+    assert v5["schema_version"] == 5
+    assert v5["authority_source"] == {
+        "commit": V5_AUTHORITY_SOURCE,
+        "tree": V5_AUTHORITY_SOURCE_TREE,
+    }
+    assert v5["predecessor"] == {
+        "authority_lock_blob": V4_LOCK_BLOB,
+        "authority_lock_sha256": V4_LOCK_SHA256,
+        "authority_lock_transition_commit": V4_LOCK_TRANSITION_COMMIT,
+        "authority_source": {
+            "commit": V4_AUTHORITY_SOURCE,
+            "tree": V4_AUTHORITY_SOURCE_TREE,
+        },
+        "schema_version": 4,
+    }
+    v5_transitions = _lock_transition_commits(
+        V5_AUTHORITY_SOURCE, V4_LOCK_BLOB, v5_bytes, "HEAD"
+    )
+    assert v5_transitions == [V5_LOCK_TRANSITION_COMMIT]
+    assert _git("rev-parse", f"{V5_LOCK_TRANSITION_COMMIT}^") == V5_AUTHORITY_SOURCE
+    assert _git(
+        "diff-tree",
+        "--no-commit-id",
+        "--name-only",
+        "-r",
+        V5_LOCK_TRANSITION_COMMIT,
+    ) == LOCK_PATH
+
+    v6_bytes = _git_bytes("show", f"{V6_LOCK_TRANSITION_COMMIT}:{LOCK_PATH}")
+    assert _git("rev-parse", f"{V6_LOCK_TRANSITION_COMMIT}:{LOCK_PATH}") == (
+        V6_LOCK_BLOB
+    )
+    assert "sha256:" + hashlib.sha256(v6_bytes).hexdigest() == V6_LOCK_SHA256
+    v6 = json.loads(v6_bytes)
+    assert v6["schema_version"] == 6
+    assert v6["authority_source"] == {
+        "commit": V6_AUTHORITY_SOURCE,
+        "tree": V6_AUTHORITY_SOURCE_TREE,
+    }
+    assert v6["predecessor"] == {
+        "authority_lock_blob": V5_LOCK_BLOB,
+        "authority_lock_sha256": V5_LOCK_SHA256,
+        "authority_lock_transition_commit": V5_LOCK_TRANSITION_COMMIT,
+        "authority_source": {
+            "commit": V5_AUTHORITY_SOURCE,
+            "tree": V5_AUTHORITY_SOURCE_TREE,
+        },
+        "schema_version": 5,
+    }
+    assert v6["companion_remediation_authority"] == (
+        COMPANION_REMEDIATION_AUTHORITY
+    )
+    v6_transitions = _lock_transition_commits(
+        V6_AUTHORITY_SOURCE, V5_LOCK_BLOB, v6_bytes, "HEAD"
+    )
+    assert v6_transitions == [V6_LOCK_TRANSITION_COMMIT]
+    assert _git("rev-parse", f"{V6_LOCK_TRANSITION_COMMIT}^") == V6_AUTHORITY_SOURCE
+    assert _git(
+        "diff-tree",
+        "--no-commit-id",
+        "--name-only",
+        "-r",
+        V6_LOCK_TRANSITION_COMMIT,
+    ) == LOCK_PATH
+
+    transitions = _lock_transition_commits(
+        AUTHORITY_SOURCE, V6_LOCK_BLOB, LOCK.read_bytes(), "HEAD"
+    )
+    assert transitions == [V7_LOCK_TRANSITION_COMMIT]
     current_transition = transitions[0]
     assert _git("rev-parse", f"{current_transition}^") == AUTHORITY_SOURCE
     assert (
@@ -1005,11 +1205,14 @@ def test_authority_lock_rejects_document_and_path_digest_drift() -> None:
 def test_main_push_marker_is_canonical_and_bound_to_current_authority() -> None:
     lock = json.loads(LOCK.read_text(encoding="utf-8"))
     transitions = _lock_transition_commits(
-        AUTHORITY_SOURCE, V3_LOCK_BLOB, LOCK.read_bytes(), "HEAD"
+        AUTHORITY_SOURCE, V6_LOCK_BLOB, LOCK.read_bytes(), "HEAD"
     )
-    assert len(transitions) == 1
+    assert transitions == [V7_LOCK_TRANSITION_COMMIT]
     documents = {item["path"]: item for item in lock["documents"]}
     plan_path, design_path = AUTHORITY_DOCUMENTS
+    inventory = _accounting_ast_inventory()
+    inventory_bytes = _canonical_inventory_bytes(inventory)
+    safe_sha256 = "sha256:" + hashlib.sha256(SAFE_NODEIDS.read_bytes()).hexdigest()
     expected = {
         "amendment_design": documents[design_path],
         "authority_lock_sha256": "sha256:"
@@ -1017,11 +1220,26 @@ def test_main_push_marker_is_canonical_and_bound_to_current_authority() -> None:
         "authority_lock_transition_commit": transitions[0],
         "authority_source": lock["authority_source"],
         "canonical_plan": documents[plan_path],
+        "companion_authority": lock["companion_authority"],
+        "current_accounting_static": {
+            "classifier_version": inventory["classifier_version"],
+            "inventory_sha256": "sha256:"
+            + hashlib.sha256(inventory_bytes).hexdigest(),
+            "safe_nodeids_sha256": safe_sha256,
+            "sources": inventory["sources"],
+        },
         "deployed_anchor": lock["deployed_anchor"],
         "final_changed_paths_sha256": lock["final_changed_paths_sha256"],
+        "github_repository": lock["github_repository"],
         "lineage": lock["lineage"],
+        "predecessor": {
+            "marker_blob": V2_MARKER_BLOB,
+            "marker_introducing_commit": MANIFEST_INTRODUCING_COMMIT,
+            "marker_sha256": V2_MARKER_SHA256,
+            "schema_version": 2,
+        },
         "runtime_authority": False,
-        "schema_version": 2,
+        "schema_version": 3,
     }
     marker = json.loads(MARKER.read_text(encoding="utf-8"))
     assert marker == expected
@@ -1036,7 +1254,7 @@ def test_accounting_ast_inventory_is_deterministic_and_safe() -> None:
     first_bytes = _canonical_inventory_bytes(first)
     assert first_bytes == _canonical_inventory_bytes(second)
     assert first["schema_version"] == 1
-    assert first["classifier_version"] == "baseline-v2-static-ast-v1"
+    assert first["classifier_version"] == "baseline-v2-static-ast-v2"
     assert first["sources"] == {
         "tests/accounting/conftest.py": ACCOUNTING_CONFTEST_SHA256,
         "tests/accounting/test_release_lane.py": RELEASE_LANE_SHA256,
@@ -1125,8 +1343,17 @@ def test_failure_manifest_is_frozen_and_complete() -> None:
     assert tuple(SAFE_NODEIDS.read_text(encoding="utf-8").splitlines()) == (
         MANDATORY_STATIC_NODEIDS
     )
+    assert manifest["ast_inventory_sha256"] == FROZEN_AST_INVENTORY_SHA256
+    historical_release = _git_bytes(
+        "show",
+        f"{MANIFEST_INTRODUCING_COMMIT}:tests/accounting/test_release_lane.py",
+    )
+    assert "sha256:" + hashlib.sha256(historical_release).hexdigest() == (
+        FROZEN_RELEASE_LANE_SHA256
+    )
+    marker = json.loads(MARKER.read_text(encoding="utf-8"))
     inventory_bytes = _canonical_inventory_bytes(_accounting_ast_inventory())
-    assert manifest["ast_inventory_sha256"] == (
+    assert marker["current_accounting_static"]["inventory_sha256"] == (
         "sha256:" + hashlib.sha256(inventory_bytes).hexdigest()
     )
     for entry in entries:
@@ -1177,9 +1404,22 @@ def test_manifest_contract_matches_introducing_commit() -> None:
         assert entry["green_exit_status"] is None
         assert entry["green_evidence_path"] == ""
         assert entry["green_sha256"] == ""
-    assert MARKER.read_bytes() == _git_bytes(
+    predecessor_bytes = _git_bytes(
         "show", f"{MANIFEST_INTRODUCING_COMMIT}:{marker_path}"
     )
+    assert _git("rev-parse", f"{MANIFEST_INTRODUCING_COMMIT}:{marker_path}") == (
+        V2_MARKER_BLOB
+    )
+    assert "sha256:" + hashlib.sha256(predecessor_bytes).hexdigest() == (
+        V2_MARKER_SHA256
+    )
+    marker = json.loads(MARKER.read_text(encoding="utf-8"))
+    assert marker["predecessor"] == {
+        "marker_blob": V2_MARKER_BLOB,
+        "marker_introducing_commit": MANIFEST_INTRODUCING_COMMIT,
+        "marker_sha256": V2_MARKER_SHA256,
+        "schema_version": 2,
+    }
 
 
 def test_manifest_current_state_preserves_immutable_projection() -> None:
@@ -1202,8 +1442,10 @@ def test_manifest_current_state_preserves_immutable_projection() -> None:
     assert current["safe_nodeids_sha256"] == (
         "sha256:" + hashlib.sha256(safe_bytes).hexdigest()
     )
+    assert current["ast_inventory_sha256"] == FROZEN_AST_INVENTORY_SHA256
+    marker = json.loads(MARKER.read_text(encoding="utf-8"))
     inventory_bytes = _canonical_inventory_bytes(_accounting_ast_inventory())
-    assert current["ast_inventory_sha256"] == (
+    assert marker["current_accounting_static"]["inventory_sha256"] == (
         "sha256:" + hashlib.sha256(inventory_bytes).hexdigest()
     )
 
@@ -1218,19 +1460,103 @@ def test_failure_manifest_is_exit_ready() -> None:
         assert DIGEST.fullmatch(entry["green_sha256"])
 
 
+def test_schema_v7_repository_authority_requires_marker_v3_successor() -> None:
+    lock = json.loads(LOCK.read_text(encoding="utf-8"))
+    assert lock["schema_version"] == 7
+    assert lock["github_repository"] == "neelmusic11/Nautilus_Trader_V3"
+    assert lock["companion_authority"] == COMPANION_AUTHORITY
+    assert lock["companion_remediation_authority"] == (
+        COMPANION_REMEDIATION_AUTHORITY
+    )
+    assert lock["companion_validation_evidence"] == COMPANION_VALIDATION_EVIDENCE
+    marker = json.loads(MARKER.read_text(encoding="utf-8"))
+    assert marker["schema_version"] == 3
+    assert marker["github_repository"] == lock["github_repository"]
+    assert marker["companion_authority"] == lock["companion_authority"]
+    assert marker["current_accounting_static"]["inventory_sha256"].startswith(
+        "sha256:"
+    )
+
+
+def test_companion_portability_sources_require_exact_clean_authority() -> None:
+    release_source = RELEASE_LANE.read_text(encoding="utf-8")
+    nt004_source = (ROOT / "tests/test_nt004_no_v1_imports.py").read_text(
+        encoding="utf-8"
+    )
+    for source in (release_source, nt004_source):
+        assert "/home/neelesh" not in source
+        assert ".config/superpowers/worktrees" not in source
+        assert 'os.environ["STRATEGIES_REPO"]' in source
+        assert 'os.environ["STRATEGIES_COMMIT"]' in source
+        assert "rev-parse" in source
+        assert "status" in source
+        assert "--porcelain=v1" in source
+    assert "NT_V3_NS_STRATEGIES_DIR" not in nt004_source
+    assert "pytest.skip" not in nt004_source
+    assert "REPO_ROOT.parent" not in nt004_source
+
+
+def test_static_accounting_route_uses_exact_companion_checkout_and_nodes() -> None:
+    import yaml
+
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    )
+    steps = workflow["jobs"]["accounting-contract"]["steps"]
+    checkout = next(
+        step for step in steps if step.get("name") == "Checkout pinned companion source"
+    )
+    static_condition = (
+        "${{ needs.baseline-route.result == 'success' && "
+        "needs.lint.result == 'success' && "
+        "needs.baseline-route.outputs.static_route == 'true' }}"
+    )
+    assert checkout["if"] == static_condition
+    assert checkout["uses"] == "actions/checkout@v4"
+    assert checkout["with"] == {
+        "repository": "neelmusic11/Nautilus_Strategies",
+        "ref": "f1134fd041cf020e49cd81ea6ce22e0c68fe718c",
+        "path": "_companion/Nautilus_Strategies",
+        "persist-credentials": False,
+        "token": "${{ secrets.NAUTILUS_STRATEGIES_READ_TOKEN }}",
+    }
+    run_step = next(
+        step for step in steps if step.get("name") == "Pinned companion static contracts"
+    )
+    assert run_step["if"] == static_condition
+    assert run_step["env"] == {
+        "STRATEGIES_COMMIT": "f1134fd041cf020e49cd81ea6ce22e0c68fe718c",
+        "STRATEGIES_REPO": "${{ github.workspace }}/_companion/Nautilus_Strategies",
+    }
+    run = run_step["run"]
+    nodeids = (
+        "tests/accounting/test_release_lane.py::test_phase4_task44_manifest_records_every_changed_source",
+        "tests/accounting/test_release_lane.py::test_phase4_task44_checkpoint_accepts_final_source_manifests",
+        "tests/accounting/test_release_lane.py::test_task47_demo_reset_packet_binds_six_strategy_identities_and_overlays",
+        "tests/accounting/test_release_lane.py::test_task47_futures_ceiling_matches_reviewed_regime_sources",
+        "tests/test_nt004_no_v1_imports.py::test_nt004_no_new_v1_imports_in_ns_strategies",
+    )
+    assert all(run.count(node_id) == 1 for node_id in nodeids)
+    assert run.count("::test_") == len(nodeids)
+    assert "mktemp -d -p" in run
+    assert "--basetemp" in run
+    assert "PYTHONDONTWRITEBYTECODE=1" in run
+    assert "-p no:cacheprovider" in run
+
+
 def test_baseline_route_classifier_event_matrix() -> None:
     exact_pr = {
         "after": "2" * 40,
         "authority_valid": True,
         "base_is_ancestor": True,
         "base_ref": "main",
-        "base_repo": "neelmusic11/NT-V3",
+        "base_repo": GITHUB_REPOSITORY,
         "base_sha": MAIN,
         "before": "1" * 40,
         "event_name": "pull_request",
         "head_path_set_matches": True,
         "head_ref": "codex/subaccount-baseline-v2",
-        "head_repo": "neelmusic11/NT-V3",
+        "head_repo": GITHUB_REPOSITORY,
         "history_complete": True,
         "marker_after_exists": True,
         "marker_before_exists": False,
@@ -1239,7 +1565,7 @@ def test_baseline_route_classifier_event_matrix() -> None:
         "marker_valid": True,
         "merge_base_matches": True,
         "ref": "refs/pull/1/merge",
-        "repository": "neelmusic11/NT-V3",
+        "repository": GITHUB_REPOSITORY,
     }
     assert _classify_baseline_event(exact_pr) == "static"
     for field in (

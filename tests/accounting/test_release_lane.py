@@ -9,6 +9,37 @@ import shutil
 import subprocess
 import time
 
+
+def _authorized_strategies_repo() -> Path:
+    raw_repo = os.environ["STRATEGIES_REPO"]
+    expected_commit = os.environ["STRATEGIES_COMMIT"]
+    repo = Path(raw_repo)
+    assert repo.is_absolute(), "STRATEGIES_REPO must be absolute"
+    assert re.fullmatch(r"[0-9a-f]{40}", expected_commit), (
+        "STRATEGIES_COMMIT must be a full lowercase Git object ID"
+    )
+    assert repo.is_dir() and not repo.is_symlink(), (
+        "STRATEGIES_REPO must be a non-symlink directory"
+    )
+    repo = repo.resolve()
+
+    def git_text(*args: str) -> str:
+        result = subprocess.run(
+            ["git", "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, f"companion Git predicate failed: {args[0]}"
+        return result.stdout.strip()
+
+    assert git_text("rev-parse", "--is-inside-work-tree") == "true"
+    assert Path(git_text("rev-parse", "--show-toplevel")).resolve() == repo
+    assert git_text("rev-parse", "HEAD") == expected_commit
+    assert git_text("status", "--porcelain=v1", "--untracked-files=all") == ""
+    return repo
+
+
 def test_phase1_plan_is_explicitly_scoped(repo_root: Path) -> None:
     lane = repo_root / "scripts" / "test-accounting-release.sh"
     assert lane.is_file(), "the dedicated accounting release lane is missing"
@@ -412,10 +443,7 @@ def test_phase4_task43_manifest_records_current_source_hashes(repo_root: Path) -
 def test_phase4_task44_manifest_records_every_changed_source(
     repo_root: Path,
 ) -> None:
-    strategies_repo = Path(
-        "/home/neelesh/.config/superpowers/worktrees/"
-        "Nautilus_Strategies/binance-accounting-phase4-integration"
-    )
+    strategies_repo = _authorized_strategies_repo()
     result = subprocess.run(
         ["bash", "scripts/test-accounting-release.sh", "--list", "phase4"],
         cwd=repo_root,
@@ -772,14 +800,15 @@ def test_task46_runner_tests_mount_only_nui_as_read_only_test_dependency(
 def test_phase4_task44_checkpoint_accepts_final_source_manifests(
     repo_root: Path,
 ) -> None:
-    strategies_repo = (
-        "/home/neelesh/.config/superpowers/worktrees/"
-        "Nautilus_Strategies/binance-accounting-phase4-integration"
-    )
+    strategies_repo = _authorized_strategies_repo()
     result = subprocess.run(
         ["bash", "scripts/test-accounting-release.sh", "--check-planned", "phase4"],
         cwd=repo_root,
-        env={**os.environ, "STRATEGIES_REPO": strategies_repo},
+        env={
+            **os.environ,
+            "STRATEGIES_REPO": str(strategies_repo),
+            "STRATEGIES_COMMIT": os.environ["STRATEGIES_COMMIT"],
+        },
         capture_output=True,
         text=True,
         check=False,
@@ -979,7 +1008,7 @@ def test_task47_demo_reset_packet_binds_six_strategy_identities_and_overlays(
         for item in inventory["strategies"]
     }
     assert observed == expected
-    strategies_repo = Path(inventory["strategies_repository"]["path"])
+    strategies_repo = _authorized_strategies_repo()
     for item in inventory["strategies"]:
         assert (strategies_repo / item["strategies_path"]).is_dir()
         for evidence_path in item["identity_evidence"]:
@@ -1065,10 +1094,7 @@ def test_task47_demo_reset_packet_freezes_capital_and_fail_closed_preflight(
 def test_task47_futures_ceiling_matches_reviewed_regime_sources(
     repo_root: Path,
 ) -> None:
-    strategies_repo = Path(
-        "/home/neelesh/.config/superpowers/worktrees/"
-        "Nautilus_Strategies/binance-accounting-phase4-integration"
-    )
+    strategies_repo = _authorized_strategies_repo()
     s6 = (
         strategies_repo
         / "strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/AdaptiveTrendV11_NT.py"

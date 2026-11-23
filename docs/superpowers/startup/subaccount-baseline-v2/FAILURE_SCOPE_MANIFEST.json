@@ -122,16 +122,16 @@
       ],
       "command": "static:release-lane-operator-specific-strategies-path",
       "contract_sha256": "sha256:25f7c55c3cdcdae81ab375023a4eb0cb6f0f88167d2c6397a3b9f172f5587838",
-      "disposition": "STOP_FOR_AMENDMENT",
+      "disposition": "CORRECTED",
       "failed_predicate": "Task 4.4 dereferences an operator-specific Strategies worktree",
-      "green_evidence_path": "",
-      "green_exit_status": null,
-      "green_sha256": "",
+      "green_evidence_path": "task6-companion-remediation-green.txt",
+      "green_exit_status": 0,
+      "green_sha256": "sha256:bd85106c30e6316e6e0ce42000316059045e3600d64667fb0763a5b1c24a4372",
       "id": "CI-XREPO-001",
       "red_evidence_path": "ci-xrepo-001-red.txt",
       "red_exit_status": 1,
       "red_sha256": "sha256:1922032a41f15c2f464be29de08f4169ff7ffae469844039ff1cad41ef776372",
-      "resolution": ""
+      "resolution": "Release-lane checks now require one absolute, non-symlink, clean companion checkout at the exact schema-v7 commit; every operator-specific path was removed and all four accounting identity/hash nodes pass."
     },
     {
       "affected_paths": [
@@ -144,16 +144,16 @@
       ],
       "command": "github+static:private-strategies-ref-and-ci-provisioning",
       "contract_sha256": "sha256:0c5d57752ad424377439c51eccaaf89e9d54ddb0427da459f9be0553805c8dd3",
-      "disposition": "STOP_FOR_AMENDMENT",
+      "disposition": "CORRECTED",
       "failed_predicate": "Task 4.7 dereferences private unpushed Strategies revisions",
-      "green_evidence_path": "",
-      "green_exit_status": null,
-      "green_sha256": "",
+      "green_evidence_path": "task6-companion-remediation-green.txt",
+      "green_exit_status": 0,
+      "green_sha256": "sha256:bd85106c30e6316e6e0ce42000316059045e3600d64667fb0763a5b1c24a4372",
       "id": "CI-XREPO-002",
       "red_evidence_path": "ci-xrepo-002-red.txt",
       "red_exit_status": 1,
       "red_sha256": "sha256:d4a3787d455c34bab3c603505ee3dad26fedc7c6f6298aad9e95a76cb8ce7a3b",
-      "resolution": ""
+      "resolution": "The static accounting route checks out the private companion repository at the exact schema-v7 commit with persisted credentials disabled and runs only the five authorized static nodes; the remote ref resolves to the same clean object."
     },
     {
       "affected_paths": [
@@ -165,16 +165,16 @@
       ],
       "command": "static:nt004-unpinned-companion-fallback",
       "contract_sha256": "sha256:b1c28410496d38869897b6422bbd37f51cc6fc8d666240c4194caeeff94f2b89",
-      "disposition": "STOP_FOR_AMENDMENT",
+      "disposition": "CORRECTED",
       "failed_predicate": "Companion NT004 scan uses an unpinned fallback without exact clean commit authority",
-      "green_evidence_path": "",
-      "green_exit_status": null,
-      "green_sha256": "",
+      "green_evidence_path": "task6-companion-remediation-green.txt",
+      "green_exit_status": 0,
+      "green_sha256": "sha256:bd85106c30e6316e6e0ce42000316059045e3600d64667fb0763a5b1c24a4372",
       "id": "CI-XREPO-003",
       "red_evidence_path": "ci-xrepo-003-red.txt",
       "red_exit_status": 1,
       "red_sha256": "sha256:005efbc748336627be95544fe20dcfaea59e4f5bcbf3e50682c5c869b5e52227",
-      "resolution": ""
+      "resolution": "The companion NT004 scan has no fallback or skip, requires the exact clean schema-v7 checkout, and passes after the bounded S99 composition remediation removed all four deprecated imports without exemptions."
     }
   ],
   "evidence_run_id": "20261123T053022Z-fbc45ab2e81c",

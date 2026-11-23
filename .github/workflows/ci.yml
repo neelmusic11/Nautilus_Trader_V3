@@ -79,7 +79,7 @@ jobs:
           safe_path = startup / "ACCOUNTING_STATIC_NODEIDS.txt"
           governance_path = root / "tests/test_subaccount_baseline_v2_governance.py"
           introducing_commit = "04d345052f2959262a17c9b599e9a3f40bb5ae74"
-          repository = "neelmusic11/NT-V3"
+          repository = "neelmusic11/Nautilus_Trader_V3"
           reserved_head = "codex/subaccount-baseline-v2"
           marker_relative = marker_path.relative_to(root).as_posix()
 
@@ -171,7 +171,7 @@ jobs:
           ):
               transitions = governance._lock_transition_commits(
                   governance.AUTHORITY_SOURCE,
-                  governance.V3_LOCK_BLOB,
+                  governance.V6_LOCK_BLOB,
                   lock_bytes,
                   after,
               )
@@ -204,6 +204,9 @@ jobs:
 
           marker_bytes = marker_path.read_bytes()
           marker = json.loads(marker_bytes)
+          safe_bytes = safe_path.read_bytes()
+          inventory = governance._accounting_ast_inventory()
+          inventory_bytes = governance._canonical_inventory_bytes(inventory)
           marker_expected = {
               "amendment_design": lock["documents"][1],
               "authority_lock_sha256": "sha256:"
@@ -211,19 +214,38 @@ jobs:
               "authority_lock_transition_commit": transition,
               "authority_source": lock["authority_source"],
               "canonical_plan": lock["documents"][0],
+              "companion_authority": lock["companion_authority"],
+              "current_accounting_static": {
+                  "classifier_version": inventory["classifier_version"],
+                  "inventory_sha256": "sha256:"
+                  + hashlib.sha256(inventory_bytes).hexdigest(),
+                  "safe_nodeids_sha256": "sha256:"
+                  + hashlib.sha256(safe_bytes).hexdigest(),
+                  "sources": inventory["sources"],
+              },
               "deployed_anchor": lock["deployed_anchor"],
               "final_changed_paths_sha256": lock["final_changed_paths_sha256"],
+              "github_repository": lock["github_repository"],
               "lineage": lock["lineage"],
+              "predecessor": {
+                  "marker_blob": governance.V2_MARKER_BLOB,
+                  "marker_introducing_commit": introducing_commit,
+                  "marker_sha256": governance.V2_MARKER_SHA256,
+                  "schema_version": 2,
+              },
               "runtime_authority": False,
-              "schema_version": 2,
+              "schema_version": 3,
           }
           canonical_marker = (
               json.dumps(marker, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
           ).encode()
           if marker != marker_expected or marker_bytes != canonical_marker:
               raise SystemExit("blocked: marker authority mismatch")
-          if marker_bytes != git_bytes("show", f"{introducing_commit}:{marker_relative}"):
-              raise SystemExit("blocked: marker differs from frozen boundary")
+          predecessor_marker = git_bytes("show", f"{introducing_commit}:{marker_relative}")
+          if git_text("rev-parse", f"{introducing_commit}:{marker_relative}") != governance.V2_MARKER_BLOB:
+              raise SystemExit("blocked: marker predecessor blob mismatch")
+          if "sha256:" + hashlib.sha256(predecessor_marker).hexdigest() != governance.V2_MARKER_SHA256:
+              raise SystemExit("blocked: marker predecessor digest mismatch")
 
           manifest = json.loads(manifest_path.read_bytes())
           original = json.loads(
@@ -255,13 +277,12 @@ jobs:
                   if current_entry[field] != original_entry[field]:
                       raise SystemExit("blocked: manifest entry contract drifted")
 
-          safe_bytes = safe_path.read_bytes()
           if "sha256:" + hashlib.sha256(safe_bytes).hexdigest() != manifest["safe_nodeids_sha256"]:
               raise SystemExit("blocked: safe-node digest mismatch")
-          inventory = governance._accounting_ast_inventory()
-          inventory_bytes = governance._canonical_inventory_bytes(inventory)
-          if "sha256:" + hashlib.sha256(inventory_bytes).hexdigest() != manifest["ast_inventory_sha256"]:
-              raise SystemExit("blocked: accounting AST inventory mismatch")
+          if manifest["ast_inventory_sha256"] != original["ast_inventory_sha256"]:
+              raise SystemExit("blocked: historical accounting AST anchor drifted")
+          if "sha256:" + hashlib.sha256(inventory_bytes).hexdigest() != marker["current_accounting_static"]["inventory_sha256"]:
+              raise SystemExit("blocked: current accounting AST inventory mismatch")
           governance.test_failure_manifest_is_frozen_and_complete()
 
           bound_paths = {
@@ -644,6 +665,16 @@ jobs:
           python -m pip install --upgrade pip
           pip install pytest pytest-timeout pyyaml -r nui/manager/requirements.txt
 
+      - name: Checkout pinned companion source
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
+        uses: actions/checkout@v4
+        with:
+          repository: neelmusic11/Nautilus_Strategies
+          ref: f1134fd041cf020e49cd81ea6ce22e0c68fe718c
+          path: _companion/Nautilus_Strategies
+          persist-credentials: false
+          token: ${{ secrets.NAUTILUS_STRATEGIES_READ_TOKEN }}
+
       - name: Prepare baseline v2 secure pytest root
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
         shell: bash
@@ -670,6 +701,28 @@ jobs:
             "${safe_nodeids[@]}" \
             tests/accounting/test_binance_income_identity_evidence.py \
             tests/test_subaccount_baseline_v2_governance.py
+
+      - name: Pinned companion static contracts
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
+        shell: bash
+        env:
+          STRATEGIES_COMMIT: f1134fd041cf020e49cd81ea6ce22e0c68fe718c
+          STRATEGIES_REPO: ${{ github.workspace }}/_companion/Nautilus_Strategies
+        run: |
+          set -euo pipefail
+          secure_root="${HOME}/.cache/ntv3-baseline-pytest/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          [[ "$secure_root" = /* && -d "$secure_root" && ! -L "$secure_root" ]]
+          [[ "$(stat -c '%u:%a' "$secure_root")" = "$(id -u):700" ]]
+          companion_basetemp="$(mktemp -d -p "$secure_root" 'companion.XXXXXXXX')"
+          [[ "$companion_basetemp" = "$secure_root"/* && -d "$companion_basetemp" && ! -L "$companion_basetemp" ]]
+          [[ "$(stat -c '%u:%a' "$companion_basetemp")" = "$(id -u):700" ]]
+          PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider \
+            --basetemp "$companion_basetemp" -q \
+            tests/accounting/test_release_lane.py::test_phase4_task44_manifest_records_every_changed_source \
+            tests/accounting/test_release_lane.py::test_phase4_task44_checkpoint_accepts_final_source_manifests \
+            tests/accounting/test_release_lane.py::test_task47_demo_reset_packet_binds_six_strategy_identities_and_overlays \
+            tests/accounting/test_release_lane.py::test_task47_futures_ceiling_matches_reviewed_regime_sources \
+            tests/test_nt004_no_v1_imports.py::test_nt004_no_new_v1_imports_in_ns_strategies
 
       - name: Install Playwright test dependencies
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
