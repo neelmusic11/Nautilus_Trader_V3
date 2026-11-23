@@ -12,8 +12,9 @@ the requirements that the plan must implement.
 The authorized pre-freeze v2 authority transition also resolves two predicates found
 only after the first RED inventory: the repository-local migration command selected an
 unpinned operator checkout through the companion NT004 fallback, and the static
-accounting classifier's blanket dynamic-import prohibition contradicted three required
-source/schema tests that use one fixed `tests/accounting/conftest.py` bridge. Authority
+accounting classifier's blanket dynamic-import prohibition contradicted the required
+source/schema set, whose two semantic-auditor nodes use one fixed
+`tests/accounting/conftest.py` bridge. Authority
 lock v1 remains an immutable predecessor. A new documentation-source commit followed
 by a single-purpose direct-child lock-transition commit installs authority lock v2;
 neither commit discards, rewrites, or retroactively edits v1.
@@ -26,6 +27,16 @@ commit `e604fe9c34972f86f36c3407c55e8b68d319a78b`, blob
 `a08a301c320cc48583561f55a54b6f5b9043d7d4c4d0a7dc75a34b94ff2aa384`.
 A second documentation-source/direct-child transition installs lock v3 and narrows the
 rule without permitting a new import, process, path, write, or node-ID exception.
+
+The first classifier RED also proved that the third mandated node,
+`test_phase3_hard_do_not_create_registry`, is pure static and does not use the bridge.
+Lock v3 remains preserved at transition commit
+`0a641867288dae391b407303348ecda0f887bf69`, blob
+`9e37e0d31854181881847a278cd8858b0dbef972`, and byte SHA-256
+`60dd798469f156ecda95a056eacad9b3baaa33da77fa2ff77425dc061e9ec471`.
+Lock v4 corrects only that factual classifier contract: two exact nodes require the
+fixed bridge, while the Phase-3 node must prove a process-free, import-free reachable
+graph. It is not approved by name alone.
 
 The amendment is documentation and governance work only. It authorizes no image,
 wheel, container, frontend, release, accounting compatibility, venue, runtime,
@@ -53,9 +64,9 @@ fully enforce its own fail-closed claims:
 8. `tests/test_nt004_no_v1_imports.py` can silently select an unpinned sibling or
    operator-specific companion checkout, so a repository-local inventory can vary with
    unrelated workstation state; and
-9. the static classifier requires three source/schema tests that traverse a fixed
-   `importlib` bridge while the prior wording rejects every dynamic import, making the
-   mandated allowlist internally unsatisfiable.
+9. the static classifier requires three source/schema tests, two of which traverse a
+   fixed `importlib` bridge, while the prior wording rejects every dynamic import,
+   making the mandated allowlist internally unsatisfiable.
 
 ## Goals
 
@@ -100,13 +111,14 @@ introducing commit `35c59cc46d4f3d1fec801e1a74c4fa7e5b091fa6`, blob
 `eda3aa77ac6b1ee41076ae8627f7db8d73d56b62`, and byte SHA-256
 `e3bb954fca9326bf3510dd8dfebd546d6bf6f3e843437723730a6bbcbd6a505d`.
 
-Authority lock v2 is preserved at the tuple stated above and recursively binds v1. The
+Authority locks v2 and v3 are preserved at the tuples stated above and recursively bind
+their predecessors. The
 current authorized successor lock contains exactly:
 
-- `schema_version` equal to `3`;
+- `schema_version` equal to `4`;
 - `lineage` equal to `codex/subaccount-baseline-v2`;
 - `runtime_authority` equal to `false`;
-- a `predecessor` object containing the exact v2 schema version, authority-source
+- a `predecessor` object containing the exact v3 schema version, authority-source
   commit/tree, lock-transition commit, lock blob, and prefixed byte SHA-256 above;
 - exact GitHub-main and deployed-anchor commit/tree tuples;
 - the authority-source commit and tree that contain the reviewed amendment design and
@@ -266,6 +278,13 @@ hash-bound `_runtime_source_files` exception branch's bounded, read-only
 process, escape `root`, or write. A changed bridge, unknown symbol, unresolved value,
 any other fallback, additional import, shell string, environment-dependent argv, or
 other process API is unsafe. This is a semantic classifier rule, not a node-ID exception.
+The exact bridge expectation is
+`test_hard_do_not_create_registry -> audit_hard_do_not_create_registry` and
+`test_designated_reuse_seams_remain_canonical -> audit_accounting_reuse`.
+`test_phase3_hard_do_not_create_registry` must have no bridge edge; it is safe only when
+its entire reachable same-module graph contains no process launcher, dynamic execution,
+dynamic import, or write-capable filesystem call. Missing, added, or changed bridge
+edges are semantic drift and block classification.
 
 ### 7. Pre-output sanitation and no-echo scanning
 

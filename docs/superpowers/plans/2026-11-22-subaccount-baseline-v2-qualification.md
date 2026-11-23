@@ -39,6 +39,15 @@ bounded read-only `root.rglob("*")` error branch. Lock v2 remains immutable at
 A second documentation-source/direct-child transition installs schema-v3 authority and
 recursively binds both earlier locks.
 
+The first classifier RED then proved that the third mandated node,
+`test_phase3_hard_do_not_create_registry`, is pure static and has no bridge edge. Lock
+v3 remains immutable at `0a641867288dae391b407303348ecda0f887bf69` / blob
+`9e37e0d31854181881847a278cd8858b0dbef972` / byte SHA-256
+`60dd798469f156ecda95a056eacad9b3baaa33da77fa2ff77425dc061e9ec471`.
+Schema-v4 authority corrects that factual expectation: two exact nodes require their
+fixed auditor symbols; the Phase-3 node requires a fully traversed process-free,
+import-free graph and is never approved merely by node ID.
+
 The repository-local Phase-A migration inventory runs the NT-V3 NT004 node and its
 positive control, but not the companion node. The companion node becomes exact manifest
 contract `CI-XREPO-003` and runs only in Task 6 against the same exact, clean
@@ -204,7 +213,7 @@ Until then, PLAN-T00 and all later migration tasks remain disabled.
 - `docs/superpowers/startup/subaccount-baseline-v2/RISK_SNAPSHOT.md` — risk, prohibitions, rollback, and residual blockers.
 
 **Authority inputs:** earlier bytes remain immutable in their bound Git objects;
-preserve the current bytes byte-for-byte after the v3 lock-transition commit:
+preserve the current bytes byte-for-byte after the v4 lock-transition commit:
 
 - `docs/superpowers/specs/2026-11-23-subaccount-baseline-v2-governance-amendment-design.md`
 - `docs/superpowers/plans/2026-11-22-subaccount-baseline-v2-qualification.md`
@@ -368,6 +377,15 @@ Governance tests load and validate v1, v2, and v3 recursively. They prove the v1
 introduction and exactly one direct-child transition for each successor; every
 transition's parent must equal its authority source and change only the lock path. Do not
 resume classifier or manifest work between the documentation and lock commits.
+
+- [ ] **Step 3C: Install the classifier-expectation schema-v4 correction**
+
+Preserve v3 by its exact authority source, transition commit, lock blob, and byte
+SHA-256 recorded above. Commit only this factual plan/design correction, then install a
+direct-child lock-only schema-v4 successor. Its predecessor object binds the exact v3
+schema version, authority source, transition commit, lock blob, and prefixed byte digest;
+its documents bind the new source commit; its 16-path contract is unchanged. Extend the
+recursive governance proof through v4 before resuming classifier implementation.
 
 - [ ] **Step 4: Create the evidence and secure pytest directories without exposing a broad target**
 
@@ -813,7 +831,7 @@ The literal `EXPECTED_CONTRACTS` mapping above is normative. Do not generate it 
 manifest. Add authority tests in the same RED: recompute the current lock's exact document
 SHA-256 values and Git blob IDs from its authority-source commit; require its final path
 array and digest to equal the Task-7 literal; independently verify the v1 direct-child
-path introduction and its exact bound bytes; recursively verify the v2 and v3
+path introduction and its exact bound bytes; recursively verify the v2, v3, and v4
 single-parent direct-child lock transitions; require each transition to change only the
 lock path; and reject zero/multiple candidates, a merge, document drift, predecessor
 drift, path drift, and digest drift. A manifest
@@ -892,6 +910,18 @@ exact read-only `git -C <repo-root> rev-parse --show-toplevel` or
 that branch in every affected node inventory. Reject a changed bridge, any other
 fallback, unresolved symbol/value, additional import, write-capable filesystem behavior,
 or any other process form. Never special case a node ID to bypass graph classification.
+Require these exact semantic expectations:
+
+- `test_hard_do_not_create_registry` has the sole bridge symbol
+  `audit_hard_do_not_create_registry`;
+- `test_designated_reuse_seams_remain_canonical` has the sole bridge symbol
+  `audit_accounting_reuse`; and
+- `test_phase3_hard_do_not_create_registry` has no bridge edge and is eligible only
+  when its complete reachable same-module graph has no process launcher, dynamic
+  execution/import, or write-capable filesystem call.
+
+Any missing, added, or changed bridge edge blocks the node. This is an exact graph
+contract, not a blanket node-ID allowlist.
 
 Explicitly exclude `test_ntcore_wheel_builder_isolates_parallel_exports` and the
 currently known phase execution-mode call sites near lines 1637, 1660, 2005, 2035,
@@ -1750,8 +1780,8 @@ PY
 ~~~
 
 Run the governance tests that recompute the authority-source tree, both document hashes
-and Git blobs, the v1 introduction, the v2 predecessor transition, current
-authority-lock bytes, the unique direct-child v3 lock-transition commit, marker
+and Git blobs, the v1 introduction, the v2/v3 predecessor transitions, current
+authority-lock bytes, the unique direct-child v4 lock-transition commit, marker
 projection, manifest introducing-state constants, current immutable projection, and the
 exact final path digest. Run the classifier event-matrix suite twice in fresh processes
 and require byte-identical result digests. Zero/multiple lock anchors, incomplete event
