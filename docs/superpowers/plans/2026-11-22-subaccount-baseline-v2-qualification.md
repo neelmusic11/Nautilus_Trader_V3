@@ -10,6 +10,39 @@
 
 ---
 
+## Authorized pre-freeze authority amendment v2
+
+The first Phase-A migration inventory, retained under run ID
+`20261123T053022Z-fbc45ab2e81c`, produced four failures where the v1 plan allowed
+exactly three. The additional node was
+`tests/test_nt004_no_v1_imports.py::test_nt004_no_new_v1_imports_in_ns_strategies`;
+it selected an unpinned operator checkout through fallback discovery. Its sanitized
+inventory evidence SHA-256 is
+`c374fde34c7279df1a4b3f426659867d9a54e8af6ccf19a7eb492e70fe6724ca`.
+Execution stopped before manifest creation or any corrective edit, as v1 required.
+
+The authorized amendment preserves authority lock v1 at commit
+`35c59cc46d4f3d1fec801e1a74c4fa7e5b091fa6`, blob
+`eda3aa77ac6b1ee41076ae8627f7db8d73d56b62`, and byte SHA-256
+`e3bb954fca9326bf3510dd8dfebd546d6bf6f3e843437723730a6bbcbd6a505d`.
+One reviewed documentation-source commit followed by a direct-child lock-only commit
+installs schema-v2 authority. The v2 lock binds its predecessor, the amended document
+bytes, and the expanded path contract. No corrective command may resume between those
+two commits.
+
+The repository-local Phase-A migration inventory runs the NT-V3 NT004 node and its
+positive control, but not the companion node. The companion node becomes exact manifest
+contract `CI-XREPO-003` and runs only in Task 6 against the same exact, clean
+`STRATEGIES_REPO`/`STRATEGIES_COMMIT` authority as the release-lane checks. This is a
+classification change, not a skip or validator weakening.
+
+The accounting AST classifier may traverse the existing fixed
+`_boundary_auditor` bridge only when both source files and the literal target/symbols are
+hash-bound, the complete reachable graph is classified, and the only additional process
+records are exact read-only `git -C <repo-root> rev-parse --show-toplevel` and
+`git -C <repo-root> ls-files -z`. Every unresolved import, changed bridge, fallback,
+unknown helper, or unproved process remains unsafe.
+
 ## Canonical Recovery Authority
 
 ### Status and rationale
@@ -159,7 +192,8 @@ Until then, PLAN-T00 and all later migration tasks remain disabled.
 - `docs/superpowers/startup/subaccount-baseline-v2/INITIAL_EXECUTION_CHECKLIST.md` — implementation and stop-gate checklist.
 - `docs/superpowers/startup/subaccount-baseline-v2/RISK_SNAPSHOT.md` — risk, prohibitions, rollback, and residual blockers.
 
-**Authority inputs, preserve byte-for-byte after the lock-introducing commit:**
+**Authority inputs:** v1 bytes remain immutable in their bound Git objects; preserve the
+current bytes byte-for-byte after the v2 lock-transition commit:
 
 - `docs/superpowers/specs/2026-11-23-subaccount-baseline-v2-governance-amendment-design.md`
 - `docs/superpowers/plans/2026-11-22-subaccount-baseline-v2-qualification.md`
@@ -172,6 +206,8 @@ Until then, PLAN-T00 and all later migration tasks remain disabled.
 - `tests/test_b3_s2_build_anywhere.py` — assert the current hash-locked local-core install contract semantically rather than requiring the stale one-command spelling.
 - `README.md` — link every non-exempt committed Markdown document, including this canonical baseline-v2 document.
 - `tests/accounting/test_release_lane.py` — remove workstation paths only after the companion-repository gate supplies an exact remote revision and CI checkout path.
+- `tests/test_nt004_no_v1_imports.py` — remove fallback companion discovery and require
+  the exact clean companion checkout only after the same companion-repository gate.
 - The new startup records — transition entries and record checkpoints only with evidence hashes.
 
 **Never modify in this plan:** `docker-compose.yml`, runtime Python/JavaScript, Dockerfiles, shell release/build logic, migrations, strategy code, venue code, accounting logic, trading logic, or the preserved old authority branch.
@@ -281,6 +317,32 @@ merge introduction, a non-direct parent, or byte drift stops. Record the unique 
 and exact lock-byte SHA-256 in later startup evidence; never add the introducing commit
 to the lock itself.
 
+- [ ] **Step 3A: Install the authorized pre-freeze v2 authority transition**
+
+This step applies only to the authorized amendment recorded above. Preserve the exact v1
+lock through its introducing commit, blob, and byte SHA-256. Commit the amended design
+and plan together without the governance test or any corrective file. That documentation
+commit is the v2 `authority_source`; record its full commit and tree. Before the commit,
+require that its parent is the startup-record commit, that the current lock bytes still
+equal v1, and that the only tracked changes are the two authority documents.
+
+In the direct child, replace only the lock with canonical schema-v2 JSON. Its top-level
+fields are exactly `schema_version`, `lineage`, `runtime_authority`, `predecessor`,
+`github_main`, `deployed_anchor`, `authority_source`, `documents`,
+`final_changed_paths`, and `final_changed_paths_sha256`. `predecessor` contains exactly
+the v1 schema version, v1 authority-source commit/tree, v1 lock-introducing commit, v1
+lock blob, and prefixed v1 byte SHA-256. The v2 authority-source tuple names the preceding
+documentation commit. Recompute both document blobs and SHA-256 values from that commit.
+The sorted final path array is the Task-7 set plus
+`tests/test_nt004_no_v1_imports.py`; recompute its canonical compact-JSON digest.
+
+The lock-transition commit must have one parent equal to the v2 authority source and
+change only `BASELINE_V2_AUTHORITY_LOCK.json`. In the parent, the lock blob must equal
+the bound v1 blob; in the child, it must equal current v2 bytes. Governance tests must
+prove the original v1 direct-child introduction independently and identify exactly one
+v2 direct-child transition satisfying those predicates. A merge, extra path, different
+parent, predecessor drift, multiple candidate, or byte mismatch stops.
+
 - [ ] **Step 4: Create the evidence and secure pytest directories without exposing a broad target**
 
 Choose one unique UTC run ID. Resolve the absolute Git common directory first:
@@ -356,8 +418,8 @@ Redact credential-bearing URLs if any. Before the manifest exists, invoke the Ta
 - exact_deployed_anchor_commit/tree: ...
 - exact_canonical_recovery_origin/current_commits: ...
 - exact_authority_source_commit/tree: ...
-- authority_lock_introducing_commit: ...
-- authority_lock_sha256: ...
+- authority_lock_v1_introducing_commit/blob/sha256: ...
+- authority_lock_v2_transition_commit/blob/sha256: ...
 - amendment_design_path/sha256/blob: ...
 - canonical_plan_path/sha256/blob: ...
 - final_changed_paths_sha256: ...
@@ -573,6 +635,17 @@ EXPECTED_CONTRACTS = {
         ],
         "initial_disposition": "STOP_FOR_AMENDMENT",
     },
+    "CI-XREPO-003": {
+        "id": "CI-XREPO-003",
+        "command": "static:nt004-unpinned-companion-fallback",
+        "failed_predicate": "Companion NT004 scan uses an unpinned fallback without exact clean commit authority",
+        "affected_paths": ["tests/test_nt004_no_v1_imports.py"],
+        "allowed_paths": [
+            ".github/workflows/ci.yml",
+            "tests/test_nt004_no_v1_imports.py",
+        ],
+        "initial_disposition": "STOP_FOR_AMENDMENT",
+    },
 }
 EXPECTED_IDS = set(EXPECTED_CONTRACTS)
 FINAL_DISPOSITIONS = {"CORRECTED", "DEMONSTRABLY_IRRELEVANT"}
@@ -711,13 +784,15 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
 ~~~
 
 The literal `EXPECTED_CONTRACTS` mapping above is normative. Do not generate it from the
-manifest. Add authority tests in the same RED: recompute the lock's exact document
+manifest. Add authority tests in the same RED: recompute the v2 lock's exact document
 SHA-256 values and Git blob IDs from its authority-source commit; require its final path
-array and digest to equal the Task-7 literal; resolve exactly one direct-child,
-single-parent lock-introducing commit by path addition; require current lock bytes to
-equal that commit's blob; and reject zero/multiple candidates, a merge introduction,
-document drift, path drift, and digest drift. A manifest `contract_sha256` is only an
-additional corruption check and never substitutes for comparison to the literal mapping.
+array and digest to equal the Task-7 literal; independently verify the v1 direct-child
+path introduction and its exact bound bytes; resolve exactly one direct-child,
+single-parent v2 lock transition from those v1 bytes to current bytes; require that
+transition to change only the lock path; and reject zero/multiple candidates, a merge,
+document drift, predecessor drift, path drift, and digest drift. A manifest
+`contract_sha256` is only an additional corruption check and never substitutes for
+comparison to the literal mapping.
 
 - [ ] **Step 2: Run the focused RED**
 
@@ -733,7 +808,10 @@ Expected: FAIL because the manifest does not yet exist. Preserve the exact comma
 
 - [ ] **Step 3: Complete the pre-freeze static inventory**
 
-Do not run a phase wrapper in execution mode. First run the complete existing migration suite, both safe list-only accounting commands, and accounting collection:
+Do not run a phase wrapper in execution mode. First run the repository-local migration
+suite, both safe list-only accounting commands, and accounting collection. The NT004
+companion node is deliberately absent here because it is `CI-XREPO-003`; the local
+NT-V3 scan and positive control remain mandatory:
 
 ~~~bash
 source "${NTV3_BASELINE_PYTEST_ALLOCATOR:?}"
@@ -746,7 +824,8 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -q \
   tests/test_a6_a7_endpoints_ports.py tests/test_c_migrate_v2_data.py \
   tests/test_l_release_pipeline.py tests/test_e_ops_scripts.py \
   tests/test_h_schema_rollbacks.py tests/test_i_installer_and_docs.py \
-  tests/test_nt004_no_v1_imports.py
+  tests/test_nt004_no_v1_imports.py::test_nt004_no_new_v1_imports_in_ntv3 \
+  tests/test_nt004_no_v1_imports.py::test_nt004_has_teeth
 bash scripts/test-accounting-release.sh --list phase1
 bash scripts/test-accounting-release.sh --list phase2
 set -o pipefail
@@ -760,7 +839,11 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider --collect-only -
   tests/accounting/test_binance_income_identity_evidence.py
 ~~~
 
-Capture every result, not only the first failure. The expected migration failures are the three listed below. Any additional failure is an unplanned predicate and stops for plan amendment before the manifest or a corrective file is written.
+Capture every result, not only the first failure. The expected repository-local
+migration failures are the three listed below. Any additional failure is an unplanned
+predicate and stops for plan amendment before the manifest or a corrective file is
+written. The retained pre-amendment four-failure run is context evidence only; do not
+retry that unchanged command.
 
 Statically inspect every collected function in `tests/accounting/test_release_lane.py`.
 Build a same-module call graph from each test through every reachable helper and inspect
@@ -770,9 +853,17 @@ every reachable AST/source segment. Treat `subprocess.run`, `subprocess.Popen`,
 statically resolved to an approved read-only command. The only release-script argv
 forms eligible for approval are `test-accounting-release.sh --list <phase>` and
 `test-accounting-release.sh --check-planned <phase>`; dynamic argv is excluded. Reject
-Docker/Compose execution, wheel/image/build commands, network/venue commands, dynamic
-imports, shell strings, external helper calls with unproved effects, or any call graph
-whose safety cannot be proved.
+Docker/Compose execution, wheel/image/build commands, network/venue commands,
+unresolved dynamic imports, shell strings, external helper calls with unproved effects,
+or any call graph whose safety cannot be proved. The sole dynamic-import exception is
+the literal `_boundary_auditor` bridge to `tests/accounting/conftest.py`. It is eligible
+only when both source hashes, the literal path, and the literal auditor name
+(`audit_hard_do_not_create_registry` or `audit_accounting_reuse`) are bound; both
+modules' full reachable graphs are traversed; and its only process records resolve to
+exact read-only `git -C <repo-root> rev-parse --show-toplevel` or
+`git -C <repo-root> ls-files -z`. Reject a changed bridge, fallback traversal,
+unresolved symbol/value, additional import, or any other process form. Never special
+case a node ID to bypass graph classification.
 
 Explicitly exclude `test_ntcore_wheel_builder_isolates_parallel_exports` and the
 currently known phase execution-mode call sites near lines 1637, 1660, 2005, 2035,
@@ -815,7 +906,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider \
   tests/accounting/test_binance_income_identity_evidence.py
 ~~~
 
-- [ ] **Step 4: Reproduce all seven exact-baseline predicates before freezing**
+- [ ] **Step 4: Reproduce all eight exact-baseline predicates before freezing**
 
 Run the three focused migration failures individually. Reproduce `CI-SAFE-001` with the focused governance RED. Reproduce `CI-ACC-001` on the exact baseline without creating a path: call `_open_secure_directory(Path('/tmp/ntv3-baseline-v2-must-not-exist'), create=True, ...)` with the exception unhandled, require a nonzero status caused by `unsafe directory component`, and separately prove the candidate leaf still does not exist. This is new exact-baseline evidence; PR #149 is context only and is not accepted as the reproducer.
 
@@ -859,7 +950,9 @@ test ! -e "$UNSAFE_CANDIDATE"
 
 Expected: each pytest command and the Python unsafe-ancestor command exits nonzero for its named predicate; both `test ! -e` guards exit zero. If the candidate leaf already exists, stop without deleting it and select a new unique leaf name before the reproducer is recorded.
 
-Reproduce the two cross-repository failures with deterministic static/remote predicates, not with tests that may pass merely because an operator's local worktree happens to exist. First capture:
+Reproduce the three cross-repository failures with deterministic static/remote
+predicates, not with tests that may pass merely because an operator's local worktree
+happens to exist. First capture:
 
 The commands below define the exact argv/predicates, but their stdout/stderr must not
 stream. Execute them through the Task-1 capture-first sanitizer, emit only the safe
@@ -888,13 +981,31 @@ workflow = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
 assert "repository: neelmusic11/Nautilus_Strategies" in workflow
 assert "STRATEGIES_COMMIT" in workflow
 PY
+python3 - <<'PY'
+from pathlib import Path
+
+source = Path("tests/test_nt004_no_v1_imports.py").read_text(encoding="utf-8")
+assert 'Path("/home/neelesh/Nautilus_Strategies/strategies")' not in source
+assert 'REPO_ROOT.parent / "Nautilus_Strategies" / "strategies"' not in source
+assert "STRATEGIES_REPO" in source
+assert "STRATEGIES_COMMIT" in source
+PY
 ~~~
 
-Expected: `gh repo view` exits zero first, independently proving authenticated repository visibility. Each exact-ref API command then exits nonzero with a not-found classification; if repository visibility itself fails, stop for missing authority rather than misclassifying it as a missing ref. Run the two Python predicates independently even after the ref probes: the first exits nonzero because developer paths remain and the second exits nonzero because CI provisioning is absent. Retain separate command/output/status evidence for repository authorization, each missing ref, the developer-path predicate, and the workflow predicate; bind the relevant packet digests to the two cross-repository entries. Never use one failure to short-circuit another and never retry unchanged input.
+Expected: `gh repo view` exits zero first, independently proving authenticated
+repository visibility. Each exact-ref API command then exits nonzero with a not-found
+classification; if repository visibility itself fails, stop for missing authority rather
+than misclassifying it as a missing ref. Run all three Python predicates independently
+even after the ref probes: the release-lane developer-path predicate fails, the workflow
+provisioning predicate fails, and the NT004 predicate fails because fallback discovery
+remains and exact commit binding is absent. Retain separate command/output/status
+evidence for repository authorization, each missing ref, and every static predicate;
+bind their packet digests to the three cross-repository entries. Never use one failure
+to short-circuit another and never retry unchanged input.
 
 - [ ] **Step 5: Write and freeze the manifest**
 
-Use schema version 1 with the exact baseline tuple and these seven entries:
+Use schema version 1 with the exact baseline tuple and these eight entries:
 
 | ID | Predicate | Initial disposition | Allowed paths |
 |---|---|---|---|
@@ -905,6 +1016,7 @@ Use schema version 1 with the exact baseline tuple and these seven entries:
 | `CI-ACC-001` | Hosted pytest ancestry is world-writable | `CORRECT_IN_SCOPE` | `.github/workflows/ci.yml`, `tests/test_subaccount_baseline_v2_governance.py` |
 | `CI-XREPO-001` | Task 4.4 dereferences an operator-specific Strategies worktree | `STOP_FOR_AMENDMENT` | `tests/accounting/test_release_lane.py`, `.github/workflows/ci.yml` |
 | `CI-XREPO-002` | Task 4.7 dereferences private unpushed Strategies revisions | `STOP_FOR_AMENDMENT` | `tests/accounting/test_release_lane.py`, `.github/workflows/ci.yml` |
+| `CI-XREPO-003` | Companion NT004 scan uses an unpinned fallback without exact clean commit authority | `STOP_FOR_AMENDMENT` | `tests/test_nt004_no_v1_imports.py`, `.github/workflows/ci.yml` |
 
 The manifest top level contains exactly `schema_version`, `frozen`, `baseline`,
 `evidence_run_id`, `safe_nodeids_sha256`, `ast_inventory_path`,
@@ -916,7 +1028,7 @@ Each entry contains exactly `id`, exact `command`, `failed_predicate`,
 fields, and `contract_sha256`. The contract digest is SHA-256 over canonical sorted
 compact JSON containing only `id`, `command`, `failed_predicate`, `affected_paths`,
 and `allowed_paths`. It prevents later scope narrowing. IDs and path arrays are sorted
-and unique; IDs are exactly the seven above; every immutable value and initial
+and unique; IDs are exactly the eight above; every immutable value and initial
 disposition equals the literal `EXPECTED_CONTRACTS` mapping; `resolution` and both
 GREEN path/digest fields are empty strings and `green_exit_status` is null; all digests match
 `sha256:[0-9a-f]{64}`. Bind the safe-node file and call-graph inventory digests at the
@@ -926,7 +1038,7 @@ corrective source, test, or workflow edit.
 Create `BASELINE_V2_MAIN_PUSH_MARKER.json` at the same boundary as canonical sorted,
 two-space-indented JSON with one trailing newline and exactly these fields:
 `schema_version` (`2`), `lineage`, `runtime_authority` (`false`), exact deployed-anchor
-commit/tree, authority-source commit/tree, authority-lock-introducing commit,
+commit/tree, authority-source commit/tree, authority-lock-transition commit,
 authority-lock byte SHA-256, amendment-design path/SHA-256/blob, canonical-plan
 path/SHA-256/blob, and final-changed-path SHA-256. Every nonliteral value is copied from
 or recomputed against the anchored authority lock; no historical `design_commit` field
@@ -1027,7 +1139,7 @@ The sole `static` event is an internal pull request to `main` for which all of t
 proven: base SHA equals the authority lock's exact GitHub-main commit; head ref is
 `codex/subaccount-baseline-v2`; head repository is this repository; base is an ancestor
 of head and their merge base is exactly the locked base; deployed anchor,
-authority-source commit, and uniquely derived lock-introducing commit are ancestors of
+authority-source commit, and uniquely derived current lock-transition commit are ancestors of
 head; lock, design, plan, marker, manifest immutable projection, safe-node allowlist,
 and deterministic in-memory AST inventory recomputation match their anchors; and `deployed-anchor...head` equals the lock's
 exact post-deployed qualification changed-path set with no prohibited runtime, migration, Dockerfile, compose,
@@ -1129,7 +1241,8 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider \
   tests/test_e_ops_scripts.py \
   tests/test_h_schema_rollbacks.py \
   tests/test_i_installer_and_docs.py \
-  tests/test_nt004_no_v1_imports.py
+  tests/test_nt004_no_v1_imports.py::test_nt004_no_new_v1_imports_in_ntv3 \
+  tests/test_nt004_no_v1_imports.py::test_nt004_has_teeth
 ~~~
 
 In `accounting-contract`, add:
@@ -1338,7 +1451,8 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -q \
   tests/test_e_ops_scripts.py \
   tests/test_h_schema_rollbacks.py \
   tests/test_i_installer_and_docs.py \
-  tests/test_nt004_no_v1_imports.py
+  tests/test_nt004_no_v1_imports.py::test_nt004_no_new_v1_imports_in_ntv3 \
+  tests/test_nt004_no_v1_imports.py::test_nt004_has_teeth
 ~~~
 
 Expected: PASS except existing environment-dependent skips. `docker compose config` may run; no build, pull, start, stop, or removal may occur.
@@ -1403,6 +1517,7 @@ git commit -m "ci(security): provision private accounting test paths"
 
 - Potentially modify after authorization: `.github/workflows/ci.yml`
 - Potentially modify after authorization: `tests/accounting/test_release_lane.py`
+- Potentially modify after authorization: `tests/test_nt004_no_v1_imports.py`
 - Modify after resolution: the failure manifest
 
 - [ ] **Step 1: Recheck remote availability without mutation or raw output**
@@ -1436,14 +1551,24 @@ Option 1 is recommended because it preserves executable cross-repository verific
 - [ ] **Step 3: After authorization, write RED portability tests**
 
 Require `STRATEGIES_REPO` and `STRATEGIES_COMMIT`, reject missing/mismatched/dirty revisions, and contain no `/home/neelesh` or `.config/superpowers/worktrees` token. The test fails until CI checks out the exact authorized commit.
+Apply the same authority to the companion NT004 node. Remove its sibling and
+operator-specific fallbacks and its loud skip; missing authority fails. The scan still
+uses the existing NT004 implementation and exclusions unchanged.
 
 - [ ] **Step 4: Provision the exact read-only checkout in CI**
 
 Remeasure the companion checkout parent filesystem and include a conservative clone peak first. Use `actions/checkout@v4` with `repository: neelmusic11/Nautilus_Strategies`, exact full commit in `ref`, relative `path`, `persist-credentials: false`, and only the approved read credential. Export `STRATEGIES_REPO` and `STRATEGIES_COMMIT`. Never select a moving branch or local path.
+Place the checkout and the five exact companion node invocations only in the static
+`accounting-contract` route, after its dependency, storage, and binary-dependency gates.
+The ordinary route remains byte-for-byte unchanged. Hosted execution uses the same
+run/attempt-scoped secure pytest allocator and never runs the whole release-lane file.
 
 - [ ] **Step 5: Replace hard-coded paths with the declared fixture**
 
 In `tests/accounting/test_release_lane.py`, resolve from `STRATEGIES_REPO`, assert exact `HEAD == STRATEGIES_COMMIT`, assert clean state, then perform existing hash/identity assertions. Missing inputs fail loudly; they never skip.
+In `tests/test_nt004_no_v1_imports.py`, resolve only
+`$STRATEGIES_REPO/strategies`, prove the same exact HEAD and clean state before scanning,
+and remove every implicit fallback. Do not add an exemption or alter offender detection.
 
 - [ ] **Step 6: Run focused GREEN and commit**
 
@@ -1465,13 +1590,15 @@ PYTHONDONTWRITEBYTECODE=1 STRATEGIES_REPO="$STRATEGIES_REPO" \
   tests/accounting/test_release_lane.py::test_phase4_task44_manifest_records_every_changed_source \
   tests/accounting/test_release_lane.py::test_phase4_task44_checkpoint_accepts_final_source_manifests \
   tests/accounting/test_release_lane.py::test_task47_demo_reset_packet_binds_six_strategy_identities_and_overlays \
-  tests/accounting/test_release_lane.py::test_task47_futures_ceiling_matches_reviewed_regime_sources
+  tests/accounting/test_release_lane.py::test_task47_futures_ceiling_matches_reviewed_regime_sources \
+  tests/test_nt004_no_v1_imports.py::test_nt004_no_new_v1_imports_in_ns_strategies
 ~~~
 
-Expected: PASS. Transition both cross-repository entries to `CORRECTED`.
+Expected: PASS. Transition all three cross-repository entries to `CORRECTED`.
 
 ~~~bash
 git add .github/workflows/ci.yml tests/accounting/test_release_lane.py \
+  tests/test_nt004_no_v1_imports.py \
   docs/superpowers/startup/subaccount-baseline-v2/FAILURE_SCOPE_MANIFEST.json
 git commit -m "test(portability): pin companion strategy contracts"
 ~~~
@@ -1525,7 +1652,7 @@ set -o pipefail
 for file in scripts/*.sh installer/*.sh; do bash -n "$file"; done
 ruff check --no-cache tests/test_subaccount_baseline_v2_governance.py \
   tests/test_s1_strategy_plugin_layout.py tests/test_b3_s2_build_anywhere.py \
-  tests/accounting/test_release_lane.py
+  tests/accounting/test_release_lane.py tests/test_nt004_no_v1_imports.py
 python3 - <<'PY'
 import ast
 from pathlib import Path
@@ -1534,6 +1661,7 @@ for name in (
     'tests/test_s1_strategy_plugin_layout.py',
     'tests/test_b3_s2_build_anywhere.py',
     'tests/accounting/test_release_lane.py',
+    'tests/test_nt004_no_v1_imports.py',
 ):
     ast.parse(Path(name).read_text(encoding='utf-8'), filename=name)
 print('syntax=PASS')
@@ -1566,6 +1694,7 @@ expected = {
     "tests/test_b3_s2_build_anywhere.py",
     "tests/test_s1_strategy_plugin_layout.py",
     "tests/test_subaccount_baseline_v2_governance.py",
+    "tests/test_nt004_no_v1_imports.py",
 }
 actual = set(subprocess.run(
     ["git", "diff", "--name-only", f"{anchor}...HEAD"],
@@ -1577,7 +1706,8 @@ PY
 ~~~
 
 Run the governance tests that recompute the authority-source tree, both document hashes
-and Git blobs, authority-lock bytes, unique direct-child lock-introducing commit, marker
+and Git blobs, v1 predecessor bytes and introduction, current authority-lock bytes,
+unique direct-child v2 lock-transition commit, marker
 projection, manifest introducing-state constants, current immutable projection, and the
 exact final path digest. Run the classifier event-matrix suite twice in fresh processes
 and require byte-identical result digests. Zero/multiple lock anchors, incomplete event

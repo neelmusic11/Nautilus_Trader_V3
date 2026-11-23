@@ -9,6 +9,15 @@ SHA-256 `a8beafeae2a5c7997b216ae129f239ca79d753907021b9a408cfbdd86bcc6d1e`.
 The canonical plan remains the sole executable task sequence; this amendment defines
 the requirements that the plan must implement.
 
+The authorized pre-freeze v2 authority transition also resolves two predicates found
+only after the first RED inventory: the repository-local migration command selected an
+unpinned operator checkout through the companion NT004 fallback, and the static
+accounting classifier's blanket dynamic-import prohibition contradicted three required
+source/schema tests that use one fixed `tests/accounting/conftest.py` bridge. Authority
+lock v1 remains an immutable predecessor. A new documentation-source commit followed
+by a single-purpose direct-child lock-transition commit installs authority lock v2;
+neither commit discards, rewrites, or retroactively edits v1.
+
 The amendment is documentation and governance work only. It authorizes no image,
 wheel, container, frontend, release, accounting compatibility, venue, runtime,
 deployment, migration, or trading action. The deployed system and its supported data
@@ -31,7 +40,13 @@ fully enforce its own fail-closed claims:
 6. the repository cannot currently enforce branch protection or required checks on its
    private-repository plan, while merge, squash, and rebase methods are enabled; and
 7. the wording that every post-deployment change follows the failure manifest conflicts
-   with the necessary governance-document bootstrap.
+   with the necessary governance-document bootstrap;
+8. `tests/test_nt004_no_v1_imports.py` can silently select an unpinned sibling or
+   operator-specific companion checkout, so a repository-local inventory can vary with
+   unrelated workstation state; and
+9. the static classifier requires three source/schema tests that traverse a fixed
+   `importlib` bridge while the prior wording rejects every dynamic import, making the
+   mandated allowlist internally unsatisfiable.
 
 ## Goals
 
@@ -42,9 +57,15 @@ fully enforce its own fail-closed claims:
 - Make classifier failure, missing output, skipped prerequisites, and ambiguous events
   produce failed existing check names rather than skipped-success conclusions.
 - Select the reduced static route only for the exact reviewed baseline change.
-- Prove the initial failure manifest matches the seven normative contracts before its
+- Prove the initial failure manifest matches the eight normative contracts before its
   immutable projection is anchored.
 - Prevent credential-bearing values from reaching terminal output or accepted evidence.
+- Preserve authority lock v1 by exact commit, blob, and SHA-256 while installing one
+  content-addressed v2 successor with an auditable direct-parent transition.
+- Separate the always-local NT004 scan and positive control from the companion NT004
+  scan; run the latter only against the exact clean companion commit authorized later.
+- Permit only the fixed, hash-bound accounting `conftest.py` bridge and continue to
+  reject unresolved imports, unknown helpers, and unproved process effects.
 - Represent GitHub enforcement capability truthfully and stop before merge when the
   platform cannot enforce the required policy.
 - Keep the qualification static-only and preserve the existing no-runtime boundary.
@@ -57,19 +78,26 @@ fully enforce its own fail-closed claims:
   Playwright, npm, or frontend build.
 - No branch-protection purchase, repository visibility change, permission change,
   merge, or ready-for-review transition.
-- No correction of the seven baseline failures in this design amendment itself.
+- No correction of the eight baseline failures in this design amendment itself.
 
 ## Amendment architecture
 
 ### 1. Content-addressed authority lock
 
-Qualification introduces
+Qualification introduced
 `docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_AUTHORITY_LOCK.json`
-before any RED execution or corrective edit. The lock contains exactly:
+before any RED execution or corrective edit. Authority lock v1 is preserved at
+introducing commit `35c59cc46d4f3d1fec801e1a74c4fa7e5b091fa6`, blob
+`eda3aa77ac6b1ee41076ae8627f7db8d73d56b62`, and byte SHA-256
+`e3bb954fca9326bf3510dd8dfebd546d6bf6f3e843437723730a6bbcbd6a505d`.
 
-- `schema_version` equal to `1`;
+The authorized successor lock contains exactly:
+
+- `schema_version` equal to `2`;
 - `lineage` equal to `codex/subaccount-baseline-v2`;
 - `runtime_authority` equal to `false`;
+- a `predecessor` object containing the exact v1 schema version, authority-source
+  commit/tree, lock-introducing commit, lock blob, and prefixed byte SHA-256 above;
 - exact GitHub-main and deployed-anchor commit/tree tuples;
 - the authority-source commit and tree that contain the reviewed amendment design and
   canonical plan;
@@ -78,21 +106,20 @@ before any RED execution or corrective edit. The lock contains exactly:
   locked deployed anchor, not the much larger recovered `main..deployed` range) and its
   canonical SHA-256 digest.
 
-The authority-source commit is the reviewed documentation commit immediately preceding
-the lock-introducing commit. The lock never claims to contain its own commit ID. Starting
-from the current qualification head, the anchor resolver must enumerate the ancestry
-path from the locked authority-source commit, select commits for which the lock path is
-absent from the sole parent and present in the commit, and require exactly one candidate.
-That candidate must have exactly one parent, its parent must be the authority-source
-commit, and its lock blob must equal the current lock blob. Zero candidates, multiple
-candidates, a merge introduction, a non-direct parent, or differing bytes is a hard
-failure. The unique introducing commit is recorded in the startup record and used as the
-immutable external anchor. Governance tests load the original lock with
-`git show <lock-introducing-commit>:<path>`, require current bytes to match, recompute
-both document hashes and blob IDs, and require the authority-source commit/tree to
-match the lock.
+The v2 authority-source commit is the reviewed documentation commit immediately
+preceding the lock-transition commit. In that source commit the lock path must still
+contain the exact v1 bytes. The v2 transition commit must have exactly one parent, that
+parent must be the v2 authority-source commit, and it may change only the lock path. Its
+lock blob must equal the current lock blob. The anchor resolver enumerates the ancestry
+path from the v2 authority-source commit, selects the commit whose sole parent's lock
+blob equals the bound v1 blob and whose own lock blob equals the current v2 blob, and
+requires exactly one candidate. Zero candidates, multiple candidates, a merge, a
+non-direct parent, an additional changed path, or differing bytes is a hard failure.
+Governance tests also load v1 with `git show <v1-introducing-commit>:<path>`, verify its
+blob and byte digest, and prove the original v1 direct-child introduction from its own
+authority source. The lock never claims to contain its own v2 transition commit ID.
 
-The future main-push marker copies the authority-source tuple, lock-introducing commit,
+The future main-push marker copies the authority-source tuple, current lock-transition commit,
 lock digest, both document digests, and changed-path digest. A copied or regenerated
 marker whose values differ from the anchored lock is invalid.
 
@@ -108,7 +135,7 @@ A baseline pull request is `static` only when all of these predicates hold:
 - base SHA is the locked GitHub-main commit;
 - head ref is exactly `codex/subaccount-baseline-v2`;
 - base is an ancestor of head and their merge base is exactly the locked base;
-- deployed anchor, authority-source commit, and lock-introducing commit are ancestors
+- deployed anchor, authority-source commit, and current lock-transition commit are ancestors
   of head;
 - current authority lock, amendment design, canonical plan, marker, manifest immutable
   projection, safe-node allowlist, and AST inventory match their anchors; and
@@ -191,16 +218,41 @@ computed from the manifest itself is not sufficient.
 
 Initial-state tests load the manifest from its introducing commit and require:
 
-- the exact seven contracts in sorted order;
+- the exact eight contracts in sorted order;
 - `CORRECT_IN_SCOPE` for the five repository-local entries;
-- `STOP_FOR_AMENDMENT` for the two companion-repository entries; and
+- `STOP_FOR_AMENDMENT` for the three companion-repository entries; and
 - empty resolution and GREEN evidence fields.
 
 Current-state tests separately permit only `disposition`, `resolution`,
 `green_exit_status`, `green_evidence_path`, and `green_sha256` to transition. Every other
 field, entry order, and initial value remains protected by the introducing-commit anchor.
 
-### 6. Pre-output sanitation and no-echo scanning
+`CI-XREPO-003` records the deterministic defect in the companion NT004 gate: the test
+can select a sibling or operator-specific directory without an exact Git commit or clean
+checkout proof. Phase-A repository-local inventory runs only
+`test_nt004_no_new_v1_imports_in_ntv3` and `test_nt004_has_teeth`. The companion node is
+not skipped or weakened; Task 6 runs it against the same exact `STRATEGIES_REPO` and
+`STRATEGIES_COMMIT` authority used by the other companion checks. Its correction removes
+all fallback discovery, fails loudly on absent/mismatched/dirty authority, and leaves the
+NT004 detection rules unchanged.
+
+### 6. Deterministic accounting classifier bridge
+
+The static classifier rejects unresolved imports and every dynamic import except one
+closed bridge already present in `tests/accounting/test_release_lane.py`:
+`_boundary_auditor` may load only `tests/accounting/conftest.py` through the literal
+`importlib.util.spec_from_file_location` / `module_from_spec` / `exec_module` sequence.
+Approval requires exact source hashes for both files, the literal target path, a literal
+auditor name in `{audit_hard_do_not_create_registry, audit_accounting_reuse}`, traversal
+of both modules' reachable call graphs, and constant resolution of every process record.
+The only extra process argv forms permitted through that bridge are exact read-only
+`git -C <repo-root> rev-parse --show-toplevel` and
+`git -C <repo-root> ls-files -z`. A changed bridge, unknown symbol, unresolved value,
+fallback filesystem walk, additional import, shell string, environment-dependent argv,
+or other process API is unsafe. This is a semantic classifier rule, not a node-ID
+exception.
+
+### 7. Pre-output sanitation and no-echo scanning
 
 No command that can expose credentials may stream raw stdout, stderr, shell tracing, or
 exception text to the terminal. Such commands run with tracing disabled and stdout and
@@ -233,7 +285,7 @@ and blocks acceptance without printing the matching value. Both successful and f
 command captures are scanned before any content is displayed; accepted evidence is
 scanned again before it is referenced by a tracked record.
 
-### 7. Bootstrap and manifest wording
+### 8. Bootstrap and manifest wording
 
 The manifest boundary applies to corrective source, test, workflow, and operational
 documentation changes. The reviewed amendment design, canonical plan, authority lock,
