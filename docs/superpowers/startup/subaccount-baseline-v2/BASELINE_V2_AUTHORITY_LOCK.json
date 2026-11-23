@@ -1,7 +1,7 @@
 {
   "authority_source": {
-    "commit": "46a279490318178c4cf43f28e1a178bf6ec2260e",
-    "tree": "be0d5c2bd4ccf60d40f720b1bb6ccde710da4585"
+    "commit": "49604bcd3268804422c4be0bc523b740eae97381",
+    "tree": "10acb6d7f3a8e3a058ccbd2584600fedc8a4128b"
   },
   "deployed_anchor": {
     "commit": "4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6",
@@ -9,14 +9,14 @@
   },
   "documents": [
     {
-      "blob": "b364aaf89762e6e2425219ac6f9e052216187dc0",
+      "blob": "35cd4c3995f569def59f4b8fb9ce35b1454dc737",
       "path": "docs/superpowers/plans/2026-11-22-subaccount-baseline-v2-qualification.md",
-      "sha256": "sha256:181b50523d61341d921e255e3477beb80d901c5ed457cdf1de2294130341488d"
+      "sha256": "sha256:fb337f06a617e1f4e68e63fe2908074cb8a230d5fbd0609e09b484984b22b8ff"
     },
     {
-      "blob": "61ab919d5f1840ff9932c6e3c66b8472cc6e2b39",
+      "blob": "26d24bbb4380809d29b368f255e792582dda10be",
       "path": "docs/superpowers/specs/2026-11-23-subaccount-baseline-v2-governance-amendment-design.md",
-      "sha256": "sha256:06b77e7e125e4c8b53009b11827ffc8d0aad37110c747b971a3397fcb7edc433"
+      "sha256": "sha256:4f784cedc8ebb61809619597cdad6f0784248e354f3f0ebdf9bfd9a32f7ea37d"
     }
   ],
   "final_changed_paths": [
@@ -44,15 +44,15 @@
   },
   "lineage": "codex/subaccount-baseline-v2",
   "predecessor": {
-    "authority_lock_blob": "eda3aa77ac6b1ee41076ae8627f7db8d73d56b62",
-    "authority_lock_introducing_commit": "35c59cc46d4f3d1fec801e1a74c4fa7e5b091fa6",
-    "authority_lock_sha256": "sha256:e3bb954fca9326bf3510dd8dfebd546d6bf6f3e843437723730a6bbcbd6a505d",
+    "authority_lock_blob": "16f0e3298c1753ff2508c9ce2cfad0940ee64c43",
+    "authority_lock_sha256": "sha256:a08a301c320cc48583561f55a54b6f5b9043d7d4c4d0a7dc75a34b94ff2aa384",
+    "authority_lock_transition_commit": "e604fe9c34972f86f36c3407c55e8b68d319a78b",
     "authority_source": {
-      "commit": "ea5118b0d38b4d88254f01f9fc71691d36202779",
-      "tree": "a4830f7d4772d172a6e5a75868bd99d9b01c18b9"
+      "commit": "46a279490318178c4cf43f28e1a178bf6ec2260e",
+      "tree": "be0d5c2bd4ccf60d40f720b1bb6ccde710da4585"
     },
-    "schema_version": 1
+    "schema_version": 2
   },
   "runtime_authority": false,
-  "schema_version": 2
+  "schema_version": 3
 }
