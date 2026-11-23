@@ -1483,9 +1483,11 @@ def test_companion_portability_sources_require_exact_clean_authority() -> None:
     nt004_source = (ROOT / "tests/test_nt004_no_v1_imports.py").read_text(
         encoding="utf-8"
     )
+    home_specific = "/home" + "/neelesh"
+    worktree_specific = ".config/" + "superpowers/worktrees"
     for source in (release_source, nt004_source):
-        assert "/home/neelesh" not in source
-        assert ".config/superpowers/worktrees" not in source
+        assert home_specific not in source
+        assert worktree_specific not in source
         assert 'os.environ["STRATEGIES_REPO"]' in source
         assert 'os.environ["STRATEGIES_COMMIT"]' in source
         assert "rev-parse" in source
