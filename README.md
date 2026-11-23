@@ -386,9 +386,14 @@ PostgreSQL NOTIFY. See [docs/SDK_INTEGRATION.md](docs/SDK_INTEGRATION.md).
 ## Automate with the Python SDK
 
 ```python
+import os
+
 from nui.sdk.client import NTClient
 
-client = NTClient(base_url="http://localhost:8095", password="your_password")
+client = NTClient(
+    base_url="http://localhost:8095",
+    password=(os.environ["NUI_PASSWORD"]),
+)
 
 strategies = client.list_strategies()
 trades = client.get_trades("my_strategy-001")
