@@ -18,16 +18,16 @@
       ],
       "command": "python:secure-directory-world-writable-ancestor-reproducer",
       "contract_sha256": "sha256:d2eb7874e48a18e0f8d7b3d6347250658943ed235174c1967da1cea2e22e91b0",
-      "disposition": "CORRECT_IN_SCOPE",
+      "disposition": "CORRECTED",
       "failed_predicate": "Hosted pytest ancestry is world-writable",
-      "green_evidence_path": "",
-      "green_exit_status": null,
-      "green_sha256": "",
+      "green_evidence_path": "ci-acc-001-green.txt",
+      "green_exit_status": 0,
+      "green_sha256": "sha256:9633e23fd617fbc93fd6682bd90d28e8fb598ff42112b764ce905f03f16bf746",
       "id": "CI-ACC-001",
       "red_evidence_path": "ci-acc-001-red.txt",
       "red_exit_status": 1,
       "red_sha256": "sha256:2a53713e72ccf6fae28e8d87a66bad78fabc68ac3de548f9af7086d44b69dc1c",
-      "resolution": ""
+      "resolution": "The static accounting job creates and validates a run-specific 0700 retained parent plus a fresh 0700 pytest child outside world-writable ancestry. The unchanged production validator passed all 88 evidence-path tests; private workflow diff evidence ci-acc-001-workflow-diff.patch is bound by sha256:210814ba72a15d9ae46ef307f08dc4bce6ef31a584db3b533d7bd8c364375de6."
     },
     {
       "affected_paths": [
