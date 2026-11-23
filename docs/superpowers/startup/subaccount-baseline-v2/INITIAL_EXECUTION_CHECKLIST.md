@@ -10,23 +10,25 @@
 - [x] Branch protection and ruleset capability are recorded as unavailable.
 - [x] All affected filesystems exceed the 10 GiB projected-free threshold.
 - [x] Docker and Git retained-object inventories were captured read-only.
-- [x] Authority lock was independently verified and committed as a direct child of its source.
+- [x] Schema-v8 authority lock was independently verified and committed as a lock-only direct child of its source.
 - [x] Evidence and secure pytest roots are unique, retained, non-symlink mode-`0700` directories.
 - [x] The per-invocation pytest allocator is mode `0600`, hashed, scanned, and validated.
 
 ## Qualification sequence
 
-- [ ] Write governance RED tests before corrective implementation.
-- [ ] Run the full pre-freeze static inventory and retain every result.
-- [ ] Reproduce all seven exact-baseline predicates without retrying unchanged inputs.
-- [ ] Freeze the manifest, safe-node allowlist, AST inventory, and immutable main-push marker.
-- [ ] Anchor immutable manifest fields to the introducing Git object.
-- [ ] Implement the fail-closed static CI route under `CI-SAFE-001`.
-- [ ] Correct only the three repository-local migration contracts.
-- [ ] Prove secure hosted-test-root provisioning.
-- [ ] Stop at the private companion-repository authority gate if exact refs/read authority remain unavailable.
-- [ ] Run accepted static GREEN, adversarial, syntax, lint, scope, secret, migration, and evidence checks.
-- [ ] Obtain sequential architecture/specification and code/test/safety reviews.
+- [x] Write governance RED tests before corrective implementation.
+- [x] Run the full pre-freeze static inventory and retain every result.
+- [x] Reproduce all seven exact-baseline predicates without retrying unchanged inputs.
+- [x] Freeze the manifest, safe-node allowlist, AST inventory, and immutable main-push marker.
+- [x] Anchor immutable manifest fields to the introducing Git object.
+- [x] Implement the fail-closed static CI route under `CI-SAFE-001`.
+- [x] Correct only the three repository-local migration contracts.
+- [x] Prove secure hosted-test-root provisioning.
+- [x] Resolve the private companion gate through the authorized two-path S99 amendment and exact schema-v8 commit/tree.
+- [x] Preserve legacy S99 lifecycle logging and the effective `0.08` daily-kill threshold under an import-free AST contract.
+- [x] Run accepted static GREEN, adversarial, syntax, lint, scope, secret, migration, and evidence checks.
+- [x] Execute the embedded classifier and prove the reserved PR is static while a marker-changing main push blocks.
+- [x] Obtain sequential architecture/specification and code/test/safety reviews on the final pre-record checkpoint.
 - [ ] Push only after a clean final checkpoint and open one draft baseline-v2 PR.
 
 ## Prohibited throughout this plan
