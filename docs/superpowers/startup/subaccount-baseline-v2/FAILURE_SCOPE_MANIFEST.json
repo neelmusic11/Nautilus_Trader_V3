@@ -1,0 +1,184 @@
+{
+  "ast_inventory_path": "accounting_static_ast_inventory.json",
+  "ast_inventory_sha256": "sha256:bc2d9619d5e15ed69ae1b364caef7d79ad9d70b3fb369527c0d9639726d86554",
+  "baseline": {
+    "deployed_commit": "4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6",
+    "deployed_tree": "8e30117f9974fb59b35c587cd131dcca64252c17",
+    "main_commit": "82c903c940788573a5a4fbfd79d31b1a532bffe2",
+    "main_tree": "ef639624f19466d796faf17327d0e8162ef1d032"
+  },
+  "entries": [
+    {
+      "affected_paths": [
+        "scripts/capture_binance_income_identity_evidence.py"
+      ],
+      "allowed_paths": [
+        ".github/workflows/ci.yml",
+        "tests/test_subaccount_baseline_v2_governance.py"
+      ],
+      "command": "python:secure-directory-world-writable-ancestor-reproducer",
+      "contract_sha256": "sha256:d2eb7874e48a18e0f8d7b3d6347250658943ed235174c1967da1cea2e22e91b0",
+      "disposition": "CORRECT_IN_SCOPE",
+      "failed_predicate": "Hosted pytest ancestry is world-writable",
+      "green_evidence_path": "",
+      "green_exit_status": null,
+      "green_sha256": "",
+      "id": "CI-ACC-001",
+      "red_evidence_path": "ci-acc-001-red.txt",
+      "red_exit_status": 1,
+      "red_sha256": "sha256:2a53713e72ccf6fae28e8d87a66bad78fabc68ac3de548f9af7086d44b69dc1c",
+      "resolution": ""
+    },
+    {
+      "affected_paths": [
+        "tests/test_s1_strategy_plugin_layout.py"
+      ],
+      "allowed_paths": [
+        "tests/test_s1_strategy_plugin_layout.py"
+      ],
+      "command": "pytest:tests/test_s1_strategy_plugin_layout.py::test_compose_has_no_strategy_services",
+      "contract_sha256": "sha256:7a71b9bc3ff13903a02f157c468e9beb56475e9205e3dd4295cca529f46e09d8",
+      "disposition": "CORRECT_IN_SCOPE",
+      "failed_predicate": "Spot coordinator absent from exact platform set",
+      "green_evidence_path": "",
+      "green_exit_status": null,
+      "green_sha256": "",
+      "id": "CI-MIG-001",
+      "red_evidence_path": "ci-mig-001-red.txt",
+      "red_exit_status": 1,
+      "red_sha256": "sha256:49901803697393237683a1bc6b39675684e1cc0dd09807dbadf9cd040c0b65cc",
+      "resolution": ""
+    },
+    {
+      "affected_paths": [
+        "tests/test_b3_s2_build_anywhere.py"
+      ],
+      "allowed_paths": [
+        "tests/test_b3_s2_build_anywhere.py"
+      ],
+      "command": "pytest:tests/test_b3_s2_build_anywhere.py::test_s2_runner_defaults_to_local_nt_core_build",
+      "contract_sha256": "sha256:e8dbfe63942d046aa02199e0861211aa87d0d066abe599c700253d584d31cd78",
+      "disposition": "CORRECT_IN_SCOPE",
+      "failed_predicate": "Stale one-command pip assertion rejects hash-locked local build",
+      "green_evidence_path": "",
+      "green_exit_status": null,
+      "green_sha256": "",
+      "id": "CI-MIG-002",
+      "red_evidence_path": "ci-mig-002-red.txt",
+      "red_exit_status": 1,
+      "red_sha256": "sha256:c2197aaddb1724f9412674e69cc28c464f0a92e3903ae4bcc6a69aa98f194589",
+      "resolution": ""
+    },
+    {
+      "affected_paths": [
+        "README.md"
+      ],
+      "allowed_paths": [
+        "README.md"
+      ],
+      "command": "pytest:tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme",
+      "contract_sha256": "sha256:738e0bd51fc6ce4fe800ddfd8cf72b72f8557fec2d9f882c2fc2022740cb37ea",
+      "disposition": "CORRECT_IN_SCOPE",
+      "failed_predicate": "Non-exempt Markdown is not linked in README",
+      "green_evidence_path": "",
+      "green_exit_status": null,
+      "green_sha256": "",
+      "id": "CI-MIG-003",
+      "red_evidence_path": "ci-mig-003-red.txt",
+      "red_exit_status": 1,
+      "red_sha256": "sha256:9c87d277b462b7b848bdb4a5c4e3f88043d80272fa37d3499d3421501f73eb42",
+      "resolution": ""
+    },
+    {
+      "affected_paths": [
+        ".github/workflows/ci.yml"
+      ],
+      "allowed_paths": [
+        ".github/workflows/ci.yml",
+        "docs/superpowers/startup/subaccount-baseline-v2/ACCOUNTING_STATIC_NODEIDS.txt",
+        "docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_MAIN_PUSH_MARKER.json",
+        "tests/test_subaccount_baseline_v2_governance.py"
+      ],
+      "command": "pytest:tests/test_subaccount_baseline_v2_governance.py::test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked",
+      "contract_sha256": "sha256:3ff67e1cdd9b70576015a8b99b85d16f6816d8548fba395d7d08e22d33168eff",
+      "disposition": "CORRECT_IN_SCOPE",
+      "failed_predicate": "Baseline PR can reach build, container, wheel, or release commands or a candidate first-main push is not blocked",
+      "green_evidence_path": "",
+      "green_exit_status": null,
+      "green_sha256": "",
+      "id": "CI-SAFE-001",
+      "red_evidence_path": "ci-safe-001-red.txt",
+      "red_exit_status": 1,
+      "red_sha256": "sha256:f178a8cb5e12652966712f3540cfc7df9f8c492bea523c2b29ed4e7fa52cca11",
+      "resolution": ""
+    },
+    {
+      "affected_paths": [
+        "tests/accounting/test_release_lane.py"
+      ],
+      "allowed_paths": [
+        ".github/workflows/ci.yml",
+        "tests/accounting/test_release_lane.py"
+      ],
+      "command": "static:release-lane-operator-specific-strategies-path",
+      "contract_sha256": "sha256:25f7c55c3cdcdae81ab375023a4eb0cb6f0f88167d2c6397a3b9f172f5587838",
+      "disposition": "STOP_FOR_AMENDMENT",
+      "failed_predicate": "Task 4.4 dereferences an operator-specific Strategies worktree",
+      "green_evidence_path": "",
+      "green_exit_status": null,
+      "green_sha256": "",
+      "id": "CI-XREPO-001",
+      "red_evidence_path": "ci-xrepo-001-red.txt",
+      "red_exit_status": 1,
+      "red_sha256": "sha256:1922032a41f15c2f464be29de08f4169ff7ffae469844039ff1cad41ef776372",
+      "resolution": ""
+    },
+    {
+      "affected_paths": [
+        ".github/workflows/ci.yml",
+        "tests/accounting/test_release_lane.py"
+      ],
+      "allowed_paths": [
+        ".github/workflows/ci.yml",
+        "tests/accounting/test_release_lane.py"
+      ],
+      "command": "github+static:private-strategies-ref-and-ci-provisioning",
+      "contract_sha256": "sha256:0c5d57752ad424377439c51eccaaf89e9d54ddb0427da459f9be0553805c8dd3",
+      "disposition": "STOP_FOR_AMENDMENT",
+      "failed_predicate": "Task 4.7 dereferences private unpushed Strategies revisions",
+      "green_evidence_path": "",
+      "green_exit_status": null,
+      "green_sha256": "",
+      "id": "CI-XREPO-002",
+      "red_evidence_path": "ci-xrepo-002-red.txt",
+      "red_exit_status": 1,
+      "red_sha256": "sha256:d4a3787d455c34bab3c603505ee3dad26fedc7c6f6298aad9e95a76cb8ce7a3b",
+      "resolution": ""
+    },
+    {
+      "affected_paths": [
+        "tests/test_nt004_no_v1_imports.py"
+      ],
+      "allowed_paths": [
+        ".github/workflows/ci.yml",
+        "tests/test_nt004_no_v1_imports.py"
+      ],
+      "command": "static:nt004-unpinned-companion-fallback",
+      "contract_sha256": "sha256:b1c28410496d38869897b6422bbd37f51cc6fc8d666240c4194caeeff94f2b89",
+      "disposition": "STOP_FOR_AMENDMENT",
+      "failed_predicate": "Companion NT004 scan uses an unpinned fallback without exact clean commit authority",
+      "green_evidence_path": "",
+      "green_exit_status": null,
+      "green_sha256": "",
+      "id": "CI-XREPO-003",
+      "red_evidence_path": "ci-xrepo-003-red.txt",
+      "red_exit_status": 1,
+      "red_sha256": "sha256:005efbc748336627be95544fe20dcfaea59e4f5bcbf3e50682c5c869b5e52227",
+      "resolution": ""
+    }
+  ],
+  "evidence_run_id": "20261123T053022Z-fbc45ab2e81c",
+  "frozen": true,
+  "safe_nodeids_sha256": "sha256:26f46b75768c1b82af089635481b6a7fb89c42d06b9d57bb096f55eadbbe6dfb",
+  "schema_version": 1
+}

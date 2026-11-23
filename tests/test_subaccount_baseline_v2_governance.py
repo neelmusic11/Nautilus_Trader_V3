@@ -1,0 +1,1098 @@
+import ast
+import copy
+import hashlib
+import inspect
+import json
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+STARTUP = ROOT / "docs/superpowers/startup/subaccount-baseline-v2"
+LOCK = STARTUP / "BASELINE_V2_AUTHORITY_LOCK.json"
+MANIFEST = STARTUP / "FAILURE_SCOPE_MANIFEST.json"
+SAFE_NODEIDS = STARTUP / "ACCOUNTING_STATIC_NODEIDS.txt"
+MARKER = STARTUP / "BASELINE_V2_MAIN_PUSH_MARKER.json"
+LOCK_PATH = LOCK.relative_to(ROOT).as_posix()
+RELEASE_LANE = ROOT / "tests/accounting/test_release_lane.py"
+ACCOUNTING_CONFTEST = ROOT / "tests/accounting/conftest.py"
+RELEASE_LANE_SHA256 = (
+    "sha256:9f3450cbfacc3b2957c3a74fe4498650bf1c6685f3b7c3470027d666487b6535"
+)
+ACCOUNTING_CONFTEST_SHA256 = (
+    "sha256:0c34261ca71f664f51597feb972c9d51708f7deb304992b0f3c318b988793e42"
+)
+MANDATORY_STATIC_NODEIDS = (
+    "tests/accounting/test_release_lane.py::test_designated_reuse_seams_remain_canonical",
+    "tests/accounting/test_release_lane.py::test_hard_do_not_create_registry",
+    "tests/accounting/test_release_lane.py::test_phase3_hard_do_not_create_registry",
+)
+EXPECTED_BRIDGE_SYMBOLS = {
+    "tests/accounting/test_release_lane.py::test_designated_reuse_seams_remain_canonical": (
+        "audit_accounting_reuse",
+    ),
+    "tests/accounting/test_release_lane.py::test_hard_do_not_create_registry": (
+        "audit_hard_do_not_create_registry",
+    ),
+    "tests/accounting/test_release_lane.py::test_phase3_hard_do_not_create_registry": (),
+}
+DEPLOYED = "4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6"
+DEPLOYED_TREE = "8e30117f9974fb59b35c587cd131dcca64252c17"
+MAIN = "82c903c940788573a5a4fbfd79d31b1a532bffe2"
+MAIN_TREE = "ef639624f19466d796faf17327d0e8162ef1d032"
+AUTHORITY_SOURCE = "38949b5333b2d250f41e877ac4d834e14cfe8fc2"
+AUTHORITY_SOURCE_TREE = "6b948b3cbb93ef30bbca8b2d9812f5269c261ac5"
+V3_AUTHORITY_SOURCE = "49604bcd3268804422c4be0bc523b740eae97381"
+V3_AUTHORITY_SOURCE_TREE = "10acb6d7f3a8e3a058ccbd2584600fedc8a4128b"
+V3_LOCK_TRANSITION_COMMIT = "0a641867288dae391b407303348ecda0f887bf69"
+V3_LOCK_BLOB = "9e37e0d31854181881847a278cd8858b0dbef972"
+V3_LOCK_SHA256 = (
+    "sha256:60dd798469f156ecda95a056eacad9b3baaa33da77fa2ff77425dc061e9ec471"
+)
+V2_AUTHORITY_SOURCE = "46a279490318178c4cf43f28e1a178bf6ec2260e"
+V2_AUTHORITY_SOURCE_TREE = "be0d5c2bd4ccf60d40f720b1bb6ccde710da4585"
+V2_LOCK_TRANSITION_COMMIT = "e604fe9c34972f86f36c3407c55e8b68d319a78b"
+V2_LOCK_BLOB = "16f0e3298c1753ff2508c9ce2cfad0940ee64c43"
+V2_LOCK_SHA256 = (
+    "sha256:a08a301c320cc48583561f55a54b6f5b9043d7d4c4d0a7dc75a34b94ff2aa384"
+)
+V1_AUTHORITY_SOURCE = "ea5118b0d38b4d88254f01f9fc71691d36202779"
+V1_AUTHORITY_SOURCE_TREE = "a4830f7d4772d172a6e5a75868bd99d9b01c18b9"
+V1_LOCK_INTRODUCING_COMMIT = "35c59cc46d4f3d1fec801e1a74c4fa7e5b091fa6"
+V1_LOCK_BLOB = "eda3aa77ac6b1ee41076ae8627f7db8d73d56b62"
+V1_LOCK_SHA256 = (
+    "sha256:e3bb954fca9326bf3510dd8dfebd546d6bf6f3e843437723730a6bbcbd6a505d"
+)
+AUTHORITY_DOCUMENTS = (
+    "docs/superpowers/plans/2026-11-22-subaccount-baseline-v2-qualification.md",
+    "docs/superpowers/specs/2026-11-23-subaccount-baseline-v2-governance-amendment-design.md",
+)
+FINAL_CHANGED_PATHS = (
+    ".github/workflows/ci.yml",
+    "README.md",
+    "docs/superpowers/plans/2026-11-22-subaccount-baseline-v2-qualification.md",
+    "docs/superpowers/specs/2026-11-23-subaccount-baseline-v2-governance-amendment-design.md",
+    "docs/superpowers/startup/subaccount-baseline-v2/ACCOUNTING_STATIC_NODEIDS.txt",
+    "docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_AUTHORITY_LOCK.json",
+    "docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_MAIN_PUSH_MARKER.json",
+    "docs/superpowers/startup/subaccount-baseline-v2/FAILURE_SCOPE_MANIFEST.json",
+    "docs/superpowers/startup/subaccount-baseline-v2/INITIAL_EXECUTION_CHECKLIST.md",
+    "docs/superpowers/startup/subaccount-baseline-v2/PROJECT_STARTUP_RECORD.md",
+    "docs/superpowers/startup/subaccount-baseline-v2/RISK_SNAPSHOT.md",
+    "tests/accounting/test_release_lane.py",
+    "tests/test_b3_s2_build_anywhere.py",
+    "tests/test_nt004_no_v1_imports.py",
+    "tests/test_s1_strategy_plugin_layout.py",
+    "tests/test_subaccount_baseline_v2_governance.py",
+)
+EXPECTED_CONTRACTS = {
+    "CI-ACC-001": {
+        "id": "CI-ACC-001",
+        "command": "python:secure-directory-world-writable-ancestor-reproducer",
+        "failed_predicate": "Hosted pytest ancestry is world-writable",
+        "affected_paths": ["scripts/capture_binance_income_identity_evidence.py"],
+        "allowed_paths": [
+            ".github/workflows/ci.yml",
+            "tests/test_subaccount_baseline_v2_governance.py",
+        ],
+        "initial_disposition": "CORRECT_IN_SCOPE",
+    },
+    "CI-MIG-001": {
+        "id": "CI-MIG-001",
+        "command": "pytest:tests/test_s1_strategy_plugin_layout.py::test_compose_has_no_strategy_services",
+        "failed_predicate": "Spot coordinator absent from exact platform set",
+        "affected_paths": ["tests/test_s1_strategy_plugin_layout.py"],
+        "allowed_paths": ["tests/test_s1_strategy_plugin_layout.py"],
+        "initial_disposition": "CORRECT_IN_SCOPE",
+    },
+    "CI-MIG-002": {
+        "id": "CI-MIG-002",
+        "command": "pytest:tests/test_b3_s2_build_anywhere.py::test_s2_runner_defaults_to_local_nt_core_build",
+        "failed_predicate": "Stale one-command pip assertion rejects hash-locked local build",
+        "affected_paths": ["tests/test_b3_s2_build_anywhere.py"],
+        "allowed_paths": ["tests/test_b3_s2_build_anywhere.py"],
+        "initial_disposition": "CORRECT_IN_SCOPE",
+    },
+    "CI-MIG-003": {
+        "id": "CI-MIG-003",
+        "command": "pytest:tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme",
+        "failed_predicate": "Non-exempt Markdown is not linked in README",
+        "affected_paths": ["README.md"],
+        "allowed_paths": ["README.md"],
+        "initial_disposition": "CORRECT_IN_SCOPE",
+    },
+    "CI-SAFE-001": {
+        "id": "CI-SAFE-001",
+        "command": "pytest:tests/test_subaccount_baseline_v2_governance.py::test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked",
+        "failed_predicate": "Baseline PR can reach build, container, wheel, or release commands or a candidate first-main push is not blocked",
+        "affected_paths": [".github/workflows/ci.yml"],
+        "allowed_paths": [
+            ".github/workflows/ci.yml",
+            "docs/superpowers/startup/subaccount-baseline-v2/ACCOUNTING_STATIC_NODEIDS.txt",
+            "docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_MAIN_PUSH_MARKER.json",
+            "tests/test_subaccount_baseline_v2_governance.py",
+        ],
+        "initial_disposition": "CORRECT_IN_SCOPE",
+    },
+    "CI-XREPO-001": {
+        "id": "CI-XREPO-001",
+        "command": "static:release-lane-operator-specific-strategies-path",
+        "failed_predicate": "Task 4.4 dereferences an operator-specific Strategies worktree",
+        "affected_paths": ["tests/accounting/test_release_lane.py"],
+        "allowed_paths": [
+            ".github/workflows/ci.yml",
+            "tests/accounting/test_release_lane.py",
+        ],
+        "initial_disposition": "STOP_FOR_AMENDMENT",
+    },
+    "CI-XREPO-002": {
+        "id": "CI-XREPO-002",
+        "command": "github+static:private-strategies-ref-and-ci-provisioning",
+        "failed_predicate": "Task 4.7 dereferences private unpushed Strategies revisions",
+        "affected_paths": [
+            ".github/workflows/ci.yml",
+            "tests/accounting/test_release_lane.py",
+        ],
+        "allowed_paths": [
+            ".github/workflows/ci.yml",
+            "tests/accounting/test_release_lane.py",
+        ],
+        "initial_disposition": "STOP_FOR_AMENDMENT",
+    },
+    "CI-XREPO-003": {
+        "id": "CI-XREPO-003",
+        "command": "static:nt004-unpinned-companion-fallback",
+        "failed_predicate": "Companion NT004 scan uses an unpinned fallback without exact clean commit authority",
+        "affected_paths": ["tests/test_nt004_no_v1_imports.py"],
+        "allowed_paths": [
+            ".github/workflows/ci.yml",
+            "tests/test_nt004_no_v1_imports.py",
+        ],
+        "initial_disposition": "STOP_FOR_AMENDMENT",
+    },
+}
+EXPECTED_IDS = set(EXPECTED_CONTRACTS)
+FINAL_DISPOSITIONS = {"CORRECTED", "DEMONSTRABLY_IRRELEVANT"}
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
+TOP_LEVEL_FIELDS = {
+    "schema_version",
+    "frozen",
+    "baseline",
+    "evidence_run_id",
+    "safe_nodeids_sha256",
+    "ast_inventory_path",
+    "ast_inventory_sha256",
+    "entries",
+}
+ENTRY_FIELDS = {
+    "id",
+    "command",
+    "failed_predicate",
+    "affected_paths",
+    "allowed_paths",
+    "red_exit_status",
+    "red_evidence_path",
+    "red_sha256",
+    "disposition",
+    "resolution",
+    "green_exit_status",
+    "green_evidence_path",
+    "green_sha256",
+    "contract_sha256",
+}
+IMMUTABLE_FIELDS = (
+    "id",
+    "command",
+    "failed_predicate",
+    "affected_paths",
+    "allowed_paths",
+)
+
+
+def _run_git(*args: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        ["git", *args], cwd=ROOT, check=check, capture_output=True
+    )
+
+
+def _git(*args: str) -> str:
+    return _run_git(*args).stdout.decode().strip()
+
+
+def _git_bytes(*args: str) -> bytes:
+    return _run_git(*args).stdout
+
+
+def _manifest() -> dict:
+    return json.loads(MANIFEST.read_text(encoding="utf-8"))
+
+
+def _compact_sha(value: object) -> str:
+    encoded = json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    ).encode()
+    return "sha256:" + hashlib.sha256(encoded).hexdigest()
+
+
+def _contract_sha(entry: dict) -> str:
+    return _compact_sha({name: entry[name] for name in IMMUTABLE_FIELDS})
+
+
+def _module_function_map(tree: ast.Module) -> dict[str, ast.FunctionDef]:
+    functions: dict[str, ast.FunctionDef] = {}
+    for node in tree.body:
+        if isinstance(node, ast.AsyncFunctionDef):
+            raise AssertionError(f"async function is outside classifier model: {node.name}")
+        if isinstance(node, ast.ClassDef):
+            raise AssertionError(f"class is outside classifier model: {node.name}")
+        if isinstance(node, ast.FunctionDef):
+            assert node.name not in functions, f"duplicate function: {node.name}"
+            functions[node.name] = node
+    return functions
+
+
+def _dotted_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        prefix = _dotted_name(node.value)
+        return f"{prefix}.{node.attr}" if prefix else node.attr
+    return ""
+
+
+def _reachable_functions(
+    root: str, functions: dict[str, ast.FunctionDef]
+) -> tuple[list[str], list[str]]:
+    pending = [root]
+    seen: set[str] = set()
+    edges: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for call in (item for item in ast.walk(functions[name]) if isinstance(item, ast.Call)):
+            called = _dotted_name(call.func)
+            if called in functions:
+                edges.add(f"{name}->{called}")
+                pending.append(called)
+    return sorted(seen), sorted(edges)
+
+
+def _literal_token(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if (
+        isinstance(node, ast.Call)
+        and _dotted_name(node.func) == "str"
+        and len(node.args) == 1
+        and isinstance(node.args[0], ast.Name)
+        and node.args[0].id == "root"
+    ):
+        return "<repo-root>"
+    return None
+
+
+def _process_record(
+    call: ast.Call, source_path: str, function_name: str
+) -> dict[str, object]:
+    api = _dotted_name(call.func)
+    argv = "<unresolved>"
+    if call.args and isinstance(call.args[0], (ast.List, ast.Tuple)):
+        tokens = [_literal_token(item) for item in call.args[0].elts]
+        if all(token is not None for token in tokens):
+            argv = " ".join(token for token in tokens if token is not None)
+    keywords = {item.arg: item.value for item in call.keywords if item.arg}
+    cwd = "<unset>" if "cwd" not in keywords else ast.dump(keywords["cwd"])
+    env = "<unset>" if "env" not in keywords else ast.dump(keywords["env"])
+    shell_node = keywords.get("shell")
+    if shell_node is None:
+        shell: object = False
+    else:
+        try:
+            shell = ast.literal_eval(shell_node)
+        except (ValueError, TypeError):
+            shell = "<unresolved>"
+    approved_argv = {
+        "git -C <repo-root> ls-files -z",
+        "git -C <repo-root> rev-parse --show-toplevel",
+    }
+    approved = (
+        source_path == "tests/accounting/conftest.py"
+        and function_name == "_runtime_source_files"
+        and api == "subprocess.run"
+        and argv in approved_argv
+        and cwd == "<unset>"
+        and env == "<unset>"
+        and shell is False
+    )
+    return {
+        "api": api,
+        "approved": approved,
+        "argv": argv,
+        "cwd": cwd,
+        "env": env,
+        "function": function_name,
+        "line": call.lineno,
+        "shell": shell,
+        "source": source_path,
+    }
+
+
+def _is_process_api(name: str) -> bool:
+    exact = {
+        "subprocess.run",
+        "subprocess.Popen",
+        "subprocess.call",
+        "subprocess.check_call",
+        "subprocess.check_output",
+        "os.system",
+        "os.popen",
+        "asyncio.create_subprocess_exec",
+        "asyncio.create_subprocess_shell",
+        "multiprocessing.Process",
+        "runpy.run_module",
+        "runpy.run_path",
+    }
+    return name in exact or name.startswith("os.spawn") or name.startswith("os.exec")
+
+
+def _collect_process_records(
+    functions: dict[str, ast.FunctionDef],
+    reachable: list[str],
+    source_path: str,
+) -> list[dict[str, object]]:
+    records = []
+    for function_name in reachable:
+        for call in (
+            item
+            for item in ast.walk(functions[function_name])
+            if isinstance(item, ast.Call)
+        ):
+            if _is_process_api(_dotted_name(call.func)):
+                records.append(_process_record(call, source_path, function_name))
+    return sorted(records, key=lambda value: json.dumps(value, sort_keys=True))
+
+
+def _bridge_symbols(
+    functions: dict[str, ast.FunctionDef], reachable: list[str]
+) -> tuple[list[str], list[str]]:
+    symbols: set[str] = set()
+    issues: set[str] = set()
+    for function_name in reachable:
+        for call in (
+            item
+            for item in ast.walk(functions[function_name])
+            if isinstance(item, ast.Call) and _dotted_name(item.func) == "_boundary_auditor"
+        ):
+            if len(call.args) != 2 or not isinstance(call.args[1], ast.Constant):
+                issues.add("unresolved_bridge_symbol")
+                continue
+            symbol = call.args[1].value
+            if symbol not in {
+                "audit_hard_do_not_create_registry",
+                "audit_accounting_reuse",
+            }:
+                issues.add("unknown_bridge_symbol")
+                continue
+            symbols.add(symbol)
+    return sorted(symbols), sorted(issues)
+
+
+def _bridge_shape_is_exact(
+    release_source: str, release_functions: dict[str, ast.FunctionDef]
+) -> bool:
+    node = release_functions.get("_boundary_auditor")
+    assert node is not None
+    segment = ast.get_source_segment(release_source, node) or ""
+    required = (
+        'repo_root / "tests/accounting/conftest.py"',
+        "importlib.util.spec_from_file_location(",
+        "importlib.util.module_from_spec(spec)",
+        "spec.loader.exec_module(module)",
+        "getattr(module, name, None)",
+    )
+    return all(item in segment for item in required)
+
+
+def _dynamic_call_issues(
+    functions: dict[str, ast.FunctionDef], reachable: list[str], allow_bridge: bool
+) -> list[str]:
+    issues: set[str] = set()
+    for function_name in reachable:
+        for call in (
+            item
+            for item in ast.walk(functions[function_name])
+            if isinstance(item, ast.Call)
+        ):
+            name = _dotted_name(call.func)
+            if name in {"eval", "exec", "compile", "__import__"}:
+                issues.add("dynamic_execution")
+            if name.startswith("importlib."):
+                approved = allow_bridge and function_name == "_boundary_auditor" and name in {
+                    "importlib.util.spec_from_file_location",
+                    "importlib.util.module_from_spec",
+                }
+                if not approved:
+                    issues.add("unresolved_dynamic_import")
+            if name == "spec.loader.exec_module" and not (
+                allow_bridge and function_name == "_boundary_auditor"
+            ):
+                issues.add("unresolved_dynamic_import")
+    return sorted(issues)
+
+
+def _write_capable_issues(
+    functions: dict[str, ast.FunctionDef], reachable: list[str]
+) -> list[str]:
+    mutating_names = {
+        "Path.write_text",
+        "Path.write_bytes",
+        "os.mkdir",
+        "os.makedirs",
+        "os.remove",
+        "os.rename",
+        "os.replace",
+        "os.rmdir",
+        "os.unlink",
+        "shutil.copy",
+        "shutil.copy2",
+        "shutil.copytree",
+        "shutil.move",
+        "shutil.rmtree",
+    }
+    mutating_methods = {
+        "chmod",
+        "mkdir",
+        "rename",
+        "rmdir",
+        "touch",
+        "unlink",
+        "write_bytes",
+        "write_text",
+    }
+    issues: set[str] = set()
+    for function_name in reachable:
+        for call in (
+            item
+            for item in ast.walk(functions[function_name])
+            if isinstance(item, ast.Call)
+        ):
+            name = _dotted_name(call.func)
+            if name in mutating_names or name.rsplit(".", 1)[-1] in mutating_methods:
+                issues.add("write_capable_filesystem")
+            if name.rsplit(".", 1)[-1] == "replace":
+                string_replace = (
+                    len(call.args) >= 2
+                    and all(
+                        isinstance(argument, ast.Constant)
+                        and isinstance(argument.value, str)
+                        for argument in call.args[:2]
+                    )
+                )
+                if not string_replace:
+                    issues.add("write_capable_filesystem")
+            if name in {"open", "Path.open"}:
+                mode_node = call.args[1] if len(call.args) > 1 else None
+                mode = "r" if mode_node is None else _literal_token(mode_node)
+                if mode is None or any(flag in mode for flag in "wax+"):
+                    issues.add("write_capable_filesystem")
+    return sorted(issues)
+
+
+def _classifier_sha256() -> str:
+    functions = (
+        _module_function_map,
+        _dotted_name,
+        _reachable_functions,
+        _literal_token,
+        _process_record,
+        _is_process_api,
+        _collect_process_records,
+        _bridge_symbols,
+        _bridge_shape_is_exact,
+        _dynamic_call_issues,
+        _write_capable_issues,
+        _accounting_ast_inventory,
+        _canonical_inventory_bytes,
+    )
+    source = "\n".join(inspect.getsource(function) for function in functions).encode()
+    return "sha256:" + hashlib.sha256(source).hexdigest()
+
+
+def _accounting_ast_inventory() -> dict[str, object]:
+    release_bytes = RELEASE_LANE.read_bytes()
+    conftest_bytes = ACCOUNTING_CONFTEST.read_bytes()
+    assert "sha256:" + hashlib.sha256(release_bytes).hexdigest() == RELEASE_LANE_SHA256
+    assert (
+        "sha256:" + hashlib.sha256(conftest_bytes).hexdigest()
+        == ACCOUNTING_CONFTEST_SHA256
+    )
+    release_source = release_bytes.decode()
+    conftest_source = conftest_bytes.decode()
+    release_tree = ast.parse(release_source, filename=str(RELEASE_LANE))
+    conftest_tree = ast.parse(conftest_source, filename=str(ACCOUNTING_CONFTEST))
+    release_functions = _module_function_map(release_tree)
+    conftest_functions = _module_function_map(conftest_tree)
+    tests = sorted(name for name in release_functions if name.startswith("test_"))
+    records = []
+    release_prefix = "tests/accounting/test_release_lane.py"
+    conftest_prefix = "tests/accounting/conftest.py"
+    for test_name in tests:
+        node_id = f"{release_prefix}::{test_name}"
+        release_reachable, release_edges = _reachable_functions(
+            test_name, release_functions
+        )
+        bridge_symbols, issues = _bridge_symbols(
+            release_functions, release_reachable
+        )
+        bridge_edges: list[str] = []
+        conftest_reachable: set[str] = set()
+        conftest_edges: set[str] = set()
+        for symbol in bridge_symbols:
+            if symbol not in conftest_functions:
+                issues.append("missing_bridge_symbol")
+                continue
+            reachable, edges = _reachable_functions(symbol, conftest_functions)
+            conftest_reachable.update(reachable)
+            conftest_edges.update(edges)
+            bridge_edges.append(
+                f"{release_prefix}::_boundary_auditor->{conftest_prefix}::{symbol}"
+            )
+        process_records = _collect_process_records(
+            release_functions, release_reachable, release_prefix
+        ) + _collect_process_records(
+            conftest_functions, sorted(conftest_reachable), conftest_prefix
+        )
+        issues.extend(
+            _dynamic_call_issues(
+                release_functions, release_reachable, allow_bridge=bool(bridge_symbols)
+            )
+        )
+        issues.extend(
+            _dynamic_call_issues(
+                conftest_functions,
+                sorted(conftest_reachable),
+                allow_bridge=False,
+            )
+        )
+        issues.extend(_write_capable_issues(release_functions, release_reachable))
+        issues.extend(
+            _write_capable_issues(conftest_functions, sorted(conftest_reachable))
+        )
+        if bridge_symbols and not _bridge_shape_is_exact(
+            release_source, release_functions
+        ):
+            issues.append("bridge_shape_drift")
+        if any(not record["approved"] for record in process_records):
+            issues.append("unapproved_process")
+        fallback_records = []
+        if "_runtime_source_files" in conftest_reachable:
+            runtime_node = conftest_functions["_runtime_source_files"]
+            fallbacks = [
+                call
+                for call in ast.walk(runtime_node)
+                if isinstance(call, ast.Call)
+                and _dotted_name(call.func) == "root.rglob"
+                and len(call.args) == 1
+                and isinstance(call.args[0], ast.Constant)
+                and call.args[0].value == "*"
+            ]
+            if len(fallbacks) == 1:
+                fallback_records.append(
+                    "tests/accounting/conftest.py::_runtime_source_files:root.rglob('*')"
+                )
+            else:
+                issues.append("fallback_shape_drift")
+        required = node_id in MANDATORY_STATIC_NODEIDS
+        if not required:
+            issues.append("not_in_required_static_selection")
+        if required and tuple(bridge_symbols) != EXPECTED_BRIDGE_SYMBOLS[node_id]:
+            issues.append("bridge_contract_drift")
+        disposition = "safe" if required and not issues else "unsafe"
+        if disposition == "safe":
+            reason_codes = [
+                "approved_fixed_bridge" if bridge_symbols else "approved_pure_static"
+            ]
+        else:
+            reason_codes = sorted(set(issues))
+        test_node = release_functions[test_name]
+        records.append(
+            {
+                "bridge_edges": sorted(set(bridge_edges)),
+                "call_edges": sorted(
+                    {f"{release_prefix}::{edge}" for edge in release_edges}
+                    | {f"{conftest_prefix}::{edge}" for edge in conftest_edges}
+                ),
+                "disposition": disposition,
+                "end_line": test_node.end_lineno,
+                "fallback_records": sorted(fallback_records),
+                "line": test_node.lineno,
+                "node_id": node_id,
+                "process_records": sorted(
+                    process_records,
+                    key=lambda value: json.dumps(value, sort_keys=True),
+                ),
+                "reachable_functions": sorted(
+                    {f"{release_prefix}::{name}" for name in release_reachable}
+                    | {f"{conftest_prefix}::{name}" for name in conftest_reachable}
+                ),
+                "reason_codes": reason_codes,
+                "source": release_prefix,
+                "source_sha256": RELEASE_LANE_SHA256,
+            }
+        )
+    return {
+        "classifier_sha256": _classifier_sha256(),
+        "classifier_version": "baseline-v2-static-ast-v1",
+        "records": records,
+        "schema_version": 1,
+        "sources": {
+            "tests/accounting/conftest.py": ACCOUNTING_CONFTEST_SHA256,
+            "tests/accounting/test_release_lane.py": RELEASE_LANE_SHA256,
+        },
+    }
+
+
+def _canonical_inventory_bytes(inventory: dict[str, object]) -> bytes:
+    normalized = copy.deepcopy(inventory)
+    records = normalized["records"]
+    assert isinstance(records, list)
+    for record in records:
+        assert isinstance(record, dict)
+        for field in (
+            "bridge_edges",
+            "call_edges",
+            "fallback_records",
+            "reachable_functions",
+            "reason_codes",
+        ):
+            record[field] = sorted(set(record[field]))
+        record["process_records"] = sorted(
+            record["process_records"],
+            key=lambda value: json.dumps(value, sort_keys=True),
+        )
+    normalized["records"] = sorted(records, key=lambda record: record["node_id"])
+    return (
+        json.dumps(
+            normalized, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+        )
+        + "\n"
+    ).encode()
+
+
+def _validate_authority_lock(lock: dict) -> None:
+    assert set(lock) == {
+        "schema_version",
+        "lineage",
+        "runtime_authority",
+        "predecessor",
+        "github_main",
+        "deployed_anchor",
+        "authority_source",
+        "documents",
+        "final_changed_paths",
+        "final_changed_paths_sha256",
+    }
+    assert lock["schema_version"] == 4
+    assert lock["lineage"] == "codex/subaccount-baseline-v2"
+    assert lock["runtime_authority"] is False
+    assert lock["predecessor"] == {
+        "authority_lock_blob": V3_LOCK_BLOB,
+        "authority_lock_sha256": V3_LOCK_SHA256,
+        "authority_lock_transition_commit": V3_LOCK_TRANSITION_COMMIT,
+        "authority_source": {
+            "commit": V3_AUTHORITY_SOURCE,
+            "tree": V3_AUTHORITY_SOURCE_TREE,
+        },
+        "schema_version": 3,
+    }
+    assert lock["github_main"] == {"commit": MAIN, "tree": MAIN_TREE}
+    assert lock["deployed_anchor"] == {
+        "commit": DEPLOYED,
+        "tree": DEPLOYED_TREE,
+    }
+    assert lock["authority_source"] == {
+        "commit": AUTHORITY_SOURCE,
+        "tree": AUTHORITY_SOURCE_TREE,
+    }
+    assert _git("rev-parse", f"{AUTHORITY_SOURCE}^{{tree}}") == AUTHORITY_SOURCE_TREE
+    documents = lock["documents"]
+    assert [item["path"] for item in documents] == list(AUTHORITY_DOCUMENTS)
+    for item in documents:
+        content = _git_bytes("show", f"{AUTHORITY_SOURCE}:{item['path']}")
+        assert item == {
+            "blob": _git("rev-parse", f"{AUTHORITY_SOURCE}:{item['path']}"),
+            "path": item["path"],
+            "sha256": "sha256:" + hashlib.sha256(content).hexdigest(),
+        }
+    assert lock["final_changed_paths"] == list(FINAL_CHANGED_PATHS)
+    assert lock["final_changed_paths_sha256"] == _compact_sha(
+        list(FINAL_CHANGED_PATHS)
+    )
+
+
+def _v1_lock_introducing_commits(head: str) -> list[str]:
+    candidates = []
+    commits = _git(
+        "rev-list",
+        "--reverse",
+        "--ancestry-path",
+        f"{V1_AUTHORITY_SOURCE}..{head}",
+    ).splitlines()
+    for commit in commits:
+        parts = _git("rev-list", "--parents", "-n", "1", commit).split()
+        parents = parts[1:]
+        if len(parents) != 1:
+            continue
+        before = _run_git("cat-file", "-e", f"{parents[0]}:{LOCK_PATH}", check=False)
+        after = _run_git("cat-file", "-e", f"{commit}:{LOCK_PATH}", check=False)
+        if before.returncode != 0 and after.returncode == 0:
+            candidates.append(commit)
+    return candidates
+
+
+def _lock_transition_commits(
+    authority_source: str,
+    predecessor_blob: str,
+    target_bytes: bytes,
+    head: str,
+) -> list[str]:
+    candidates = []
+    commits = _git(
+        "rev-list", "--reverse", "--ancestry-path", f"{authority_source}..{head}"
+    ).splitlines()
+    for commit in commits:
+        parts = _git("rev-list", "--parents", "-n", "1", commit).split()
+        parents = parts[1:]
+        if len(parents) != 1:
+            continue
+        before = _run_git("show", f"{parents[0]}:{LOCK_PATH}", check=False)
+        after = _run_git("show", f"{commit}:{LOCK_PATH}", check=False)
+        before_blob = _run_git(
+            "rev-parse", f"{parents[0]}:{LOCK_PATH}", check=False
+        )
+        if (
+            before.returncode == 0
+            and after.returncode == 0
+            and before_blob.returncode == 0
+            and before_blob.stdout.decode().strip() == predecessor_blob
+            and after.stdout == target_bytes
+        ):
+            candidates.append(commit)
+    return candidates
+
+
+def test_recovered_history_tuple_is_exact() -> None:
+    assert _git("rev-parse", f"{DEPLOYED}^{{tree}}") == DEPLOYED_TREE
+    assert _git("rev-parse", f"{MAIN}^{{tree}}") == MAIN_TREE
+    assert _git("rev-list", "--left-right", "--count", f"{MAIN}...{DEPLOYED}") == "0\t220"
+
+
+def test_authority_lock_binds_reviewed_documents_and_paths() -> None:
+    lock = json.loads(LOCK.read_text(encoding="utf-8"))
+    _validate_authority_lock(lock)
+
+
+def test_authority_lock_has_one_direct_child_anchor() -> None:
+    v1_candidates = _v1_lock_introducing_commits("HEAD")
+    assert v1_candidates == [V1_LOCK_INTRODUCING_COMMIT]
+    assert _git("rev-parse", f"{V1_LOCK_INTRODUCING_COMMIT}^") == V1_AUTHORITY_SOURCE
+    assert _git("rev-parse", f"{V1_AUTHORITY_SOURCE}^{{tree}}") == (
+        V1_AUTHORITY_SOURCE_TREE
+    )
+    assert _git("rev-parse", f"{V1_LOCK_INTRODUCING_COMMIT}:{LOCK_PATH}") == (
+        V1_LOCK_BLOB
+    )
+    v1_bytes = _git_bytes("show", f"{V1_LOCK_INTRODUCING_COMMIT}:{LOCK_PATH}")
+    assert "sha256:" + hashlib.sha256(v1_bytes).hexdigest() == V1_LOCK_SHA256
+
+    v2_bytes = _git_bytes("show", f"{V2_LOCK_TRANSITION_COMMIT}:{LOCK_PATH}")
+    assert _git("rev-parse", f"{V2_LOCK_TRANSITION_COMMIT}:{LOCK_PATH}") == (
+        V2_LOCK_BLOB
+    )
+    assert "sha256:" + hashlib.sha256(v2_bytes).hexdigest() == V2_LOCK_SHA256
+    v2 = json.loads(v2_bytes)
+    assert v2["schema_version"] == 2
+    assert v2["authority_source"] == {
+        "commit": V2_AUTHORITY_SOURCE,
+        "tree": V2_AUTHORITY_SOURCE_TREE,
+    }
+    assert v2["predecessor"] == {
+        "authority_lock_blob": V1_LOCK_BLOB,
+        "authority_lock_introducing_commit": V1_LOCK_INTRODUCING_COMMIT,
+        "authority_lock_sha256": V1_LOCK_SHA256,
+        "authority_source": {
+            "commit": V1_AUTHORITY_SOURCE,
+            "tree": V1_AUTHORITY_SOURCE_TREE,
+        },
+        "schema_version": 1,
+    }
+    v2_transitions = _lock_transition_commits(
+        V2_AUTHORITY_SOURCE, V1_LOCK_BLOB, v2_bytes, "HEAD"
+    )
+    assert v2_transitions == [V2_LOCK_TRANSITION_COMMIT]
+    assert _git("rev-parse", f"{V2_LOCK_TRANSITION_COMMIT}^") == V2_AUTHORITY_SOURCE
+    assert _git(
+        "diff-tree",
+        "--no-commit-id",
+        "--name-only",
+        "-r",
+        V2_LOCK_TRANSITION_COMMIT,
+    ) == LOCK_PATH
+
+    v3_bytes = _git_bytes("show", f"{V3_LOCK_TRANSITION_COMMIT}:{LOCK_PATH}")
+    assert _git("rev-parse", f"{V3_LOCK_TRANSITION_COMMIT}:{LOCK_PATH}") == (
+        V3_LOCK_BLOB
+    )
+    assert "sha256:" + hashlib.sha256(v3_bytes).hexdigest() == V3_LOCK_SHA256
+    v3 = json.loads(v3_bytes)
+    assert v3["schema_version"] == 3
+    assert v3["authority_source"] == {
+        "commit": V3_AUTHORITY_SOURCE,
+        "tree": V3_AUTHORITY_SOURCE_TREE,
+    }
+    assert v3["predecessor"] == {
+        "authority_lock_blob": V2_LOCK_BLOB,
+        "authority_lock_sha256": V2_LOCK_SHA256,
+        "authority_lock_transition_commit": V2_LOCK_TRANSITION_COMMIT,
+        "authority_source": {
+            "commit": V2_AUTHORITY_SOURCE,
+            "tree": V2_AUTHORITY_SOURCE_TREE,
+        },
+        "schema_version": 2,
+    }
+    v3_transitions = _lock_transition_commits(
+        V3_AUTHORITY_SOURCE, V2_LOCK_BLOB, v3_bytes, "HEAD"
+    )
+    assert v3_transitions == [V3_LOCK_TRANSITION_COMMIT]
+    assert _git("rev-parse", f"{V3_LOCK_TRANSITION_COMMIT}^") == V3_AUTHORITY_SOURCE
+    assert _git(
+        "diff-tree",
+        "--no-commit-id",
+        "--name-only",
+        "-r",
+        V3_LOCK_TRANSITION_COMMIT,
+    ) == LOCK_PATH
+
+    transitions = _lock_transition_commits(
+        AUTHORITY_SOURCE, V3_LOCK_BLOB, LOCK.read_bytes(), "HEAD"
+    )
+    assert len(transitions) == 1
+    current_transition = transitions[0]
+    assert _git("rev-parse", f"{current_transition}^") == AUTHORITY_SOURCE
+    assert (
+        len(_git("rev-list", "--parents", "-n", "1", current_transition).split())
+        == 2
+    )
+    assert _git(
+        "diff-tree", "--no-commit-id", "--name-only", "-r", current_transition
+    ) == (
+        LOCK_PATH
+    )
+    assert LOCK.read_bytes() == _git_bytes(
+        "show", f"{current_transition}:{LOCK_PATH}"
+    )
+
+
+def test_authority_lock_rejects_document_and_path_digest_drift() -> None:
+    lock = json.loads(LOCK.read_text(encoding="utf-8"))
+    document_drift = copy.deepcopy(lock)
+    document_drift["documents"][0]["sha256"] = "sha256:" + "0" * 64
+    with pytest.raises(AssertionError):
+        _validate_authority_lock(document_drift)
+    predecessor_drift = copy.deepcopy(lock)
+    predecessor_drift["predecessor"]["authority_lock_blob"] = "0" * 40
+    with pytest.raises(AssertionError):
+        _validate_authority_lock(predecessor_drift)
+    path_drift = copy.deepcopy(lock)
+    path_drift["final_changed_paths"].append("unexpected")
+    with pytest.raises(AssertionError):
+        _validate_authority_lock(path_drift)
+    digest_drift = copy.deepcopy(lock)
+    digest_drift["final_changed_paths_sha256"] = "sha256:" + "0" * 64
+    with pytest.raises(AssertionError):
+        _validate_authority_lock(digest_drift)
+
+
+def test_main_push_marker_is_canonical_and_bound_to_current_authority() -> None:
+    lock = json.loads(LOCK.read_text(encoding="utf-8"))
+    transitions = _lock_transition_commits(
+        AUTHORITY_SOURCE, V3_LOCK_BLOB, LOCK.read_bytes(), "HEAD"
+    )
+    assert len(transitions) == 1
+    documents = {item["path"]: item for item in lock["documents"]}
+    plan_path, design_path = AUTHORITY_DOCUMENTS
+    expected = {
+        "amendment_design": documents[design_path],
+        "authority_lock_sha256": "sha256:"
+        + hashlib.sha256(LOCK.read_bytes()).hexdigest(),
+        "authority_lock_transition_commit": transitions[0],
+        "authority_source": lock["authority_source"],
+        "canonical_plan": documents[plan_path],
+        "deployed_anchor": lock["deployed_anchor"],
+        "final_changed_paths_sha256": lock["final_changed_paths_sha256"],
+        "lineage": lock["lineage"],
+        "runtime_authority": False,
+        "schema_version": 2,
+    }
+    marker = json.loads(MARKER.read_text(encoding="utf-8"))
+    assert marker == expected
+    assert MARKER.read_bytes() == (
+        json.dumps(marker, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+    ).encode()
+
+
+def test_accounting_ast_inventory_is_deterministic_and_safe() -> None:
+    first = _accounting_ast_inventory()
+    second = _accounting_ast_inventory()
+    first_bytes = _canonical_inventory_bytes(first)
+    assert first_bytes == _canonical_inventory_bytes(second)
+    assert first["schema_version"] == 1
+    assert first["classifier_version"] == "baseline-v2-static-ast-v1"
+    assert first["sources"] == {
+        "tests/accounting/conftest.py": ACCOUNTING_CONFTEST_SHA256,
+        "tests/accounting/test_release_lane.py": RELEASE_LANE_SHA256,
+    }
+    records = first["records"]
+    assert len(records) == 104
+    assert [record["node_id"] for record in records] == sorted(
+        record["node_id"] for record in records
+    )
+    safe = tuple(
+        record["node_id"]
+        for record in records
+        if record["disposition"] == "safe"
+    )
+    assert safe == MANDATORY_STATIC_NODEIDS
+    by_id = {record["node_id"]: record for record in records}
+    for node_id in MANDATORY_STATIC_NODEIDS:
+        record = by_id[node_id]
+        if EXPECTED_BRIDGE_SYMBOLS[node_id]:
+            assert record["reason_codes"] == ["approved_fixed_bridge"]
+            assert record["fallback_records"] == [
+                "tests/accounting/conftest.py::_runtime_source_files:root.rglob('*')"
+            ]
+            assert {
+                process["argv"] for process in record["process_records"]
+            } == {
+                "git -C <repo-root> ls-files -z",
+                "git -C <repo-root> rev-parse --show-toplevel",
+            }
+            assert all(
+                process["approved"] for process in record["process_records"]
+            )
+            assert record["bridge_edges"]
+        else:
+            assert record["reason_codes"] == ["approved_pure_static"]
+            assert record["fallback_records"] == []
+            assert record["process_records"] == []
+            assert record["bridge_edges"] == []
+    for rejected in (
+        "tests/accounting/test_release_lane.py::test_ntcore_wheel_builder_isolates_parallel_exports",
+        "tests/accounting/test_release_lane.py::test_unknown_phase_is_rejected",
+    ):
+        assert by_id[rejected]["disposition"] == "unsafe"
+    assert first_bytes.endswith(b"\n")
+
+
+def test_accounting_ast_inventory_canonicalization_detects_semantic_change() -> None:
+    inventory = _accounting_ast_inventory()
+    reordered = copy.deepcopy(inventory)
+    reordered["records"] = list(reversed(reordered["records"]))
+    assert _canonical_inventory_bytes(inventory) == _canonical_inventory_bytes(
+        reordered
+    )
+    changed = copy.deepcopy(inventory)
+    changed["records"][0]["reason_codes"].append("semantic-drift")
+    assert _canonical_inventory_bytes(inventory) != _canonical_inventory_bytes(changed)
+
+
+def test_failure_manifest_is_frozen_and_complete() -> None:
+    manifest = _manifest()
+    assert set(manifest) == TOP_LEVEL_FIELDS
+    assert manifest["schema_version"] == 1
+    assert manifest["frozen"] is True
+    assert manifest["baseline"] == {
+        "main_commit": MAIN,
+        "main_tree": MAIN_TREE,
+        "deployed_commit": DEPLOYED,
+        "deployed_tree": DEPLOYED_TREE,
+    }
+    entries = manifest["entries"]
+    ids = [entry["id"] for entry in entries]
+    assert len(ids) == len(EXPECTED_IDS)
+    assert len(ids) == len(set(ids))
+    assert set(ids) == EXPECTED_IDS
+    assert ids == sorted(ids)
+    assert re.fullmatch(
+        r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}", manifest["evidence_run_id"]
+    )
+    assert DIGEST.fullmatch(manifest["safe_nodeids_sha256"])
+    assert manifest["ast_inventory_path"] == "accounting_static_ast_inventory.json"
+    assert DIGEST.fullmatch(manifest["ast_inventory_sha256"])
+    safe_bytes = SAFE_NODEIDS.read_bytes()
+    assert manifest["safe_nodeids_sha256"] == (
+        "sha256:" + hashlib.sha256(safe_bytes).hexdigest()
+    )
+    assert tuple(SAFE_NODEIDS.read_text(encoding="utf-8").splitlines()) == (
+        MANDATORY_STATIC_NODEIDS
+    )
+    inventory_bytes = _canonical_inventory_bytes(_accounting_ast_inventory())
+    assert manifest["ast_inventory_sha256"] == (
+        "sha256:" + hashlib.sha256(inventory_bytes).hexdigest()
+    )
+    for entry in entries:
+        assert set(entry) == ENTRY_FIELDS
+        expected = EXPECTED_CONTRACTS[entry["id"]]
+        for name in IMMUTABLE_FIELDS:
+            assert entry[name] == expected[name]
+        assert entry["affected_paths"] == sorted(set(entry["affected_paths"]))
+        assert entry["allowed_paths"] == sorted(set(entry["allowed_paths"]))
+        assert isinstance(entry["red_exit_status"], int)
+        assert entry["red_exit_status"] != 0
+        assert Path(entry["red_evidence_path"]).name == entry["red_evidence_path"]
+        assert DIGEST.fullmatch(entry["red_sha256"])
+        assert entry["contract_sha256"] == _contract_sha(entry)
+        assert entry["disposition"] == expected["initial_disposition"]
+        assert entry["resolution"] == ""
+        assert entry["green_exit_status"] is None
+        assert entry["green_evidence_path"] == ""
+        assert entry["green_sha256"] == ""
+
+
+def test_failure_manifest_is_exit_ready() -> None:
+    entries = _manifest()["entries"]
+    for entry in entries:
+        assert entry["disposition"] in FINAL_DISPOSITIONS
+        assert entry["resolution"]
+        assert entry["green_exit_status"] == 0
+        assert Path(entry["green_evidence_path"]).name == entry["green_evidence_path"]
+        assert DIGEST.fullmatch(entry["green_sha256"])
+
+
+def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> None:
+    import yaml
+
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    )
+    jobs = workflow["jobs"]
+    assert jobs["baseline-route"]["name"] == "Classify baseline v2 CI route"
+    for job_name, expected_needs in {
+        "lint": {"baseline-route"},
+        "test": {"baseline-route", "lint"},
+        "accounting-contract": {"baseline-route", "lint"},
+    }.items():
+        job = jobs[job_name]
+        needs = job["needs"]
+        assert set(needs if isinstance(needs, list) else [needs]) == expected_needs
+        assert job["if"] == "${{ always() }}"
+        assert job["steps"][0]["name"] == "Validate baseline route dependency"
+    text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert "BASELINE_V2_AUTHORITY_LOCK.json" in text
+    assert "BASELINE_V2_MAIN_PUSH_MARKER.json" in text
+    assert "codex/subaccount-baseline-v2" in text

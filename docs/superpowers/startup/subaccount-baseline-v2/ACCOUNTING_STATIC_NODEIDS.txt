@@ -1,0 +1,3 @@
+tests/accounting/test_release_lane.py::test_designated_reuse_seams_remain_canonical
+tests/accounting/test_release_lane.py::test_hard_do_not_create_registry
+tests/accounting/test_release_lane.py::test_phase3_hard_do_not_create_registry
