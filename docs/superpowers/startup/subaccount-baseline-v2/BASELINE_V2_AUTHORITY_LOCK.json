@@ -1,7 +1,14 @@
 {
   "authority_source": {
-    "commit": "38949b5333b2d250f41e877ac4d834e14cfe8fc2",
-    "tree": "6b948b3cbb93ef30bbca8b2d9812f5269c261ac5"
+    "commit": "1345108f9b5d0a3936e2243f1194d502b962f930",
+    "tree": "e5aa8554f4204c447df3ce798d4339bc8657bf1e"
+  },
+  "companion_authority": {
+    "commit": "1f40e1b779cff9789bec382081040adf329f483e",
+    "read_secret_name": "NAUTILUS_STRATEGIES_READ_TOKEN",
+    "ref": "refs/heads/codex/task47-entry-intent-settlement",
+    "repository": "neelmusic11/Nautilus_Strategies",
+    "tree": "100ac0143a533046fe49ecb6199ce525006684c6"
   },
   "deployed_anchor": {
     "commit": "4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6",
@@ -9,14 +16,14 @@
   },
   "documents": [
     {
-      "blob": "b6d8cc8c6456ead52582dcddc8eaddd0acec26da",
+      "blob": "72d424de1b2b460a3bfb48e88b9eedcfa082e1f4",
       "path": "docs/superpowers/plans/2026-11-22-subaccount-baseline-v2-qualification.md",
-      "sha256": "sha256:88d4820b383ff31ca1011a26399b5f5447c6594d450a2bcd82d73104919f9134"
+      "sha256": "sha256:294fff9201c9c2acd6736bb9b5785db19148d6563df42bf5a85edc27ca66b5da"
     },
     {
-      "blob": "92c6c8dc90b01661fcc3ec082e345cdfadc00ef8",
+      "blob": "11c4f6decabb205c93f2a27d6adf175cbf332fee",
       "path": "docs/superpowers/specs/2026-11-23-subaccount-baseline-v2-governance-amendment-design.md",
-      "sha256": "sha256:33009bca6ba8ca9aaca6403fea26ec04b2d90d73e97507b0eed0d70a780834d8"
+      "sha256": "sha256:7785d4d6830c9a37dce6f1a75405ff496bca16f31d1998e5df831d5527bcc32c"
     }
   ],
   "final_changed_paths": [
@@ -42,17 +49,18 @@
     "commit": "82c903c940788573a5a4fbfd79d31b1a532bffe2",
     "tree": "ef639624f19466d796faf17327d0e8162ef1d032"
   },
+  "github_repository": "neelmusic11/Nautilus_Trader_V3",
   "lineage": "codex/subaccount-baseline-v2",
   "predecessor": {
-    "authority_lock_blob": "9e37e0d31854181881847a278cd8858b0dbef972",
-    "authority_lock_sha256": "sha256:60dd798469f156ecda95a056eacad9b3baaa33da77fa2ff77425dc061e9ec471",
-    "authority_lock_transition_commit": "0a641867288dae391b407303348ecda0f887bf69",
+    "authority_lock_blob": "830ebb614fd7f8b3baaaf5ed413489d8f0242bcd",
+    "authority_lock_sha256": "sha256:939a42fff5876f996fc9d544c7a3a3912b13d47828a62beb1b0c58d3801db0ca",
+    "authority_lock_transition_commit": "149f2e94fba4800372bff74ab68bc1466aaa60ee",
     "authority_source": {
-      "commit": "49604bcd3268804422c4be0bc523b740eae97381",
-      "tree": "10acb6d7f3a8e3a058ccbd2584600fedc8a4128b"
+      "commit": "38949b5333b2d250f41e877ac4d834e14cfe8fc2",
+      "tree": "6b948b3cbb93ef30bbca8b2d9812f5269c261ac5"
     },
-    "schema_version": 3
+    "schema_version": 4
   },
   "runtime_authority": false,
-  "schema_version": 4
+  "schema_version": 5
 }
