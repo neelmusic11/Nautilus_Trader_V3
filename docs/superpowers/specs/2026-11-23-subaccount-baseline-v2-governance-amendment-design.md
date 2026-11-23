@@ -38,6 +38,19 @@ Lock v4 corrects only that factual classifier contract: two exact nodes require 
 fixed bridge, while the Phase-3 node must prove a process-free, import-free reachable
 graph. It is not approved by name alone.
 
+A post-freeze authority audit then found that schema v4 used repository identity
+`neelmusic11/NT-V3`, while configured `origin` and GitHub identify the repository as
+`neelmusic11/Nautilus_Trader_V3`. The user also authorized companion option 1 and the
+exact clean companion branch is now remotely readable at commit
+`1f40e1b779cff9789bec382081040adf329f483e`, tree
+`100ac0143a533046fe49ecb6199ce525006684c6`. Lock v4 remains preserved at transition
+commit `149f2e94fba4800372bff74ab68bc1466aaa60ee`, blob
+`830ebb614fd7f8b3baaaf5ed413489d8f0242bcd`, and byte SHA-256
+`939a42fff5876f996fc9d544c7a3a3912b13d47828a62beb1b0c58d3801db0ca`.
+A documentation-source/direct-child schema-v5 transition corrects the primary
+repository identity and binds the exact companion authority without changing the
+16-path scope contract.
+
 The amendment is documentation and governance work only. It authorizes no image,
 wheel, container, frontend, release, accounting compatibility, venue, runtime,
 deployment, migration, or trading action. The deployed system and its supported data
@@ -67,6 +80,11 @@ fully enforce its own fail-closed claims:
 9. the static classifier requires three source/schema tests, two of which traverse a
    fixed `importlib` bridge, while the prior wording rejects every dynamic import,
    making the mandated allowlist internally unsatisfiable.
+10. the schema-v4 classifier names a repository that does not equal the configured
+    GitHub repository, so the real pull request would be blocked; and
+11. Task 6 must edit the hash-bound accounting test after manifest freeze, so treating
+    one AST digest as both historical freeze evidence and current-source authority
+    creates a self-invalidating contract.
 
 ## Goals
 
@@ -82,6 +100,10 @@ fully enforce its own fail-closed claims:
 - Prevent credential-bearing values from reaching terminal output or accepted evidence.
 - Preserve every authority-lock version by exact commit, blob, and SHA-256 while
   installing each successor through an auditable direct-parent transition.
+- Bind the configured primary GitHub repository and the authorized companion
+  repository/ref/commit/tree/read-secret-name as distinct exact identities.
+- Preserve the frozen historical AST digest while placing the post-amendment current
+  source hashes and inventory digest in a versioned marker successor.
 - Separate the always-local NT004 scan and positive control from the companion NT004
   scan; run the latter only against the exact clean companion commit authorized later.
 - Permit only the fixed, hash-bound accounting `conftest.py` bridge and continue to
@@ -98,7 +120,8 @@ fully enforce its own fail-closed claims:
   Playwright, npm, or frontend build.
 - No branch-protection purchase, repository visibility change, permission change,
   merge, or ready-for-review transition.
-- No correction of the eight baseline failures in this design amendment itself.
+- No correction outside the eight frozen baseline failures and no implementation
+  before the versioned schema-v5 authority transition.
 
 ## Amendment architecture
 
@@ -111,19 +134,25 @@ introducing commit `35c59cc46d4f3d1fec801e1a74c4fa7e5b091fa6`, blob
 `eda3aa77ac6b1ee41076ae8627f7db8d73d56b62`, and byte SHA-256
 `e3bb954fca9326bf3510dd8dfebd546d6bf6f3e843437723730a6bbcbd6a505d`.
 
-Authority locks v2 and v3 are preserved at the tuples stated above and recursively bind
-their predecessors. The
-current authorized successor lock contains exactly:
+Authority locks v2 through v4 are preserved at their bound tuples and recursively bind
+their predecessors. The current authorized successor lock contains exactly:
 
-- `schema_version` equal to `4`;
+- `schema_version` equal to `5`;
 - `lineage` equal to `codex/subaccount-baseline-v2`;
 - `runtime_authority` equal to `false`;
-- a `predecessor` object containing the exact v3 schema version, authority-source
+- a `predecessor` object containing the exact v4 schema version, authority-source
   commit/tree, lock-transition commit, lock blob, and prefixed byte SHA-256 above;
+- `github_repository` equal to `neelmusic11/Nautilus_Trader_V3`;
 - exact GitHub-main and deployed-anchor commit/tree tuples;
 - the authority-source commit and tree that contain the reviewed amendment design and
   canonical plan;
 - both document paths, SHA-256 values with a `sha256:` prefix, and Git blob IDs; and
+- `companion_authority` containing repository
+  `neelmusic11/Nautilus_Strategies`, ref
+  `refs/heads/codex/task47-entry-intent-settlement`, commit
+  `1f40e1b779cff9789bec382081040adf329f483e`, tree
+  `100ac0143a533046fe49ecb6199ce525006684c6`, and read-secret name
+  `NAUTILUS_STRATEGIES_READ_TOKEN`; and
 - the exact sorted post-deployed qualification changed-path contract (the diff from the
   locked deployed anchor, not the much larger recovered `main..deployed` range) and its
   canonical SHA-256 digest.
@@ -144,9 +173,14 @@ digests, and prove the original v1 introduction plus every direct-child transiti
 its own authority source. The lock never claims to contain its own current transition
 commit ID.
 
-The future main-push marker copies the authority-source tuple, current lock-transition commit,
-lock digest, both document digests, and changed-path digest. A copied or regenerated
-marker whose values differ from the anchored lock is invalid.
+Marker schema v3 copies the authority-source tuple, current lock-transition commit,
+lock digest, both document digests, repository identities, companion authority, and
+changed-path digest. It also binds the safe-node digest, current accounting source
+hashes, and current deterministic AST-inventory digest. Its predecessor object binds
+the exact schema-v2 marker introducing commit, blob, and byte SHA-256. A copied or
+regenerated marker whose values differ from the anchored lock/current classifier is
+invalid. The schema-v2 marker remains immutable in its Git object; schema v3 is an
+auditable successor, not a rewrite.
 
 ### 2. Exact event and scope classifier
 
@@ -252,6 +286,13 @@ Current-state tests separately permit only `disposition`, `resolution`,
 `green_exit_status`, `green_evidence_path`, and `green_sha256` to transition. Every other
 field, entry order, and initial value remains protected by the introducing-commit anchor.
 
+The manifest's `ast_inventory_sha256` is part of that immutable historical projection.
+It continues to identify the classifier result at manifest introduction and is compared
+with the exact introducing Git object; it is not overwritten after the authorized
+Task-6 edit. Marker v3 separately binds the current source hashes and current inventory
+digest. Current workflow classification requires both time-indexed proofs. This avoids
+making the frozen manifest mutable and avoids requiring a marker to hash itself.
+
 `CI-XREPO-003` records the deterministic defect in the companion NT004 gate: the test
 can select a sibling or operator-specific directory without an exact Git commit or clean
 checkout proof. Phase-A repository-local inventory runs only
@@ -285,6 +326,12 @@ The exact bridge expectation is
 its entire reachable same-module graph contains no process launcher, dynamic execution,
 dynamic import, or write-capable filesystem call. Missing, added, or changed bridge
 edges are semantic drift and block classification.
+
+Task 6 changes only portability helpers outside the three selected safe-node reachable
+graphs. After that change, the complete current accounting source remains reclassified;
+the current inventory and source hashes are bound by marker v3, while the original
+manifest digest remains historical. Any safe-node set change, new reachable bridge,
+process, import, fallback, write capability, or classifier nondeterminism still blocks.
 
 ### 7. Pre-output sanitation and no-echo scanning
 
@@ -332,6 +379,8 @@ corrective changes but are themselves path-locked, reviewed, and content-address
 The amended plan must require:
 
 - exact live-remote comparison without mutating remote-tracking refs;
+- exact primary identity `neelmusic11/Nautilus_Trader_V3` and exact companion
+  repository/ref/commit/tree/read-secret-name binding, with no credential value read;
 - document, lock, marker, and manifest fixed-point tests;
 - pure classifier tests for all static, ordinary, and blocked event classes;
 - workflow-structure tests proving failed dependencies cannot yield skipped existing
@@ -339,6 +388,7 @@ The amended plan must require:
 - exact post-deployed locked-path equality for the PR head and any later authorized
   first-main-push second parent, with the recovered range bound by its exact anchor;
 - no-echo scanner positive and negative fixtures that contain synthetic credentials;
+- distinct historical-manifest and current-marker AST-inventory proofs;
 - Bash syntax, in-memory Python syntax, cache-disabled Ruff/pytest, diff, immutable
   migration, storage, and residual checks; and
 - sequential read-only architecture/specification and code/test/safety reviews.

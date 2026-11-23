@@ -4,7 +4,7 @@
 
 **Goal:** Qualify the exact deployed NT-V3 source revision on a clean GitHub branch, correct only reproduced governance/portability defects, and produce a reviewable draft baseline PR without changing runtime or trading behavior.
 
-**Architecture:** Preserve `82c903c..4c4a7fd` as recovered historical lineage. Establish an explicitly enumerated, content-addressed governance bootstrap, then place every corrective source, test, workflow, and operational-documentation change behind a frozen failure manifest. Keep the existing check names and make dependency/classifier failures fail under those names. Give only the exact baseline-v2 pull request a static-only route that cannot build images, wheels, containers, or frontend bundles. The first-main-push static route remains disabled until a later, separately authorized merge amendment binds the exact reviewed PR head/tree and authoritative GitHub review/check metadata. Resolve repository-local defects additively; fail closed on the private companion-repository gate until an exact remote revision and CI read authorization exist.
+**Architecture:** Preserve `82c903c..4c4a7fd` as recovered historical lineage. Establish an explicitly enumerated, content-addressed governance bootstrap, then place every corrective source, test, workflow, and operational-documentation change behind a frozen failure manifest. Keep the existing check names and make dependency/classifier failures fail under those names. Give only the exact baseline-v2 pull request a static-only route that cannot build images, wheels, containers, or frontend bundles. The first-main-push static route remains disabled until a later, separately authorized merge amendment binds the exact reviewed PR head/tree and authoritative GitHub review/check metadata. Resolve repository-local defects additively; bind the authorized private companion revision and CI read mechanism exactly before correcting the three cross-repository entries.
 
 **Tech Stack:** Git/GitHub Actions, Python 3.12 standard library, pytest, existing PyYAML/Ruff dependencies, Bash static syntax checks, Markdown/JSON governance records.
 
@@ -62,6 +62,42 @@ records are exact read-only `git -C <repo-root> rev-parse --show-toplevel` and
 `_runtime_source_files` exception branch's bounded read-only `root.rglob("*")`, which
 must be recorded in the inventory. Every unresolved import, changed bridge, other
 fallback, unknown helper, write-capable path, or unproved process remains unsafe.
+
+## Authorized post-freeze repository and companion authority amendment v5
+
+The live configured GitHub repository identity is
+`neelmusic11/Nautilus_Trader_V3`. The schema-v4 plan, workflow classifier, and
+governance tests incorrectly used `neelmusic11/NT-V3`; that string does not identify the
+configured `origin` and cannot classify the real pull request. The user authorized a
+versioned correction rather than an in-place exception. Schema v4 remains preserved at
+transition commit `149f2e94fba4800372bff74ab68bc1466aaa60ee`, lock blob
+`830ebb614fd7f8b3baaaf5ed413489d8f0242bcd`, and byte SHA-256
+`939a42fff5876f996fc9d544c7a3a3912b13d47828a62beb1b0c58d3801db0ca`.
+
+The same authorization selected companion option 1. The clean companion branch
+`refs/heads/codex/task47-entry-intent-settlement` now exists in private repository
+`neelmusic11/Nautilus_Strategies` at exact commit
+`1f40e1b779cff9789bec382081040adf329f483e`, tree
+`100ac0143a533046fe49ecb6199ce525006684c6`. GitHub Actions read access is named only by
+secret identifier `NAUTILUS_STRATEGIES_READ_TOKEN`; its value is never read, printed,
+stored in evidence, committed, or passed to a non-checkout step.
+
+Install this amendment as one documentation-only authority-source commit followed by a
+direct-child schema-v5 lock-only transition. The schema-v5 lock recursively binds v4,
+adds exact `github_repository` and `companion_authority` objects, retains the same
+16-path post-deployed contract, and binds the amended plan/design bytes. No Task-6 RED
+or corrective edit may occur between those two commits.
+
+Task 6 then replaces the schema-v2 marker with canonical schema v3. Marker v3 binds its
+exact schema-v2 predecessor, schema-v5 lock transition, repository identities,
+companion tuple, safe-node digest, current accounting source hashes, and the current
+deterministic AST-inventory digest. The frozen manifest and its original
+`ast_inventory_sha256` remain byte-for-byte historical authority from introducing
+commit `04d345052f2959262a17c9b599e9a3f40bb5ae74`; they are never rewritten to describe
+the later approved portability edit. Governance validates that historical projection
+against its introducing Git object and validates the post-amendment current AST
+inventory against marker v3. This separates two time-indexed facts and avoids a
+self-invalidating freeze or recursive marker loop.
 
 ## Canonical Recovery Authority
 
@@ -197,7 +233,13 @@ Until then, PLAN-T00 and all later migration tasks remain disabled.
 - Current v2 branch: `codex/subaccount-baseline-v2`; it has no remote branch or PR at plan-writing time.
 - Existing pull-request CI invokes `scripts/test-accounting-release.sh phase1` and `phase2`; those modes build Docker images and run containers after their static sections. They are prohibited for this baseline qualification.
 - GitHub enforcement capability at plan amendment time is `ENFORCEMENT_UNAVAILABLE`: protection/ruleset API access returned HTTP 403 for this private-repository plan, while merge, rebase, and squash methods are enabled. This observation must be revalidated without exposing response bodies.
-- `neelmusic11/Nautilus_Strategies` is private. The local Phase-4 integration heads `0aa85dae7a3764c57eda2b80b9249b105c8dabec` and `1f40e1b779cff9789bec382081040adf329f483e` are not present as their expected GitHub branches. Cross-repository CI therefore has neither a resolvable remote ref nor proven read authorization.
+- Initial evidence found `neelmusic11/Nautilus_Strategies` private and both expected
+  companion refs absent. The authorized resolution pushed only
+  `refs/heads/codex/task47-entry-intent-settlement` without force at exact commit/tree
+  `1f40e1b779cff9789bec382081040adf329f483e` /
+  `100ac0143a533046fe49ecb6199ce525006684c6`; GitHub Actions secret metadata confirms
+  the exact read-secret name `NAUTILUS_STRATEGIES_READ_TOKEN`. No credential value was
+  inspected.
 
 ### Locked file map
 
@@ -208,12 +250,13 @@ Until then, PLAN-T00 and all later migration tasks remain disabled.
 - `docs/superpowers/startup/subaccount-baseline-v2/PROJECT_STARTUP_RECORD.md` — sanitized provenance, evidence hashes, Git/PR state, and exact recovery boundary.
 - `docs/superpowers/startup/subaccount-baseline-v2/FAILURE_SCOPE_MANIFEST.json` — frozen failure inventory and per-entry disposition.
 - `docs/superpowers/startup/subaccount-baseline-v2/ACCOUNTING_STATIC_NODEIDS.txt` — frozen explicit allowlist of accounting release-lane tests proven not to invoke a release mode.
-- `docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_MAIN_PUSH_MARKER.json` — immutable authority marker; its addition remains blocked on `main` until the separately authorized merge amendment exists.
+- `docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_MAIN_PUSH_MARKER.json` — versioned authority marker; every predecessor remains immutable in Git, and its addition on `main` remains blocked until the separately authorized merge amendment exists.
 - `docs/superpowers/startup/subaccount-baseline-v2/INITIAL_EXECUTION_CHECKLIST.md` — implementation and stop-gate checklist.
 - `docs/superpowers/startup/subaccount-baseline-v2/RISK_SNAPSHOT.md` — risk, prohibitions, rollback, and residual blockers.
 
-**Authority inputs:** earlier bytes remain immutable in their bound Git objects;
-preserve the current bytes byte-for-byte after the v4 lock-transition commit:
+**Authority inputs:** every earlier version remains immutable in its bound Git object.
+The v5 amendment changes only the same already-listed authority-document and lock paths
+before Task 6; subsequent bytes are bound by the schema-v5 source/transition chain:
 
 - `docs/superpowers/specs/2026-11-23-subaccount-baseline-v2-governance-amendment-design.md`
 - `docs/superpowers/plans/2026-11-22-subaccount-baseline-v2-qualification.md`
@@ -387,6 +430,34 @@ schema version, authority source, transition commit, lock blob, and prefixed byt
 its documents bind the new source commit; its 16-path contract is unchanged. Extend the
 recursive governance proof through v4 before resuming classifier implementation.
 
+- [ ] **Step 3D: Install the authorized repository/companion schema-v5 transition**
+
+Preserve schema v4 at transition commit
+`149f2e94fba4800372bff74ab68bc1466aaa60ee`, authority source
+`38949b5333b2d250f41e877ac4d834e14cfe8fc2`, lock blob
+`830ebb614fd7f8b3baaaf5ed413489d8f0242bcd`, and byte SHA-256
+`939a42fff5876f996fc9d544c7a3a3912b13d47828a62beb1b0c58d3801db0ca`.
+Commit only this plan and its governance-amendment design; that commit is the v5
+authority source and still contains exact v4 lock bytes. Its direct child changes only
+`BASELINE_V2_AUTHORITY_LOCK.json` to canonical schema-v5 JSON.
+
+Schema v5 has exactly `schema_version`, `lineage`, `runtime_authority`, `predecessor`,
+`github_repository`, `github_main`, `deployed_anchor`, `authority_source`, `documents`,
+`companion_authority`, `final_changed_paths`, and `final_changed_paths_sha256`.
+`github_repository` is `neelmusic11/Nautilus_Trader_V3`. `predecessor` recursively
+binds the v4 tuple above. `companion_authority` contains exactly repository
+`neelmusic11/Nautilus_Strategies`, remote ref
+`refs/heads/codex/task47-entry-intent-settlement`, commit
+`1f40e1b779cff9789bec382081040adf329f483e`, tree
+`100ac0143a533046fe49ecb6199ce525006684c6`, and read-secret name
+`NAUTILUS_STRATEGIES_READ_TOKEN`. The secret value is never authority. The documents
+bind the v5 source commit and the 16-path contract/digest is unchanged.
+
+The v5 transition has exactly one parent equal to its authority source and changes only
+the lock path. Governance recursively verifies v1 through v5 and requires exactly one
+direct-child transition for each successor. Do not write Task-6 RED tests until the v5
+lock transition is committed and independently recomputed.
+
 - [ ] **Step 4: Create the evidence and secure pytest directories without exposing a broad target**
 
 Choose one unique UTC run ID. Resolve the absolute Git common directory first:
@@ -482,7 +553,9 @@ Redact credential-bearing URLs if any. Before the manifest exists, invoke the Ta
 - next_action: freeze FAILURE_SCOPE_MANIFEST.json before corrective edits
 ~~~
 
-`RISK_SNAPSHOT.md` must include the current CI build hazard, missing private companion refs/authorization, no-live-runtime boundary, rollback to branch abandonment/additive revert, and the 10 GiB stop threshold.
+`RISK_SNAPSHOT.md` must include the current CI build hazard, the initial missing private
+companion ref/authorization and its exact schema-v5 resolution, the no-live-runtime
+boundary, rollback to branch abandonment/additive revert, and the 10 GiB stop threshold.
 
 - [ ] **Step 7: Verify and commit startup records**
 
@@ -1622,6 +1695,15 @@ Request one decision:
 
 Option 1 is recommended because it preserves executable cross-repository verification.
 
+Authorized resolution: option 1. The non-force companion push and exact remote-object
+verification completed for
+`refs/heads/codex/task47-entry-intent-settlement` at
+`1f40e1b779cff9789bec382081040adf329f483e`; the selected tree is
+`100ac0143a533046fe49ecb6199ce525006684c6`. The approved Actions read mechanism is the
+secret name `NAUTILUS_STRATEGIES_READ_TOKEN`. These values must equal schema-v5 lock
+authority before Step 3 begins; a moving ref, different object, absent secret metadata,
+or token-value inspection stops.
+
 - [ ] **Step 3: After authorization, write RED portability tests**
 
 Require `STRATEGIES_REPO` and `STRATEGIES_COMMIT`, reject missing/mismatched/dirty revisions, and contain no `/home/neelesh` or `.config/superpowers/worktrees` token. The test fails until CI checks out the exact authorized commit.
@@ -1631,7 +1713,7 @@ uses the existing NT004 implementation and exclusions unchanged.
 
 - [ ] **Step 4: Provision the exact read-only checkout in CI**
 
-Remeasure the companion checkout parent filesystem and include a conservative clone peak first. Use `actions/checkout@v4` with `repository: neelmusic11/Nautilus_Strategies`, exact full commit in `ref`, relative `path`, `persist-credentials: false`, and only the approved read credential. Export `STRATEGIES_REPO` and `STRATEGIES_COMMIT`. Never select a moving branch or local path.
+Remeasure the companion checkout parent filesystem and include a conservative clone peak first. Use `actions/checkout@v4` with `repository: neelmusic11/Nautilus_Strategies`, exact full commit `1f40e1b779cff9789bec382081040adf329f483e` in `ref`, relative `path`, `persist-credentials: false`, and only `${{ secrets.NAUTILUS_STRATEGIES_READ_TOKEN }}` in the checkout `token` input. Export `STRATEGIES_REPO` and `STRATEGIES_COMMIT`; the latter equals the exact commit from schema-v5 authority. Never select a moving branch or local path, expose the token to a shell environment, or retain checkout credentials.
 Place the checkout and the five exact companion node invocations only in the static
 `accounting-contract` route, after its dependency, storage, and binary-dependency gates.
 The ordinary route remains byte-for-byte unchanged. Hosted execution uses the same
