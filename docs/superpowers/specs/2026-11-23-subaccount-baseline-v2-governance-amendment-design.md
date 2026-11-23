@@ -62,6 +62,14 @@ documentation-source/direct-child schema-v7 transition binds the resulting exact
 commit/tree as operational companion authority. The existing companion branches and
 all earlier locks remain immutable.
 
+The authorized branch now exists at exact commit
+`f1134fd041cf020e49cd81ea6ce22e0c68fe718c`, tree
+`192e980de03b4aa038c7fc2499653e4cbde845fc`, and its remote ref resolves to that same
+object. The two-path diff, clean checkout, static AST contract, shared-forwarder suite,
+Ruff/syntax gates, and all five exact Task-6 companion nodes are GREEN. Schema v7 may
+therefore bind that immutable tuple and the evidence digests listed in the canonical
+plan.
+
 The NT-V3 portion of the amendment remains documentation and governance work. The only
 companion-source authority is the two-path S99 structural remediation defined below.
 It authorizes no strategy execution, image, wheel, container, frontend, release,
@@ -234,6 +242,14 @@ workflow/marker/test/manifest corrections may use the new object only after the 
 lock-only direct child is committed. The two transitions cannot be collapsed: an
 unknown future commit cannot be content-addressed by the authority that permits its
 creation, and a moving branch must never substitute for the final immutable tuple.
+
+The schema-v7 operational tuple is repository `neelmusic11/Nautilus_Strategies`, ref
+`refs/heads/codex/baseline-v2-s99-remediation`, commit
+`f1134fd041cf020e49cd81ea6ce22e0c68fe718c`, tree
+`192e980de03b4aa038c7fc2499653e4cbde845fc`, and read-secret name
+`NAUTILUS_STRATEGIES_READ_TOKEN`. Its `companion_validation_evidence` object contains
+the five basename/SHA-256 pairs in the canonical plan and no secret value, raw output,
+or workstation path.
 
 The S99 code change is architectural substitution only. It replaces the four deprecated
 behavior-mixin bases with the repository's existing three forwarding bases and four
