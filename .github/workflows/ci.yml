@@ -171,7 +171,7 @@ jobs:
           ):
               transitions = governance._lock_transition_commits(
                   governance.AUTHORITY_SOURCE,
-                  governance.V6_LOCK_BLOB,
+                  governance.V7_LOCK_BLOB,
                   lock_bytes,
                   after,
               )

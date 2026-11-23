@@ -1775,6 +1775,8 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
     embedded_suffix = "\nPY\n)\""
     embedded = classifier.split(embedded_prefix, 1)[1].split(embedded_suffix, 1)[0]
     ast.parse(embedded, filename="baseline-route-inline-classifier.py")
+    assert "governance.V7_LOCK_BLOB" in embedded
+    assert "governance.V6_LOCK_BLOB" not in embedded
 
     lint_static = (
         "${{ needs.baseline-route.result == 'success' && "
