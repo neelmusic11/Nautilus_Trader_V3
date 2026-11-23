@@ -1741,11 +1741,14 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
         "10 * 1024**3",
     ):
         assert required in route_preflight
-    assert route_steps[1]["uses"] == "actions/checkout@v4"
-    assert route_steps[1]["with"]["fetch-depth"] == 0
-    assert route_steps[2]["name"] == "Classify baseline v2 CI route"
-    assert route_steps[2]["id"] == "classify"
-    classifier = route_steps[2]["run"]
+    assert route_steps[1]["name"] == "Set up Python 3.12 for baseline classifier"
+    assert route_steps[1]["uses"] == "actions/setup-python@v5"
+    assert route_steps[1]["with"] == {"python-version": "3.12"}
+    assert route_steps[2]["uses"] == "actions/checkout@v4"
+    assert route_steps[2]["with"]["fetch-depth"] == 0
+    assert route_steps[3]["name"] == "Classify baseline v2 CI route"
+    assert route_steps[3]["id"] == "classify"
+    classifier = route_steps[3]["run"]
     for required in (
         "BASELINE_V2_AUTHORITY_LOCK.json",
         "BASELINE_V2_MAIN_PUSH_MARKER.json",
