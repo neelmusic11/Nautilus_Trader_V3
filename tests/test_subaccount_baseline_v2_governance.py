@@ -51,10 +51,15 @@ MAIN = "82c903c940788573a5a4fbfd79d31b1a532bffe2"
 MAIN_TREE = "ef639624f19466d796faf17327d0e8162ef1d032"
 GITHUB_REPOSITORY = "neelmusic11/Nautilus_Trader_V3"
 COMPANION_AUTHORITY = {
-    "commit": "f1134fd041cf020e49cd81ea6ce22e0c68fe718c",
+    "commit": "6459d02e87c91940a77d3e11556e36595e1b28d8",
     "read_secret_name": "NAUTILUS_STRATEGIES_READ_TOKEN",
     "ref": "refs/heads/codex/baseline-v2-s99-remediation",
     "repository": "neelmusic11/Nautilus_Strategies",
+    "tree": "2ce59d12ecb54960e3cfef664e4eaab9933386b0",
+}
+V7_COMPANION_AUTHORITY = {
+    **COMPANION_AUTHORITY,
+    "commit": "f1134fd041cf020e49cd81ea6ce22e0c68fe718c",
     "tree": "192e980de03b4aa038c7fc2499653e4cbde845fc",
 }
 COMPANION_REMEDIATION_AUTHORITY = {
@@ -95,16 +100,43 @@ COMPANION_VALIDATION_EVIDENCE = {
     "s99-precommit-green.txt": (
         "sha256:7186f904c9b3c153f242b1f6f84e8bc3e39fccae1eefd53fd915a064217cd759"
     ),
+    "s99-review-remediation-affected-green.txt": (
+        "sha256:08efff54f3be5754a4d91701d1d3c8c94eef6825e0a33aa05cb088a48a80143e"
+    ),
+    "s99-review-remediation-contract-red.txt": (
+        "sha256:fa559492b5c4899a9d95fcf1e62b0dcd8b25245c6e71db85f9cf7eefaa8f0967"
+    ),
+    "s99-review-remediation-green.txt": (
+        "sha256:7207e708b290d0b5ed2c8d820d40882e62bf521c3c3ea13282a4da21016fc3e1"
+    ),
+    "s99-review-remediation-secret-scan.txt": (
+        "sha256:8fe618bca7588d980ec560877ac1b3875050c88a9807b6f0ca946c6a53ad2ad5"
+    ),
     "s99-static-validation-after-f541.txt": (
         "sha256:0a59836ecd733d70df001ab5a1483784a6728b46e9f6988ae94cec9060cd5119"
     ),
     "task6-companion-remediation-green.txt": (
         "sha256:bd85106c30e6316e6e0ce42000316059045e3600d64667fb0763a5b1c24a4372"
     ),
+    "task6-companion-parity-remediation-green.txt": (
+        "sha256:805bfda7963db0912948be3ed0a0271e9643b96f33215d2fa725eb559b301ffb"
+    ),
 }
-AUTHORITY_SOURCE = "025dbd7925b2a45eda151c955e44ae53d37d7d46"
-AUTHORITY_SOURCE_TREE = "283f707c57396e1982b7fab8bb34038578f12fbd"
+V7_COMPANION_VALIDATION_EVIDENCE = {
+    key: value
+    for key, value in COMPANION_VALIDATION_EVIDENCE.items()
+    if "review-remediation" not in key and "parity-remediation" not in key
+}
+AUTHORITY_SOURCE = "268123b7e0169c9c417cc740e663f1743a53a831"
+AUTHORITY_SOURCE_TREE = "86fb03669ef33817b5deca0fbe58bf4d0e38bcb3"
+V8_LOCK_TRANSITION_COMMIT = "1962fde07299a826d2cd69a8fab8d06ae7f72617"
+V7_AUTHORITY_SOURCE = "025dbd7925b2a45eda151c955e44ae53d37d7d46"
+V7_AUTHORITY_SOURCE_TREE = "283f707c57396e1982b7fab8bb34038578f12fbd"
 V7_LOCK_TRANSITION_COMMIT = "f4843727d276e24e53a2688a3932a527f9ae1d13"
+V7_LOCK_BLOB = "bb0e8b46fb1d62832ac645b0c2718fc74c550d8b"
+V7_LOCK_SHA256 = (
+    "sha256:475d2e64c48ec60441369df0ffeca4a92644fd9d2768bac743bf2e3cca72465c"
+)
 V6_AUTHORITY_SOURCE = "6b111dd7f4c3ee9a54ecf9ca0a796135ff26d5f6"
 V6_AUTHORITY_SOURCE_TREE = "3c5e350942ea16fb6a71f3609576b2c9860b53b8"
 V6_LOCK_TRANSITION_COMMIT = "a9e614b29e03dd13bf5cd4fc60da238ab367a977"
@@ -870,18 +902,18 @@ def _validate_authority_lock(lock: dict) -> None:
         "final_changed_paths",
         "final_changed_paths_sha256",
     }
-    assert lock["schema_version"] == 7
+    assert lock["schema_version"] == 8
     assert lock["lineage"] == "codex/subaccount-baseline-v2"
     assert lock["runtime_authority"] is False
     assert lock["predecessor"] == {
-        "authority_lock_blob": V6_LOCK_BLOB,
-        "authority_lock_sha256": V6_LOCK_SHA256,
-        "authority_lock_transition_commit": V6_LOCK_TRANSITION_COMMIT,
+        "authority_lock_blob": V7_LOCK_BLOB,
+        "authority_lock_sha256": V7_LOCK_SHA256,
+        "authority_lock_transition_commit": V7_LOCK_TRANSITION_COMMIT,
         "authority_source": {
-            "commit": V6_AUTHORITY_SOURCE,
-            "tree": V6_AUTHORITY_SOURCE_TREE,
+            "commit": V7_AUTHORITY_SOURCE,
+            "tree": V7_AUTHORITY_SOURCE_TREE,
         },
-        "schema_version": 6,
+        "schema_version": 7,
     }
     assert lock["github_repository"] == GITHUB_REPOSITORY
     assert lock["github_main"] == {"commit": MAIN, "tree": MAIN_TREE}
@@ -1162,10 +1194,50 @@ def test_authority_lock_has_one_direct_child_anchor() -> None:
         V6_LOCK_TRANSITION_COMMIT,
     ) == LOCK_PATH
 
-    transitions = _lock_transition_commits(
-        AUTHORITY_SOURCE, V6_LOCK_BLOB, LOCK.read_bytes(), "HEAD"
+    v7_bytes = _git_bytes("show", f"{V7_LOCK_TRANSITION_COMMIT}:{LOCK_PATH}")
+    assert _git("rev-parse", f"{V7_LOCK_TRANSITION_COMMIT}:{LOCK_PATH}") == (
+        V7_LOCK_BLOB
     )
-    assert transitions == [V7_LOCK_TRANSITION_COMMIT]
+    assert "sha256:" + hashlib.sha256(v7_bytes).hexdigest() == V7_LOCK_SHA256
+    v7 = json.loads(v7_bytes)
+    assert v7["schema_version"] == 7
+    assert v7["authority_source"] == {
+        "commit": V7_AUTHORITY_SOURCE,
+        "tree": V7_AUTHORITY_SOURCE_TREE,
+    }
+    assert v7["predecessor"] == {
+        "authority_lock_blob": V6_LOCK_BLOB,
+        "authority_lock_sha256": V6_LOCK_SHA256,
+        "authority_lock_transition_commit": V6_LOCK_TRANSITION_COMMIT,
+        "authority_source": {
+            "commit": V6_AUTHORITY_SOURCE,
+            "tree": V6_AUTHORITY_SOURCE_TREE,
+        },
+        "schema_version": 6,
+    }
+    assert v7["companion_authority"] == V7_COMPANION_AUTHORITY
+    assert v7["companion_validation_evidence"] == (
+        V7_COMPANION_VALIDATION_EVIDENCE
+    )
+    v7_transitions = _lock_transition_commits(
+        V7_AUTHORITY_SOURCE, V6_LOCK_BLOB, v7_bytes, "HEAD"
+    )
+    assert v7_transitions == [V7_LOCK_TRANSITION_COMMIT]
+    assert _git("rev-parse", f"{V7_LOCK_TRANSITION_COMMIT}^") == (
+        V7_AUTHORITY_SOURCE
+    )
+    assert _git(
+        "diff-tree",
+        "--no-commit-id",
+        "--name-only",
+        "-r",
+        V7_LOCK_TRANSITION_COMMIT,
+    ) == LOCK_PATH
+
+    transitions = _lock_transition_commits(
+        AUTHORITY_SOURCE, V7_LOCK_BLOB, LOCK.read_bytes(), "HEAD"
+    )
+    assert transitions == [V8_LOCK_TRANSITION_COMMIT]
     current_transition = transitions[0]
     assert _git("rev-parse", f"{current_transition}^") == AUTHORITY_SOURCE
     assert (
@@ -1205,9 +1277,9 @@ def test_authority_lock_rejects_document_and_path_digest_drift() -> None:
 def test_main_push_marker_is_canonical_and_bound_to_current_authority() -> None:
     lock = json.loads(LOCK.read_text(encoding="utf-8"))
     transitions = _lock_transition_commits(
-        AUTHORITY_SOURCE, V6_LOCK_BLOB, LOCK.read_bytes(), "HEAD"
+        AUTHORITY_SOURCE, V7_LOCK_BLOB, LOCK.read_bytes(), "HEAD"
     )
-    assert transitions == [V7_LOCK_TRANSITION_COMMIT]
+    assert transitions == [V8_LOCK_TRANSITION_COMMIT]
     documents = {item["path"]: item for item in lock["documents"]}
     plan_path, design_path = AUTHORITY_DOCUMENTS
     inventory = _accounting_ast_inventory()
@@ -1460,9 +1532,9 @@ def test_failure_manifest_is_exit_ready() -> None:
         assert DIGEST.fullmatch(entry["green_sha256"])
 
 
-def test_schema_v7_repository_authority_requires_marker_v3_successor() -> None:
+def test_schema_v8_repository_authority_requires_marker_v3_successor() -> None:
     lock = json.loads(LOCK.read_text(encoding="utf-8"))
-    assert lock["schema_version"] == 7
+    assert lock["schema_version"] == 8
     assert lock["github_repository"] == "neelmusic11/Nautilus_Trader_V3"
     assert lock["companion_authority"] == COMPANION_AUTHORITY
     assert lock["companion_remediation_authority"] == (
@@ -1517,7 +1589,7 @@ def test_static_accounting_route_uses_exact_companion_checkout_and_nodes() -> No
     assert checkout["uses"] == "actions/checkout@v4"
     assert checkout["with"] == {
         "repository": "neelmusic11/Nautilus_Strategies",
-        "ref": "f1134fd041cf020e49cd81ea6ce22e0c68fe718c",
+        "ref": "6459d02e87c91940a77d3e11556e36595e1b28d8",
         "path": "_companion/Nautilus_Strategies",
         "persist-credentials": False,
         "token": "${{ secrets.NAUTILUS_STRATEGIES_READ_TOKEN }}",
@@ -1527,7 +1599,7 @@ def test_static_accounting_route_uses_exact_companion_checkout_and_nodes() -> No
     )
     assert run_step["if"] == static_condition
     assert run_step["env"] == {
-        "STRATEGIES_COMMIT": "f1134fd041cf020e49cd81ea6ce22e0c68fe718c",
+        "STRATEGIES_COMMIT": "6459d02e87c91940a77d3e11556e36595e1b28d8",
         "STRATEGIES_REPO": "${{ github.workspace }}/_companion/Nautilus_Strategies",
     }
     run = run_step["run"]

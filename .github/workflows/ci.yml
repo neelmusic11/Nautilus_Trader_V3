@@ -670,7 +670,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: neelmusic11/Nautilus_Strategies
-          ref: f1134fd041cf020e49cd81ea6ce22e0c68fe718c
+          ref: 6459d02e87c91940a77d3e11556e36595e1b28d8
           path: _companion/Nautilus_Strategies
           persist-credentials: false
           token: ${{ secrets.NAUTILUS_STRATEGIES_READ_TOKEN }}
@@ -706,7 +706,7 @@ jobs:
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
         shell: bash
         env:
-          STRATEGIES_COMMIT: f1134fd041cf020e49cd81ea6ce22e0c68fe718c
+          STRATEGIES_COMMIT: 6459d02e87c91940a77d3e11556e36595e1b28d8
           STRATEGIES_REPO: ${{ github.workspace }}/_companion/Nautilus_Strategies
         run: |
           set -euo pipefail
