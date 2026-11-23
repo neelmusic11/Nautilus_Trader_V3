@@ -66,6 +66,7 @@ V1_LOCK_BLOB = "eda3aa77ac6b1ee41076ae8627f7db8d73d56b62"
 V1_LOCK_SHA256 = (
     "sha256:e3bb954fca9326bf3510dd8dfebd546d6bf6f3e843437723730a6bbcbd6a505d"
 )
+MANIFEST_INTRODUCING_COMMIT = "04d345052f2959262a17c9b599e9a3f40bb5ae74"
 AUTHORITY_DOCUMENTS = (
     "docs/superpowers/plans/2026-11-22-subaccount-baseline-v2-qualification.md",
     "docs/superpowers/specs/2026-11-23-subaccount-baseline-v2-governance-amendment-design.md",
@@ -210,6 +211,13 @@ IMMUTABLE_FIELDS = (
     "affected_paths",
     "allowed_paths",
 )
+MUTABLE_FIELDS = {
+    "disposition",
+    "resolution",
+    "green_exit_status",
+    "green_evidence_path",
+    "green_sha256",
+}
 
 
 def _run_git(*args: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
@@ -1057,11 +1065,71 @@ def test_failure_manifest_is_frozen_and_complete() -> None:
         assert Path(entry["red_evidence_path"]).name == entry["red_evidence_path"]
         assert DIGEST.fullmatch(entry["red_sha256"])
         assert entry["contract_sha256"] == _contract_sha(entry)
+        if entry["disposition"] == expected["initial_disposition"]:
+            assert entry["resolution"] == ""
+            assert entry["green_exit_status"] is None
+            assert entry["green_evidence_path"] == ""
+            assert entry["green_sha256"] == ""
+        else:
+            assert entry["disposition"] in FINAL_DISPOSITIONS
+            assert entry["resolution"]
+            assert entry["green_exit_status"] == 0
+            assert Path(entry["green_evidence_path"]).name == entry[
+                "green_evidence_path"
+            ]
+            assert DIGEST.fullmatch(entry["green_sha256"])
+
+
+def test_manifest_contract_matches_introducing_commit() -> None:
+    manifest_path = MANIFEST.relative_to(ROOT).as_posix()
+    marker_path = MARKER.relative_to(ROOT).as_posix()
+    original_bytes = _git_bytes(
+        "show", f"{MANIFEST_INTRODUCING_COMMIT}:{manifest_path}"
+    )
+    original = json.loads(original_bytes)
+    assert original_bytes == (
+        json.dumps(original, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+    ).encode()
+    assert [entry["id"] for entry in original["entries"]] == sorted(EXPECTED_IDS)
+    for entry in original["entries"]:
+        expected = EXPECTED_CONTRACTS[entry["id"]]
+        for field in IMMUTABLE_FIELDS:
+            assert entry[field] == expected[field]
+        assert entry["contract_sha256"] == _contract_sha(entry)
         assert entry["disposition"] == expected["initial_disposition"]
         assert entry["resolution"] == ""
         assert entry["green_exit_status"] is None
         assert entry["green_evidence_path"] == ""
         assert entry["green_sha256"] == ""
+    assert MARKER.read_bytes() == _git_bytes(
+        "show", f"{MANIFEST_INTRODUCING_COMMIT}:{marker_path}"
+    )
+
+
+def test_manifest_current_state_preserves_immutable_projection() -> None:
+    manifest_path = MANIFEST.relative_to(ROOT).as_posix()
+    original = json.loads(
+        _git_bytes("show", f"{MANIFEST_INTRODUCING_COMMIT}:{manifest_path}")
+    )
+    current = _manifest()
+    assert set(original) == set(current)
+    for field in set(original) - {"entries"}:
+        assert current[field] == original[field]
+    assert len(current["entries"]) == len(original["entries"])
+    for current_entry, original_entry in zip(
+        current["entries"], original["entries"], strict=True
+    ):
+        assert current_entry["id"] == original_entry["id"]
+        for field in set(ENTRY_FIELDS) - MUTABLE_FIELDS:
+            assert current_entry[field] == original_entry[field]
+    safe_bytes = SAFE_NODEIDS.read_bytes()
+    assert current["safe_nodeids_sha256"] == (
+        "sha256:" + hashlib.sha256(safe_bytes).hexdigest()
+    )
+    inventory_bytes = _canonical_inventory_bytes(_accounting_ast_inventory())
+    assert current["ast_inventory_sha256"] == (
+        "sha256:" + hashlib.sha256(inventory_bytes).hexdigest()
+    )
 
 
 def test_failure_manifest_is_exit_ready() -> None:
