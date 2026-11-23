@@ -11,9 +11,6 @@ import os
 from pathlib import Path
 import subprocess
 
-import pytest
-
-
 REPO_ROOT = Path(__file__).resolve().parent.parent
 COMPOSE = REPO_ROOT / "docker-compose.yml"
 STRAT_DIR = REPO_ROOT / "strategies.d"
