@@ -178,6 +178,82 @@ EXPECTED_CONTRACTS = {
 EXPECTED_IDS = set(EXPECTED_CONTRACTS)
 FINAL_DISPOSITIONS = {"CORRECTED", "DEMONSTRABLY_IRRELEVANT"}
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
+
+
+def _classify_baseline_event(event: dict[str, object]) -> str:
+    """Classify a fully verified event without performing I/O.
+
+    The workflow owns collection and validation of the predicates supplied here.  This
+    pure decision function deliberately has no permissive default: an unrecognised or
+    incomplete candidate event is blocked.
+    """
+
+    reserved_head = "codex/subaccount-baseline-v2"
+    repository = "neelmusic11/NT-V3"
+    full_sha = re.compile(r"[0-9a-f]{40}\Z")
+
+    def valid_endpoint(name: str) -> bool:
+        value = event.get(name)
+        return (
+            isinstance(value, str)
+            and full_sha.fullmatch(value) is not None
+            and value != "0" * 40
+        )
+
+    required_proofs = (
+        "authority_valid",
+        "base_is_ancestor",
+        "head_path_set_matches",
+        "history_complete",
+        "marker_valid",
+        "merge_base_matches",
+    )
+    event_name = event.get("event_name")
+
+    if event_name not in {"pull_request", "push"}:
+        return "blocked"
+    if event.get("repository") != repository:
+        return "blocked"
+    if not valid_endpoint("before") or not valid_endpoint("after"):
+        return "blocked"
+
+    if event_name == "pull_request":
+        head_ref = event.get("head_ref")
+        if not isinstance(head_ref, str) or not head_ref:
+            return "blocked"
+        if event.get("head_ref") != reserved_head:
+            return "ordinary"
+        if event.get("head_repo") != repository:
+            return "blocked"
+        exact_candidate = (
+            event.get("repository") == repository
+            and event.get("base_repo") == repository
+            and event.get("base_ref") == "main"
+            and event.get("base_sha") == MAIN
+            and all(event.get(proof) is True for proof in required_proofs)
+            and event.get("marker_before_exists") is False
+            and event.get("marker_after_exists") is True
+            and event.get("marker_touched") is True
+            and event.get("marker_unchanged") is False
+        )
+        return "static" if exact_candidate else "blocked"
+
+    if event_name == "push":
+        ref = event.get("ref")
+        if not isinstance(ref, str) or not ref.startswith("refs/heads/"):
+            return "blocked"
+        if ref != "refs/heads/main":
+            return "ordinary"
+        if event.get("marker_touched") is True:
+            return "blocked"
+        later_main = (
+            all(event.get(proof) is True for proof in required_proofs)
+            and event.get("marker_before_exists") is True
+            and event.get("marker_after_exists") is True
+            and event.get("marker_unchanged") is True
+        )
+        return "ordinary" if later_main else "blocked"
+    return "blocked"
 TOP_LEVEL_FIELDS = {
     "schema_version",
     "frozen",
@@ -1142,6 +1218,106 @@ def test_failure_manifest_is_exit_ready() -> None:
         assert DIGEST.fullmatch(entry["green_sha256"])
 
 
+def test_baseline_route_classifier_event_matrix() -> None:
+    exact_pr = {
+        "after": "2" * 40,
+        "authority_valid": True,
+        "base_is_ancestor": True,
+        "base_ref": "main",
+        "base_repo": "neelmusic11/NT-V3",
+        "base_sha": MAIN,
+        "before": "1" * 40,
+        "event_name": "pull_request",
+        "head_path_set_matches": True,
+        "head_ref": "codex/subaccount-baseline-v2",
+        "head_repo": "neelmusic11/NT-V3",
+        "history_complete": True,
+        "marker_after_exists": True,
+        "marker_before_exists": False,
+        "marker_touched": True,
+        "marker_unchanged": False,
+        "marker_valid": True,
+        "merge_base_matches": True,
+        "ref": "refs/pull/1/merge",
+        "repository": "neelmusic11/NT-V3",
+    }
+    assert _classify_baseline_event(exact_pr) == "static"
+    for field in (
+        "authority_valid",
+        "base_is_ancestor",
+        "head_path_set_matches",
+        "history_complete",
+        "marker_valid",
+        "merge_base_matches",
+    ):
+        changed = {**exact_pr, field: False}
+        assert _classify_baseline_event(changed) == "blocked"
+    assert (
+        _classify_baseline_event(
+            {**exact_pr, "head_repo": "fork/NT-V3"}
+        )
+        == "blocked"
+    )
+    assert (
+        _classify_baseline_event({**exact_pr, "head_ref": "feature/unrelated"})
+        == "ordinary"
+    )
+    for changed in (
+        {**exact_pr, "base_ref": "release"},
+        {**exact_pr, "base_repo": "fork/NT-V3"},
+        {**exact_pr, "base_sha": "3" * 40},
+        {**exact_pr, "head_repo": ""},
+        {**exact_pr, "marker_after_exists": False},
+        {**exact_pr, "marker_before_exists": True},
+        {**exact_pr, "marker_touched": False},
+        {**exact_pr, "marker_unchanged": True},
+        {**exact_pr, "repository": "fork/NT-V3"},
+    ):
+        assert _classify_baseline_event(changed) == "blocked"
+    candidate_push = {
+        **exact_pr,
+        "event_name": "push",
+        "ref": "refs/heads/main",
+        "base_ref": "",
+        "head_ref": "",
+        "marker_before_exists": False,
+        "marker_after_exists": True,
+        "marker_touched": True,
+    }
+    assert _classify_baseline_event(candidate_push) == "blocked"
+    later_main = {
+        **candidate_push,
+        "marker_before_exists": True,
+        "marker_touched": False,
+        "marker_unchanged": True,
+    }
+    assert _classify_baseline_event(later_main) == "ordinary"
+    assert (
+        _classify_baseline_event({**later_main, "before": "0" * 40}) == "blocked"
+    )
+    assert (
+        _classify_baseline_event(
+            {**later_main, "event_name": "push", "ref": "refs/heads/feature"}
+        )
+        == "ordinary"
+    )
+    for malformed in (
+        {**exact_pr, "head_ref": ""},
+        {**exact_pr, "head_ref": "feature/unrelated", "after": ""},
+        {**later_main, "event_name": "push", "ref": ""},
+        {
+            **later_main,
+            "event_name": "push",
+            "ref": "refs/heads/feature",
+            "before": "0" * 40,
+        },
+    ):
+        assert _classify_baseline_event(malformed) == "blocked"
+    assert _classify_baseline_event({**exact_pr, "event_name": "workflow_run"}) == (
+        "blocked"
+    )
+
+
 def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> None:
     import yaml
 
@@ -1149,7 +1325,75 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
         (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     )
     jobs = workflow["jobs"]
-    assert jobs["baseline-route"]["name"] == "Classify baseline v2 CI route"
+    route = jobs["baseline-route"]
+    assert route["name"] == "Classify baseline v2 CI route"
+    assert route["outputs"] == {
+        "static_route": "${{ steps.classify.outputs.static_route }}"
+    }
+    route_steps = route["steps"]
+    assert route_steps[0]["name"] == "Baseline v2 storage preflight"
+    route_preflight = route_steps[0]["run"]
+    for required in (
+        'os.environ["HOME"]',
+        'os.environ["RUNNER_TEMP"]',
+        'os.environ["GITHUB_WORKSPACE"]',
+        "2 * 1024**3",
+        "10 * 1024**3",
+    ):
+        assert required in route_preflight
+    assert route_steps[1]["uses"] == "actions/checkout@v4"
+    assert route_steps[1]["with"]["fetch-depth"] == 0
+    assert route_steps[2]["name"] == "Classify baseline v2 CI route"
+    assert route_steps[2]["id"] == "classify"
+    classifier = route_steps[2]["run"]
+    for required in (
+        "BASELINE_V2_AUTHORITY_LOCK.json",
+        "BASELINE_V2_MAIN_PUSH_MARKER.json",
+        "FAILURE_SCOPE_MANIFEST.json",
+        "04d345052f2959262a17c9b599e9a3f40bb5ae74",
+        "_accounting_ast_inventory",
+        "bound_paths",
+        "deployed_anchor",
+        "test_failure_manifest_is_frozen_and_complete",
+        "static_route=true",
+        "static_route=false",
+    ):
+        assert required in classifier
+    assert "fetch-depth: 0" not in classifier
+    assert classifier.count("static_route=true") == 1
+    assert classifier.count("static_route=false") == 1
+    for prohibited in (
+        "apt-get",
+        "docker build",
+        "npm install",
+        "pip install",
+        "playwright install",
+        "test-accounting-release.sh phase",
+    ):
+        assert prohibited not in classifier.lower()
+    embedded_prefix = "outcome=\"$(python3 - <<'PY'\n"
+    embedded_suffix = "\nPY\n)\""
+    embedded = classifier.split(embedded_prefix, 1)[1].split(embedded_suffix, 1)[0]
+    ast.parse(embedded, filename="baseline-route-inline-classifier.py")
+
+    lint_static = (
+        "${{ needs.baseline-route.result == 'success' && "
+        "needs.baseline-route.outputs.static_route == 'true' }}"
+    )
+    lint_ordinary = (
+        "${{ needs.baseline-route.result == 'success' && "
+        "needs.baseline-route.outputs.static_route == 'false' }}"
+    )
+    dependent_static = (
+        "${{ needs.baseline-route.result == 'success' && "
+        "needs.lint.result == 'success' && "
+        "needs.baseline-route.outputs.static_route == 'true' }}"
+    )
+    dependent_ordinary = (
+        "${{ needs.baseline-route.result == 'success' && "
+        "needs.lint.result == 'success' && "
+        "needs.baseline-route.outputs.static_route == 'false' }}"
+    )
     for job_name, expected_needs in {
         "lint": {"baseline-route"},
         "test": {"baseline-route", "lint"},
@@ -1159,8 +1403,188 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
         needs = job["needs"]
         assert set(needs if isinstance(needs, list) else [needs]) == expected_needs
         assert job["if"] == "${{ always() }}"
+        assert job["env"] == {
+            "NTV3_BASELINE_STATIC_ROUTE": (
+                "${{ needs.baseline-route.outputs.static_route }}"
+            )
+        }
         assert job["steps"][0]["name"] == "Validate baseline route dependency"
-    text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    assert "BASELINE_V2_AUTHORITY_LOCK.json" in text
-    assert "BASELINE_V2_MAIN_PUSH_MARKER.json" in text
-    assert "codex/subaccount-baseline-v2" in text
+        gate = job["steps"][0]["run"]
+        assert "baseline-route" in gate
+        assert "static route output" in gate
+        if job_name != "lint":
+            assert "lint" in gate
+
+    original_workflow = yaml.safe_load(
+        _git_bytes("show", f"{MANIFEST_INTRODUCING_COMMIT}:.github/workflows/ci.yml")
+    )
+    for job_name in ("lint", "test", "accounting-contract"):
+        original_steps = original_workflow["jobs"][job_name]["steps"]
+        current_steps = jobs[job_name]["steps"]
+        for original_step in original_steps:
+            if "name" not in original_step:
+                matches = [
+                    step
+                    for step in current_steps
+                    if "name" not in step
+                    and step.get("uses") == original_step.get("uses")
+                ]
+                assert len(matches) == 1
+                assert matches[0]["if"].endswith("static_route == 'false' }}")
+                continue
+            matching = [
+                step
+                for step in current_steps
+                if step.get("name") == original_step["name"]
+            ]
+            assert len(matching) == 1
+            current_step = matching[0]
+            for field in ("run", "uses", "with", "continue-on-error"):
+                if field in original_step:
+                    assert current_step[field] == original_step[field]
+
+    for job_name, static_condition, ordinary_condition in (
+        ("lint", lint_static, lint_ordinary),
+        ("test", dependent_static, dependent_ordinary),
+        ("accounting-contract", dependent_static, dependent_ordinary),
+    ):
+        steps = jobs[job_name]["steps"]
+        names = [step.get("name", "") for step in steps]
+        assert names.index("Validate baseline route dependency") < names.index(
+            "Validate baseline v2 static storage headroom"
+        )
+        static_steps = [step for step in steps if step.get("if") == static_condition]
+        ordinary_steps = [
+            step for step in steps if step.get("if") == ordinary_condition
+        ]
+        assert static_steps
+        assert ordinary_steps
+        static_text = "\n".join(str(step) for step in static_steps)
+        for prohibited in (
+            "docker build",
+            "test-accounting-release.sh phase1",
+            "test-accounting-release.sh phase2",
+            "playwright install",
+            "npm install",
+            "pytest-timeout",
+            "nui/manager/requirements.txt",
+        ):
+            assert prohibited not in static_text
+        allowed_conditions = {static_condition, ordinary_condition}
+        for step in steps[1:]:
+            if step.get("name") == "Retain revision-labelled accounting evidence":
+                continue
+            assert step.get("if") in allowed_conditions
+
+        preflight = next(
+            step
+            for step in steps
+            if step.get("name") == "Validate baseline v2 static storage headroom"
+        )
+        for required in (
+            'os.environ["HOME"]',
+            'os.environ["RUNNER_TEMP"]',
+            'os.environ["GITHUB_WORKSPACE"]',
+            "2 * 1024**3",
+            "10 * 1024**3",
+        ):
+            assert required in preflight["run"]
+        for step in static_steps:
+            run = step.get("run", "")
+            assert (
+                re.search(r"(?m)^[ \t]*(pip|pytest|python)(?:[ \t]|$)", run)
+                is None
+            )
+            assert "NTV3_BASELINE_STATIC_ROUTE=" not in run
+
+    accounting_steps = jobs["accounting-contract"]["steps"]
+    full = [
+        step
+        for step in accounting_steps
+        if step.get("name") == "Checkout baseline v2 full history"
+    ]
+    assert len(full) == 1
+    assert full[0]["if"] == dependent_static
+    assert full[0]["uses"] == "actions/checkout@v4"
+    assert full[0]["with"]["fetch-depth"] == 0
+    ordinary_accounting_checkout = [
+        step
+        for step in accounting_steps
+        if step.get("uses") == "actions/checkout@v4"
+        and step.get("if") == dependent_ordinary
+    ]
+    assert len(ordinary_accounting_checkout) == 1
+    assert "with" not in ordinary_accounting_checkout[0]
+    install_steps = [
+        step
+        for job_name in ("test", "accounting-contract")
+        for step in jobs[job_name]["steps"]
+        if step.get("name") == "Install baseline v2 binary-only test dependencies"
+    ]
+    assert len(install_steps) == 2
+    for step in install_steps:
+        run = step["run"]
+        assert "--only-binary=:all:" in run
+        assert "pytest==9.0.2 PyYAML==6.0.3" in run
+        assert "pip check" in run
+        assert "--upgrade pip" not in run
+    secure_steps = [
+        step
+        for job_name in ("test", "accounting-contract")
+        for step in jobs[job_name]["steps"]
+        if step.get("name") == "Prepare baseline v2 secure pytest root"
+    ]
+    assert len(secure_steps) == 2
+    for step in secure_steps:
+        assert "mktemp -d -p" in step["run"]
+        assert "pytest_child" in step["run"]
+        assert "PYTEST_BASETEMP" in step["run"]
+        assert "install -d -m 0700" in step["run"]
+        assert 'PYTEST_BASETEMP=%s\\n' in step["run"]
+    static_pytest_steps = [
+        step
+        for job_name in ("test", "accounting-contract")
+        for step in jobs[job_name]["steps"]
+        if step.get("name")
+        in {
+            "Baseline v2 static migration contract",
+            "Baseline v2 static accounting contract",
+        }
+    ]
+    assert len(static_pytest_steps) == 2
+    for step in static_pytest_steps:
+        run = step["run"]
+        for required in (
+            "PYTHONDONTWRITEBYTECODE=1",
+            "python3 -m pytest",
+            "-p no:cacheprovider",
+            '--basetemp "$PYTEST_BASETEMP"',
+        ):
+            assert required in run
+    migration_run = next(
+        step["run"]
+        for step in static_pytest_steps
+        if step["name"] == "Baseline v2 static migration contract"
+    )
+    assert "test_nt004_no_new_v1_imports_in_ntv3" in migration_run
+    assert "test_nt004_has_teeth" in migration_run
+    assert "test_nt004_no_new_v1_imports_in_ns_strategies" not in migration_run
+    accounting_run = next(
+        step["run"]
+        for step in static_pytest_steps
+        if step["name"] == "Baseline v2 static accounting contract"
+    )
+    assert '"${safe_nodeids[@]}"' in accounting_run
+    assert "tests/accounting/test_binance_income_identity_evidence.py" in accounting_run
+    assert "tests/test_subaccount_baseline_v2_governance.py" in accounting_run
+    assert "tests/accounting/test_release_lane.py " not in accounting_run
+    artifact = next(
+        step
+        for step in accounting_steps
+        if step.get("name") == "Retain revision-labelled accounting evidence"
+    )
+    assert artifact["if"] == (
+        "${{ always() && needs.baseline-route.result == 'success' && "
+        "needs.lint.result == 'success' && "
+        "needs.baseline-route.outputs.static_route == 'false' }}"
+    )

@@ -101,16 +101,16 @@
       ],
       "command": "pytest:tests/test_subaccount_baseline_v2_governance.py::test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked",
       "contract_sha256": "sha256:3ff67e1cdd9b70576015a8b99b85d16f6816d8548fba395d7d08e22d33168eff",
-      "disposition": "CORRECT_IN_SCOPE",
+      "disposition": "CORRECTED",
       "failed_predicate": "Baseline PR can reach build, container, wheel, or release commands or a candidate first-main push is not blocked",
-      "green_evidence_path": "",
-      "green_exit_status": null,
-      "green_sha256": "",
+      "green_evidence_path": "task3-adversarial-attempt-3.txt",
+      "green_exit_status": 0,
+      "green_sha256": "sha256:16b5e37f9afdce506868c69f87b31352cd0db9473ff5c93805b6e8e94b38fa55",
       "id": "CI-SAFE-001",
       "red_evidence_path": "ci-safe-001-red.txt",
       "red_exit_status": 1,
       "red_sha256": "sha256:f178a8cb5e12652966712f3540cfc7df9f8c492bea523c2b29ed4e7fa52cca11",
-      "resolution": ""
+      "resolution": "Exact baseline pull requests are confined to a fail-closed static route with immutable authority, head, path, storage, dependency, and AST bindings; every candidate marker-changing main push remains blocked."
     },
     {
       "affected_paths": [

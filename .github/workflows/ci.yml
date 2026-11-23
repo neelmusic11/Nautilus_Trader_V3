@@ -10,13 +10,435 @@ permissions:
   contents: read
 
 jobs:
+  baseline-route:
+    name: Classify baseline v2 CI route
+    runs-on: ubuntu-latest
+    outputs:
+      static_route: ${{ steps.classify.outputs.static_route }}
+    steps:
+      - name: Baseline v2 storage preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import shutil
+          from pathlib import Path
+
+          peak = 2 * 1024**3
+          floor = 10 * 1024**3
+          paths = {
+              Path(os.environ["HOME"]).resolve(),
+              Path(os.environ["RUNNER_TEMP"]).resolve(),
+              Path(os.environ["GITHUB_WORKSPACE"]).resolve().parent,
+          }
+          for path in sorted(paths, key=str):
+              free = shutil.disk_usage(path).free
+              projected = free - peak
+              print(f"storage path={path} free={free} projected={projected}")
+              if projected < floor:
+                  raise SystemExit(f"insufficient projected storage: {path}")
+          PY
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Classify baseline v2 CI route
+        id: classify
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_REF: ${{ github.ref }}
+          EVENT_REPOSITORY: ${{ github.repository }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          EVENT_AFTER: ${{ github.event.after }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_BASE_REPOSITORY: ${{ github.event.pull_request.base.repo.full_name }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -euo pipefail
+          outcome="$(python3 - <<'PY'
+          import hashlib
+          import importlib.util
+          import json
+          import os
+          import subprocess
+          import sys
+          import types
+          from pathlib import Path
+
+          root = Path.cwd()
+          startup = root / "docs/superpowers/startup/subaccount-baseline-v2"
+          lock_path = startup / "BASELINE_V2_AUTHORITY_LOCK.json"
+          marker_path = startup / "BASELINE_V2_MAIN_PUSH_MARKER.json"
+          manifest_path = startup / "FAILURE_SCOPE_MANIFEST.json"
+          safe_path = startup / "ACCOUNTING_STATIC_NODEIDS.txt"
+          governance_path = root / "tests/test_subaccount_baseline_v2_governance.py"
+          introducing_commit = "04d345052f2959262a17c9b599e9a3f40bb5ae74"
+          repository = "neelmusic11/NT-V3"
+          reserved_head = "codex/subaccount-baseline-v2"
+          marker_relative = marker_path.relative_to(root).as_posix()
+
+          def git(*args: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
+              return subprocess.run(
+                  ["git", *args],
+                  cwd=root,
+                  check=check,
+                  capture_output=True,
+              )
+
+          def git_text(*args: str) -> str:
+              return git(*args).stdout.decode().strip()
+
+          def git_bytes(*args: str) -> bytes:
+              return git(*args).stdout
+
+          def object_exists(revision: str, path: str | None = None) -> bool:
+              target = revision if path is None else f"{revision}:{path}"
+              return git("cat-file", "-e", target, check=False).returncode == 0
+
+          def nonzero_sha(value: str) -> bool:
+              return (
+                  len(value) == 40
+                  and all(character in "0123456789abcdef" for character in value)
+                  and value != "0" * 40
+              )
+
+          event_name = os.environ.get("EVENT_NAME", "")
+          event_ref = os.environ.get("EVENT_REF", "")
+          head_ref = os.environ.get("PR_HEAD_REF", "")
+          head_repository = os.environ.get("PR_HEAD_REPOSITORY", "")
+          if event_name not in {"pull_request", "push"}:
+              raise SystemExit("blocked: unsupported event")
+          if event_name == "pull_request":
+              before = os.environ.get("PR_BASE_SHA", "")
+              after = os.environ.get("PR_HEAD_SHA", "")
+              if (
+                  os.environ.get("EVENT_REPOSITORY") != repository
+                  or os.environ.get("PR_BASE_REPOSITORY") != repository
+                  or os.environ.get("PR_BASE_REF") != "main"
+                  or not head_ref
+              ):
+                  raise SystemExit("blocked: malformed pull-request routing metadata")
+          else:
+              before = os.environ.get("EVENT_BEFORE", "")
+              after = os.environ.get("EVENT_AFTER", "")
+              if (
+                  os.environ.get("EVENT_REPOSITORY") != repository
+                  or not event_ref.startswith("refs/heads/")
+              ):
+                  raise SystemExit("blocked: malformed push routing metadata")
+          if not nonzero_sha(before) or not nonzero_sha(after):
+              raise SystemExit("blocked: missing or zero endpoint")
+          if not object_exists(f"{before}^{{commit}}") or not object_exists(f"{after}^{{commit}}"):
+              raise SystemExit("blocked: incomplete history")
+
+          if event_name == "pull_request" and head_ref != reserved_head:
+              print("ordinary")
+              raise SystemExit(0)
+          if event_name == "push" and event_ref != "refs/heads/main":
+              print("ordinary")
+              raise SystemExit(0)
+
+          marker_before_exists = object_exists(before, marker_relative)
+          marker_after_exists = object_exists(after, marker_relative)
+          marker_touched = git(
+              "diff", "--quiet", before, after, "--", marker_relative, check=False
+          ).returncode != 0
+          if event_name == "push" and event_ref == "refs/heads/main" and marker_touched:
+              raise SystemExit("blocked: candidate main push touches marker")
+
+          pytest_stub = types.ModuleType("pytest")
+          sys.modules.setdefault("pytest", pytest_stub)
+          spec = importlib.util.spec_from_file_location(
+              "baseline_v2_governance", governance_path
+          )
+          if spec is None or spec.loader is None:
+              raise SystemExit("blocked: governance module unavailable")
+          governance = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(governance)
+
+          lock_bytes = lock_path.read_bytes()
+          lock = json.loads(lock_bytes)
+          governance._validate_authority_lock(lock)
+          if lock_bytes != git_bytes(
+              "show",
+              f"{lock['authority_source']['commit']}:{lock_path.relative_to(root).as_posix()}",
+          ):
+              transitions = governance._lock_transition_commits(
+                  governance.AUTHORITY_SOURCE,
+                  governance.V3_LOCK_BLOB,
+                  lock_bytes,
+                  after,
+              )
+              if len(transitions) != 1:
+                  raise SystemExit("blocked: authority lock transition is not unique")
+          else:
+              raise SystemExit("blocked: authority lock lacks a transition commit")
+          transition = transitions[0]
+          if git_text("rev-parse", f"{transition}^") != lock["authority_source"]["commit"]:
+              raise SystemExit("blocked: authority transition parent mismatch")
+          if git_text(
+              "diff-tree", "--no-commit-id", "--name-only", "-r", transition
+          ) != lock_path.relative_to(root).as_posix():
+              raise SystemExit("blocked: authority transition scope mismatch")
+
+          for document in lock["documents"]:
+              path = root / document["path"]
+              current = path.read_bytes()
+              authoritative = git_bytes(
+                  "show", f"{lock['authority_source']['commit']}:{document['path']}"
+              )
+              if current != authoritative:
+                  raise SystemExit("blocked: authority document bytes drifted")
+              if "sha256:" + hashlib.sha256(current).hexdigest() != document["sha256"]:
+                  raise SystemExit("blocked: authority document digest mismatch")
+              if git_text(
+                  "rev-parse", f"{lock['authority_source']['commit']}:{document['path']}"
+              ) != document["blob"]:
+                  raise SystemExit("blocked: authority document blob mismatch")
+
+          marker_bytes = marker_path.read_bytes()
+          marker = json.loads(marker_bytes)
+          marker_expected = {
+              "amendment_design": lock["documents"][1],
+              "authority_lock_sha256": "sha256:"
+              + hashlib.sha256(lock_bytes).hexdigest(),
+              "authority_lock_transition_commit": transition,
+              "authority_source": lock["authority_source"],
+              "canonical_plan": lock["documents"][0],
+              "deployed_anchor": lock["deployed_anchor"],
+              "final_changed_paths_sha256": lock["final_changed_paths_sha256"],
+              "lineage": lock["lineage"],
+              "runtime_authority": False,
+              "schema_version": 2,
+          }
+          canonical_marker = (
+              json.dumps(marker, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+          ).encode()
+          if marker != marker_expected or marker_bytes != canonical_marker:
+              raise SystemExit("blocked: marker authority mismatch")
+          if marker_bytes != git_bytes("show", f"{introducing_commit}:{marker_relative}"):
+              raise SystemExit("blocked: marker differs from frozen boundary")
+
+          manifest = json.loads(manifest_path.read_bytes())
+          original = json.loads(
+              git_bytes(
+                  "show",
+                  f"{introducing_commit}:{manifest_path.relative_to(root).as_posix()}",
+              )
+          )
+          if set(manifest) != set(original):
+              raise SystemExit("blocked: manifest top-level fields drifted")
+          for field in set(original) - {"entries"}:
+              if manifest[field] != original[field]:
+                  raise SystemExit("blocked: manifest immutable projection drifted")
+          if len(manifest["entries"]) != len(original["entries"]):
+              raise SystemExit("blocked: manifest entry count drifted")
+          mutable = {
+              "disposition",
+              "resolution",
+              "green_exit_status",
+              "green_evidence_path",
+              "green_sha256",
+          }
+          for current_entry, original_entry in zip(
+              manifest["entries"], original["entries"], strict=True
+          ):
+              if current_entry["id"] != original_entry["id"]:
+                  raise SystemExit("blocked: manifest entry order drifted")
+              for field in set(original_entry) - mutable:
+                  if current_entry[field] != original_entry[field]:
+                      raise SystemExit("blocked: manifest entry contract drifted")
+
+          safe_bytes = safe_path.read_bytes()
+          if "sha256:" + hashlib.sha256(safe_bytes).hexdigest() != manifest["safe_nodeids_sha256"]:
+              raise SystemExit("blocked: safe-node digest mismatch")
+          inventory = governance._accounting_ast_inventory()
+          inventory_bytes = governance._canonical_inventory_bytes(inventory)
+          if "sha256:" + hashlib.sha256(inventory_bytes).hexdigest() != manifest["ast_inventory_sha256"]:
+              raise SystemExit("blocked: accounting AST inventory mismatch")
+          governance.test_failure_manifest_is_frozen_and_complete()
+
+          bound_paths = {
+              ".github/workflows/ci.yml",
+              "tests/accounting/conftest.py",
+              "tests/accounting/test_release_lane.py",
+              "tests/test_subaccount_baseline_v2_governance.py",
+              lock_path.relative_to(root).as_posix(),
+              marker_relative,
+              manifest_path.relative_to(root).as_posix(),
+              safe_path.relative_to(root).as_posix(),
+              *(document["path"] for document in lock["documents"]),
+          }
+          for path in sorted(bound_paths):
+              if (root / path).read_bytes() != git_bytes("show", f"{after}:{path}"):
+                  raise SystemExit("blocked: checked-out classifier input differs from head")
+
+          ancestry_commits = (
+              lock["deployed_anchor"]["commit"],
+              lock["authority_source"]["commit"],
+              transition,
+          )
+          history_complete = all(
+              object_exists(f"{commit}^{{commit}}") for commit in ancestry_commits
+          )
+          authority_ancestry = history_complete and all(
+              git("merge-base", "--is-ancestor", commit, after, check=False).returncode == 0
+              for commit in ancestry_commits
+          )
+          if not authority_ancestry:
+              raise SystemExit("blocked: authority ancestry mismatch")
+
+          if event_name == "pull_request":
+              if head_repository != repository:
+                  raise SystemExit("blocked: reserved head belongs to a fork")
+              if os.environ.get("EVENT_REPOSITORY") != repository:
+                  raise SystemExit("blocked: repository mismatch")
+              if os.environ.get("PR_BASE_REPOSITORY") != repository:
+                  raise SystemExit("blocked: base repository mismatch")
+              if os.environ.get("PR_BASE_REF") != "main":
+                  raise SystemExit("blocked: base branch mismatch")
+              if before != lock["github_main"]["commit"]:
+                  raise SystemExit("blocked: base commit drift")
+              if git("merge-base", "--is-ancestor", before, after, check=False).returncode != 0:
+                  raise SystemExit("blocked: base is not an ancestor")
+              if git_text("merge-base", before, after) != before:
+                  raise SystemExit("blocked: merge base mismatch")
+              if len(git_text("rev-list", "--parents", "-n", "1", after).split()) != 2:
+                  raise SystemExit("blocked: branch head is a merge candidate")
+              changed_paths = git_text(
+                  "diff", "--name-only", f"{lock['deployed_anchor']['commit']}...{after}"
+              ).splitlines()
+              path_set_matches = changed_paths == lock["final_changed_paths"]
+              event = {
+                  "after": after,
+                  "authority_valid": True,
+                  "base_is_ancestor": True,
+                  "base_ref": os.environ.get("PR_BASE_REF"),
+                  "base_repo": os.environ.get("PR_BASE_REPOSITORY"),
+                  "base_sha": before,
+                  "before": before,
+                  "event_name": event_name,
+                  "head_path_set_matches": path_set_matches,
+                  "head_ref": head_ref,
+                  "head_repo": head_repository,
+                  "history_complete": history_complete,
+                  "marker_after_exists": marker_after_exists,
+                  "marker_before_exists": marker_before_exists,
+                  "marker_touched": marker_touched,
+                  "marker_unchanged": not marker_touched,
+                  "marker_valid": True,
+                  "merge_base_matches": True,
+                  "ref": event_ref,
+                  "repository": os.environ.get("EVENT_REPOSITORY"),
+              }
+          else:
+              marker_unchanged = (
+                  marker_before_exists
+                  and marker_after_exists
+                  and not marker_touched
+                  and git_bytes("show", f"{before}:{marker_relative}") == marker_bytes
+                  and git_bytes("show", f"{after}:{marker_relative}") == marker_bytes
+              )
+              event = {
+                  "after": after,
+                  "authority_valid": True,
+                  "base_is_ancestor": git(
+                      "merge-base", "--is-ancestor", before, after, check=False
+                  ).returncode == 0,
+                  "base_ref": "",
+                  "base_repo": repository,
+                  "base_sha": before,
+                  "before": before,
+                  "event_name": event_name,
+                  "head_path_set_matches": True,
+                  "head_ref": "",
+                  "head_repo": repository,
+                  "history_complete": history_complete,
+                  "marker_after_exists": marker_after_exists,
+                  "marker_before_exists": marker_before_exists,
+                  "marker_touched": marker_touched,
+                  "marker_unchanged": marker_unchanged,
+                  "marker_valid": True,
+                  "merge_base_matches": True,
+                  "ref": event_ref,
+                  "repository": os.environ.get("EVENT_REPOSITORY"),
+              }
+
+          outcome = governance._classify_baseline_event(event)
+          if outcome == "blocked":
+              raise SystemExit("blocked: event failed baseline classifier")
+          print(outcome)
+          PY
+          )"
+          case "$outcome" in
+            static) printf 'static_route=true\n' >> "$GITHUB_OUTPUT" ;;
+            ordinary) printf 'static_route=false\n' >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+
   lint:
     name: Lint scripts + compose
     runs-on: ubuntu-latest
+    needs: baseline-route
+    if: ${{ always() }}
+    env:
+      NTV3_BASELINE_STATIC_ROUTE: ${{ needs.baseline-route.outputs.static_route }}
     steps:
+      - name: Validate baseline route dependency
+        env:
+          BASELINE_ROUTE_RESULT: ${{ needs.baseline-route.result }}
+        run: |
+          [[ "$BASELINE_ROUTE_RESULT" == "success" ]] || { echo "baseline-route failed"; exit 1; }
+          [[ "$NTV3_BASELINE_STATIC_ROUTE" == "true" || "$NTV3_BASELINE_STATIC_ROUTE" == "false" ]] || { echo "static route output missing"; exit 1; }
+
+      - name: Validate baseline v2 static storage headroom
+        if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, shutil
+          from pathlib import Path
+          for path in {Path(os.environ["HOME"]), Path(os.environ["RUNNER_TEMP"]), Path(os.environ["GITHUB_WORKSPACE"]).parent}:
+              if shutil.disk_usage(path).free - 2 * 1024**3 < 10 * 1024**3:
+                  raise SystemExit(f"insufficient projected storage: {path}")
+          PY
+
+      - name: Checkout baseline v2 static source
+        if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
+        uses: actions/checkout@v4
+
       - uses: actions/checkout@v4
+        if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
+
+      - name: bash -n every shell script (baseline v2 static)
+        if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
+        run: |
+          set -e
+          fail=0
+          for f in scripts/*.sh installer/*.sh; do
+            if ! bash -n "$f"; then
+              echo "❌ $f failed syntax check"
+              fail=1
+            fi
+          done
+          [[ $fail -eq 0 ]] || exit 1
+          echo "✅ all scripts pass bash -n"
+
+      - name: docker compose config validation (baseline v2 static)
+        if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
+        run: |
+          docker compose config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.dev.yml config --quiet
+          echo "✅ compose syntax valid"
 
       - name: bash -n every shell script
+        if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
         run: |
           set -e
           fail=0
@@ -30,12 +452,14 @@ jobs:
           echo "✅ all scripts pass bash -n"
 
       - name: docker compose config validation
+        if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
         run: |
           docker compose config --quiet
           docker compose -f docker-compose.yml -f docker-compose.dev.yml config --quiet
           echo "✅ compose syntax valid"
 
       - name: shellcheck (advisory)
+        if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
         continue-on-error: true   # warnings only — never blocks
         run: |
           sudo apt-get update
@@ -45,21 +469,100 @@ jobs:
   test:
     name: Migration test suite
     runs-on: ubuntu-latest
-    needs: lint
+    needs: [baseline-route, lint]
+    if: ${{ always() }}
+    env:
+      NTV3_BASELINE_STATIC_ROUTE: ${{ needs.baseline-route.outputs.static_route }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Validate baseline route dependency
+        env:
+          BASELINE_ROUTE_RESULT: ${{ needs.baseline-route.result }}
+          LINT_RESULT: ${{ needs.lint.result }}
+        run: |
+          [[ "$BASELINE_ROUTE_RESULT" == "success" ]] || { echo "baseline-route failed"; exit 1; }
+          [[ "$LINT_RESULT" == "success" ]] || { echo "lint failed"; exit 1; }
+          [[ "$NTV3_BASELINE_STATIC_ROUTE" == "true" || "$NTV3_BASELINE_STATIC_ROUTE" == "false" ]] || { echo "static route output missing"; exit 1; }
 
-      - name: Set up Python
+      - name: Validate baseline v2 static storage headroom
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, shutil
+          from pathlib import Path
+          for path in {Path(os.environ["HOME"]), Path(os.environ["RUNNER_TEMP"]), Path(os.environ["GITHUB_WORKSPACE"]).parent}:
+              if shutil.disk_usage(path).free - 2 * 1024**3 < 10 * 1024**3:
+                  raise SystemExit(f"insufficient projected storage: {path}")
+          PY
+
+      - name: Checkout baseline v2 static source
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
+        uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
+
+      - name: Set up Python (baseline v2 static)
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
+      - name: Set up Python
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install baseline v2 binary-only test dependencies
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
+        run: |
+          python3 -m pip install --only-binary=:all: \
+            pytest==9.0.2 PyYAML==6.0.3
+          python3 -m pip check
+
       - name: Install pytest
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
         run: |
           python -m pip install --upgrade pip
           pip install pytest pytest-timeout pyyaml
 
+      - name: Prepare baseline v2 secure pytest root
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          secure_root="${HOME}/.cache/ntv3-baseline-pytest/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          install -d -m 0700 "$secure_root"
+          [[ "$secure_root" = /* && -d "$secure_root" && ! -L "$secure_root" ]]
+          [[ "$(stat -c '%u:%a' "$secure_root")" = "$(id -u):700" ]]
+          pytest_child="$(mktemp -d -p "$secure_root" 'pytest.XXXXXXXX')"
+          [[ "$pytest_child" = "$secure_root"/* && -d "$pytest_child" && ! -L "$pytest_child" ]]
+          [[ "$(stat -c '%u:%a' "$pytest_child")" = "$(id -u):700" ]]
+          printf 'PYTEST_BASETEMP=%s\n' "$pytest_child" >> "$GITHUB_ENV"
+
+      - name: Baseline v2 static migration contract
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider \
+            --basetemp "$PYTEST_BASETEMP" -q \
+            tests/test_a1_no_v2_paths.py \
+            tests/test_s1_strategy_plugin_layout.py \
+            tests/test_b2_health_monitor.py \
+            tests/test_b3_s2_build_anywhere.py \
+            tests/test_b4_docker_socket_proxy.py \
+            tests/test_portability_fresh_clone.py \
+            tests/test_a6_a7_endpoints_ports.py \
+            tests/test_c_migrate_v2_data.py \
+            tests/test_l_release_pipeline.py \
+            tests/test_e_ops_scripts.py \
+            tests/test_h_schema_rollbacks.py \
+            tests/test_i_installer_and_docs.py \
+            tests/test_nt004_no_v1_imports.py::test_nt004_no_new_v1_imports_in_ntv3 \
+            tests/test_nt004_no_v1_imports.py::test_nt004_has_teeth
+
       - name: Run static-only migration tests
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
         # Tests that don't need a running stack — schema/path/syntax checks.
         run: |
           pytest -v \
@@ -80,39 +583,116 @@ jobs:
   accounting-contract:
     name: Accounting release contract
     runs-on: ubuntu-latest
-    needs: lint
+    needs: [baseline-route, lint]
+    if: ${{ always() }}
+    env:
+      NTV3_BASELINE_STATIC_ROUTE: ${{ needs.baseline-route.outputs.static_route }}
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - name: Validate baseline route dependency
+        env:
+          BASELINE_ROUTE_RESULT: ${{ needs.baseline-route.result }}
+          LINT_RESULT: ${{ needs.lint.result }}
+        run: |
+          [[ "$BASELINE_ROUTE_RESULT" == "success" ]] || { echo "baseline-route failed"; exit 1; }
+          [[ "$LINT_RESULT" == "success" ]] || { echo "lint failed"; exit 1; }
+          [[ "$NTV3_BASELINE_STATIC_ROUTE" == "true" || "$NTV3_BASELINE_STATIC_ROUTE" == "false" ]] || { echo "static route output missing"; exit 1; }
 
-      - name: Set up Python
+      - name: Validate baseline v2 static storage headroom
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, shutil
+          from pathlib import Path
+          for path in {Path(os.environ["HOME"]), Path(os.environ["RUNNER_TEMP"]), Path(os.environ["GITHUB_WORKSPACE"]).parent}:
+              if shutil.disk_usage(path).free - 2 * 1024**3 < 10 * 1024**3:
+                  raise SystemExit(f"insufficient projected storage: {path}")
+          PY
+
+      - name: Checkout baseline v2 full history
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/checkout@v4
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
+
+      - name: Set up Python (baseline v2 static)
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
+      - name: Set up Python
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install baseline v2 binary-only test dependencies
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
+        run: |
+          python3 -m pip install --only-binary=:all: \
+            pytest==9.0.2 PyYAML==6.0.3
+          python3 -m pip check
+
       - name: Install Python test dependencies
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
         run: |
           python -m pip install --upgrade pip
           pip install pytest pytest-timeout pyyaml -r nui/manager/requirements.txt
 
+      - name: Prepare baseline v2 secure pytest root
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          secure_root="${HOME}/.cache/ntv3-baseline-pytest/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          install -d -m 0700 "$secure_root"
+          [[ "$secure_root" = /* && -d "$secure_root" && ! -L "$secure_root" ]]
+          [[ "$(stat -c '%u:%a' "$secure_root")" = "$(id -u):700" ]]
+          pytest_child="$(mktemp -d -p "$secure_root" 'pytest.XXXXXXXX')"
+          [[ "$pytest_child" = "$secure_root"/* && -d "$pytest_child" && ! -L "$pytest_child" ]]
+          [[ "$(stat -c '%u:%a' "$pytest_child")" = "$(id -u):700" ]]
+          printf 'PYTEST_BASETEMP=%s\n' "$pytest_child" >> "$GITHUB_ENV"
+
+      - name: Baseline v2 static accounting contract
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t safe_nodeids < \
+            docs/superpowers/startup/subaccount-baseline-v2/ACCOUNTING_STATIC_NODEIDS.txt
+          PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider \
+            --basetemp "$PYTEST_BASETEMP" -q \
+            "${safe_nodeids[@]}" \
+            tests/accounting/test_binance_income_identity_evidence.py \
+            tests/test_subaccount_baseline_v2_governance.py
+
       - name: Install Playwright test dependencies
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
         run: |
           npm install --no-save @playwright/test
           npx playwright install --with-deps chrome
 
       - name: Assert accounting source and schema reuse boundaries
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
         run: |
           python -m pytest -q tests/accounting/test_release_lane.py \
             -k 'hard_do_not_create_registry or designated_reuse_seams_remain_canonical'
 
       - name: Run the accounting release lane
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
         run: ./scripts/test-accounting-release.sh phase1
 
       - name: Run the Phase 2 accounting release lane
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
         run: ./scripts/test-accounting-release.sh phase2
 
       - name: Retain revision-labelled accounting evidence
-        if: always()
+        if: ${{ always() && needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
         uses: actions/upload-artifact@v4
         with:
           name: accounting-release-evidence-${{ github.sha }}
