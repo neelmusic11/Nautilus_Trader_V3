@@ -51,10 +51,23 @@ A documentation-source/direct-child schema-v5 transition corrects the primary
 repository identity and binds the exact companion authority without changing the
 16-path scope contract.
 
-The amendment is documentation and governance work only. It authorizes no image,
-wheel, container, frontend, release, accounting compatibility, venue, runtime,
-deployment, migration, or trading action. The deployed system and its supported data
-cadence remain unchanged and are not requalified by this amendment.
+The five exact Task-6 static nodes then proved that the schema-v5 companion object is
+not a viable qualification object. A clean Phase-4 integration object passes four of
+the five nodes; the remaining NT004 failure is isolated to four deprecated mixin imports
+in the active S99 canonical template. The user authorized a bounded companion
+remediation. A documentation-source/direct-child schema-v6 transition authorizes a new
+branch from that exact clean Phase-4 base and exactly two changed paths. After the
+remediation is statically GREEN and non-force pushed, a separate
+documentation-source/direct-child schema-v7 transition binds the resulting exact
+commit/tree as operational companion authority. The existing companion branches and
+all earlier locks remain immutable.
+
+The NT-V3 portion of the amendment remains documentation and governance work. The only
+companion-source authority is the two-path S99 structural remediation defined below.
+It authorizes no strategy execution, image, wheel, container, frontend, release,
+accounting compatibility, venue, deployment, or trading action. The deployed system,
+its behavior, and its supported data cadence remain unchanged and are not requalified
+by this amendment.
 
 ## Problem statement
 
@@ -115,13 +128,16 @@ fully enforce its own fail-closed claims:
 ## Non-goals
 
 - No Task-0, architecture-authority reconstruction, or later migration work.
-- No runtime, venue, strategy, accounting, database, or trading-behavior change.
+- No runtime execution, venue access, accounting, database, or trading-behavior change;
+  the S99 source edit is limited to behavior-preserving composition substitution.
 - No Docker build, image pull, container execution, wheel build, release mode,
   Playwright, npm, or frontend build.
 - No branch-protection purchase, repository visibility change, permission change,
   merge, or ready-for-review transition.
 - No correction outside the eight frozen baseline failures and no implementation
-  before the versioned schema-v5 authority transition.
+  before the applicable versioned authority transition. The sole post-v5 companion
+  correction is the explicitly authorized S99 two-path remediation governed by schemas
+  v6 and v7.
 
 ## Amendment architecture
 
@@ -135,7 +151,7 @@ introducing commit `35c59cc46d4f3d1fec801e1a74c4fa7e5b091fa6`, blob
 `e3bb954fca9326bf3510dd8dfebd546d6bf6f3e843437723730a6bbcbd6a505d`.
 
 Authority locks v2 through v4 are preserved at their bound tuples and recursively bind
-their predecessors. The current authorized successor lock contains exactly:
+their predecessors. The schema-v5 predecessor contains exactly:
 
 - `schema_version` equal to `5`;
 - `lineage` equal to `codex/subaccount-baseline-v2`;
@@ -181,6 +197,51 @@ the exact schema-v2 marker introducing commit, blob, and byte SHA-256. A copied 
 regenerated marker whose values differ from the anchored lock/current classifier is
 invalid. The schema-v2 marker remains immutable in its Git object; schema v3 is an
 auditable successor, not a rewrite.
+
+### 1A. Two-stage S99 companion authority
+
+Schema v6 preserves schema v5 as its exact predecessor and preserves the schema-v5
+`companion_authority` as the failed candidate record. It adds exactly one
+`companion_remediation_authority` object. That object binds repository
+`neelmusic11/Nautilus_Strategies`; clean base commit
+`0aa85dae7a3764c57eda2b80b9249b105c8dabec`; base tree
+`2a350f7351397bdc22f96a7e935d3c5fdb703f2a`; target ref
+`refs/heads/codex/baseline-v2-s99-remediation`; the sorted two-path allowlist
+`strategies/S99/doomed/Doomed_NT.py` and
+`tests/test_s99_composition_contract.py`; the canonical allowlist digest computed as
+SHA-256 over compact, ASCII JSON (`sort_keys=True`, separators `(',', ':')`, no trailing
+newline); failure
+evidence SHA-256
+`bdf91a4aea115a12a8e4f591611ae1e93f677c458e74a5e7b86df4c99d575e74`; and
+`runtime_authority: false`. Its prohibited-action list covers strategy execution,
+venue access, deployment, build, image, container, wheel, compatibility, and release
+modes. No other companion path or action is authorized.
+
+Schema v6 is creation authority, not final checkout authority. The target ref must be
+absent before creation, the new branch must have the exact bound base, and its final
+diff must equal the two-path allowlist. History rewrite, force-push, merge, rebase,
+amend, branch deletion, and edits to the existing schema-v5 branch are prohibited.
+Static RED evidence precedes the source edit. Static GREEN includes the new import-free
+AST contract, the existing shared forwarder tests, NT004, and the four exact accounting
+identity/hash nodes. A secret match, dirty checkout, unexpected path, different base,
+runtime reachability, or any additional failed node blocks without retrying unchanged.
+
+Schema v7 is final object authority. It recursively binds the full schema-v6 tuple,
+replaces operational `companion_authority` with the exact new ref/commit/tree, and binds
+the GREEN evidence digests. It is installed only after the companion commit is pushed
+without force and the remote ref is independently resolved to the same object. NT-V3
+workflow/marker/test/manifest corrections may use the new object only after the v7
+lock-only direct child is committed. The two transitions cannot be collapsed: an
+unknown future commit cannot be content-addressed by the authority that permits its
+creation, and a moving branch must never substitute for the final immutable tuple.
+
+The S99 code change is architectural substitution only. It replaces the four deprecated
+behavior-mixin bases with the repository's existing three forwarding bases and four
+composed services. It preserves the S99 signal logic, configuration, subscriptions,
+gate calls, order/position handlers, boot sequence, and local event overrides. The
+contract test parses source with the standard-library AST and never imports or executes
+the strategy. No venue, runtime, build, image, container, wheel, compatibility, release,
+deployment, or trading authority is granted.
 
 ### 2. Exact event and scope classifier
 

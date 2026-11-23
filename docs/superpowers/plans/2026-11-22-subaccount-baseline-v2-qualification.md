@@ -99,6 +99,65 @@ against its introducing Git object and validates the post-amendment current AST
 inventory against marker v3. This separates two time-indexed facts and avoids a
 self-invalidating freeze or recursive marker loop.
 
+## Authorized S99 companion remediation amendment v6/v7
+
+The exact schema-v5 companion candidate was exercised only through the five static
+Task-6 nodes. At
+`1f40e1b779cff9789bec382081040adf329f483e`, three nodes failed because that historical
+branch predates nine required Phase-4 source manifests. The clean Phase-4 integration
+commit `0aa85dae7a3764c57eda2b80b9249b105c8dabec`, tree
+`2a350f7351397bdc22f96a7e935d3c5fdb703f2a`, passes those four accounting identity and
+hash nodes; its sole remaining failure is the unchanged NT004 companion scan, which
+reports the four deprecated v1 mixin imports in the active canonical template
+`strategies/S99/doomed/Doomed_NT.py`. The sanitized combined failure evidence is
+`task6-companion-candidate-failures.txt`, SHA-256
+`bdf91a4aea115a12a8e4f591611ae1e93f677c458e74a5e7b86df4c99d575e74`.
+
+The user authorized a bounded S99 remediation amendment. Install schema v6 before any
+companion mutation. Its authority source is a documentation-only commit and its direct
+child changes only `BASELINE_V2_AUTHORITY_LOCK.json`. Schema v6 recursively binds v5,
+retains the failing schema-v5 companion tuple as historical evidence, and adds a
+`companion_remediation_authority` object containing exactly:
+
+- repository `neelmusic11/Nautilus_Strategies`;
+- clean base commit/tree `0aa85dae7a3764c57eda2b80b9249b105c8dabec` /
+  `2a350f7351397bdc22f96a7e935d3c5fdb703f2a`;
+- target ref `refs/heads/codex/baseline-v2-s99-remediation`;
+- allowed changed paths `strategies/S99/doomed/Doomed_NT.py` and
+  `tests/test_s99_composition_contract.py`, in sorted order and with their canonical
+  list digest;
+- the failure-evidence SHA-256 above; and
+- `runtime_authority: false` plus explicit prohibitions on strategy execution, venue
+  access, deployment, build, image, container, wheel, compatibility, and release modes.
+
+Create that new branch from the exact base without rewriting, merging, or modifying the
+existing schema-v5 companion branch. Write the AST contract test first and retain its
+RED. The test must require the established four-service composition contract: the three
+shared forwarders before `Strategy`, all four service objects, no deprecated mixin
+imports or bases, the required `_sl_observe_close` delegation, real-ID order-log rebuild
+in `on_start`, and the existing local denial/fill-handler behavior. Then make the
+minimal S99 source migration by following the already-reviewed canonical demo template;
+do not change signals, configuration defaults, subscriptions, cadence, gate thresholds,
+order submission, position handling, boot phases, or venue behavior.
+
+Validation is static and import-free for the new contract. In addition, run the existing
+shared forwarder unit tests and the five exact Task-6 companion nodes against the clean
+candidate checkout. Use the retained secure pytest allocator, one fresh child per
+pytest process, `PYTHONDONTWRITEBYTECODE=1`, and `-p no:cacheprovider`. Run the approved
+in-memory AST syntax check, Ruff with `--no-cache`, exact diff/scope checks, and a
+redacted secret scan. Never import or execute the S99 strategy, start a runner, access a
+venue, or invoke build/container/release modes.
+
+After GREEN, commit and non-force push the new companion ref. Then install a second
+documentation-source/direct-child transition as schema v7. Schema v7 replaces the
+operational `companion_authority` tuple with the exact reviewed remediation ref,
+commit, and tree, preserves the complete schema-v6 authorization tuple and evidence,
+and removes no historical lock. Only after schema v7 is committed and independently
+recomputed may the pending NT-V3 Task-6 workflow, marker, tests, and manifest bind and
+exercise that exact companion commit. This two-stage transition is mandatory: schema
+v6 authorizes creation; schema v7 identifies the resulting immutable object. It avoids
+self-reference and moving-ref authority.
+
 ## Canonical Recovery Authority
 
 ### Status and rationale
@@ -1703,6 +1762,15 @@ verification completed for
 secret name `NAUTILUS_STRATEGIES_READ_TOKEN`. These values must equal schema-v5 lock
 authority before Step 3 begins; a moving ref, different object, absent secret metadata,
 or token-value inspection stops.
+
+The first selected object was subsequently proved unsuitable by the exact static nodes:
+it failed three of five checks. The Phase-4 base identified by the v6 amendment passes
+four of five and exposes one bounded S99 architecture defect. Therefore Steps 3-6 below
+remain suspended against the schema-v5 object. Execute the v6/v7 S99 remediation
+sequence above first. After schema v7, every occurrence of the companion ref, commit,
+tree, and authority-lock version in Steps 3-6 is resolved from and must equal schema v7;
+the hard-coded schema-v5 tuple below is retained only as the original attempt record and
+must not be used operationally.
 
 - [ ] **Step 3: After authorization, write RED portability tests**
 
