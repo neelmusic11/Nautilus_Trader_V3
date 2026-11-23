@@ -1,10 +1,10 @@
 # Subaccount Baseline V2 Canonical Recovery and Qualification Plan
 
-> **Canonical authority:** This document combines the approved baseline-v2 recovery design and its executable qualification plan. Use `superpowers:executing-plans` to implement it. Read-only reviewers are permitted, but the primary remains the only implementation writer before the later PLAN-T00 GENESIS. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **Canonical authority:** This document combines the approved baseline-v2 recovery design and its executable qualification plan. It incorporates the normative governance corrections in `docs/superpowers/specs/2026-11-23-subaccount-baseline-v2-governance-amendment-design.md`. Use `superpowers:subagent-driven-development` when available, otherwise `superpowers:executing-plans`, to implement it. Read-only reviewers are permitted, but the primary remains the only implementation writer before the later PLAN-T00 GENESIS. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Qualify the exact deployed NT-V3 source revision on a clean GitHub branch, correct only reproduced governance/portability defects, and produce a reviewable draft baseline PR without changing runtime or trading behavior.
 
-**Architecture:** Preserve `82c903c..4c4a7fd` as recovered historical lineage and place every new change after `4c4a7fd` behind a frozen, content-addressed failure manifest. Keep the existing required-check names, but give the baseline-v2 pull request and its later separately authorized, ancestry-preserving first merge push a static-only route that cannot build images, wheels, containers, or frontend bundles. Resolve repository-local defects additively; fail closed on the private companion-repository gate until an exact remote revision and CI read authorization exist.
+**Architecture:** Preserve `82c903c..4c4a7fd` as recovered historical lineage. Establish an explicitly enumerated, content-addressed governance bootstrap, then place every corrective source, test, workflow, and operational-documentation change behind a frozen failure manifest. Keep the existing check names and make dependency/classifier failures fail under those names. Give only the exact baseline-v2 pull request a static-only route that cannot build images, wheels, containers, or frontend bundles. The first-main-push static route remains disabled until a later, separately authorized merge amendment binds the exact reviewed PR head/tree and authoritative GitHub review/check metadata. Resolve repository-local defects additively; fail closed on the private companion-repository gate until an exact remote revision and CI read authorization exist.
 
 **Tech Stack:** Git/GitHub Actions, Python 3.12 standard library, pytest, existing PyYAML/Ruff dependencies, Bash static syntax checks, Markdown/JSON governance records.
 
@@ -87,8 +87,11 @@ flowchart LR
   redacted evidence hashes. Image labels are supporting evidence, never proof that an
   entire running filesystem equals a Git tree; unresolved drift is recorded.
 - Evidence uses a `0700` root and `0600` files. Acceptance requires redaction, no-echo
-  secret scanning, and independent SHA-256 verification. A detected secret is
-  quarantined and blocks progress.
+  secret scanning, and independent SHA-256 verification. Commands that can expose
+  credentials capture stdout/stderr without shell tracing and sanitize/scan before any
+  terminal emission; raw remote URLs, GitHub response bodies, environment values, and
+  subprocess exceptions are never streamed. A detected secret is quarantined and
+  blocks progress.
 - Each correction requires a reproduced RED/static predicate, the smallest demonstrated
   change, and focused GREEN evidence using repository code and existing dependencies.
   The frozen manifest cannot be narrowed and every entry needs an evidence-backed final
@@ -110,6 +113,10 @@ flowchart LR
   or residual removal is permitted.
 - Before merge, rollback is branch abandonment. After a future merge, rollback is an
   additive revert of corrective commits; recovered deployed history is never rewritten.
+- The present GitHub repository cannot prove branch-protection/ruleset enforcement for
+  the private-repository plan and permits merge, rebase, and squash. Checks are therefore
+  `governance-required`, not server-required. Draft-PR qualification may proceed, but
+  merge and the first-main-push static route remain disabled pending a separate amendment.
 
 **No-loop retry rule:** never retry an unchanged failed command. Preserve its command,
 status, redacted output, and evidence digest; retry only after recording the material
@@ -119,7 +126,7 @@ blocker, not a repair loop.
 ### Whole-recovery exit criteria
 
 The recovery is complete only after baseline provenance and corrections are independently
-reviewed; every frozen-manifest entry is resolved; required CI passes without bypasses;
+reviewed; every frozen-manifest entry is resolved; governance-required CI passes without bypasses;
 no prohibited runtime/build/trading/migration action occurred; the baseline PR is merged
 through separately authorized normal review; a fresh architecture-authority PR is
 revalidated and merged; and PLAN-T00 starts from that resulting exact merged authority.
@@ -132,26 +139,35 @@ Until then, PLAN-T00 and all later migration tasks remain disabled.
 - GitHub `main`: commit `82c903c940788573a5a4fbfd79d31b1a532bffe2`, tree `ef639624f19466d796faf17327d0e8162ef1d032`.
 - Deployed source anchor: commit `4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6`, tree `8e30117f9974fb59b35c587cd131dcca64252c17`, 220 commits ahead of `main`.
 - Canonical recovery origin commit: `146c6c048b7421b447c8a4334f07460983d8c467`, parent `4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6`, tree `1e4cea6d087fb89910e0dcc45e0aa96ea9e7607b`; its design content is consolidated into this canonical document.
+- Governance amendment design: `docs/superpowers/specs/2026-11-23-subaccount-baseline-v2-governance-amendment-design.md`; its reviewed bytes and this plan's reviewed bytes are bound by the Task-1 authority lock rather than by a self-referential commit literal in either document.
 - Superseded authority: commit `964fa955bed25995c0f820ac4dfae73fdf0ad632`, tree `b9a3bafc1aa16366ebd92eb94c277a83984343b2`; draft PR #149 is closed and its branch is preserved.
 - Current v2 branch: `codex/subaccount-baseline-v2`; it has no remote branch or PR at plan-writing time.
 - Existing pull-request CI invokes `scripts/test-accounting-release.sh phase1` and `phase2`; those modes build Docker images and run containers after their static sections. They are prohibited for this baseline qualification.
+- GitHub enforcement capability at plan amendment time is `ENFORCEMENT_UNAVAILABLE`: protection/ruleset API access returned HTTP 403 for this private-repository plan, while merge, rebase, and squash methods are enabled. This observation must be revalidated without exposing response bodies.
 - `neelmusic11/Nautilus_Strategies` is private. The local Phase-4 integration heads `0aa85dae7a3764c57eda2b80b9249b105c8dabec` and `1f40e1b779cff9789bec382081040adf329f483e` are not present as their expected GitHub branches. Cross-repository CI therefore has neither a resolvable remote ref nor proven read authorization.
 
 ### Locked file map
 
 **Create:**
 
+- `docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_AUTHORITY_LOCK.json` — exact reviewed design/plan Git blobs, authority-source tuple, baseline tuples, and post-deployed qualification changed-path contract.
 - `tests/test_subaccount_baseline_v2_governance.py` — exact lineage, manifest, CI no-build route, and exit-readiness contracts.
 - `docs/superpowers/startup/subaccount-baseline-v2/PROJECT_STARTUP_RECORD.md` — sanitized provenance, evidence hashes, Git/PR state, and exact recovery boundary.
 - `docs/superpowers/startup/subaccount-baseline-v2/FAILURE_SCOPE_MANIFEST.json` — frozen failure inventory and per-entry disposition.
 - `docs/superpowers/startup/subaccount-baseline-v2/ACCOUNTING_STATIC_NODEIDS.txt` — frozen explicit allowlist of accounting release-lane tests proven not to invoke a release mode.
-- `docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_MAIN_PUSH_MARKER.json` — immutable one-shot marker for the first `main` push that adds this exact file.
+- `docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_MAIN_PUSH_MARKER.json` — immutable authority marker; its addition remains blocked on `main` until the separately authorized merge amendment exists.
 - `docs/superpowers/startup/subaccount-baseline-v2/INITIAL_EXECUTION_CHECKLIST.md` — implementation and stop-gate checklist.
 - `docs/superpowers/startup/subaccount-baseline-v2/RISK_SNAPSHOT.md` — risk, prohibitions, rollback, and residual blockers.
 
+**Authority inputs, preserve byte-for-byte after the lock-introducing commit:**
+
+- `docs/superpowers/specs/2026-11-23-subaccount-baseline-v2-governance-amendment-design.md`
+- `docs/superpowers/plans/2026-11-22-subaccount-baseline-v2-qualification.md`
+- `docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_AUTHORITY_LOCK.json`
+
 **Modify only after a matching frozen manifest entry exists:**
 
-- `.github/workflows/ci.yml` — preserve the existing job/check, but use a static-only baseline-v2 PR route and one-shot first-merge route with a secure pytest base directory.
+- `.github/workflows/ci.yml` — preserve the existing job/check names, use a static-only exact baseline-v2 PR route with a secure pytest base directory, and fail closed for any candidate first-main-push event.
 - `tests/test_s1_strategy_plugin_layout.py` — classify the existing Spot accounting coordinator as a platform service.
 - `tests/test_b3_s2_build_anywhere.py` — assert the current hash-locked local-core install contract semantically rather than requiring the stale one-command spelling.
 - `README.md` — link every non-exempt committed Markdown document, including this canonical baseline-v2 document.
@@ -164,25 +180,47 @@ Until then, PLAN-T00 and all later migration tasks remain disabled.
 
 **Files:**
 
+- Create: `docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_AUTHORITY_LOCK.json`
 - Create: `docs/superpowers/startup/subaccount-baseline-v2/PROJECT_STARTUP_RECORD.md`
 - Create: `docs/superpowers/startup/subaccount-baseline-v2/INITIAL_EXECUTION_CHECKLIST.md`
 - Create: `docs/superpowers/startup/subaccount-baseline-v2/RISK_SNAPSHOT.md`
 - Local evidence only: a unique `0700` directory outside the tracked tree; every evidence file is `0600`
 
-- [ ] **Step 1: Recheck the exact Git tuple and clean worktree**
+- [ ] **Step 1: Recheck the exact local/live Git tuple, authority inputs, and GitHub enforcement state**
 
 Run:
 
 ~~~bash
 git status --porcelain=v1
-git rev-parse HEAD HEAD^{tree} origin/main origin/main^{tree}
+git rev-parse HEAD HEAD^{tree} origin/main origin/main^{tree} \
+  docs/superpowers/specs/2026-11-23-subaccount-baseline-v2-governance-amendment-design.md \
+  docs/superpowers/plans/2026-11-22-subaccount-baseline-v2-qualification.md
 git merge-base --is-ancestor origin/main 4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6
 git rev-list --left-right --count origin/main...4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6
 git merge-base --is-ancestor 4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6 HEAD
 git merge-base --is-ancestor 4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6 codex/subaccount-architecture-audit
 ~~~
 
-Expected: status is empty; deployed anchor versus `origin/main` is `0 220`; every ancestor check exits 0. Any mismatch stops without edits.
+Do not trust the local remote-tracking ref alone. Before any mutation, run one
+standard-library capture-first probe that invokes `git remote get-url --all <validated
+remote-name>`, `git ls-remote --heads origin refs/heads/main
+refs/heads/codex/subaccount-baseline-v2 refs/heads/codex/subaccount-architecture-audit`,
+`gh repo view`, the branch-protection endpoint, and the repository-rulesets endpoint.
+It captures stdout/stderr with tracing disabled and never prints raw command arguments,
+URLs, response bodies, environment values, or exceptions. For remotes it emits only
+remote name, transport, host, and SHA-256 of a path after stripping user information,
+password, query, and fragment. For `ls-remote` it parses only full object IDs and exact
+ref names. For GitHub it emits only repository/default-branch identity, merge-method
+booleans, HTTP status, and a normalized capability enum. Any parse error prints only a
+safe command ID plus `BLOCKED` and exits nonzero.
+
+Expected: status is empty; the two reviewed authority documents exist at `HEAD`;
+deployed anchor versus local and live GitHub `main` is `0 220`; live `main` is exactly
+`82c903c940788573a5a4fbfd79d31b1a532bffe2`; every ancestor check exits 0; no live v2
+branch or v2 PR exists unless it is an exact safe resume; and current enforcement is
+recorded as `ENFORCEMENT_UNAVAILABLE` when protection/ruleset access remains HTTP 403.
+Any local/live base drift, unexpected v2 branch/PR, authority-input mismatch, or unsafe
+capture stops without edits.
 
 - [ ] **Step 2: Resolve and measure every affected filesystem before evidence creation**
 
@@ -207,9 +245,43 @@ git count-objects -vH
 docker system df --format '{{json .}}'
 ~~~
 
-Before **each** later storage-bearing operation—creating evidence, creating the secure pytest root, installing binary-only CI dependencies, creating an authorized companion checkout, committing, and pushing—repeat `df` for every affected unique filesystem, inventory retained Git/Docker/evidence objects, and write a conservative peak-growth estimate. Before companion checkout creation, include its resolved parent. Expected: every affected filesystem retains at least 10 GiB after the peak estimate. Docker growth projection is exactly zero because this plan performs no build, pull, run, or container operation. All Docker commands in this plan are read-only inventory commands. Unknown peak or less than 10 GiB stops without cleanup.
+Before **each** later storage-bearing operation—creating the authority lock, creating evidence, creating the secure pytest root, installing binary-only CI dependencies, creating an authorized companion checkout, committing, and pushing—repeat `df` for every affected unique filesystem, inventory retained Git/Docker/evidence objects, and write a conservative peak-growth estimate. Before companion checkout creation, include its resolved parent. Expected: every affected filesystem retains at least 10 GiB after the peak estimate. Docker growth projection is exactly zero because this plan performs no build, pull, run, or container operation. All Docker commands in this plan are read-only inventory commands. Unknown peak or less than 10 GiB stops without cleanup.
 
-- [ ] **Step 3: Create the evidence and secure pytest directories without exposing a broad target**
+- [ ] **Step 3: Create and externally anchor the reviewed authority lock**
+
+Set `authority_source.commit` to the clean current `HEAD` proven by Steps 1–2 and
+`authority_source.tree` to its tree. Create canonical UTF-8 JSON with sorted keys,
+two-space indentation, one trailing newline, and exactly these top-level fields:
+`schema_version`, `lineage`, `runtime_authority`, `github_main`, `deployed_anchor`,
+`authority_source`, `documents`, `final_changed_paths`, and
+`final_changed_paths_sha256`. `schema_version` is `1`, `lineage` is
+`codex/subaccount-baseline-v2`, and `runtime_authority` is `false`. The two baseline
+objects contain their exact commit/tree tuples. `documents` contains exactly the
+amendment design and this canonical plan, sorted by path, each with path,
+`sha256:<hex>`, and Git blob ID recomputed from `authority_source.commit`. The final
+path array is the exact Task-7 post-deployed qualification set, sorted and unique; its
+comparison base is the locked deployed anchor, not GitHub `main`, and its digest is SHA-256 over
+canonical compact JSON of that array with the `sha256:` prefix.
+
+Independently recompute every field, then commit only the lock:
+
+~~~bash
+git add docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_AUTHORITY_LOCK.json
+git diff --cached --check
+git commit -m "docs(governance): lock baseline v2 qualification authority"
+~~~
+
+The lock-introducing commit must have exactly one parent and that parent must be the
+locked authority-source commit. Resolve the external anchor deterministically from the
+current qualification head: enumerate the ancestry path from the authority source,
+select commits where the lock path is absent from the sole parent and present in the
+commit, and require exactly one candidate. Require its parent to equal the authority
+source and its lock blob to equal the current lock blob. Zero/multiple candidates, a
+merge introduction, a non-direct parent, or byte drift stops. Record the unique commit
+and exact lock-byte SHA-256 in later startup evidence; never add the introducing commit
+to the lock itself.
+
+- [ ] **Step 4: Create the evidence and secure pytest directories without exposing a broad target**
 
 Choose one unique UTC run ID. Resolve the absolute Git common directory first:
 
@@ -219,21 +291,34 @@ git rev-parse --path-format=absolute --git-common-dir
 
 Create only `<git-common-dir>/baseline-v2-evidence/<run-id>` and
 `$HOME/.cache/ntv3-baseline-pytest/<run-id>` with mode `0700`. Export the latter as
-`NTV3_BASELINE_SECURE_PYTEST_ROOT` for every local pytest command in this plan. Verify
-both resolved paths are absolute, owned by the current effective user, non-symlinks,
-and mode `0700`. Do not use `rm`, `git clean`, pruning, or cache deletion. Create
+`NTV3_BASELINE_SECURE_PYTEST_ROOT`. Before every local pytest invocation, create a fresh
+child with `mktemp -d -p "$NTV3_BASELINE_SECURE_PYTEST_ROOT" '<command-id>.XXXXXXXX'`,
+verify that child is an absolute current-user-owned non-symlink mode-`0700` directory,
+and pass it explicitly as `--basetemp`. Never pass the retained parent itself, reuse a
+child, or rely on export alone; pytest may clear an existing basetemp. Verify both
+retained root paths are absolute, owned by the current effective user, non-symlinks, and
+mode `0700`. Do not use `rm`, `git clean`, pruning, or cache deletion. Create
 evidence files via `apply_patch` only after tool output is redacted; set each accepted
 evidence file to `0600`. Both retained directories are residuals and must be reported;
 this plan never deletes them automatically.
 
-- [ ] **Step 4: Capture and bind Git/GitHub/storage evidence**
+Create one local mode-`0600` allocator beneath the evidence root, hash and scan it, and
+export its absolute path as `NTV3_BASELINE_PYTEST_ALLOCATOR`. Its sole function,
+`allocate_ntv3_basetemp <label>`, accepts only `[a-z0-9-]+`, revalidates the retained root,
+uses `mktemp -d -p` to create a never-reused labelled child, verifies absolute path,
+containment, ownership, non-symlink status, and mode `0700`, and prints only that path.
+It never deletes or reuses a directory. Every later local pytest block must source this
+allocator, call it once per pytest process, and pass the returned child explicitly to
+`--basetemp`. The CI jobs use their separately specified run/attempt-scoped allocator and
+never depend on this local file.
+
+- [ ] **Step 5: Capture and bind Git/GitHub/storage evidence**
 
 Capture exact outputs and exit statuses from:
 
 ~~~bash
 git status --short --branch
 git worktree list --porcelain
-git remote -v
 git rev-parse codex/subaccount-architecture-audit codex/subaccount-architecture-audit^{tree}
 git merge-base origin/main 4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6
 git diff --name-status origin/main..4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6
@@ -246,11 +331,16 @@ gh pr view 149 --json number,state,isDraft,headRefName,headRefOid,baseRefName,ur
 docker image ls --no-trunc --digests --format '{{json .}}'
 ~~~
 
+Every command in this step that can expose configuration, URLs, API response bodies,
+labels, environment-derived values, or raw exception text must run through the Step-1
+capture-first boundary. Reuse its sanitized remote summary; `git remote -v` is
+prohibited. Both success and failure captures are scanned before any content is emitted.
+
 For each locally present Docker image ID returned by the inventory, run read-only `docker image inspect <exact-image-id>` and retain only its immutable ID, repository digests, created timestamp, and source/revision labels after redaction. Do not inspect container environments, pull images, or infer equivalence. Record the image-label boundary explicitly: labels are provenance evidence only; any label/source drift that cannot be tied to `4c4a7fd` remains unresolved and is not treated as source truth.
 
 Redact credential-bearing URLs if any. Before the manifest exists, invoke the Task-7 named-pattern scanner with the explicit absolute evidence root and explicit candidate paths; do not ask it to discover inputs from a manifest or Git diff. It may print only a safe pattern ID and path, never a matching line or value. Its pre-manifest candidate set is every regular file beneath `<git-common-dir>/baseline-v2-evidence/<run-id>` plus each explicit startup file that exists. Quarantine and stop on any result. Store each accepted object under the unique `0700` evidence root with mode `0600`; hash it with SHA-256 and independently recompute and compare the digest. The startup record binds the old branch tip/tree, exact merge-base object, recovered-range changed-path inventory digest, immutable-migration inventory digest, Docker image IDs/digests/source-label evidence digest, and any unresolved image-label drift.
 
-- [ ] **Step 5: Write the startup records**
+- [ ] **Step 6: Write the startup records**
 
 `PROJECT_STARTUP_RECORD.md` must state:
 
@@ -265,6 +355,12 @@ Redact credential-bearing URLs if any. Before the manifest exists, invoke the Ta
 - exact_main_commit/tree: ...
 - exact_deployed_anchor_commit/tree: ...
 - exact_canonical_recovery_origin/current_commits: ...
+- exact_authority_source_commit/tree: ...
+- authority_lock_introducing_commit: ...
+- authority_lock_sha256: ...
+- amendment_design_path/sha256/blob: ...
+- canonical_plan_path/sha256/blob: ...
+- final_changed_paths_sha256: ...
 - exact_old_branch_tip/tree: ...
 - exact_main_to_deployed_merge_base: ...
 - recovered_range_changed_paths_sha256: ...
@@ -272,6 +368,9 @@ Redact credential-bearing URLs if any. Before the manifest exists, invoke the Ta
 - docker_image_provenance_sha256: ...
 - image_label_boundary_or_unresolved_drift: ...
 - old_pr_149: CLOSED; branch preserved; non-authoritative
+- github_enforcement: ENFORCEMENT_UNAVAILABLE or exact proven capability
+- governance_required_checks_server_enforced: false unless independently proven
+- allowed_merge_methods: ...
 - evidence_run_id: ...
 - storage_headroom_bytes: ...
 - next_action: freeze FAILURE_SCOPE_MANIFEST.json before corrective edits
@@ -279,7 +378,7 @@ Redact credential-bearing URLs if any. Before the manifest exists, invoke the Ta
 
 `RISK_SNAPSHOT.md` must include the current CI build hazard, missing private companion refs/authorization, no-live-runtime boundary, rollback to branch abandonment/additive revert, and the 10 GiB stop threshold.
 
-- [ ] **Step 6: Verify and commit startup records**
+- [ ] **Step 7: Verify and commit startup records**
 
 Run `git diff --check`, then run the no-echo scanner with these explicit arguments (the scanner body and named patterns are exactly the Task-7 implementation, but its candidates come only from `sys.argv` and the explicit evidence root):
 
@@ -299,25 +398,54 @@ import sys
 from pathlib import Path
 
 patterns = {
-    "private_key": re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    "private_key": re.compile(
+        rb"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----|"
+        rb"-----BEGIN " rb"PGP PRIVATE KEY BLOCK-----"
+    ),
     "aws_access_key": re.compile(rb"\bAKIA[0-9A-Z]{16}\b"),
-    "github_token": re.compile(rb"\b(?:ghp|github_pat)_[A-Za-z0-9_]{30,}\b"),
+    "github_token": re.compile(rb"\b(?:gh[pousr]_[A-Za-z0-9_]{30,}|github_pat_[A-Za-z0-9_]{30,})\b"),
+    "gitlab_token": re.compile(rb"\bglpat-[A-Za-z0-9_-]{20,}\b"),
     "slack_token": re.compile(rb"\bxox[baprs]-[A-Za-z0-9-]{20,}\b"),
+    "jwt": re.compile(rb"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+    "credential_url": re.compile(
+        rb"(?i)\b[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@"
+    ),
+    "assigned_secret": re.compile(
+        rb"(?i)\b(?:password|passwd|token|api[_-]?key|api[_-]?secret|"
+        rb"secret[_-]?key|private[_-]?key|binance[_a-z-]*(?:key|secret))"
+        rb"\s*[:=]\s*['\"]?[A-Za-z0-9_./+=:@-]{8,}"
+    ),
+    "authorization_header": re.compile(rb"(?i)\bauthorization\s*:\s*(?:bearer|basic)\s+\S+"),
+    "cookie_header": re.compile(rb"(?i)\b(?:set-)?cookie\s*:\s*\S+"),
 }
-evidence_root = Path(sys.argv[1]).resolve()
-assert evidence_root.is_dir()
-candidates = [path for path in sorted(evidence_root.iterdir()) if path.is_file()]
-candidates.extend(Path(name) for name in sys.argv[2:] if Path(name).is_file())
-blocked = False
-for path in candidates:
-    payload = path.read_bytes()
-    for pattern_id, pattern in patterns.items():
-        if pattern.search(payload):
-            print(f"secret_scan=BLOCKED path={path} pattern={pattern_id}")
-            blocked = True
-if blocked:
-    raise SystemExit(1)
-print("secret_scan=PASS")
+def main() -> None:
+    evidence_root = Path(sys.argv[1]).resolve()
+    if not evidence_root.is_dir() or evidence_root.is_symlink():
+        raise ValueError("unsafe evidence root")
+    candidates = [
+        path for path in sorted(evidence_root.rglob("*"))
+        if path.is_file() and not path.is_symlink()
+    ]
+    candidates.extend(Path(name) for name in sys.argv[2:] if Path(name).is_file())
+    blocked = False
+    for path in candidates:
+        payload = path.read_bytes()
+        for pattern_id, pattern in patterns.items():
+            if pattern.search(payload):
+                print(f"secret_scan=BLOCKED path={path} pattern={pattern_id}")
+                blocked = True
+    if blocked:
+        raise SystemExit(1)
+    print("secret_scan=PASS")
+
+
+try:
+    main()
+except SystemExit:
+    raise
+except Exception:
+    print("secret_scan=BLOCKED command_id=startup-secret-scan")
+    raise SystemExit(1) from None
 PY
 ~~~
 
@@ -371,15 +499,82 @@ DEPLOYED = "4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6"
 DEPLOYED_TREE = "8e30117f9974fb59b35c587cd131dcca64252c17"
 MAIN = "82c903c940788573a5a4fbfd79d31b1a532bffe2"
 MAIN_TREE = "ef639624f19466d796faf17327d0e8162ef1d032"
-EXPECTED_IDS = {
-    "CI-SAFE-001",
-    "CI-MIG-001",
-    "CI-MIG-002",
-    "CI-MIG-003",
-    "CI-ACC-001",
-    "CI-XREPO-001",
-    "CI-XREPO-002",
+EXPECTED_CONTRACTS = {
+    "CI-ACC-001": {
+        "id": "CI-ACC-001",
+        "command": "python:secure-directory-world-writable-ancestor-reproducer",
+        "failed_predicate": "Hosted pytest ancestry is world-writable",
+        "affected_paths": ["scripts/capture_binance_income_identity_evidence.py"],
+        "allowed_paths": [
+            ".github/workflows/ci.yml",
+            "tests/test_subaccount_baseline_v2_governance.py",
+        ],
+        "initial_disposition": "CORRECT_IN_SCOPE",
+    },
+    "CI-MIG-001": {
+        "id": "CI-MIG-001",
+        "command": "pytest:tests/test_s1_strategy_plugin_layout.py::test_compose_has_no_strategy_services",
+        "failed_predicate": "Spot coordinator absent from exact platform set",
+        "affected_paths": ["tests/test_s1_strategy_plugin_layout.py"],
+        "allowed_paths": ["tests/test_s1_strategy_plugin_layout.py"],
+        "initial_disposition": "CORRECT_IN_SCOPE",
+    },
+    "CI-MIG-002": {
+        "id": "CI-MIG-002",
+        "command": "pytest:tests/test_b3_s2_build_anywhere.py::test_s2_runner_defaults_to_local_nt_core_build",
+        "failed_predicate": "Stale one-command pip assertion rejects hash-locked local build",
+        "affected_paths": ["tests/test_b3_s2_build_anywhere.py"],
+        "allowed_paths": ["tests/test_b3_s2_build_anywhere.py"],
+        "initial_disposition": "CORRECT_IN_SCOPE",
+    },
+    "CI-MIG-003": {
+        "id": "CI-MIG-003",
+        "command": "pytest:tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme",
+        "failed_predicate": "Non-exempt Markdown is not linked in README",
+        "affected_paths": ["README.md"],
+        "allowed_paths": ["README.md"],
+        "initial_disposition": "CORRECT_IN_SCOPE",
+    },
+    "CI-SAFE-001": {
+        "id": "CI-SAFE-001",
+        "command": "pytest:tests/test_subaccount_baseline_v2_governance.py::test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked",
+        "failed_predicate": "Baseline PR can reach build, container, wheel, or release commands or a candidate first-main push is not blocked",
+        "affected_paths": [".github/workflows/ci.yml"],
+        "allowed_paths": [
+            ".github/workflows/ci.yml",
+            "docs/superpowers/startup/subaccount-baseline-v2/ACCOUNTING_STATIC_NODEIDS.txt",
+            "docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_MAIN_PUSH_MARKER.json",
+            "tests/test_subaccount_baseline_v2_governance.py",
+        ],
+        "initial_disposition": "CORRECT_IN_SCOPE",
+    },
+    "CI-XREPO-001": {
+        "id": "CI-XREPO-001",
+        "command": "static:release-lane-operator-specific-strategies-path",
+        "failed_predicate": "Task 4.4 dereferences an operator-specific Strategies worktree",
+        "affected_paths": ["tests/accounting/test_release_lane.py"],
+        "allowed_paths": [
+            ".github/workflows/ci.yml",
+            "tests/accounting/test_release_lane.py",
+        ],
+        "initial_disposition": "STOP_FOR_AMENDMENT",
+    },
+    "CI-XREPO-002": {
+        "id": "CI-XREPO-002",
+        "command": "github+static:private-strategies-ref-and-ci-provisioning",
+        "failed_predicate": "Task 4.7 dereferences private unpushed Strategies revisions",
+        "affected_paths": [
+            ".github/workflows/ci.yml",
+            "tests/accounting/test_release_lane.py",
+        ],
+        "allowed_paths": [
+            ".github/workflows/ci.yml",
+            "tests/accounting/test_release_lane.py",
+        ],
+        "initial_disposition": "STOP_FOR_AMENDMENT",
+    },
 }
+EXPECTED_IDS = set(EXPECTED_CONTRACTS)
 FINAL_DISPOSITIONS = {"CORRECTED", "DEMONSTRABLY_IRRELEVANT"}
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 TOP_LEVEL_FIELDS = {
@@ -464,9 +659,9 @@ def test_failure_manifest_is_frozen_and_complete() -> None:
     assert DIGEST.fullmatch(manifest["ast_inventory_sha256"])
     for entry in entries:
         assert set(entry) == ENTRY_FIELDS
-        assert isinstance(entry["command"], str) and entry["command"]
-        assert entry["failed_predicate"]
-        assert entry["affected_paths"] and entry["allowed_paths"]
+        expected = EXPECTED_CONTRACTS[entry["id"]]
+        for name in IMMUTABLE_FIELDS:
+            assert entry[name] == expected[name]
         assert entry["affected_paths"] == sorted(set(entry["affected_paths"]))
         assert entry["allowed_paths"] == sorted(set(entry["allowed_paths"]))
         assert isinstance(entry["red_exit_status"], int)
@@ -474,6 +669,11 @@ def test_failure_manifest_is_frozen_and_complete() -> None:
         assert Path(entry["red_evidence_path"]).name == entry["red_evidence_path"]
         assert DIGEST.fullmatch(entry["red_sha256"])
         assert entry["contract_sha256"] == _contract_sha(entry)
+        assert entry["disposition"] == expected["initial_disposition"]
+        assert entry["resolution"] == ""
+        assert entry["green_exit_status"] is None
+        assert entry["green_evidence_path"] == ""
+        assert entry["green_sha256"] == ""
 
 
 def test_failure_manifest_is_exit_ready() -> None:
@@ -486,37 +686,46 @@ def test_failure_manifest_is_exit_ready() -> None:
         assert DIGEST.fullmatch(entry["green_sha256"])
 
 
-def test_baseline_pr_route_is_static_only() -> None:
+def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> None:
     import yaml
 
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     )
     jobs = workflow["jobs"]
-    expected_static_condition = "${{ env.NTV3_BASELINE_STATIC_ROUTE == 'true' }}"
-    expected_heavy_condition = "${{ env.NTV3_BASELINE_STATIC_ROUTE != 'true' }}"
-    for job_name, heavy_names in {
-        "test": {"Install pytest", "Run static-only migration tests"},
-        "accounting-contract": {
-            "Install Python test dependencies",
-            "Install Playwright test dependencies",
-            "Assert accounting source and schema reuse boundaries",
-            "Run the accounting release lane",
-            "Run the Phase 2 accounting release lane",
-        },
+    assert jobs["baseline-route"]["name"] == "Classify baseline v2 CI route"
+    for job_name, expected_needs in {
+        "lint": {"baseline-route"},
+        "test": {"baseline-route", "lint"},
+        "accounting-contract": {"baseline-route", "lint"},
     }.items():
-        steps = {step.get("name"): step for step in jobs[job_name]["steps"]}
-        assert all(steps[name].get("if") == expected_heavy_condition for name in heavy_names)
-        assert any(step.get("if") == expected_static_condition for step in steps.values())
+        job = jobs[job_name]
+        needs = job["needs"]
+        assert set(needs if isinstance(needs, list) else [needs]) == expected_needs
+        assert job["if"] == "${{ always() }}"
+        assert job["steps"][0]["name"] == "Validate baseline route dependency"
     text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert "BASELINE_V2_AUTHORITY_LOCK.json" in text
     assert "BASELINE_V2_MAIN_PUSH_MARKER.json" in text
     assert "codex/subaccount-baseline-v2" in text
 ~~~
 
+The literal `EXPECTED_CONTRACTS` mapping above is normative. Do not generate it from the
+manifest. Add authority tests in the same RED: recompute the lock's exact document
+SHA-256 values and Git blob IDs from its authority-source commit; require its final path
+array and digest to equal the Task-7 literal; resolve exactly one direct-child,
+single-parent lock-introducing commit by path addition; require current lock bytes to
+equal that commit's blob; and reject zero/multiple candidates, a merge introduction,
+document drift, path drift, and digest drift. A manifest `contract_sha256` is only an
+additional corruption check and never substitutes for comparison to the literal mapping.
+
 - [ ] **Step 2: Run the focused RED**
 
 ~~~bash
+source "${NTV3_BASELINE_PYTEST_ALLOCATOR:?}"
+PYTEST_BASETEMP="$(allocate_ntv3_basetemp governance-red)"
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -x -q \
+  --basetemp "$PYTEST_BASETEMP" \
   tests/test_subaccount_baseline_v2_governance.py
 ~~~
 
@@ -527,7 +736,10 @@ Expected: FAIL because the manifest does not yet exist. Preserve the exact comma
 Do not run a phase wrapper in execution mode. First run the complete existing migration suite, both safe list-only accounting commands, and accounting collection:
 
 ~~~bash
+source "${NTV3_BASELINE_PYTEST_ALLOCATOR:?}"
+PYTEST_BASETEMP="$(allocate_ntv3_basetemp migration-inventory)"
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -q \
+  --basetemp "$PYTEST_BASETEMP" \
   tests/test_a1_no_v2_paths.py tests/test_s1_strategy_plugin_layout.py \
   tests/test_b2_health_monitor.py tests/test_b3_s2_build_anywhere.py \
   tests/test_b4_docker_socket_proxy.py tests/test_portability_fresh_clone.py \
@@ -541,7 +753,9 @@ set -o pipefail
 for file in scripts/*.sh installer/*.sh; do bash -n "$file"; done
 docker compose config --quiet
 docker compose -f docker-compose.yml -f docker-compose.dev.yml config --quiet
+PYTEST_BASETEMP="$(allocate_ntv3_basetemp accounting-collect)"
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider --collect-only -q \
+  --basetemp "$PYTEST_BASETEMP" \
   tests/accounting/test_release_lane.py \
   tests/accounting/test_binance_income_identity_evidence.py
 ~~~
@@ -573,6 +787,17 @@ Write only the sorted, unique, fully qualified proven-safe node IDs to
 `ACCOUNTING_STATIC_NODEIDS.txt`; manually compare it with `--collect-only` output before
 acceptance.
 
+Define the inventory serializer once as a deterministic standard-library function in the
+governance test: sorted object keys, sorted node records by fully qualified node ID,
+sorted per-node path/call/process arrays, compact separators, UTF-8, and exactly one
+trailing newline. Write those exact bytes to the local mode-`0600`
+`accounting_static_ast_inventory.json` evidence object and bind their digest in the
+manifest. A separate test must recompute the same canonical bytes entirely in memory
+from checked-out source and compare the digest to the manifest. CI never opens or
+expects the local evidence path; its classifier and static accounting job each perform
+the deterministic in-memory recomputation. The local verifier separately proves the
+retained evidence object's path, mode, bytes, and digest.
+
 Run only that candidate safe set plus the evidence module, never the complete release-lane file:
 
 ~~~bash
@@ -580,10 +805,12 @@ set -euo pipefail
 SECURE_PYTEST_ROOT="${NTV3_BASELINE_SECURE_PYTEST_ROOT:?export the Task-1 secure pytest root}"
 [[ "$SECURE_PYTEST_ROOT" = /* && -d "$SECURE_PYTEST_ROOT" && ! -L "$SECURE_PYTEST_ROOT" ]]
 [[ "$(stat -c '%u:%a' "$SECURE_PYTEST_ROOT")" = "$(id -u):700" ]]
+source "${NTV3_BASELINE_PYTEST_ALLOCATOR:?}"
+PYTEST_BASETEMP="$(allocate_ntv3_basetemp accounting-safe-set)"
 mapfile -t safe_nodeids < \
   docs/superpowers/startup/subaccount-baseline-v2/ACCOUNTING_STATIC_NODEIDS.txt
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider \
-  --basetemp "$SECURE_PYTEST_ROOT" -q \
+  --basetemp "$PYTEST_BASETEMP" -q \
   "${safe_nodeids[@]}" \
   tests/accounting/test_binance_income_identity_evidence.py
 ~~~
@@ -593,13 +820,22 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider \
 Run the three focused migration failures individually. Reproduce `CI-SAFE-001` with the focused governance RED. Reproduce `CI-ACC-001` on the exact baseline without creating a path: call `_open_secure_directory(Path('/tmp/ntv3-baseline-v2-must-not-exist'), create=True, ...)` with the exception unhandled, require a nonzero status caused by `unsafe directory component`, and separately prove the candidate leaf still does not exist. This is new exact-baseline evidence; PR #149 is context only and is not accepted as the reproducer.
 
 ~~~bash
+source "${NTV3_BASELINE_PYTEST_ALLOCATOR:?}"
+PYTEST_BASETEMP="$(allocate_ntv3_basetemp ci-safe-red)"
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -q \
-  tests/test_subaccount_baseline_v2_governance.py::test_baseline_pr_route_is_static_only
+  --basetemp "$PYTEST_BASETEMP" \
+  tests/test_subaccount_baseline_v2_governance.py::test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked
+PYTEST_BASETEMP="$(allocate_ntv3_basetemp ci-mig-001-red)"
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -q \
+  --basetemp "$PYTEST_BASETEMP" \
   tests/test_s1_strategy_plugin_layout.py::test_compose_has_no_strategy_services
+PYTEST_BASETEMP="$(allocate_ntv3_basetemp ci-mig-002-red)"
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -q \
+  --basetemp "$PYTEST_BASETEMP" \
   tests/test_b3_s2_build_anywhere.py::test_s2_runner_defaults_to_local_nt_core_build
+PYTEST_BASETEMP="$(allocate_ntv3_basetemp ci-mig-003-red)"
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -q \
+  --basetemp "$PYTEST_BASETEMP" \
   tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
 RUN_ID="${NTV3_BASELINE_RUN_ID:?export the Task-1 immutable run ID}"
 [[ "$RUN_ID" =~ ^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$ ]]
@@ -624,6 +860,12 @@ test ! -e "$UNSAFE_CANDIDATE"
 Expected: each pytest command and the Python unsafe-ancestor command exits nonzero for its named predicate; both `test ! -e` guards exit zero. If the candidate leaf already exists, stop without deleting it and select a new unique leaf name before the reproducer is recorded.
 
 Reproduce the two cross-repository failures with deterministic static/remote predicates, not with tests that may pass merely because an operator's local worktree happens to exist. First capture:
+
+The commands below define the exact argv/predicates, but their stdout/stderr must not
+stream. Execute them through the Task-1 capture-first sanitizer, emit only the safe
+repository identity, ref/object identity, HTTP status, predicate ID, and exit status,
+and suppress raw response bodies, URLs, command arguments, environment values, and
+exceptions.
 
 ~~~bash
 gh repo view neelmusic11/Nautilus_Strategies \
@@ -656,7 +898,7 @@ Use schema version 1 with the exact baseline tuple and these seven entries:
 
 | ID | Predicate | Initial disposition | Allowed paths |
 |---|---|---|---|
-| `CI-SAFE-001` | Baseline PR or its first merge push can reach build/container/wheel/release commands | `CORRECT_IN_SCOPE` | `.github/workflows/ci.yml`, `tests/test_subaccount_baseline_v2_governance.py`, `docs/superpowers/startup/subaccount-baseline-v2/ACCOUNTING_STATIC_NODEIDS.txt`, `docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_MAIN_PUSH_MARKER.json` |
+| `CI-SAFE-001` | Baseline PR can reach build/container/wheel/release commands or a candidate first-main push is not blocked | `CORRECT_IN_SCOPE` | `.github/workflows/ci.yml`, `tests/test_subaccount_baseline_v2_governance.py`, `docs/superpowers/startup/subaccount-baseline-v2/ACCOUNTING_STATIC_NODEIDS.txt`, `docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_MAIN_PUSH_MARKER.json` |
 | `CI-MIG-001` | Spot coordinator absent from exact platform set | `CORRECT_IN_SCOPE` | `tests/test_s1_strategy_plugin_layout.py` |
 | `CI-MIG-002` | Stale one-command pip assertion rejects hash-locked local build | `CORRECT_IN_SCOPE` | `tests/test_b3_s2_build_anywhere.py` |
 | `CI-MIG-003` | Non-exempt Markdown is not linked in README | `CORRECT_IN_SCOPE` | `README.md` |
@@ -674,35 +916,37 @@ Each entry contains exactly `id`, exact `command`, `failed_predicate`,
 fields, and `contract_sha256`. The contract digest is SHA-256 over canonical sorted
 compact JSON containing only `id`, `command`, `failed_predicate`, `affected_paths`,
 and `allowed_paths`. It prevents later scope narrowing. IDs and path arrays are sorted
-and unique; IDs are exactly the seven above; all digests match
+and unique; IDs are exactly the seven above; every immutable value and initial
+disposition equals the literal `EXPECTED_CONTRACTS` mapping; `resolution` and both
+GREEN path/digest fields are empty strings and `green_exit_status` is null; all digests match
 `sha256:[0-9a-f]{64}`. Bind the safe-node file and call-graph inventory digests at the
 top level. The manifest, safe-node allowlist, and their evidence are frozen before any
 corrective source, test, or workflow edit.
 
-Create `BASELINE_V2_MAIN_PUSH_MARKER.json` at the same boundary with exactly:
+Create `BASELINE_V2_MAIN_PUSH_MARKER.json` at the same boundary as canonical sorted,
+two-space-indented JSON with one trailing newline and exactly these fields:
+`schema_version` (`2`), `lineage`, `runtime_authority` (`false`), exact deployed-anchor
+commit/tree, authority-source commit/tree, authority-lock-introducing commit,
+authority-lock byte SHA-256, amendment-design path/SHA-256/blob, canonical-plan
+path/SHA-256/blob, and final-changed-path SHA-256. Every nonliteral value is copied from
+or recomputed against the anchored authority lock; no historical `design_commit` field
+is permitted.
 
-~~~json
-{
-  "deployed_parent": "4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6",
-  "design_commit": "146c6c048b7421b447c8a4334f07460983d8c467",
-  "lineage": "codex/subaccount-baseline-v2",
-  "runtime_authority": false,
-  "schema_version": 1,
-  "static_route_on_first_main_push_adding_this_file": true
-}
-~~~
-
-This immutable marker is not deployment or PLAN-T00 authority. The workflow may use it
-only when the current `main` push range adds this exact path for the first time. File
-existence, modification, rename, copy, a later push, or any other range must not select
-the static route.
+This immutable marker is not deployment, merge, or PLAN-T00 authority. In the current
+plan any `main` push that adds, modifies, deletes, renames, or copies the marker is a
+blocked candidate event. A later merge amendment may enable exactly one marker-adding
+push only after it supplies the separately content-addressed merge-authorization record
+defined by the amendment design.
 
 - [ ] **Step 6: Independently verify evidence objects and commit the frozen boundary**
 
 Run a local standard-library verifier that loads the manifest, resolves each basename beneath `<git-common-dir>/baseline-v2-evidence/<run-id>`, rejects traversal, verifies the root is mode `0700`, verifies every evidence object is a regular mode-`0600` file, recomputes each SHA-256, and compares it to `red_sha256`. The verifier prints only entry IDs and PASS/BLOCKED, never evidence content. Hash and retain the verifier's own output.
 
 ~~~bash
+source "${NTV3_BASELINE_PYTEST_ALLOCATOR:?}"
+PYTEST_BASETEMP="$(allocate_ntv3_basetemp manifest-freeze-green)"
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -q \
+  --basetemp "$PYTEST_BASETEMP" \
   tests/test_subaccount_baseline_v2_governance.py::test_recovered_history_tuple_is_exact \
   tests/test_subaccount_baseline_v2_governance.py::test_failure_manifest_is_frozen_and_complete
 git add tests/test_subaccount_baseline_v2_governance.py \
@@ -716,20 +960,49 @@ Expected: selected tests pass. `test_failure_manifest_is_exit_ready` remains RED
 
 - [ ] **Step 7: Anchor immutable manifest fields to the introducing Git object**
 
-Record the full SHA of the commit just created. Before any correction, add `MANIFEST_INTRODUCING_COMMIT = "<full-sha>"` to the governance test. Load the original manifest and marker with `git show <full-sha>:<path>`. Define the only mutable entry fields as `disposition`, `resolution`, `green_exit_status`, `green_evidence_path`, and `green_sha256`. Assert canonical equality between the introducing commit and current manifest for every other byte of logical data: `schema_version`, `frozen`, the complete baseline tuple, `evidence_run_id`, safe-node digest, AST/call-graph inventory path and digest, entry order, IDs, commands, predicates, affected/allowed paths, RED statuses/paths/digests, and contract digests. Also recompute the current safe-node file digest and require it to equal the anchored manifest value, require the exact basename-only AST evidence object to match its anchored digest, and require the marker bytes to match the introducing commit exactly. This Git object—not a digest stored beside mutable data—is the external frozen anchor.
+Record the full SHA of the commit just created. Before any correction, add
+`MANIFEST_INTRODUCING_COMMIT = "<full-sha>"` to the governance test. Load the original
+manifest and marker with `git show <full-sha>:<path>`. Split the proof into two tests:
+
+1. the introducing-state test compares every entry to the literal
+   `EXPECTED_CONTRACTS`, including exact order, command, predicate, affected paths,
+   allowed paths, initial disposition, empty resolution/GREEN path/digest fields, and
+   null GREEN status; and
+2. the current-state test permits changes only to `disposition`, `resolution`,
+   `green_exit_status`, `green_evidence_path`, and `green_sha256`, while requiring
+   canonical equality with the introducing object for every other logical field.
+
+Both tests recompute rather than trust `contract_sha256`. They also protect
+`schema_version`, `frozen`, the complete baseline tuple, `evidence_run_id`, safe-node
+digest, AST/call-graph inventory path and digest, entry order, RED statuses/paths/digests,
+and contract digests. Recompute the current safe-node file digest and require it to equal
+the anchored manifest value, recompute the canonical AST inventory entirely in memory
+from checked-out source and require its digest to match the anchor, and require the marker
+bytes to match the introducing commit exactly. These tests never open the retained local
+AST evidence object; the independent local verifier alone checks that object's contained
+path, mode, bytes, and digest. Rerun the authority-lock/document/locked-path tests at the
+same boundary. These Git objects—not self-hashes stored beside mutable data—are the
+external anchors.
 
 Run the new test RED before inserting the full SHA, then GREEN afterward, and commit only the test:
 
 ~~~bash
+source "${NTV3_BASELINE_PYTEST_ALLOCATOR:?}"
+PYTEST_BASETEMP="$(allocate_ntv3_basetemp manifest-anchor-green)"
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -q \
+  --basetemp "$PYTEST_BASETEMP" \
   tests/test_subaccount_baseline_v2_governance.py::test_manifest_contract_matches_introducing_commit
 git add tests/test_subaccount_baseline_v2_governance.py
 git commit -m "test(governance): anchor frozen baseline scope"
 ~~~
 
-All later manifest transitions may change only the five named mutable fields. The anchored immutable projection and evidence/file digest checks must pass before and after every transition.
+All later manifest transitions may change only the five explicitly named mutable fields.
+The introducing-state normative test, current-state immutable-projection test, and
+evidence/file digest checks must pass before and after every transition.
 
-### Task 3: Route the baseline PR and a future separately authorized merge push through static-only CI
+## Chunk 2: Fail-Closed Static CI Route
+
+### Task 3: Route the exact baseline PR through static-only CI and block candidate main pushes
 
 **Files:**
 
@@ -738,50 +1011,99 @@ All later manifest transitions may change only the five named mutable fields. Th
 - Modify: `docs/superpowers/startup/subaccount-baseline-v2/FAILURE_SCOPE_MANIFEST.json`
 - Preserve byte-for-byte: `docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_MAIN_PUSH_MARKER.json`
 
-- [ ] **Step 1: Keep the existing required-check names and classify exactly two static-only events**
+- [ ] **Step 1: Keep the existing check names, classify one static event, and fail closed**
 
-Retain all three existing check names. Add one independent `baseline-route` job named `Classify baseline v2 CI route`. Before checkout, it runs a standard-library/free-space preflight against `$HOME`, `$RUNNER_TEMP`, and the workspace parent with a conservative 2 GiB full-history-checkout peak and a 10 GiB projected-free floor. Only then does checkout run with `fetch-depth: 0`. Its fail-closed classifier step has `id: classify`, and the job exposes `static_route: ${{ steps.classify.outputs.static_route }}`. The classifier has three outcomes: `true` for a fully proven baseline event, `false` for a fully proven ordinary event, and a nonzero job failure for an intended/candidate baseline event whose proof is incomplete or contradictory. A failed classifier causes its dependent jobs to be skipped and the required check to fail; it must never fall through to the heavy route.
+Retain all three existing check names. Add one independent `baseline-route` job named
+`Classify baseline v2 CI route`. Before checkout, it runs a standard-library/free-space
+preflight against `$HOME`, `$RUNNER_TEMP`, and the workspace parent with a conservative
+2 GiB full-history-checkout peak and a 10 GiB projected-free floor. Only then does
+checkout run with `fetch-depth: 0`. Its fail-closed classifier step has `id: classify`,
+and the job exposes `static_route: ${{ steps.classify.outputs.static_route }}`. The
+classifier has three internal outcomes: `static`, `ordinary`, and `blocked`. It writes
+`true` only for `static`, `false` only for `ordinary`, and exits nonzero without a route
+output for `blocked`.
 
-It outputs `true` only for either:
+The sole `static` event is an internal pull request to `main` for which all of these are
+proven: base SHA equals the authority lock's exact GitHub-main commit; head ref is
+`codex/subaccount-baseline-v2`; head repository is this repository; base is an ancestor
+of head and their merge base is exactly the locked base; deployed anchor,
+authority-source commit, and uniquely derived lock-introducing commit are ancestors of
+head; lock, design, plan, marker, manifest immutable projection, safe-node allowlist,
+and deterministic in-memory AST inventory recomputation match their anchors; and `deployed-anchor...head` equals the lock's
+exact post-deployed qualification changed-path set with no prohibited runtime, migration, Dockerfile, compose,
+release-script, strategy, venue, or trading path.
 
-1. a pull request to `main` whose exact head ref is `codex/subaccount-baseline-v2`, whose head repository is the current repository rather than a fork, whose checked-out Git history contains `146c6c048b7421b447c8a4334f07460983d8c467` as an ancestor, and whose marker file is exact; or
-2. a push to `refs/heads/main` with present, non-zero `before` and `after` SHAs where `before` is an ancestor of `after`, both `4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6` and `146c6c048b7421b447c8a4334f07460983d8c467` are ancestors of `after`, and `git diff --diff-filter=A "$before" "$after" -- docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_MAIN_PUSH_MARKER.json` proves that exact path was added by this push and the added file is exact.
+Another PR head or a non-`main` push is `ordinary` only when it is conclusively not a
+baseline candidate. A later ancestry-preserving `main` push is `ordinary` only when the
+marker already exists with anchored bytes in both endpoints, the push does not touch it,
+and no baseline-candidate predicate is present. Every `main` push that adds, changes,
+deletes, renames, or copies the marker is `blocked`; the current plan has no
+merge-authorization record and therefore no static first-main-push route. Reserved-head forks, base drift, missing/shallow history,
+missing/all-zero endpoints, authority/document/manifest/marker/path mismatch, direct or
+octopus merge candidates, and classifier errors are also `blocked`. A future merge
+amendment must add the exact reviewed PR-head/tree plus authoritative PR/review/check
+binding defined by the amendment design before this classifier may enable such a route.
 
-The classifier must use Python standard-library JSON parsing, reject unknown/missing fields, and require the exact values already committed by Task 2:
-
-~~~json
-{
-  "deployed_parent": "4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6",
-  "design_commit": "146c6c048b7421b447c8a4334f07460983d8c467",
-  "lineage": "codex/subaccount-baseline-v2",
-  "runtime_authority": false,
-  "schema_version": 1,
-  "static_route_on_first_main_push_adding_this_file": true
-}
-~~~
-
-It outputs `false` only for a conclusively non-candidate event: another PR head, a non-`main` push, or a later ancestry-preserving `main` push that does not change the marker. It exits nonzero for an exact-name baseline PR from a fork or with replaced/unrelated history, absent deployed/design ancestry, a missing/malformed/altered marker, or missing Git history. On `main`, it exits nonzero for non-ancestor or missing/all-zero endpoints, any marker change other than its one exact first addition, an added marker with wrong bytes or ancestry, or any classifier error. Marker existence without a change on a later valid `main` push is ordinary and selects the heavy route. No ambiguous state may output either route.
-
-Make `lint` depend on `baseline-route`. Make both `test` and `accounting-contract` depend on `baseline-route` in addition to `lint`. Set this job environment in all three consumers from the immutable output:
+GitHub treats a job skipped because a dependency failed as a successful required-check
+status, so consumers must not rely on implicit `needs` skipping. Make `lint` depend on
+`baseline-route`; make `test` and `accounting-contract` depend on both `baseline-route`
+and `lint`; and put `if: ${{ always() }}` at job level on all three. The first step in
+each consumer is a no-checkout dependency gate named exactly
+`Validate baseline route dependency`. `lint` exits nonzero unless
+`baseline-route.result == 'success'` and the output is exactly `true` or `false`.
+`test` and `accounting-contract` require those predicates plus
+`lint.result == 'success'`. No checkout, installation, upload, test, or heavy step may
+precede the gate. Every later step must conjunct the relevant successful dependency
+result with its exact static or ordinary route condition. Set this job environment in
+all three consumers from the immutable output:
 
 ~~~yaml
 env:
   NTV3_BASELINE_STATIC_ROUTE: ${{ needs.baseline-route.outputs.static_route }}
 ~~~
 
-Do not use `GITHUB_ENV` to transfer the route decision across jobs; it is job-local. In each consumer, put a static-route headroom preflight **before checkout**, covering that job's own `$HOME`, `$RUNNER_TEMP`, and workspace filesystem with a conservative 2 GiB checkout-plus-step peak and the 10 GiB projected-free floor. In `lint`, put the heavy inverse condition on only `shellcheck (advisory)` so its `apt-get` storage/network mutation is unreachable on the baseline route; `bash -n every shell script` and `docker compose config validation` remain the required static lint contract.
+Do not use `GITHUB_ENV` to transfer the route decision across jobs; it is job-local. In
+each consumer, put a static-route headroom preflight **after the dependency gate and
+before checkout**, covering that job's own `$HOME`, `$RUNNER_TEMP`, and workspace
+filesystem with a conservative 2 GiB checkout-plus-step peak and the 10 GiB
+projected-free floor. Exact conditions are:
 
-In `test`, put this condition on the existing `Install pytest` and `Run static-only migration tests` steps. In `accounting-contract`, put it on the existing general dependency, Playwright, source/schema reuse, phase1, and phase2 steps:
+- lint static:
+  `${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}`;
+- lint ordinary:
+  `${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}`;
+- test/accounting static:
+  `${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}`; and
+- test/accounting ordinary:
+  `${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}`.
+
+In `lint`, put the lint-ordinary condition on only `shellcheck (advisory)` so its
+`apt-get` storage/network mutation is unreachable on the baseline route; `bash -n every
+shell script` and `docker compose config validation` remain the static lint contract.
+In `test`, put the test-ordinary condition on the existing `Install pytest` and
+`Run static-only migration tests` steps. In `accounting-contract`, put the
+test/accounting-ordinary condition on the existing general dependency, Playwright,
+source/schema reuse, phase1, and phase2 steps. The abbreviated expression below is
+prohibited because it does not prove dependency success:
 
 ~~~yaml
-if: ${{ env.NTV3_BASELINE_STATIC_ROUTE != 'true' }}
+if: ${{ env.NTV3_BASELINE_STATIC_ROUTE != 'true' }} # PROHIBITED
 ~~~
+
+Jobs do not share checkout history. The static accounting step runs governance tests
+that resolve the locked main/deployed and introducing commits and use `git show`, so its
+checkout must be full history. Put the test/accounting-ordinary condition on the existing
+accounting checkout without changing its command. Add a separate
+`Checkout baseline v2 full history` step after the dependency gate and static headroom
+preflight with the test/accounting-static condition, `actions/checkout@v4`, and
+`fetch-depth: 0`. The accounting storage preflight must conservatively include that full
+checkout peak. No static accounting test may run after a depth-1 checkout.
 
 Preserve every existing non-baseline command byte-for-byte. Each of `test` and `accounting-contract` installs the exact binary-only dependencies below because Actions jobs do not share Python environments:
 
 ~~~yaml
       - name: Install baseline v2 binary-only test dependencies
-        if: ${{ env.NTV3_BASELINE_STATIC_ROUTE == 'true' }}
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
         run: |
           python3 -m pip install --only-binary=:all: \
             pytest==9.0.2 PyYAML==6.0.3
@@ -814,7 +1136,7 @@ In `accounting-contract`, add:
 
 ~~~yaml
       - name: Prepare baseline v2 secure pytest root
-        if: ${{ env.NTV3_BASELINE_STATIC_ROUTE == 'true' }}
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -823,7 +1145,7 @@ In `accounting-contract`, add:
           printf 'PYTEST_BASETEMP=%s\n' "$secure_root" >> "$GITHUB_ENV"
 
       - name: Baseline v2 static accounting contract
-        if: ${{ env.NTV3_BASELINE_STATIC_ROUTE == 'true' }}
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -836,21 +1158,66 @@ In `accounting-contract`, add:
             tests/test_subaccount_baseline_v2_governance.py
 ~~~
 
-Never pass the whole `tests/accounting/test_release_lane.py` path to pytest. Do not install Playwright on the static route. Preserve `always()` for heavy-route artifact retention with this exact condition:
+Never pass the whole `tests/accounting/test_release_lane.py` path to pytest. Do not
+install Playwright on the static route. Preserve `always()` for heavy-route artifact
+retention with this exact condition so classifier/dependency failure cannot run it:
 
 ~~~yaml
-if: ${{ always() && env.NTV3_BASELINE_STATIC_ROUTE != 'true' }}
+if: ${{ always() && needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
 ~~~
 
-The source/schema reuse step is excluded on exactly the two proven baseline events because its current command lacks cache and secure-temp controls. Its three selected node IDs are required in the safe-node allowlist and run inside the guarded static step. Both original migration steps and accounting heavy steps remain unchanged for every other PR and push, including every later `main` push.
+The source/schema reuse step is excluded on the one proven baseline PR event because its
+current command lacks cache and secure-temp controls. Its three selected node IDs are
+required in the safe-node allowlist and run inside the guarded static step. Both original
+migration steps and accounting heavy steps remain unchanged for conclusively ordinary
+events. Candidate baseline or marker-changing `main` events block rather than selecting
+either route.
 
-Extend the governance tests to parse the singleton classifier and all three consuming jobs by exact name. Assert pre-checkout storage ordering in every job, output/dependency/environment wiring, the baseline-route exclusion of advisory `apt-get`, all inverse/static conditions, artifact `always()` conjunction, per-job exact binary-only pins/no pip upgrade/no manager requirements, per-filesystem storage predicates, run-specific secure temp/cache flags, and absence of prohibited commands. Require both static pytest commands to use `python3`, `PYTHONDONTWRITEBYTECODE=1`, `-p no:cacheprovider`, and `--basetemp`; no baseline-routed step may use bare `pip`, bare `pytest`, or `python`. Exercise the classifier as a pure three-outcome function: return static only for the exact internal PR and first marker-adding, ancestry-preserving `main` push; return ordinary only for clearly unrelated events and later unchanged-marker `main` pushes; raise/block for a fork using the reserved head name, missing deployed/design ancestry, rewritten/non-ancestor endpoints, marker modification/deletion/bad addition, missing/all-zero required endpoints, shallow/missing history on a candidate event, malformed/unknown marker fields, altered marker bytes, and classifier errors. Assert a blocked classifier cannot start any consumer. Assert the safe-node file is sorted and unique; every node exists; `test_ntcore_wheel_builder_isolates_parallel_exports` and every phase execution node are absent; the three source/schema nodes are present; and the AST/process classifier rejects every build/wheel/container/runtime entry point plus every unprovable dynamic process invocation.
+Extend the governance tests to parse the singleton classifier and all three consuming jobs
+by exact name. Assert job-level `always()`, the first-step no-checkout dependency gates,
+gate-before-preflight-before-checkout ordering, exact output/dependency/environment
+wiring, the baseline-route exclusion of advisory `apt-get`, all inverse/static
+conditions, artifact `always()` conjunction, per-job exact binary-only pins/no pip
+upgrade/no manager requirements, per-filesystem storage predicates, run-specific secure
+temp/cache flags, and absence of prohibited commands. Require both static pytest commands
+to use `python3`, `PYTHONDONTWRITEBYTECODE=1`, `-p no:cacheprovider`, and `--basetemp`;
+no baseline-routed step may use bare `pip`, bare `pytest`, or `python`.
+
+For `accounting-contract`, assert exactly one static checkout named
+`Checkout baseline v2 full history`, exact `actions/checkout@v4`, `fetch-depth: 0`, the
+full dependency/static condition, and ordering after the dependency/storage gates and
+before every install/test step. Assert the existing checkout has only the ordinary
+condition and no static test can follow a shallow checkout.
+
+Assert that both the classifier and the governance test recompute the canonical AST
+inventory from checked-out source and compare its digest to the manifest without reading
+the local evidence root. Feed reordered source records and altered call/process edges to
+the pure serializer/classifier fixtures and require canonical equality for reordering
+and blocking digest differences for semantic changes.
+
+Exercise the classifier as a pure three-outcome function: return static only for the
+exact internal PR bound to the locked base, authority, artifacts, and path set; return
+ordinary only for conclusively unrelated events; and block every candidate first-main
+push plus reserved-head forks, base drift, missing authority ancestry, rewritten or
+missing endpoints, marker modification/deletion/addition, path-set mismatch,
+shallow/missing history, malformed/unknown marker fields, altered marker bytes, and
+classifier errors. Simulate a failed classifier and missing output and prove all three
+consumer jobs still start their dependency gate under job-level `always()` and then fail
+under their existing check names; skipped-success is not an accepted state. Assert the
+safe-node file is sorted and unique; every node exists;
+`test_ntcore_wheel_builder_isolates_parallel_exports` and every phase execution node are
+absent; the three source/schema nodes are present; and the AST/process classifier rejects
+every build/wheel/container/runtime entry point plus every unprovable dynamic process
+invocation.
 
 - [ ] **Step 2: Run the no-build route contract**
 
 ~~~bash
+source "${NTV3_BASELINE_PYTEST_ALLOCATOR:?}"
+PYTEST_BASETEMP="$(allocate_ntv3_basetemp no-build-route-green)"
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -q \
-  tests/test_subaccount_baseline_v2_governance.py::test_baseline_pr_and_first_main_push_routes_are_static_only
+  --basetemp "$PYTEST_BASETEMP" \
+  tests/test_subaccount_baseline_v2_governance.py::test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked
 ~~~
 
 Expected: PASS.
@@ -881,6 +1248,8 @@ git add .github/workflows/ci.yml tests/test_subaccount_baseline_v2_governance.py
 git commit -m "ci(governance): add static baseline qualification route"
 ~~~
 
+## Chunk 3: Repository Corrections and Companion Authority Gate
+
 ### Task 4: Correct the three repository-local migration-suite contracts
 
 **Files:**
@@ -903,7 +1272,10 @@ This is an exact enumeration update, not a wildcard or relaxed classifier.
 - [ ] **Step 2: Run focused GREEN**
 
 ~~~bash
+source "${NTV3_BASELINE_PYTEST_ALLOCATOR:?}"
+PYTEST_BASETEMP="$(allocate_ntv3_basetemp ci-mig-001-green)"
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -q \
+  --basetemp "$PYTEST_BASETEMP" \
   tests/test_s1_strategy_plugin_layout.py::test_compose_has_no_strategy_services
 ~~~
 
@@ -930,7 +1302,10 @@ Do not edit `runner/Dockerfile` and do not execute a build.
 - [ ] **Step 4: Run focused GREEN**
 
 ~~~bash
+source "${NTV3_BASELINE_PYTEST_ALLOCATOR:?}"
+PYTEST_BASETEMP="$(allocate_ntv3_basetemp ci-mig-002-green)"
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -q \
+  --basetemp "$PYTEST_BASETEMP" \
   tests/test_b3_s2_build_anywhere.py::test_s2_runner_defaults_to_local_nt_core_build
 ~~~
 
@@ -943,9 +1318,14 @@ Extend the documentation table with direct links for every filename reported by 
 - [ ] **Step 6: Run focused and full static migration GREEN**
 
 ~~~bash
+source "${NTV3_BASELINE_PYTEST_ALLOCATOR:?}"
+PYTEST_BASETEMP="$(allocate_ntv3_basetemp ci-mig-003-green)"
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -q \
+  --basetemp "$PYTEST_BASETEMP" \
   tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+PYTEST_BASETEMP="$(allocate_ntv3_basetemp migration-suite-green)"
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -q \
+  --basetemp "$PYTEST_BASETEMP" \
   tests/test_a1_no_v2_paths.py \
   tests/test_s1_strategy_plugin_layout.py \
   tests/test_b2_health_monitor.py \
@@ -996,8 +1376,10 @@ set -euo pipefail
 SECURE_PYTEST_ROOT="${NTV3_BASELINE_SECURE_PYTEST_ROOT:?export the Task-1 secure pytest root}"
 [[ "$SECURE_PYTEST_ROOT" = /* && -d "$SECURE_PYTEST_ROOT" && ! -L "$SECURE_PYTEST_ROOT" ]]
 [[ "$(stat -c '%u:%a' "$SECURE_PYTEST_ROOT")" = "$(id -u):700" ]]
+source "${NTV3_BASELINE_PYTEST_ALLOCATOR:?}"
+PYTEST_BASETEMP="$(allocate_ntv3_basetemp evidence-path-green)"
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider \
-  --basetemp "$SECURE_PYTEST_ROOT" -q \
+  --basetemp "$PYTEST_BASETEMP" -q \
   tests/accounting/test_binance_income_identity_evidence.py
 ~~~
 
@@ -1023,19 +1405,22 @@ git commit -m "ci(security): provision private accounting test paths"
 - Potentially modify after authorization: `tests/accounting/test_release_lane.py`
 - Modify after resolution: the failure manifest
 
-- [ ] **Step 1: Recheck remote availability without mutation**
+- [ ] **Step 1: Recheck remote availability without mutation or raw output**
 
-~~~bash
-gh repo view neelmusic11/Nautilus_Strategies \
-  --json nameWithOwner,visibility,defaultBranchRef,url
-git ls-remote https://github.com/neelmusic11/Nautilus_Strategies.git \
-  refs/heads/codex/binance-accounting-phase4-integration \
-  refs/heads/codex/task47-entry-intent-settlement
-gh pr list --repo neelmusic11/Nautilus_Strategies --state all \
-  --json number,state,isDraft,headRefName,headRefOid,baseRefName,url
-~~~
+Reuse the Task-1 capture-first probe with a fixed command allowlist. It invokes the
+equivalents of repository metadata lookup, exact-ref `ls-remote` for
+`codex/binance-accounting-phase4-integration` and
+`codex/task47-entry-intent-settlement`, and all-state PR metadata lookup for
+`neelmusic11/Nautilus_Strategies`. It captures both streams with tracing disabled,
+sanitizes before emission, and emits only normalized repository identity/visibility,
+default-branch name, exact ref/object IDs, PR number/state/head object/base name, HTTP
+status, and exit status. It must not print raw URLs, response bodies, argv, environment
+values, stderr, or exceptions. A sanitizer/parser error emits only the safe command ID
+and `BLOCKED`.
 
-Expected from plan-writing evidence: private repository and both required branch lookups absent.
+Expected from plan-writing evidence: authenticated private-repository visibility is
+available, while both required exact branch refs are absent. Any different result is new
+evidence and must be classified before proceeding; it is never retried unchanged.
 
 - [ ] **Step 2: Stop and request the minimum decision**
 
@@ -1071,9 +1456,12 @@ STRATEGIES_COMMIT="${NTV3_AUTHORIZED_STRATEGIES_COMMIT:?set the authorized full 
 [[ "$(git -C "$STRATEGIES_REPO" rev-parse --is-inside-work-tree)" = true ]]
 [[ "$(git -C "$STRATEGIES_REPO" rev-parse HEAD)" = "$STRATEGIES_COMMIT" ]]
 [[ -z "$(git -C "$STRATEGIES_REPO" status --porcelain=v1)" ]]
+source "${NTV3_BASELINE_PYTEST_ALLOCATOR:?}"
+PYTEST_BASETEMP="$(allocate_ntv3_basetemp companion-green)"
 PYTHONDONTWRITEBYTECODE=1 STRATEGIES_REPO="$STRATEGIES_REPO" \
   STRATEGIES_COMMIT="$STRATEGIES_COMMIT" \
   python3 -m pytest -p no:cacheprovider -q \
+  --basetemp "$PYTEST_BASETEMP" \
   tests/accounting/test_release_lane.py::test_phase4_task44_manifest_records_every_changed_source \
   tests/accounting/test_release_lane.py::test_phase4_task44_checkpoint_accepts_final_source_manifests \
   tests/accounting/test_release_lane.py::test_task47_demo_reset_packet_binds_six_strategy_identities_and_overlays \
@@ -1088,7 +1476,7 @@ git add .github/workflows/ci.yml tests/accounting/test_release_lane.py \
 git commit -m "test(portability): pin companion strategy contracts"
 ~~~
 
-## Chunk 2: Final Static Validation, Review, and Draft PR
+## Chunk 4: Final Static Validation, Review, and Draft PR
 
 ### Task 7: Run accepted static GREEN and adversarial gates
 
@@ -1099,7 +1487,10 @@ git commit -m "test(portability): pin companion strategy contracts"
 - [ ] **Step 1: Confirm the manifest is exit-ready**
 
 ~~~bash
+source "${NTV3_BASELINE_PYTEST_ALLOCATOR:?}"
+PYTEST_BASETEMP="$(allocate_ntv3_basetemp manifest-exit-green)"
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -q \
+  --basetemp "$PYTEST_BASETEMP" \
   tests/test_subaccount_baseline_v2_governance.py::test_failure_manifest_is_exit_ready
 ~~~
 
@@ -1114,10 +1505,12 @@ set -euo pipefail
 SECURE_PYTEST_ROOT="${NTV3_BASELINE_SECURE_PYTEST_ROOT:?export the Task-1 secure pytest root}"
 [[ "$SECURE_PYTEST_ROOT" = /* && -d "$SECURE_PYTEST_ROOT" && ! -L "$SECURE_PYTEST_ROOT" ]]
 [[ "$(stat -c '%u:%a' "$SECURE_PYTEST_ROOT")" = "$(id -u):700" ]]
+source "${NTV3_BASELINE_PYTEST_ALLOCATOR:?}"
+PYTEST_BASETEMP="$(allocate_ntv3_basetemp final-static-green)"
 mapfile -t safe_nodeids < \
   docs/superpowers/startup/subaccount-baseline-v2/ACCOUNTING_STATIC_NODEIDS.txt
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider \
-  --basetemp "$SECURE_PYTEST_ROOT" -q \
+  --basetemp "$PYTEST_BASETEMP" -q \
   "${safe_nodeids[@]}" \
   tests/accounting/test_binance_income_identity_evidence.py \
   tests/test_subaccount_baseline_v2_governance.py
@@ -1161,7 +1554,9 @@ expected = {
     ".github/workflows/ci.yml",
     "README.md",
     "docs/superpowers/plans/2026-11-22-subaccount-baseline-v2-qualification.md",
+    "docs/superpowers/specs/2026-11-23-subaccount-baseline-v2-governance-amendment-design.md",
     "docs/superpowers/startup/subaccount-baseline-v2/ACCOUNTING_STATIC_NODEIDS.txt",
+    "docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_AUTHORITY_LOCK.json",
     "docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_MAIN_PUSH_MARKER.json",
     "docs/superpowers/startup/subaccount-baseline-v2/FAILURE_SCOPE_MANIFEST.json",
     "docs/superpowers/startup/subaccount-baseline-v2/INITIAL_EXECUTION_CHECKLIST.md",
@@ -1181,6 +1576,13 @@ print("locked_path_set=PASS")
 PY
 ~~~
 
+Run the governance tests that recompute the authority-source tree, both document hashes
+and Git blobs, authority-lock bytes, unique direct-child lock-introducing commit, marker
+projection, manifest introducing-state constants, current immutable projection, and the
+exact final path digest. Run the classifier event-matrix suite twice in fresh processes
+and require byte-identical result digests. Zero/multiple lock anchors, incomplete event
+coverage, nondeterminism, or any digest mismatch stops.
+
 Run this no-echo scanner over every changed tracked file and every candidate evidence object before acceptance. It prints only the path and safe pattern ID on failure, never the matching line or value:
 
 ~~~bash
@@ -1191,41 +1593,77 @@ import subprocess
 from pathlib import Path
 
 patterns = {
-    "private_key": re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    "private_key": re.compile(
+        rb"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----|"
+        rb"-----BEGIN " rb"PGP PRIVATE KEY BLOCK-----"
+    ),
     "aws_access_key": re.compile(rb"\bAKIA[0-9A-Z]{16}\b"),
-    "github_token": re.compile(rb"\b(?:ghp|github_pat)_[A-Za-z0-9_]{30,}\b"),
+    "github_token": re.compile(rb"\b(?:gh[pousr]_[A-Za-z0-9_]{30,}|github_pat_[A-Za-z0-9_]{30,})\b"),
+    "gitlab_token": re.compile(rb"\bglpat-[A-Za-z0-9_-]{20,}\b"),
     "slack_token": re.compile(rb"\bxox[baprs]-[A-Za-z0-9-]{20,}\b"),
+    "jwt": re.compile(rb"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+    "credential_url": re.compile(
+        rb"(?i)\b[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@"
+    ),
+    "assigned_secret": re.compile(
+        rb"(?i)\b(?:password|passwd|token|api[_-]?key|api[_-]?secret|"
+        rb"secret[_-]?key|private[_-]?key|binance[_a-z-]*(?:key|secret))"
+        rb"\s*[:=]\s*['\"]?[A-Za-z0-9_./+=:@-]{8,}"
+    ),
+    "authorization_header": re.compile(rb"(?i)\bauthorization\s*:\s*(?:bearer|basic)\s+\S+"),
+    "cookie_header": re.compile(rb"(?i)\b(?:set-)?cookie\s*:\s*\S+"),
 }
-anchor = "4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6"
-names = subprocess.run(
-    ["git", "diff", "--name-only", "-z", f"{anchor}...HEAD"],
-    check=True, capture_output=True,
-).stdout.split(b"\0")
-git_common = Path(subprocess.run(
-    ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-    check=True, capture_output=True, text=True,
-).stdout.strip()).resolve()
-manifest = json.loads(Path(
-    "docs/superpowers/startup/subaccount-baseline-v2/FAILURE_SCOPE_MANIFEST.json"
-).read_text(encoding="utf-8"))
-evidence_root = (
-    git_common / "baseline-v2-evidence" / manifest["evidence_run_id"]
-).resolve()
-assert evidence_root.parent.parent == git_common
-candidates = [Path(name.decode()) for name in names if name]
-candidates.extend(path for path in sorted(evidence_root.iterdir()) if path.is_file())
-blocked = False
-for path in candidates:
-    payload = path.read_bytes()
-    for pattern_id, pattern in patterns.items():
-        if pattern.search(payload):
-            print(f"secret_scan=BLOCKED path={path} pattern={pattern_id}")
-            blocked = True
-if blocked:
-    raise SystemExit(1)
-print("secret_scan=PASS")
+def main() -> None:
+    anchor = "4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6"
+    names = subprocess.run(
+        ["git", "diff", "--name-only", "-z", f"{anchor}...HEAD"],
+        check=True, capture_output=True,
+    ).stdout.split(b"\0")
+    git_common = Path(subprocess.run(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()).resolve()
+    manifest = json.loads(Path(
+        "docs/superpowers/startup/subaccount-baseline-v2/FAILURE_SCOPE_MANIFEST.json"
+    ).read_text(encoding="utf-8"))
+    evidence_root = (
+        git_common / "baseline-v2-evidence" / manifest["evidence_run_id"]
+    ).resolve()
+    if evidence_root.parent.parent != git_common:
+        raise ValueError("unsafe evidence root")
+    candidates = [Path(name.decode()) for name in names if name]
+    candidates.extend(
+        path for path in sorted(evidence_root.rglob("*"))
+        if path.is_file() and not path.is_symlink()
+    )
+    blocked = False
+    for path in candidates:
+        payload = path.read_bytes()
+        for pattern_id, pattern in patterns.items():
+            if pattern.search(payload):
+                print(f"secret_scan=BLOCKED path={path} pattern={pattern_id}")
+                blocked = True
+    if blocked:
+        raise SystemExit(1)
+    print("secret_scan=PASS")
+
+
+try:
+    main()
+except SystemExit:
+    raise
+except Exception:
+    print("secret_scan=BLOCKED command_id=final-secret-scan")
+    raise SystemExit(1) from None
 PY
 ~~~
+
+All subprocesses used by this scanner must use capture mode and sanitized exceptions;
+an execution failure prints only a safe command ID and `BLOCKED`, never raw argv,
+stderr, environment values, URLs, or file content. Positive/negative fixtures must cover
+every named pattern, including synthetic DSA/PGP keys, GitLab tokens, JWTs,
+credential-bearing URLs, assignment-shaped API/Binance secrets, and authorization/cookie
+headers, while proving that matched values never appear in scanner output.
 
 Run this exact operator-path guard over implementation/workflow/startup candidates, not this canonical document, which describes the rejected legacy path:
 
@@ -1284,9 +1722,22 @@ git commit -m "docs(governance): qualify baseline v2 static gates"
 
 - Modify after PR creation: `PROJECT_STARTUP_RECORD.md` only
 
-- [ ] **Step 1: Remeasure storage and verify clean history**
+- [ ] **Step 1: Remeasure storage and verify clean local/live history and enforcement**
 
-Require at least 10 GiB projected free space, empty porcelain status, and the expected commit chain. Resolve remote state idempotently: if the v2 branch is absent, it may be created; if present, require its tip to be equal to or an ancestor of the reviewed local tip and reject divergence or unrelated history. Resolve PR state similarly: reuse one matching open draft PR with base `main` and head `codex/subaccount-baseline-v2`; reject a duplicate, a non-draft PR, any base/head mismatch, or a closed/merged v2 PR unless the user explicitly authorizes a new PR after reviewing that history.
+Require at least 10 GiB projected free space, empty porcelain status, and the expected
+commit chain. Reuse the Task-1 capture-first probe without emitting raw URLs, API bodies,
+stderr, or exceptions. Live `refs/heads/main` must still equal
+`82c903c940788573a5a4fbfd79d31b1a532bffe2`; local `origin/main` is not a substitute.
+Recompute the authority/document/path fixed point and record current protection/ruleset
+capability and merge-method booleans. Any main drift stops for plan amendment. Continued
+`ENFORCEMENT_UNAVAILABLE` permits only the draft PR and keeps merge disabled.
+
+Resolve remote state idempotently: if the v2 branch is absent, it may be created; if
+present, require its tip to be equal to or an ancestor of the reviewed local tip and
+reject divergence or unrelated history. Resolve PR state similarly: reuse one matching
+open draft PR with base `main` and head `codex/subaccount-baseline-v2`; reject a
+duplicate, a non-draft PR, any base/head mismatch, or a closed/merged v2 PR unless the
+user explicitly authorizes a new PR after reviewing that history.
 
 - [ ] **Step 2: Push without force**
 
@@ -1302,9 +1753,13 @@ Base `main`; head `codex/subaccount-baseline-v2`. Separate recovered history `82
 
 Do not open the PR while `test_failure_manifest_is_exit_ready` or any local gate fails. Hosted PR checks cannot exist before the PR; they are required in the next step. Do not mark the PR ready or merge it.
 
-- [ ] **Step 4: Observe the initial pushed-head checks without retrying unchanged failures**
+- [ ] **Step 4: Observe the initial pushed-head governance-required checks without retrying unchanged failures**
 
-Require `Classify baseline v2 CI route`, `Lint scripts + compose`, `Migration test suite`, and the static-routed `Accounting release contract` to pass. Preserve exact failed logs; amend only the frozen cause. Never enable heavy release modes to make the baseline route pass.
+Require `Classify baseline v2 CI route`, `Lint scripts + compose`, `Migration test suite`,
+and the static-routed `Accounting release contract` to pass on the exact head. These are
+governance-required checks; do not describe them as server-enforced while enforcement is
+unavailable. Preserve sanitized failed logs; amend only the frozen cause. Never enable
+heavy release modes to make the baseline route pass.
 
 - [ ] **Step 5: Write exactly one bounded metadata checkpoint**
 
@@ -1312,10 +1767,23 @@ Fill prior `PENDING` PR number/URL, initial remote head SHA, and the initial hea
 
 - [ ] **Step 6: Observe the final metadata-head checks**
 
-Wait for the same four required checks to pass on the final metadata commit. Do not write a second metadata checkpoint; report the final head SHA and final check URLs/statuses in the completion report. Any failure follows the preserve-diagnose-material-change rule and cannot be retried unchanged.
+Wait for the same four governance-required checks to pass on the final metadata commit.
+Do not write a second metadata checkpoint; report the final head SHA and final check
+URLs/statuses in the completion report. Any failure follows the
+preserve-diagnose-material-change rule and cannot be retried unchanged.
 
 ## Completion boundary
 
-This plan ends with a green draft baseline PR. It does not authorize merge. When merge is separately authorized, the selected merge method must preserve `4c4a7fdca9b7c8a292ff51b526cda2f44ee49af6` and `146c6c048b7421b447c8a4334f07460983d8c467` as ancestors of the resulting `main` commit; squash, rebase, history rewriting, and force-push are prohibited. The first `main` push adding the immutable marker must select the same static-only migration and accounting routes, and all four required checks must pass on the exact merged `main` SHA. Any lost ancestry, heavy-step reachability, missing/changed marker, ambiguous push range, or classifier failure blocks Phase A completion rather than authorizing a retry or build. Phase B architecture-authority reconstruction may start only after that merged-main verification is recorded.
+This plan ends with a green draft baseline PR. It does not authorize merge, mark-ready,
+repository-setting changes, or a `main` push. While enforcement is unavailable, merge is
+explicitly disabled and every candidate first-main push remains classifier-blocked. A
+later merge amendment must bind a content-addressed authorization record to the exact
+repository/PR, reviewed head commit/tree, base commit, approving review, successful
+governance-check runs, final path digest, and canonical digest projection specified by
+the amendment design. Only that later amendment may define and enable the one static
+marker-adding main push. It must preserve recovered/authority ancestry and prohibit
+squash, rebase, history rewriting, and force-push. Phase B architecture-authority
+reconstruction may start only after that separately authorized merge and exact merged
+main verification are recorded.
 
 Architecture-authority reconstruction and PLAN-T00 remain separate later branches. PLAN-T01 and all runtime/deployment work remain disabled.

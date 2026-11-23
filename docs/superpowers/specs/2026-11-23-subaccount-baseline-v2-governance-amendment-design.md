@@ -74,7 +74,9 @@ before any RED execution or corrective edit. The lock contains exactly:
 - the authority-source commit and tree that contain the reviewed amendment design and
   canonical plan;
 - both document paths, SHA-256 values with a `sha256:` prefix, and Git blob IDs; and
-- the exact sorted final changed-path contract and its canonical SHA-256 digest.
+- the exact sorted post-deployed qualification changed-path contract (the diff from the
+  locked deployed anchor, not the much larger recovered `main..deployed` range) and its
+  canonical SHA-256 digest.
 
 The authority-source commit is the reviewed documentation commit immediately preceding
 the lock-introducing commit. The lock never claims to contain its own commit ID. Starting
@@ -110,7 +112,8 @@ A baseline pull request is `static` only when all of these predicates hold:
   of head;
 - current authority lock, amendment design, canonical plan, marker, manifest immutable
   projection, safe-node allowlist, and AST inventory match their anchors; and
-- `base...head` has exactly the locked final changed-path set, with no runtime,
+- `deployed-anchor...head` has exactly the locked post-deployed qualification path set,
+  while the exact deployed anchor commit/tree binds the recovered range, with no runtime,
   migration, Dockerfile, compose, release-script, strategy, venue, or trading path.
 
 The current qualification does not enable a static first-`main`-push route. Until a
@@ -118,8 +121,9 @@ separately authorized merge amendment creates a content-addressed merge-authoriz
 record, every candidate first `main` push is `blocked`. That later record must bind at
 least the exact repository and PR number, reviewed PR head commit and tree, base commit,
 four successful governance-check run IDs and conclusions for that head, approving review
-ID and reviewed commit, final changed-path digest, and authorization-record digest. The
-main-push classifier must query authoritative GitHub PR, review, and check-run metadata
+ID and reviewed commit, post-deployed qualification-path digest, and
+authorization-record digest. The main-push classifier must query authoritative GitHub
+PR, review, and check-run metadata
 and require an exact match to that record; branch names, commit messages, or a locally
 constructed merge are not evidence of association.
 
@@ -139,7 +143,8 @@ pull-request authority predicates that apply to the pushed tree must hold and:
   locked base, the exact internal head repository and ref, the bound approving review on
   the authorized head, and the bound successful check runs on that same head;
 - the marker is added exactly once in `before..after`, with anchored bytes;
-- `before...after` has exactly the locked final changed-path set; and
+- `deployed-anchor...authorized-second-parent` has exactly the locked post-deployed
+  qualification path set; and
 - no additional parent, commit range, path, or marker mutation is present.
 
 Missing merge authorization, base drift, missing history, direct pushes, octopus merges,
@@ -245,7 +250,8 @@ The amended plan must require:
 - pure classifier tests for all static, ordinary, and blocked event classes;
 - workflow-structure tests proving failed dependencies cannot yield skipped existing
   checks;
-- exact locked-path equality for the PR and first main push;
+- exact post-deployed locked-path equality for the PR head and any later authorized
+  first-main-push second parent, with the recovered range bound by its exact anchor;
 - no-echo scanner positive and negative fixtures that contain synthetic credentials;
 - Bash syntax, in-memory Python syntax, cache-disabled Ruff/pytest, diff, immutable
   migration, storage, and residual checks; and
