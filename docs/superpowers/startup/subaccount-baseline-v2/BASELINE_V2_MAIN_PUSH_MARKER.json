@@ -1,19 +1,19 @@
 {
   "amendment_design": {
-    "blob": "b54e6278f31f63008ee707cc028997a4879baf35",
+    "blob": "2d1ac9f975d955d48e11ea45ecc09d69932ca237",
     "path": "docs/superpowers/specs/2026-11-23-subaccount-baseline-v2-governance-amendment-design.md",
-    "sha256": "sha256:dbf2adbddb740d46e27fe3c2c4be831dd3f1543461e5765b133b31a4ba4c8249"
+    "sha256": "sha256:d130f8c2d568a66e1a0767778625637e1cdbdb88537416c088d469fc294553c7"
   },
-  "authority_lock_sha256": "sha256:88d77123e0d2deb0442b593cf10648fb534e0ed34a70805238db26eb2afbefa3",
-  "authority_lock_transition_commit": "1962fde07299a826d2cd69a8fab8d06ae7f72617",
+  "authority_lock_sha256": "sha256:6dccd9504349c1f46438b6d4b61118c7a0dd428d87fd2c1e7d5c159cd134fd18",
+  "authority_lock_transition_commit": "4449b11dbb291c8758816267461891d0367f53f8",
   "authority_source": {
-    "commit": "268123b7e0169c9c417cc740e663f1743a53a831",
-    "tree": "86fb03669ef33817b5deca0fbe58bf4d0e38bcb3"
+    "commit": "ca2a23eac96e66adbf5e2dd217cc67fbf1baa810",
+    "tree": "d82479db28737ed32113595b6d8ba54d4c266e2b"
   },
   "canonical_plan": {
-    "blob": "3ebeb2922d76ee9aa62d1e9038b7a59071c39231",
+    "blob": "592def0b5b7e7d26fb39cd4918d84a20f8794194",
     "path": "docs/superpowers/plans/2026-11-22-subaccount-baseline-v2-qualification.md",
-    "sha256": "sha256:cf46a4ae4ed2d354514f63a2c9a1d535fc17088662b4dac7bda7b03d8e550325"
+    "sha256": "sha256:af501c02186ac94fba52e54510749c169d4512e599d08a05f4943ae129d06281"
   },
   "companion_authority": {
     "commit": "6459d02e87c91940a77d3e11556e36595e1b28d8",

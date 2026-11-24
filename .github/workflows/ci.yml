@@ -176,7 +176,7 @@ jobs:
           ):
               transitions = governance._lock_transition_commits(
                   governance.AUTHORITY_SOURCE,
-                  governance.V7_LOCK_BLOB,
+                  governance.V8_LOCK_BLOB,
                   lock_bytes,
                   after,
               )
@@ -661,7 +661,7 @@ jobs:
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
         run: |
           python3 -m pip install --only-binary=:all: \
-            pytest==9.0.2 PyYAML==6.0.3
+            pytest==9.0.2 PyYAML==6.0.3 psycopg2-binary==2.9.13
           python3 -m pip check
 
       - name: Install Python test dependencies

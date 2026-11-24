@@ -4,6 +4,7 @@ import hashlib
 import inspect
 import json
 import re
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -127,9 +128,22 @@ V7_COMPANION_VALIDATION_EVIDENCE = {
     for key, value in COMPANION_VALIDATION_EVIDENCE.items()
     if "review-remediation" not in key and "parity-remediation" not in key
 }
-AUTHORITY_SOURCE = "268123b7e0169c9c417cc740e663f1743a53a831"
-AUTHORITY_SOURCE_TREE = "86fb03669ef33817b5deca0fbe58bf4d0e38bcb3"
+V8_AUTHORITY_SOURCE = "268123b7e0169c9c417cc740e663f1743a53a831"
+V8_AUTHORITY_SOURCE_TREE = "86fb03669ef33817b5deca0fbe58bf4d0e38bcb3"
 V8_LOCK_TRANSITION_COMMIT = "1962fde07299a826d2cd69a8fab8d06ae7f72617"
+V8_LOCK_BLOB = "ac38976027c264d0fb2fcd72511786fa7c2d9e90"
+V8_LOCK_SHA256 = (
+    "sha256:88d77123e0d2deb0442b593cf10648fb534e0ed34a70805238db26eb2afbefa3"
+)
+V9_AUTHORITY_SOURCE = "ca2a23eac96e66adbf5e2dd217cc67fbf1baa810"
+V9_AUTHORITY_SOURCE_TREE = "d82479db28737ed32113595b6d8ba54d4c266e2b"
+V9_LOCK_TRANSITION_COMMIT = "4449b11dbb291c8758816267461891d0367f53f8"
+V9_LOCK_BLOB = "8b5ced012737fe06a159f480edf17b41f341f6d9"
+V9_LOCK_SHA256 = (
+    "sha256:6dccd9504349c1f46438b6d4b61118c7a0dd428d87fd2c1e7d5c159cd134fd18"
+)
+AUTHORITY_SOURCE = V9_AUTHORITY_SOURCE
+AUTHORITY_SOURCE_TREE = V9_AUTHORITY_SOURCE_TREE
 V7_AUTHORITY_SOURCE = "025dbd7925b2a45eda151c955e44ae53d37d7d46"
 V7_AUTHORITY_SOURCE_TREE = "283f707c57396e1982b7fab8bb34038578f12fbd"
 V7_LOCK_TRANSITION_COMMIT = "f4843727d276e24e53a2688a3932a527f9ae1d13"
@@ -180,6 +194,11 @@ V1_LOCK_SHA256 = (
     "sha256:e3bb954fca9326bf3510dd8dfebd546d6bf6f3e843437723730a6bbcbd6a505d"
 )
 MANIFEST_INTRODUCING_COMMIT = "04d345052f2959262a17c9b599e9a3f40bb5ae74"
+V3_MARKER_BASE_COMMIT = "805bcdcc68dbb8bb03edc1af7210a893f433f3eb"
+V3_MARKER_BASE_BLOB = "495b655ba725c612421b1c0937e19091fbeb8cc1"
+V3_MARKER_BASE_SHA256 = (
+    "sha256:5f085da2665ad7ac4a165d03332a80bfed7997844e4a2ac16f1b754403f3934d"
+)
 V2_MARKER_BLOB = "13590ac754b82fde973890474a3f8730bd32aa67"
 V2_MARKER_SHA256 = (
     "sha256:73834ef2919b3bf872f9f013d5cac9696db9c528e7502de092a313cbf249c1b9"
@@ -436,6 +455,19 @@ def _compact_sha(value: object) -> str:
         value, sort_keys=True, separators=(",", ":"), ensure_ascii=True
     ).encode()
     return "sha256:" + hashlib.sha256(encoded).hexdigest()
+
+
+def _hosted_qualification_from_canonical_plan() -> dict[str, object]:
+    plan_path = AUTHORITY_DOCUMENTS[0]
+    source = _git_bytes("show", f"{V9_AUTHORITY_SOURCE}:{plan_path}").decode()
+    heading = "## Authorized hosted accounting dependency amendment"
+    assert source.count(heading) == 1
+    section = source.index(heading)
+    start = source.index("~~~json\n", section) + len("~~~json\n")
+    end = source.index("\n~~~", start)
+    value = json.loads(source[start:end])
+    assert isinstance(value, dict)
+    return value
 
 
 def _contract_sha(entry: dict) -> str:
@@ -901,19 +933,20 @@ def _validate_authority_lock(lock: dict) -> None:
         "companion_validation_evidence",
         "final_changed_paths",
         "final_changed_paths_sha256",
+        "hosted_qualification_amendment",
     }
-    assert lock["schema_version"] == 8
+    assert lock["schema_version"] == 9
     assert lock["lineage"] == "codex/subaccount-baseline-v2"
     assert lock["runtime_authority"] is False
     assert lock["predecessor"] == {
-        "authority_lock_blob": V7_LOCK_BLOB,
-        "authority_lock_sha256": V7_LOCK_SHA256,
-        "authority_lock_transition_commit": V7_LOCK_TRANSITION_COMMIT,
+        "authority_lock_blob": V8_LOCK_BLOB,
+        "authority_lock_sha256": V8_LOCK_SHA256,
+        "authority_lock_transition_commit": V8_LOCK_TRANSITION_COMMIT,
         "authority_source": {
-            "commit": V7_AUTHORITY_SOURCE,
-            "tree": V7_AUTHORITY_SOURCE_TREE,
+            "commit": V8_AUTHORITY_SOURCE,
+            "tree": V8_AUTHORITY_SOURCE_TREE,
         },
-        "schema_version": 7,
+        "schema_version": 8,
     }
     assert lock["github_repository"] == GITHUB_REPOSITORY
     assert lock["github_main"] == {"commit": MAIN, "tree": MAIN_TREE}
@@ -930,6 +963,28 @@ def _validate_authority_lock(lock: dict) -> None:
         COMPANION_REMEDIATION_AUTHORITY
     )
     assert lock["companion_validation_evidence"] == COMPANION_VALIDATION_EVIDENCE
+    hosted = lock["hosted_qualification_amendment"]
+    assert hosted == _hosted_qualification_from_canonical_plan()
+    provenance = hosted["psycopg2_lock_provenance"]
+    runtime_lock = _git_bytes(
+        "show", f"{AUTHORITY_SOURCE}:{provenance['path']}"
+    )
+    assert _git("rev-parse", f"{AUTHORITY_SOURCE}:{provenance['path']}") == (
+        provenance["blob"]
+    )
+    assert "sha256:" + hashlib.sha256(runtime_lock).hexdigest() == (
+        provenance["sha256"]
+    )
+    expected_requirement = (
+        "psycopg2-binary==2.9.13 "
+        "--hash=sha256:e3861eba31f8ea8663fd876166b032fd89179e42aa63764d6feb281f13f9eb60 "
+        "--hash=sha256:3dc3372b3731b3ef23407fe06b94f640ef87a2bda242fa386033d5589c87514a"
+    )
+    assert runtime_lock.decode().splitlines().count(expected_requirement) == 1
+    assert provenance["wheel_sha256"] == [
+        "sha256:3dc3372b3731b3ef23407fe06b94f640ef87a2bda242fa386033d5589c87514a",
+        "sha256:e3861eba31f8ea8663fd876166b032fd89179e42aa63764d6feb281f13f9eb60",
+    ]
     assert _git("rev-parse", f"{AUTHORITY_SOURCE}^{{tree}}") == AUTHORITY_SOURCE_TREE
     documents = lock["documents"]
     assert [item["path"] for item in documents] == list(AUTHORITY_DOCUMENTS)
@@ -944,6 +999,222 @@ def _validate_authority_lock(lock: dict) -> None:
     assert lock["final_changed_paths_sha256"] == _compact_sha(
         list(FINAL_CHANGED_PATHS)
     )
+
+
+def test_schema_v9_authority_lock_binds_hosted_dependency_amendment() -> None:
+    lock_bytes = LOCK.read_bytes()
+    lock = json.loads(lock_bytes)
+    v8_bytes = _git_bytes("show", f"{V8_LOCK_TRANSITION_COMMIT}:{LOCK_PATH}")
+    v8 = json.loads(v8_bytes)
+    assert set(lock) == set(v8) | {"hosted_qualification_amendment"}
+    assert lock["schema_version"] == 9
+    assert lock["authority_source"] == {
+        "commit": V9_AUTHORITY_SOURCE,
+        "tree": V9_AUTHORITY_SOURCE_TREE,
+    }
+    assert lock["predecessor"] == {
+        "authority_lock_blob": V8_LOCK_BLOB,
+        "authority_lock_sha256": V8_LOCK_SHA256,
+        "authority_lock_transition_commit": V8_LOCK_TRANSITION_COMMIT,
+        "authority_source": {
+            "commit": V8_AUTHORITY_SOURCE,
+            "tree": V8_AUTHORITY_SOURCE_TREE,
+        },
+        "schema_version": 8,
+    }
+    for field in set(v8) - {
+        "authority_source",
+        "documents",
+        "predecessor",
+        "schema_version",
+    }:
+        assert lock[field] == v8[field]
+    assert lock["hosted_qualification_amendment"] == (
+        _hosted_qualification_from_canonical_plan()
+    )
+    assert lock_bytes == (
+        json.dumps(lock, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+    ).encode()
+    assert _git("rev-parse", f"{V9_AUTHORITY_SOURCE}^{{tree}}") == (
+        V9_AUTHORITY_SOURCE_TREE
+    )
+    assert _git("rev-parse", f"{V9_AUTHORITY_SOURCE}^") == (
+        "60234010c58412d6820bdb97a082f17d79a60aec"
+    )
+    assert sorted(
+        _git(
+            "diff-tree",
+            "--no-commit-id",
+            "--name-only",
+            "-r",
+            V9_AUTHORITY_SOURCE,
+        ).splitlines()
+    ) == sorted(AUTHORITY_DOCUMENTS)
+    assert _git("rev-parse", f"{V9_LOCK_TRANSITION_COMMIT}^") == V9_AUTHORITY_SOURCE
+    assert _git(
+        "diff-tree",
+        "--no-commit-id",
+        "--name-only",
+        "-r",
+        V9_LOCK_TRANSITION_COMMIT,
+    ) == LOCK_PATH
+    assert _git("rev-parse", f"{V9_LOCK_TRANSITION_COMMIT}:{LOCK_PATH}") == (
+        V9_LOCK_BLOB
+    )
+    assert "sha256:" + hashlib.sha256(lock_bytes).hexdigest() == V9_LOCK_SHA256
+    assert _lock_transition_commits(
+        V9_AUTHORITY_SOURCE,
+        V8_LOCK_BLOB,
+        lock_bytes,
+        "HEAD",
+    ) == [V9_LOCK_TRANSITION_COMMIT]
+    documents = {item["path"]: item for item in lock["documents"]}
+    assert set(documents) == set(AUTHORITY_DOCUMENTS)
+    for path, item in documents.items():
+        content = _git_bytes("show", f"{V9_AUTHORITY_SOURCE}:{path}")
+        assert item == {
+            "blob": _git("rev-parse", f"{V9_AUTHORITY_SOURCE}:{path}"),
+            "path": path,
+            "sha256": "sha256:" + hashlib.sha256(content).hexdigest(),
+        }
+
+
+def test_hosted_accounting_dependencies_are_exact_and_job_scoped() -> None:
+    import yaml
+
+    workflow_path = ROOT / ".github/workflows/ci.yml"
+    workflow_text = workflow_path.read_text(encoding="utf-8")
+    workflow = yaml.safe_load(workflow_text)
+    authority_workflow = yaml.safe_load(
+        _git_bytes("show", f"{V9_AUTHORITY_SOURCE}:.github/workflows/ci.yml")
+    )
+    static_condition = (
+        "${{ needs.baseline-route.result == 'success' && "
+        "needs.lint.result == 'success' && "
+        "needs.baseline-route.outputs.static_route == 'true' }}"
+    )
+
+    def static_install(job_key: str) -> tuple[set[str], str]:
+        steps = workflow["jobs"][job_key]["steps"]
+        named = [
+            step
+            for step in steps
+            if step.get("name") == "Install baseline v2 binary-only test dependencies"
+        ]
+        assert len(named) == 1
+        step = named[0]
+        assert step["if"] == static_condition
+        static_pip_installs = [
+            candidate
+            for candidate in steps
+            if candidate.get("if") == static_condition
+            and "pip install" in candidate.get("run", "")
+        ]
+        assert static_pip_installs == [step]
+        run = step["run"]
+        assert run.count("python3 -m pip install") == 1
+        assert run.count("--only-binary=:all:") == 1
+        assert run.count("python3 -m pip check") == 1
+        logical = run.replace("\\\n", " ")
+        install_lines = [
+            line.strip()
+            for line in logical.splitlines()
+            if "python3 -m pip install" in line
+        ]
+        assert len(install_lines) == 1
+        tokens = shlex.split(install_lines[0])
+        assert tokens[:4] == ["python3", "-m", "pip", "install"]
+        arguments = tokens[4:]
+        assert "--upgrade" not in arguments
+        assert "-r" not in arguments
+        assert "--requirement" not in arguments
+        assert not any(token.startswith("--requirement=") for token in arguments)
+        return {token for token in arguments if not token.startswith("-")}, run
+
+    migration_dependencies, _ = static_install("test")
+    accounting_dependencies, _ = static_install("accounting-contract")
+    assert migration_dependencies == {"pytest==9.0.2", "PyYAML==6.0.3"}
+    pin = "psycopg2-binary==2.9.13"
+    assert workflow_text.count(pin) == 1, (
+        "the accounting static install must own exactly one psycopg2 direct pin"
+    )
+    assert accounting_dependencies == {
+        "pytest==9.0.2",
+        "PyYAML==6.0.3",
+        pin,
+    }
+    for job_key, step_name in (
+        ("test", "Baseline v2 static migration contract"),
+        ("accounting-contract", "Baseline v2 static accounting contract"),
+    ):
+        current_steps = workflow["jobs"][job_key]["steps"]
+        authority_steps = authority_workflow["jobs"][job_key]["steps"]
+        current = [step for step in current_steps if step.get("name") == step_name]
+        authority = [step for step in authority_steps if step.get("name") == step_name]
+        assert len(current) == len(authority) == 1
+        assert current[0]["run"] == authority[0]["run"]
+    authority_text = _git_bytes(
+        "show", f"{V9_AUTHORITY_SOURCE}:.github/workflows/ci.yml"
+    ).decode()
+    assert authority_text.count("governance.V7_LOCK_BLOB") == 1
+    expected_workflow = authority_text.replace(
+        "governance.V7_LOCK_BLOB", "governance.V8_LOCK_BLOB", 1
+    )
+    accounting_start = expected_workflow.index("\n  accounting-contract:\n")
+    prefix = expected_workflow[:accounting_start]
+    accounting = expected_workflow[accounting_start:]
+    old_dependency_line = "            pytest==9.0.2 PyYAML==6.0.3\n"
+    new_dependency_line = (
+        "            pytest==9.0.2 PyYAML==6.0.3 "
+        "psycopg2-binary==2.9.13\n"
+    )
+    assert accounting.count(old_dependency_line) == 1
+    accounting = accounting.replace(old_dependency_line, new_dependency_line, 1)
+    assert workflow_text == prefix + accounting
+
+
+def test_schema_v9_marker_refresh_is_exact() -> None:
+    marker_path = MARKER.relative_to(ROOT).as_posix()
+    base_bytes = _git_bytes("show", f"{V3_MARKER_BASE_COMMIT}:{marker_path}")
+    assert _git("rev-parse", f"{V3_MARKER_BASE_COMMIT}:{marker_path}") == (
+        V3_MARKER_BASE_BLOB
+    )
+    assert "sha256:" + hashlib.sha256(base_bytes).hexdigest() == (
+        V3_MARKER_BASE_SHA256
+    )
+    base = json.loads(base_bytes)
+    lock = json.loads(LOCK.read_text(encoding="utf-8"))
+    documents = {item["path"]: item for item in lock["documents"]}
+    plan_path, design_path = AUTHORITY_DOCUMENTS
+    expected = copy.deepcopy(base)
+    expected.update(
+        {
+            "amendment_design": documents[design_path],
+            "authority_lock_sha256": V9_LOCK_SHA256,
+            "authority_lock_transition_commit": V9_LOCK_TRANSITION_COMMIT,
+            "authority_source": lock["authority_source"],
+            "canonical_plan": documents[plan_path],
+        }
+    )
+    assert {
+        field for field in expected if expected[field] != base[field]
+    } == {
+        "amendment_design",
+        "authority_lock_sha256",
+        "authority_lock_transition_commit",
+        "authority_source",
+        "canonical_plan",
+    }
+    marker = json.loads(MARKER.read_text(encoding="utf-8"))
+    assert marker == expected, "schema-3 marker must refresh exactly five authority fields"
+
+
+def test_schema_v9_classifier_uses_exact_v8_predecessor() -> None:
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert workflow.count("governance.V8_LOCK_BLOB") == 1, (
+        "embedded classifier must select the exact schema-v8 predecessor blob"
+    )
+    assert "governance.V7_LOCK_BLOB" not in workflow
 
 
 def _v1_lock_introducing_commits(head: str) -> list[str]:
@@ -1234,10 +1505,48 @@ def test_authority_lock_has_one_direct_child_anchor() -> None:
         V7_LOCK_TRANSITION_COMMIT,
     ) == LOCK_PATH
 
-    transitions = _lock_transition_commits(
-        AUTHORITY_SOURCE, V7_LOCK_BLOB, LOCK.read_bytes(), "HEAD"
+    v8_bytes = _git_bytes("show", f"{V8_LOCK_TRANSITION_COMMIT}:{LOCK_PATH}")
+    assert _git("rev-parse", f"{V8_LOCK_TRANSITION_COMMIT}:{LOCK_PATH}") == (
+        V8_LOCK_BLOB
     )
-    assert transitions == [V8_LOCK_TRANSITION_COMMIT]
+    assert "sha256:" + hashlib.sha256(v8_bytes).hexdigest() == V8_LOCK_SHA256
+    v8 = json.loads(v8_bytes)
+    assert v8["schema_version"] == 8
+    assert v8["authority_source"] == {
+        "commit": V8_AUTHORITY_SOURCE,
+        "tree": V8_AUTHORITY_SOURCE_TREE,
+    }
+    assert v8["predecessor"] == {
+        "authority_lock_blob": V7_LOCK_BLOB,
+        "authority_lock_sha256": V7_LOCK_SHA256,
+        "authority_lock_transition_commit": V7_LOCK_TRANSITION_COMMIT,
+        "authority_source": {
+            "commit": V7_AUTHORITY_SOURCE,
+            "tree": V7_AUTHORITY_SOURCE_TREE,
+        },
+        "schema_version": 7,
+    }
+    assert v8["companion_authority"] == COMPANION_AUTHORITY
+    assert v8["companion_validation_evidence"] == COMPANION_VALIDATION_EVIDENCE
+    v8_transitions = _lock_transition_commits(
+        V8_AUTHORITY_SOURCE, V7_LOCK_BLOB, v8_bytes, "HEAD"
+    )
+    assert v8_transitions == [V8_LOCK_TRANSITION_COMMIT]
+    assert _git("rev-parse", f"{V8_LOCK_TRANSITION_COMMIT}^") == (
+        V8_AUTHORITY_SOURCE
+    )
+    assert _git(
+        "diff-tree",
+        "--no-commit-id",
+        "--name-only",
+        "-r",
+        V8_LOCK_TRANSITION_COMMIT,
+    ) == LOCK_PATH
+
+    transitions = _lock_transition_commits(
+        AUTHORITY_SOURCE, V8_LOCK_BLOB, LOCK.read_bytes(), "HEAD"
+    )
+    assert transitions == [V9_LOCK_TRANSITION_COMMIT]
     current_transition = transitions[0]
     assert _git("rev-parse", f"{current_transition}^") == AUTHORITY_SOURCE
     assert (
@@ -1272,14 +1581,26 @@ def test_authority_lock_rejects_document_and_path_digest_drift() -> None:
     digest_drift["final_changed_paths_sha256"] = "sha256:" + "0" * 64
     with pytest.raises(AssertionError):
         _validate_authority_lock(digest_drift)
+    hosted_drift = copy.deepcopy(lock)
+    hosted_drift["hosted_qualification_amendment"][
+        "accounting_direct_dependencies"
+    ].append("unexpected==0")
+    with pytest.raises(AssertionError):
+        _validate_authority_lock(hosted_drift)
+    provenance_drift = copy.deepcopy(lock)
+    provenance_drift["hosted_qualification_amendment"][
+        "psycopg2_lock_provenance"
+    ]["sha256"] = "sha256:" + "0" * 64
+    with pytest.raises(AssertionError):
+        _validate_authority_lock(provenance_drift)
 
 
 def test_main_push_marker_is_canonical_and_bound_to_current_authority() -> None:
     lock = json.loads(LOCK.read_text(encoding="utf-8"))
     transitions = _lock_transition_commits(
-        AUTHORITY_SOURCE, V7_LOCK_BLOB, LOCK.read_bytes(), "HEAD"
+        AUTHORITY_SOURCE, V8_LOCK_BLOB, LOCK.read_bytes(), "HEAD"
     )
-    assert transitions == [V8_LOCK_TRANSITION_COMMIT]
+    assert transitions == [V9_LOCK_TRANSITION_COMMIT]
     documents = {item["path"]: item for item in lock["documents"]}
     plan_path, design_path = AUTHORITY_DOCUMENTS
     inventory = _accounting_ast_inventory()
@@ -1532,15 +1853,18 @@ def test_failure_manifest_is_exit_ready() -> None:
         assert DIGEST.fullmatch(entry["green_sha256"])
 
 
-def test_schema_v8_repository_authority_requires_marker_v3_successor() -> None:
+def test_schema_v9_repository_authority_requires_marker_v3_successor() -> None:
     lock = json.loads(LOCK.read_text(encoding="utf-8"))
-    assert lock["schema_version"] == 8
+    assert lock["schema_version"] == 9
     assert lock["github_repository"] == "neelmusic11/Nautilus_Trader_V3"
     assert lock["companion_authority"] == COMPANION_AUTHORITY
     assert lock["companion_remediation_authority"] == (
         COMPANION_REMEDIATION_AUTHORITY
     )
     assert lock["companion_validation_evidence"] == COMPANION_VALIDATION_EVIDENCE
+    assert lock["hosted_qualification_amendment"] == (
+        _hosted_qualification_from_canonical_plan()
+    )
     marker = json.loads(MARKER.read_text(encoding="utf-8"))
     assert marker["schema_version"] == 3
     assert marker["github_repository"] == lock["github_repository"]
@@ -1778,8 +2102,8 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
     embedded_suffix = "\nPY\n)\""
     embedded = classifier.split(embedded_prefix, 1)[1].split(embedded_suffix, 1)[0]
     ast.parse(embedded, filename="baseline-route-inline-classifier.py")
-    assert "governance.V7_LOCK_BLOB" in embedded
-    assert "governance.V6_LOCK_BLOB" not in embedded
+    assert "governance.V8_LOCK_BLOB" in embedded
+    assert "governance.V7_LOCK_BLOB" not in embedded
 
     lint_static = (
         "${{ needs.baseline-route.result == 'success' && "
