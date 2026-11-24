@@ -1,7 +1,7 @@
 {
   "authority_source": {
-    "commit": "268123b7e0169c9c417cc740e663f1743a53a831",
-    "tree": "86fb03669ef33817b5deca0fbe58bf4d0e38bcb3"
+    "commit": "ca2a23eac96e66adbf5e2dd217cc67fbf1baa810",
+    "tree": "d82479db28737ed32113595b6d8ba54d4c266e2b"
   },
   "companion_authority": {
     "commit": "6459d02e87c91940a77d3e11556e36595e1b28d8",
@@ -52,14 +52,14 @@
   },
   "documents": [
     {
-      "blob": "3ebeb2922d76ee9aa62d1e9038b7a59071c39231",
+      "blob": "592def0b5b7e7d26fb39cd4918d84a20f8794194",
       "path": "docs/superpowers/plans/2026-11-22-subaccount-baseline-v2-qualification.md",
-      "sha256": "sha256:cf46a4ae4ed2d354514f63a2c9a1d535fc17088662b4dac7bda7b03d8e550325"
+      "sha256": "sha256:af501c02186ac94fba52e54510749c169d4512e599d08a05f4943ae129d06281"
     },
     {
-      "blob": "b54e6278f31f63008ee707cc028997a4879baf35",
+      "blob": "2d1ac9f975d955d48e11ea45ecc09d69932ca237",
       "path": "docs/superpowers/specs/2026-11-23-subaccount-baseline-v2-governance-amendment-design.md",
-      "sha256": "sha256:dbf2adbddb740d46e27fe3c2c4be831dd3f1543461e5765b133b31a4ba4c8249"
+      "sha256": "sha256:d130f8c2d568a66e1a0767778625637e1cdbdb88537416c088d469fc294553c7"
     }
   ],
   "final_changed_paths": [
@@ -86,17 +86,99 @@
     "tree": "ef639624f19466d796faf17327d0e8162ef1d032"
   },
   "github_repository": "neelmusic11/Nautilus_Trader_V3",
+  "hosted_qualification_amendment": {
+    "accounting_direct_dependencies": [
+      "PyYAML==6.0.3",
+      "psycopg2-binary==2.9.13",
+      "pytest==9.0.2"
+    ],
+    "accounting_failure": {
+      "evidence_sha256": "sha256:397f1461c83a4e88f3d8e5142bd44403fa906c67b32706cde67ae124e7109e56",
+      "head_commit": "60234010c58412d6820bdb97a082f17d79a60aec",
+      "head_tree": "adb663f00fe9e7d9b8c09dfc1cc8c0ee3933cdf7",
+      "job_id": 137918502650,
+      "run_id": 45238992163
+    },
+    "accounting_install_scope": {
+      "job": "accounting-contract",
+      "step": "Install baseline v2 binary-only test dependencies"
+    },
+    "classifier_correction": {
+      "commit": "60234010c58412d6820bdb97a082f17d79a60aec",
+      "tree": "adb663f00fe9e7d9b8c09dfc1cc8c0ee3933cdf7"
+    },
+    "classifier_failure": {
+      "evidence_sha256": "sha256:08ef8e15453b631020591686f7304412d718db30aa148bcbb1fa069658cc5ca2",
+      "head_commit": "ac3ee9c4de6a47d4540d5711beed65551a70d8fc",
+      "head_tree": "795299581770b597e7c6ebc76fe5fe78263a8463",
+      "job_id": 137913415021,
+      "run_id": 45237614464
+    },
+    "evidence": {
+      "classifier-python312-governance-green.txt": "sha256:d1ef95177841e8a4713ee411e6457300560aa6eddb22babcdabb7fd2ad27fda8",
+      "classifier-python312-green.txt": "sha256:089b72988f9477a0ad50d29bb33d26eaef0def365a81b4c3d96f5197393024a9",
+      "classifier-python312-inline-postcommit-green.txt": "sha256:d77780f6c8488a4280f365c0b29e2b9a7ffe04254dd4b91de63814fc97b332b5",
+      "classifier-python312-red.txt": "sha256:2053ae08f9f2b522c5d5411dbe369a6fd6b792f4347ea69c1617d1d8ff75e0c1",
+      "classifier-python312-static-green.txt": "sha256:d45872a19f6ccf747f0ad1da554fd6924f3951d2c5e80b3d205091a988bb6704",
+      "initial-pr-accounting-dependency-failure-sanitized.txt": "sha256:397f1461c83a4e88f3d8e5142bd44403fa906c67b32706cde67ae124e7109e56",
+      "initial-pr-checks-failure-sanitized.txt": "sha256:08ef8e15453b631020591686f7304412d718db30aa148bcbb1fa069658cc5ca2"
+    },
+    "evidence_run_id": "20261123T053022Z-fbc45ab2e81c",
+    "implementation_paths": [
+      ".github/workflows/ci.yml",
+      "docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_MAIN_PUSH_MARKER.json",
+      "tests/test_subaccount_baseline_v2_governance.py"
+    ],
+    "migration_direct_dependencies": [
+      "PyYAML==6.0.3",
+      "pytest==9.0.2"
+    ],
+    "prohibited_actions": [
+      "accounting_compatibility_mode",
+      "build",
+      "container",
+      "core_wheel_mode",
+      "deployment",
+      "image",
+      "release",
+      "runtime",
+      "strategy_execution",
+      "trading",
+      "venue_access",
+      "wheel"
+    ],
+    "psycopg2_lock_provenance": {
+      "blob": "fef742f26c4fc66eebb05eec17173e6ddf259440",
+      "path": "runner/requirements-runtime.lock",
+      "requirement": "psycopg2-binary==2.9.13",
+      "sha256": "sha256:751f20946565aadb3d7e5d309b26545f2a7f9c54cb6704b78ccd11d7c4c0790f",
+      "wheel_sha256": [
+        "sha256:3dc3372b3731b3ef23407fe06b94f640ef87a2bda242fa386033d5589c87514a",
+        "sha256:e3861eba31f8ea8663fd876166b032fd89179e42aa63764d6feb281f13f9eb60"
+      ]
+    },
+    "pull_request": {
+      "base_commit": "82c903c940788573a5a4fbfd79d31b1a532bffe2",
+      "base_ref": "main",
+      "head_ref": "codex/subaccount-baseline-v2",
+      "number": 150,
+      "repository": "neelmusic11/Nautilus_Trader_V3",
+      "url": "https://github.com/neelmusic11/Nautilus_Trader_V3/pull/150"
+    },
+    "runtime_authority": false,
+    "wheel_hash_enforcement": "provenance_only"
+  },
   "lineage": "codex/subaccount-baseline-v2",
   "predecessor": {
-    "authority_lock_blob": "bb0e8b46fb1d62832ac645b0c2718fc74c550d8b",
-    "authority_lock_sha256": "sha256:475d2e64c48ec60441369df0ffeca4a92644fd9d2768bac743bf2e3cca72465c",
-    "authority_lock_transition_commit": "f4843727d276e24e53a2688a3932a527f9ae1d13",
+    "authority_lock_blob": "ac38976027c264d0fb2fcd72511786fa7c2d9e90",
+    "authority_lock_sha256": "sha256:88d77123e0d2deb0442b593cf10648fb534e0ed34a70805238db26eb2afbefa3",
+    "authority_lock_transition_commit": "1962fde07299a826d2cd69a8fab8d06ae7f72617",
     "authority_source": {
-      "commit": "025dbd7925b2a45eda151c955e44ae53d37d7d46",
-      "tree": "283f707c57396e1982b7fab8bb34038578f12fbd"
+      "commit": "268123b7e0169c9c417cc740e663f1743a53a831",
+      "tree": "86fb03669ef33817b5deca0fbe58bf4d0e38bcb3"
     },
-    "schema_version": 7
+    "schema_version": 8
   },
   "runtime_authority": false,
-  "schema_version": 8
+  "schema_version": 9
 }
