@@ -88,6 +88,11 @@ accounting compatibility, venue, deployment, or trading action. The deployed sys
 its behavior, and its supported data cadence remain unchanged and are not requalified
 by this amendment.
 
+After the draft PR existed, two hosted-only failures required a further additive
+successor. Schema v9 binds the already-completed Python-3.12 classifier correction and
+authorizes one exact accounting-static dependency pin. It is a Task-8 cause contract;
+it does not reopen the original manifest or any completed qualification task.
+
 ## Problem statement
 
 The baseline history and repository facts are correct, but the prior plan does not
@@ -117,6 +122,10 @@ fully enforce its own fail-closed claims:
 11. Task 6 must edit the hash-bound accounting test after manifest freeze, so treating
     one AST digest as both historical freeze evidence and current-source authority
     creates a self-invalidating contract.
+12. the initial hosted classifier inherited a mutable runner-default interpreter instead
+    of the plan's Python 3.12 authority; and
+13. the hosted accounting-static job did not install the existing exact binary psycopg2
+    dependency reached while collecting its authority-selected evidence test.
 
 ## Goals
 
@@ -140,6 +149,8 @@ fully enforce its own fail-closed claims:
   scan; run the latter only against the exact clean companion commit authorized later.
 - Permit only the fixed, hash-bound accounting `conftest.py` bridge and continue to
   reject unresolved imports, unknown helpers, and unproved process effects.
+- Pin Python 3.12 before hosted classification and keep migration/accounting dependency
+  sets exact, separate, binary-only, and independently governed.
 - Represent GitHub enforcement capability truthfully and stop before merge when the
   platform cannot enforce the required policy.
 - Keep the qualification static-only and preserve the existing no-runtime boundary.
@@ -153,10 +164,10 @@ fully enforce its own fail-closed claims:
   Playwright, npm, or frontend build.
 - No branch-protection purchase, repository visibility change, permission change,
   merge, or ready-for-review transition.
-- No correction outside the eight frozen baseline failures and no implementation
-  before the applicable versioned authority transition. The sole post-v5 companion
-  correction is the explicitly authorized S99 two-path remediation governed by schemas
-  v6 and v7.
+- No correction outside the eight frozen baseline failures except the explicitly
+  versioned S99 behavior-preservation successor and the schema-v9 hosted-only Task-8
+  cause contract. No implementation precedes its applicable authority transition, and
+  neither successor edits or reopens the frozen manifest.
 
 ## Amendment architecture
 
@@ -287,6 +298,119 @@ lock-only commit. After independent recomputation, NT-V3 may update the exact wo
 marker, manifest, and governance tests to the schema-v8 tuple. The schema-v7 lock and
 its companion object remain immutable and auditable; schema v8 is an additive
 behavior-preservation correction, not a history rewrite.
+
+### 1C. Hosted accounting dependency successor authority
+
+This section is the design summary. The canonical plan's literal
+`hosted_qualification_amendment` JSON and ordered Task-8 Step 4A/Step-5 sequence are the
+normative executable contract.
+
+The initial draft-PR classifier ran before an explicit interpreter setup on GitHub's
+mutable `ubuntu-latest` image and rejected the Python-3.12 AST authority. The additive
+commit `60234010c58412d6820bdb97a082f17d79a60aec`, tree
+`adb663f00fe9e7d9b8c09dfc1cc8c0ee3933cdf7`, pins Python 3.12 before classification;
+the next hosted run proved the classifier, lint, and migration routes GREEN. That run's
+accounting job then failed during collection because the selected evidence test reaches
+the existing `nui.sdk.client` import of `psycopg2`, while the static accounting
+environment installed only pytest and PyYAML. The canonical plan binds the sanitized
+failed-run and classifier RED/GREEN evidence digests.
+
+The user authorized one accounting-only dependency correction. A
+documentation-source/direct-child schema-v9 transition recursively preserves schema v8
+and adds `hosted_qualification_amendment` with exact failed-run identity, evidence
+digests, package sets, job/step scope, runtime prohibition, and the existing two
+`psycopg2-binary==2.9.13` wheel hashes from `runner/requirements-runtime.lock`.
+The canonical plan's literal JSON value is the exact and complete object schema: no key,
+array member, or value may be omitted, added, or substituted. It binds PR 150; first
+failed head/tree `ac3ee9c4de6a47d4540d5711beed65551a70d8fc` /
+`795299581770b597e7c6ebc76fe5fe78263a8463`, run/job
+`45237614464` / `137913415021`; corrected head/tree
+`60234010c58412d6820bdb97a082f17d79a60aec` /
+`adb663f00fe9e7d9b8c09dfc1cc8c0ee3933cdf7`, run/accounting job
+`45238992163` / `137918502650`; and every named evidence digest. Schema v9 does not
+authorize consuming that lock file or another requirements file.
+
+The exact schema-v8 predecessor is authority source/tree
+`268123b7e0169c9c417cc740e663f1743a53a831` /
+`86fb03669ef33817b5deca0fbe58bf4d0e38bcb3`, transition commit
+`1962fde07299a826d2cd69a8fab8d06ae7f72617`, lock blob
+`ac38976027c264d0fb2fcd72511786fa7c2d9e90`, and lock byte SHA-256
+`88d77123e0d2deb0442b593cf10648fb534e0ed34a70805238db26eb2afbefa3`.
+Schema v9 uses the existing five-field top-level predecessor shape: those exact
+authority source and tree, transition commit, lock blob, `sha256:`-prefixed lock digest,
+and `schema_version: 8`; it does not nest the complete schema-v8 lock. Its exact
+top-level key set is the schema-v8 key set plus `hosted_qualification_amendment`. Only
+`authority_source`, `documents`, `predecessor`, `schema_version`, and the new hosted
+object may differ from v8; every other top-level value remains exact. Recursive
+validation loads the complete v8 bytes from the bound transition/blob.
+The schema-v9 documentation-source commit must be the direct child of
+`60234010c58412d6820bdb97a082f17d79a60aec` and change only the canonical plan and this
+design. Its direct child changes only the authority lock. Governance must recursively
+validate the unique v1-through-v9 transition chain and reject a copied, missing,
+multiple, or non-direct schema-v9 transition.
+
+The unchanged runtime-lock provenance is path `runner/requirements-runtime.lock`, Git
+blob `fef742f26c4fc66eebb05eec17173e6ddf259440`, full-file SHA-256
+`751f20946565aadb3d7e5d309b26545f2a7f9c54cb6704b78ccd11d7c4c0790f`, and exact
+`psycopg2-binary==2.9.13` line with the two wheel SHA-256 values in the canonical object.
+Those wheel hashes are provenance-only: CI enforces the exact version and binary-only
+resolution, while governance enforces the unchanged lock object and bytes. This
+amendment does not authorize `--require-hashes`, installing the runtime lock, adding a
+requirements file, or downloading/verifying wheel artifacts separately.
+
+After schema v9 is committed and independently recomputed, only the static
+`accounting-contract` install step may add `psycopg2-binary==2.9.13`. The static
+migration install remains exactly pytest 9.0.2 plus PyYAML 6.0.3; the accounting install
+is exactly those two packages plus the one psycopg2 binary pin. Both retain
+`--only-binary=:all:` and `pip check`. No pip upgrade, dependency range, additional
+direct dependency, skip, stub, lazy import, production-source edit, test-selection
+change, or heavy-route change is allowed. Workflow governance tests must compare the
+two jobs separately and fail on package leakage in either direction.
+
+The schema-v9 implementation scope is limited to `.github/workflows/ci.yml`,
+`tests/test_subaccount_baseline_v2_governance.py`, and
+`docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_MAIN_PUSH_MARKER.json`.
+That three-path restriction applies to the remediation commit only; it neither consumes
+nor replaces the later one-time Task-8 `PROJECT_STARTUP_RECORD.md` metadata checkpoint.
+The authority documents and lock change only through the two-stage transition.
+
+Marker schema 3 remains schema 3 and preserves its schema-v2 predecessor, repository,
+lineage, deployed anchor, final-path digest, companion authority, current accounting
+inventory, canonical encoding, and `runtime_authority: false`. Only `canonical_plan`,
+`amendment_design`, `authority_source`, `authority_lock_sha256`, and
+`authority_lock_transition_commit` are refreshed to schema-v9 identities. The marker
+must not contain a self-referential candidate commit or digest.
+Its exact pre-refresh object is the schema-3 marker last changed by commit
+`805bcdcc68dbb8bb03edc1af7210a893f433f3eb`, blob
+`495b655ba725c612421b1c0937e19091fbeb8cc1`, byte SHA-256
+`5f085da2665ad7ac4a165d03332a80bfed7997844e4a2ac16f1b754403f3934d`;
+the remediation diff may alter only those five named fields relative to those bytes.
+
+This successor is an immutable post-freeze Task-8 cause contract, not a new failure
+manifest entry. Tasks 1–7 and the frozen manifest are not reopened, rerun, edited, or
+re-frozen. Task 8 installs the documentation-source commit, then lock-only commit, then
+focused RED, then the three-path implementation and GREEN/adversarial verification,
+then sequential reviews and one non-force push. All four governance-required hosted
+checks must pass before the existing one-time metadata checkpoint is written. No
+runtime, strategy, venue, build, image, container, wheel, release, deployment, or
+trading behavior is authorized.
+
+Governance also performs a deterministic whole-workflow delta proof. Starting from
+the `.github/workflows/ci.yml` bytes in the schema-v9 authority-source commit, the
+current workflow must equal exactly two unique substitutions: the embedded classifier's
+`V7_LOCK_BLOB` reference becomes `V8_LOCK_BLOB`, and the accounting static install pair
+becomes the exact accounting triplet. The migration job and every other ordinary,
+static, and heavy-route byte remain identical.
+
+The single later `PROJECT_STARTUP_RECORD.md` checkpoint records both failed hosted
+runs, the pre-metadata amended head/tree and four successful run/job results, schema-v9
+authority/document/marker identities, review verdicts, storage/residual state, and the
+complete false-mode proof. That proof uses the 12 exact canonical literal names from the
+hosted object: `accounting_compatibility_mode`, `build`, `container`,
+`core_wheel_mode`, `deployment`, `image`, `release`, `runtime`,
+`strategy_execution`, `trading`, `venue_access`, and `wheel`. It may refresh only those
+fact families defined by Task 8;
+it binds no metadata-commit object and cannot recursively checkpoint itself.
 
 The S99 code change is architectural substitution only. It replaces the four deprecated
 behavior-mixin bases with the repository's existing three forwarding bases and four

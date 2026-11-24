@@ -4,7 +4,7 @@
 
 **Goal:** Qualify the exact deployed NT-V3 source revision on a clean GitHub branch, correct only reproduced governance/portability defects, and produce a reviewable draft baseline PR without changing runtime or trading behavior.
 
-**Architecture:** Preserve `82c903c..4c4a7fd` as recovered historical lineage. Establish an explicitly enumerated, content-addressed governance bootstrap, then place every corrective source, test, workflow, and operational-documentation change behind a frozen failure manifest. Keep the existing check names and make dependency/classifier failures fail under those names. Give only the exact baseline-v2 pull request a static-only route that cannot build images, wheels, containers, or frontend bundles. The first-main-push static route remains disabled until a later, separately authorized merge amendment binds the exact reviewed PR head/tree and authoritative GitHub review/check metadata. Resolve repository-local defects additively; bind the authorized private companion revision and CI read mechanism exactly before correcting the three cross-repository entries.
+**Architecture:** Preserve `82c903c..4c4a7fd` as recovered historical lineage. Establish an explicitly enumerated, content-addressed governance bootstrap, place the initial corrective source, test, workflow, and operational-documentation changes behind a frozen failure manifest, and require any later hosted-only correction to use an additive, content-addressed successor cause contract without editing that manifest. Keep the existing check names and make dependency/classifier failures fail under those names. Give only the exact baseline-v2 pull request a static-only route that cannot build images, wheels, containers, or frontend bundles. The first-main-push static route remains disabled until a later, separately authorized merge amendment binds the exact reviewed PR head/tree and authoritative GitHub review/check metadata. Resolve repository-local defects additively; bind the authorized private companion revision and CI read mechanism exactly before correcting the three cross-repository entries.
 
 **Tech Stack:** Git/GitHub Actions, Python 3.12 standard library, pytest, existing PyYAML/Ruff dependencies, Bash static syntax checks, Markdown/JSON governance records.
 
@@ -223,6 +223,221 @@ NT-V3 pin. Schema v8 recursively preserves schema v7, replaces the operational
 and review-remediation evidence sets. The workflow, marker, manifest, and tests may use
 the corrected object only after that lock-only child is committed and independently
 recomputed. This is an additive successor, not a rewrite or retry of schema v7.
+
+## Authorized hosted accounting dependency amendment (schema v9)
+
+Two successive draft-PR runs exposed two hosted-only root failures after all local
+gates and both sequential reviews were GREEN. On initial head
+`ac3ee9c4de6a47d4540d5711beed65551a70d8fc`, draft-PR run `45237614464`,
+classifier job `137913415021`, GitHub runner image
+`ubuntu-26.04` used its mutable default `python3` for the accounting AST classifier and
+recomputed bytes different from the Python-3.12 authority. The retained sanitized
+failure is `initial-pr-checks-failure-sanitized.txt`, SHA-256
+`08ef8e15453b631020591686f7304412d718db30aa148bcbb1fa069658cc5ca2`.
+The plan already declares Python 3.12, so the minimal correction installed
+`actions/setup-python@v5` with exact version `3.12` before classifier checkout and
+execution. Its RED/GREEN evidence is:
+
+- `classifier-python312-red.txt`, SHA-256
+  `2053ae08f9f2b522c5d5411dbe369a6fd6b792f4347ea69c1617d1d8ff75e0c1`;
+- `classifier-python312-green.txt`, SHA-256
+  `089b72988f9477a0ad50d29bb33d26eaef0def365a81b4c3d96f5197393024a9`;
+- `classifier-python312-governance-green.txt`, SHA-256
+  `d1ef95177841e8a4713ee411e6457300560aa6eddb22babcdabb7fd2ad27fda8`;
+- `classifier-python312-static-green.txt`, SHA-256
+  `d45872a19f6ccf747f0ad1da554fd6924f3951d2c5e80b3d205091a988bb6704`;
+  and
+- `classifier-python312-inline-postcommit-green.txt`, SHA-256
+  `d77780f6c8488a4280f365c0b29e2b9a7ffe04254dd4b91de63814fc97b332b5`.
+
+That additive correction is exact commit
+`60234010c58412d6820bdb97a082f17d79a60aec`, tree
+`adb663f00fe9e7d9b8c09dfc1cc8c0ee3933cdf7`. On its draft-PR run
+`45238992163`, the classifier, lint, and migration checks passed. The accounting check
+then failed during collection in job `137918502650`: importing the selected
+`tests/accounting/test_binance_income_identity_evidence.py` transitively imports
+`nui.sdk.client`, whose existing direct import of `psycopg2` was unavailable in the
+static job. The retained sanitized evidence is
+`initial-pr-accounting-dependency-failure-sanitized.txt`, SHA-256
+`397f1461c83a4e88f3d8e5142bd44403fa906c67b32706cde67ae124e7109e56`.
+
+The user authorized the hosted accounting dependency amendment. Install a
+documentation-source/direct-child schema-v9 transition before modifying the dependency
+step, marker, or governance test. Schema v9 recursively preserves schema v8 and adds an
+exact `hosted_qualification_amendment` object binding the two failed heads/runs, every
+evidence digest above, the accounting-only job/step boundary, and these dependency sets:
+
+- static migration: `pytest==9.0.2`, `PyYAML==6.0.3` only; and
+- static accounting: `pytest==9.0.2`, `PyYAML==6.0.3`, and
+  `psycopg2-binary==2.9.13` only.
+
+The schema-v9 object is exactly this JSON value; arrays are sorted as shown and no field
+may be omitted or added:
+
+~~~json
+{
+  "accounting_direct_dependencies": [
+    "PyYAML==6.0.3",
+    "psycopg2-binary==2.9.13",
+    "pytest==9.0.2"
+  ],
+  "accounting_failure": {
+    "evidence_sha256": "sha256:397f1461c83a4e88f3d8e5142bd44403fa906c67b32706cde67ae124e7109e56",
+    "head_commit": "60234010c58412d6820bdb97a082f17d79a60aec",
+    "head_tree": "adb663f00fe9e7d9b8c09dfc1cc8c0ee3933cdf7",
+    "job_id": 137918502650,
+    "run_id": 45238992163
+  },
+  "accounting_install_scope": {
+    "job": "accounting-contract",
+    "step": "Install baseline v2 binary-only test dependencies"
+  },
+  "classifier_correction": {
+    "commit": "60234010c58412d6820bdb97a082f17d79a60aec",
+    "tree": "adb663f00fe9e7d9b8c09dfc1cc8c0ee3933cdf7"
+  },
+  "classifier_failure": {
+    "evidence_sha256": "sha256:08ef8e15453b631020591686f7304412d718db30aa148bcbb1fa069658cc5ca2",
+    "head_commit": "ac3ee9c4de6a47d4540d5711beed65551a70d8fc",
+    "head_tree": "795299581770b597e7c6ebc76fe5fe78263a8463",
+    "job_id": 137913415021,
+    "run_id": 45237614464
+  },
+  "evidence": {
+    "classifier-python312-governance-green.txt": "sha256:d1ef95177841e8a4713ee411e6457300560aa6eddb22babcdabb7fd2ad27fda8",
+    "classifier-python312-green.txt": "sha256:089b72988f9477a0ad50d29bb33d26eaef0def365a81b4c3d96f5197393024a9",
+    "classifier-python312-inline-postcommit-green.txt": "sha256:d77780f6c8488a4280f365c0b29e2b9a7ffe04254dd4b91de63814fc97b332b5",
+    "classifier-python312-red.txt": "sha256:2053ae08f9f2b522c5d5411dbe369a6fd6b792f4347ea69c1617d1d8ff75e0c1",
+    "classifier-python312-static-green.txt": "sha256:d45872a19f6ccf747f0ad1da554fd6924f3951d2c5e80b3d205091a988bb6704",
+    "initial-pr-accounting-dependency-failure-sanitized.txt": "sha256:397f1461c83a4e88f3d8e5142bd44403fa906c67b32706cde67ae124e7109e56",
+    "initial-pr-checks-failure-sanitized.txt": "sha256:08ef8e15453b631020591686f7304412d718db30aa148bcbb1fa069658cc5ca2"
+  },
+  "evidence_run_id": "20261123T053022Z-fbc45ab2e81c",
+  "implementation_paths": [
+    ".github/workflows/ci.yml",
+    "docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_MAIN_PUSH_MARKER.json",
+    "tests/test_subaccount_baseline_v2_governance.py"
+  ],
+  "migration_direct_dependencies": [
+    "PyYAML==6.0.3",
+    "pytest==9.0.2"
+  ],
+  "prohibited_actions": [
+    "accounting_compatibility_mode",
+    "build",
+    "container",
+    "core_wheel_mode",
+    "deployment",
+    "image",
+    "release",
+    "runtime",
+    "strategy_execution",
+    "trading",
+    "venue_access",
+    "wheel"
+  ],
+  "psycopg2_lock_provenance": {
+    "blob": "fef742f26c4fc66eebb05eec17173e6ddf259440",
+    "path": "runner/requirements-runtime.lock",
+    "requirement": "psycopg2-binary==2.9.13",
+    "sha256": "sha256:751f20946565aadb3d7e5d309b26545f2a7f9c54cb6704b78ccd11d7c4c0790f",
+    "wheel_sha256": [
+      "sha256:3dc3372b3731b3ef23407fe06b94f640ef87a2bda242fa386033d5589c87514a",
+      "sha256:e3861eba31f8ea8663fd876166b032fd89179e42aa63764d6feb281f13f9eb60"
+    ]
+  },
+  "pull_request": {
+    "base_commit": "82c903c940788573a5a4fbfd79d31b1a532bffe2",
+    "base_ref": "main",
+    "head_ref": "codex/subaccount-baseline-v2",
+    "number": 150,
+    "repository": "neelmusic11/Nautilus_Trader_V3",
+    "url": "https://github.com/neelmusic11/Nautilus_Trader_V3/pull/150"
+  },
+  "runtime_authority": false,
+  "wheel_hash_enforcement": "provenance_only"
+}
+~~~
+
+`psycopg2-binary==2.9.13` is already pinned in the unchanged
+`runner/requirements-runtime.lock` blob
+`fef742f26c4fc66eebb05eec17173e6ddf259440`, full-file SHA-256
+`751f20946565aadb3d7e5d309b26545f2a7f9c54cb6704b78ccd11d7c4c0790f`.
+Schema v9 binds its exact requirement line and the two wheel SHA-256 values shown in the
+object. They are provenance-only in this amendment: the CI command enforces the exact
+version and binary-only resolution, while governance verifies the unchanged lock blob,
+file digest, requirement line, and stored hashes. This does not authorize
+`--require-hashes`, extracting or installing the runtime lock, or adding a requirements
+file. Artifact-level hash enforcement requires a separate authority amendment.
+
+Keep `--only-binary=:all:`, exact pins, and `pip check`; do not upgrade pip or add
+another direct dependency. The migration job remains byte-for-byte unchanged. The
+accounting test command and node selection remain byte-for-byte unchanged. Do not stub,
+skip, lazy-load, or edit production imports to bypass collection. The schema-v9
+remediation commit changes exactly `.github/workflows/ci.yml`,
+`tests/test_subaccount_baseline_v2_governance.py`, and the existing authority-bound
+marker. This three-path restriction does not consume or replace the still-unused,
+one-time Task-8 `PROJECT_STARTUP_RECORD.md` metadata checkpoint. Runtime, strategy,
+venue, build, image, container, wheel, release, deployment, and trading authority remain
+false.
+
+The `hosted_qualification_amendment` object is the immutable post-freeze Task-8 cause
+contract. It does not modify, extend, reopen, or re-freeze the original failure manifest,
+and Tasks 1–7 are not rerun. Its failed predicates and RED evidence are the two hosted
+failure objects above; its affected path is the accounting static dependency install;
+its allowed remediation paths are the exact three `implementation_paths`; its resolution
+is the Python-3.12 classifier correction plus the accounting-only direct dependency; and
+its required GREEN state is the four governance-required checks passing on the amended
+head. The later metadata checkpoint records those immutable hosted results but does not
+become part of this cause contract.
+
+Schema v9's predecessor is exactly schema v8: authority source
+`268123b7e0169c9c417cc740e663f1743a53a831`, tree
+`86fb03669ef33817b5deca0fbe58bf4d0e38bcb3`; transition commit
+`1962fde07299a826d2cd69a8fab8d06ae7f72617`; lock blob
+`ac38976027c264d0fb2fcd72511786fa7c2d9e90`; lock SHA-256
+`88d77123e0d2deb0442b593cf10648fb534e0ed34a70805238db26eb2afbefa3`.
+Its exact five-field `predecessor` value is:
+
+~~~json
+{
+  "authority_lock_blob": "ac38976027c264d0fb2fcd72511786fa7c2d9e90",
+  "authority_lock_sha256": "sha256:88d77123e0d2deb0442b593cf10648fb534e0ed34a70805238db26eb2afbefa3",
+  "authority_lock_transition_commit": "1962fde07299a826d2cd69a8fab8d06ae7f72617",
+  "authority_source": {
+    "commit": "268123b7e0169c9c417cc740e663f1743a53a831",
+    "tree": "86fb03669ef33817b5deca0fbe58bf4d0e38bcb3"
+  },
+  "schema_version": 8
+}
+~~~
+
+The schema-v9 lock has exactly these top-level keys: `authority_source`,
+`companion_authority`, `companion_remediation_authority`,
+`companion_validation_evidence`, `deployed_anchor`, `documents`,
+`final_changed_paths`, `final_changed_paths_sha256`, `github_main`,
+`github_repository`, `hosted_qualification_amendment`, `lineage`, `predecessor`,
+`runtime_authority`, and `schema_version`. Relative to schema v8, only
+`authority_source`, `documents`, `predecessor`, `schema_version`, and the newly added
+`hosted_qualification_amendment` may differ; every other top-level value is
+byte-semantically equal.
+The schema-v9 documentation-source commit is a direct child of
+`60234010c58412d6820bdb97a082f17d79a60aec`, changes only the canonical plan and
+amendment design, and is followed by a direct-child lock-only commit.
+
+The implementation refreshes marker schema 3 without changing its schema or historical
+predecessor projection. Its immutable starting object is the schema-3 marker last
+changed by commit `805bcdcc68dbb8bb03edc1af7210a893f433f3eb`, blob
+`495b655ba725c612421b1c0937e19091fbeb8cc1`, byte SHA-256
+`5f085da2665ad7ac4a165d03332a80bfed7997844e4a2ac16f1b754403f3934d`.
+It preserves the exact v2 marker predecessor, repository,
+lineage, deployed anchor, final-path digest, companion authority, current accounting
+inventory, canonical encoding, and `runtime_authority: false`; it replaces only
+`canonical_plan`, `amendment_design`, `authority_source`, `authority_lock_sha256`, and
+`authority_lock_transition_commit` with schema-v9 identities. Governance recursively
+validates schemas v1 through v9 and rejects hosted-amendment, runtime-lock provenance,
+marker, dependency-set, or transition drift. The marker contains no self-referential
+commit or digest.
 
 ## Canonical Recovery Authority
 
@@ -1468,7 +1683,8 @@ preflight with the test/accounting-static condition, `actions/checkout@v4`, and
 `fetch-depth: 0`. The accounting storage preflight must conservatively include that full
 checkout peak. No static accounting test may run after a depth-1 checkout.
 
-Preserve every existing non-baseline command byte-for-byte. Each of `test` and `accounting-contract` installs the exact binary-only dependencies below because Actions jobs do not share Python environments:
+Preserve every existing non-baseline command byte-for-byte. Actions jobs do not share
+Python environments. The `test` job installs exactly this binary-only pair:
 
 ~~~yaml
       - name: Install baseline v2 binary-only test dependencies
@@ -1479,7 +1695,23 @@ Preserve every existing non-baseline command byte-for-byte. Each of `test` and `
           python3 -m pip check
 ~~~
 
-Do not upgrade pip, install `pytest-timeout`, install `nui/manager/requirements.txt`, or name any direct dependency outside that exact pair on this route. Transitive dependencies must also resolve as binaries or installation fails. Record the resolved package set after `pip check`.
+The `accounting-contract` job installs exactly the same pair plus the schema-v9
+accounting-only collection dependency:
+
+~~~yaml
+      - name: Install baseline v2 binary-only test dependencies
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
+        run: |
+          python3 -m pip install --only-binary=:all: \
+            pytest==9.0.2 PyYAML==6.0.3 psycopg2-binary==2.9.13
+          python3 -m pip check
+~~~
+
+Do not upgrade pip, install `pytest-timeout`, install
+`nui/manager/requirements.txt`, or name any other direct dependency on this route.
+`psycopg2-binary` must be absent from the migration job and present exactly once in the
+accounting job at `2.9.13`. Transitive dependencies must also resolve as binaries or
+installation fails. Record the resolved package set after `pip check`.
 
 In both `test` and `accounting-contract`, independently add the exact secure-root step
 shown below after that job's static checkout/dependency installation and before its sole
@@ -1562,9 +1794,10 @@ Extend the governance tests to parse the singleton classifier and all three cons
 by exact name. Assert job-level `always()`, the first-step no-checkout dependency gates,
 gate-before-preflight-before-checkout ordering, exact output/dependency/environment
 wiring, the baseline-route exclusion of advisory `apt-get`, all inverse/static
-conditions, artifact `always()` conjunction, per-job exact binary-only pins/no pip
-upgrade/no manager requirements, per-filesystem storage predicates, run-specific secure
-temp/cache flags, and absence of prohibited commands. Require both static pytest commands
+conditions, artifact `always()` conjunction, the exact two-package migration install,
+the exact three-package accounting install, no pip upgrade/no manager requirements,
+per-filesystem storage predicates, run-specific secure temp/cache flags, and absence of
+prohibited commands. Require both static pytest commands
 to use `python3`, `PYTHONDONTWRITEBYTECODE=1`, `-p no:cacheprovider`, and `--basetemp`;
 no baseline-routed step may use bare `pip`, bare `pytest`, or `python`.
 
@@ -2109,16 +2342,18 @@ Finally, rerun the local evidence verifier over **both** RED and GREEN fields fo
 Bind this assertion to the exact accepted command inventory:
 
 ~~~text
+accounting_compatibility_mode=false
 build=false
 container=false
-wheel=false
-release_mode=false
-accounting_compatibility_mode=false
 core_wheel_mode=false
-runtime=false
-venue=false
-trading=false
 deployment=false
+image=false
+release=false
+runtime=false
+strategy_execution=false
+trading=false
+venue_access=false
+wheel=false
 ~~~
 
 A missing command record is not proof.
@@ -2141,6 +2376,13 @@ git commit -m "docs(governance): qualify baseline v2 static gates"
 **Files:**
 
 - Modify after PR creation: `PROJECT_STARTUP_RECORD.md` only
+- Authorized hosted-failure exception before that one-time metadata checkpoint:
+  the canonical plan and amendment design in the documentation-source commit; the
+  authority lock in its direct-child lock-only commit; then exactly
+  `.github/workflows/ci.yml`,
+  `tests/test_subaccount_baseline_v2_governance.py`, and
+  `docs/superpowers/startup/subaccount-baseline-v2/BASELINE_V2_MAIN_PUSH_MARKER.json`
+  in the schema-v9 remediation commit
 
 - [ ] **Step 1: Remeasure storage and verify clean local/live history and enforcement**
 
@@ -2178,12 +2420,101 @@ Do not open the PR while `test_failure_manifest_is_exit_ready` or any local gate
 Require `Classify baseline v2 CI route`, `Lint scripts + compose`, `Migration test suite`,
 and the static-routed `Accounting release contract` to pass on the exact head. These are
 governance-required checks; do not describe them as server-enforced while enforcement is
-unavailable. Preserve sanitized failed logs; amend only the frozen cause. Never enable
-heavy release modes to make the baseline route pass.
+unavailable. Preserve sanitized failed logs; install only an explicitly authorized,
+content-addressed post-freeze successor cause contract without editing the frozen
+manifest. Never enable heavy release modes to make the baseline route pass.
+
+- [ ] **Step 4A: Install and execute the authorized hosted accounting dependency amendment**
+
+This step is the sole post-PR failure-remediation sequence. It does not return to,
+reopen, rerun, or re-freeze Tasks 1–7, and it does not modify the immutable failure
+manifest. Preserve the two hosted failure records and execute the schema-v9 authority
+section in this exact order:
+
+1. From exact clean commit `60234010c58412d6820bdb97a082f17d79a60aec`, create one
+   documentation-source commit changing only the canonical plan and amendment design.
+   It must bind the exact `hosted_qualification_amendment` JSON value, schema-v8
+   predecessor tuple, schema-3 marker projection, runtime-lock provenance, and this
+   Task-8 sequence.
+2. Create one direct-child lock-only commit changing only
+   `BASELINE_V2_AUTHORITY_LOCK.json`. Canonically encode schema v9, preserve every
+   unchanged schema-v8 top-level value, bind schema v8 through the exact five-field
+   predecessor tuple, and add the exact hosted object. The recursive verifier loads the
+   complete schema-v8 bytes from that bound blob and transition; schema v9 does not nest
+   them. Recompute
+   the plan/design Git blobs and SHA-256 values from the documentation-source commit;
+   independently recompute the lock blob and byte SHA-256 after the lock commit. Any
+   mismatch, non-unique transition, or history-shape drift stops.
+3. Before implementation, add four isolated governance nodes and run them separately.
+   `test_schema_v9_authority_lock_binds_hosted_dependency_amendment` first proves the
+   newly installed lock and is GREEN.
+   `test_hosted_accounting_dependencies_are_exact_and_job_scoped` is RED only because
+   the accounting pin is absent. It identifies exactly one install step in each job by
+   job key and exact step name, tokenizes each command independently of display order,
+   requires the migration pair and accounting triplet separately, requires exactly one
+   workflow occurrence of `psycopg2-binary==2.9.13` owned by the accounting step, and
+   rejects duplicate install steps, a fourth direct dependency, another
+   dependency-bearing command, requirements-file installation, pip upgrade, missing
+   `--only-binary=:all:`, missing `pip check`, or any static-test command drift.
+   `test_schema_v9_marker_refresh_is_exact` is RED only because the marker still names
+   schema v8. `test_schema_v9_classifier_uses_exact_v8_predecessor` is RED only because
+   the embedded classifier still selects the schema-v7 lock blob. Preserve each exact
+   failed predicate and its own evidence before implementation; authority, marker, or
+   classifier failures must not mask the accounting-dependency RED.
+4. Change exactly the three schema-v9 `implementation_paths`. Add the exact dependency
+   only to the accounting static install, update governance for recursive schemas v1
+   through v9 and adversarial hosted-object drift, and refresh only the five permitted
+   schema-3 marker authority fields. The migration install and both static pytest
+   commands remain byte-for-byte unchanged.
+5. Run the focused RED/GREEN tests, full governance/state/static qualification selected
+   by the frozen scope, diff/syntax/lint/secret/scope/history checks, and deterministic
+   recursive authority recomputation. Require exact dependency separation per job and
+   prove every prohibited execution flag remains false. Obtain sequential independent
+   architecture/spec and code/test/safety reviews on the resulting clean commits.
+   Map every schema-v9 `prohibited_actions` literal to the corresponding final false
+   flag, including `accounting_compatibility_mode` and `core_wheel_mode`.
+   Load `.github/workflows/ci.yml` from the schema-v9 authority-source commit and prove
+   the current workflow is byte-for-byte that source after exactly two unique
+   transformations: embedded classifier `V7_LOCK_BLOB` to `V8_LOCK_BLOB`, and the
+   accounting static install pair to the exact triplet. The migration job and every
+   other workflow byte, including ordinary and heavy routes, remain identical.
+6. Push the reviewed fast-forward without force. Observe the same four
+   governance-required checks on the amended head; all four must pass. Preserve any new
+   failure evidence and stop rather than retrying an unchanged failure.
+
+Only after all six clauses pass may Step 5 consume the still-unused one-time
+`PROJECT_STARTUP_RECORD.md` checkpoint. The schema-v9 three-path remediation restriction
+does not include or prohibit that later metadata-only commit.
 
 - [ ] **Step 5: Write exactly one bounded metadata checkpoint**
 
-Fill prior `PENDING` PR number/URL, initial remote head SHA, and the initial head's check URLs/statuses. Commit this metadata-only change once. Do not recursively record that checkpoint's own resulting SHA. Push once without force.
+Modify only `PROJECT_STARTUP_RECORD.md`. Fill its prior `PENDING` PR number/URL,
+initial remote head SHA, and initial head check URLs/statuses, retaining the original
+failed hosted runs separately from later success. Refresh or add only these exact
+fact families:
+
+- schema-v9 authority source commit/tree; lock schema, transition, blob, and byte
+  SHA-256; canonical plan/design path, blob, and byte SHA-256; and refreshed schema-3
+  marker byte SHA-256;
+- both hosted failure head/tree/run/job/evidence identities and the complete named
+  Python-3.12 RED/GREEN evidence-digest set;
+- the exact pre-metadata amended head commit/tree and its workflow run ID, plus all four
+  governance-required job IDs, names, conclusions, and URLs from Step 4A;
+- the two sequential review verdicts bound to that pre-metadata head;
+- checkpoint-time storage headroom, projected peak, retained residual sizes, and the
+  unchanged no-automatic-cleanup result; and
+- the final false-mode proof using all 12 exact schema-v9 literal names:
+  `accounting_compatibility_mode`, `build`, `container`, `core_wheel_mode`,
+  `deployment`, `image`, `release`, `runtime`, `strategy_execution`, `trading`,
+  `venue_access`, and `wheel`, plus confirmation that PLAN-T00/PLAN-T01 remain
+  unstarted.
+
+Every other startup-record fact remains byte-for-byte unchanged unless it is one of the
+superseded authority/review/storage fields explicitly listed above. Governance must
+reject an added field family, a missing hosted identity, or loss of an original failed
+result. Commit this one-file metadata checkpoint once and push once without force. Bind
+only pre-metadata objects; do not record this checkpoint commit, tree, or its resulting
+checks and do not recursively record the record's own blob or digest.
 
 - [ ] **Step 6: Observe the final metadata-head checks**
 
