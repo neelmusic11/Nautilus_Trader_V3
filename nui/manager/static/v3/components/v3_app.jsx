@@ -53,7 +53,7 @@ function Spark({ values, w=100, h=22, color }){
 }
 
 // ===== Confirm dialog =====
-// Supports optional `inputs: [{key,kind,label,...}]` — kinds: "slider-pct", "radio", "number", "text"
+// Supports optional `inputs: [{key,kind,label,...}]` — kinds: "slider-pct", "radio", "number"
 // Inputs feed the confirmation; computed values are merged back into `action` on confirm.
 function ConfirmDialog({action, onConfirm, onCancel}){
   const [typed,setTyped]=useState("");
@@ -74,13 +74,7 @@ function ConfirmDialog({action, onConfirm, onCancel}){
   const missingLimit = (action.inputs||[]).some(inp =>
     inp.kind==="number" && inp.key==="limitPrice" && vals.orderType==="limit" && (vals.limitPrice==null || vals.limitPrice==="" || isNaN(+vals.limitPrice))
   );
-  const missingRequired = (action.inputs||[]).some(inp => {
-    if (!inp.required) return false;
-    const value = vals[inp.key];
-    if (typeof value !== "string" || value.trim() === "") return true;
-    return inp.pattern && !(new RegExp(inp.pattern)).test(value);
-  });
-  const disabled = (needs && typed.trim().toUpperCase()!==word) || missingLimit || missingRequired;
+  const disabled = (needs && typed.trim().toUpperCase()!==word) || missingLimit;
   const setV = (k,v) => setVals(p=>({...p,[k]:v}));
   return (
     <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.55)",zIndex:300,display:"grid",placeItems:"center",padding:16}} onClick={onCancel}>
@@ -153,22 +147,6 @@ function ConfirmDialog({action, onConfirm, onCancel}){
                     value={v==null?"":v} placeholder={inp.placeholder||""}
                     onChange={e=>setV(inp.key, e.target.value===""?null:+e.target.value)}
                     style={{width:"100%",fontFamily:"var(--font-mono)"}}/>
-                  {inp.hint && <div className="dim" style={{fontSize:11,marginTop:6}}>
-                    {typeof inp.hint==="function" ? inp.hint(v,vals) : inp.hint}
-                  </div>}
-                </div>
-              );
-            }
-            if (inp.kind==="text") {
-              const v = vals[inp.key];
-              return (
-                <div key={inp.key} style={{padding:12,background:"var(--bg-3)",border:"1px solid var(--line)",marginBottom:10}}>
-                  <div className="uc dim mb" style={{fontSize:10}}>{inp.label}</div>
-                  <input className="input" type="text" value={v==null?"":v}
-                    data-testid={inp.testId || undefined}
-                    placeholder={inp.placeholder||""}
-                    onChange={e=>setV(inp.key,e.target.value)}
-                    style={{width:"100%",fontFamily:inp.mono===false?"inherit":"var(--font-mono)"}}/>
                   {inp.hint && <div className="dim" style={{fontSize:11,marginTop:6}}>
                     {typeof inp.hint==="function" ? inp.hint(v,vals) : inp.hint}
                   </div>}
@@ -605,86 +583,20 @@ function MarketTickerBillboard(){
   );
 }
 
-function _capitalSummaryIsFresh(capitalSummary, nowMs=Date.now()) {
-  const accounting = capitalSummary && capitalSummary.strategy_accounting;
-  if (!accounting || accounting.authoritative !== true || accounting.display_ready !== true) return false;
-  if (String(accounting.mode || "").toLowerCase() !== "display"
-      || String(accounting.status || "").toLowerCase() !== "available") return false;
-  const projectionMs = Date.parse(accounting.projection_as_of || "");
-  const maxAgeSeconds = Number(accounting.display_max_age_seconds);
-  if (!Number.isFinite(projectionMs) || !Number.isInteger(maxAgeSeconds)
-      || maxAgeSeconds < 1 || maxAgeSeconds > 30) return false;
-  const ageMs = nowMs - projectionMs;
-  return ageMs >= -1000 && ageMs <= maxAgeSeconds * 1000;
-}
-
 function AggKpi({compact=false}){
   const agg = NTStore.summary;
-  const hasCapitalSummary = NTStore.capitalSummary != null;
-  const cap = hasCapitalSummary ? NTStore.capitalSummary : {};
-  const strategyAccounting = cap.strategy_accounting || {};
-  const selectedPool = strategyAccounting.pool || null;
-  const selectedEpoch = strategyAccounting.epoch || null;
-  const strategyCardsAvailable = _capitalSummaryIsFresh(cap)
-    && selectedEpoch && selectedEpoch.state === "ACTIVE"
-    && cap.pool_key === selectedPool.key
-    && cap.epoch_id === selectedEpoch.id
-    && String(strategyAccounting.coverage_status || "").toUpperCase() === "COMPLETE";
-  const legacySummary = cap.legacy_diagnostics && cap.legacy_diagnostics.summary;
-  const hasLegacySummary = legacySummary != null;
-  const missingLegacySummary = hasCapitalSummary && !hasLegacySummary;
-  // These cards remain the explicitly labelled legacy diagnostic surface.
-  // Never coerce the authoritative strategy projection's Decimal strings to
-  // Number; the exact wallet table below owns that display.
-  const diagnosticCap = hasLegacySummary ? legacySummary : {};
-  const diagnosticNum = (k) => diagnosticCap[k] != null && Number.isFinite(Number(diagnosticCap[k])) ? Number(diagnosticCap[k]) : null;
-  const capNum = (k) => strategyCardsAvailable && cap[k] != null && Number.isFinite(Number(cap[k])) ? Number(cap[k]) : null;
-  const signedMoneyOrDash = value => value == null ? "—" : $fmt.signedUsd(value, 0);
-  const moneyOrDash = value => value == null ? "—" : $fmt.usd(value, 0);
-  const capUnreal = capNum("unrealized_pnl");
-  const capReal = capNum("realized_pnl");
-  const capPnl7d = capNum("pnl_7d");
-  const capNet = capNum("net_pnl");
-  const candidateUnreal = capUnreal;
-  const candidateReal = capReal;
-  const candidatePnl7d = capPnl7d;
-  const candidateNetPnl = capNet;
-  const coverage = diagnosticCap.coverage || {};
-  const coverageCountOrNull = value => {
-    if (typeof value !== "number" && typeof value !== "string") return null;
-    if (typeof value === "string" && !value.trim()) return null;
-    const parsed = Number(value);
-    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
-  };
-  const closedTotal = coverageCountOrNull(coverage.closed_total);
-  const closedVerified = coverageCountOrNull(coverage.closed_verified);
-  const closedUnknown = coverageCountOrNull(coverage.closed_unknown);
-  const pnl7dUnknown = coverageCountOrNull(coverage.pnl_7d_unknown);
-  const coverageCountsUnknown = [closedTotal, closedVerified, closedUnknown, pnl7dUnknown].some(value => value == null);
-  const coverageText = closedTotal == null || closedVerified == null
-    ? "Closed PnL coverage unavailable"
-    : `Closed PnL coverage ${closedVerified}/${closedTotal} verified/total`;
-  const unknownText = closedUnknown == null ? "Unknown closed count unavailable" : `${closedUnknown} unknown closed`;
-  const pnl7dUnknownText = pnl7dUnknown == null ? "Rolling 7d unknown count unavailable" : `${pnl7dUnknown} unknown in rolling 7d`;
-  const diagnosticStatus = String(diagnosticCap.status || "").toLowerCase();
-  const coverageStatus = String(diagnosticCap.coverage_status || "").toUpperCase();
-  const attributionConflict = (diagnosticCap.consistency || {}).attribution_conflict === true;
-  const unavailableReason = missingLegacySummary
-    ? "Capital summary diagnostic payload is unavailable"
-    : (diagnosticCap.projection_unavailable_reason || null);
-  const knownRealized = diagnosticNum("known_realized_pnl");
-  const diagnosticUnavailable = missingLegacySummary || (hasLegacySummary && (
-    diagnosticStatus === "unavailable" || coverageStatus !== "COMPLETE"
-    || attributionConflict || unavailableReason != null || coverageCountsUnknown
-    || candidateReal == null || candidateUnreal == null
-    || candidatePnl7d == null || diagnosticNum("capital_deployed") == null
-    || diagnosticNum("capital_available") == null
-  ));
-  const unreal = candidateUnreal;
-  const real = candidateReal;
-  const pnl7d = candidatePnl7d;
-  const netPnl = candidateNetPnl;
-  const diagnosticStatusLabel = diagnosticUnavailable ? "UNAVAILABLE" : "DEGRADED";
+  const cap = NTStore.capitalSummary || {};
+  const capNum = (k) => Number(cap[k]) || 0;
+  const unreal = capNum("unrealized_pnl") || NTStore.strategies.reduce((a,s)=>a+s.pnlUnrealised,0);
+  const real = capNum("realized_pnl") || NTStore.strategies.reduce((a,s)=>a+s.pnlRealisedToday,0);
+  const pnl7d = capNum("pnl_7d") || agg.aggPnl7d;
+  const netPnl = capNum("net_pnl") || (real + unreal);
+  const coverage = cap.coverage || {};
+  const closedTotal = Number(coverage.closed_total) || 0;
+  const closedVerified = Number(coverage.closed_verified) || 0;
+  const closedUnknown = Number(coverage.closed_unknown) || 0;
+  const coverageText = closedTotal ? `Closed PnL coverage ${closedVerified}/${closedTotal} verified/total` : "Closed PnL coverage — no closed rows";
+  const unknownText = closedUnknown ? `${closedUnknown} unknown closed` : "0 unknown closed";
   const runningN = NTStore.strategies.filter(s=>s.status==="running").length;
   const openN = NTStore.positions.length;
   // CAPITAL-MODEL 2026-04-25: per-strategy capital is the slice assigned in
@@ -693,34 +605,50 @@ function AggKpi({compact=false}){
   // strategies (the prior `acct.total` reading) inflated Total Equity by Nx.
   // Use the sum of per-strategy slices instead — that matches the operator's
   // mental model and reconciles to the wallet at the account-summary level.
-  const capAllocated = capNum("allocated_capital");
-  const allocatedCapital = capAllocated;
+  const allocatedCapital = capNum("allocated_capital") || NTStore.strategies.reduce((a,s)=>a + (s.initEquity || 0), 0);
   // CAPITAL-MODEL 2026-04-26: compute Free/Used from actual position notional
   // per strategy so the three top tiles are internally consistent (Total =
   // Free + Used). Prior version mixed slice math (Total) with futures-wallet
   // truth (Free/Used), so $4,633 + $185 ≠ $7,593 — the operator caught it.
   // Per-strategy used = sum of |qty × ltp| for that strategy's open legs.
   // Per-strategy free = max(0, slice − used). Aggregated across strategies.
-  const capUsed = capNum("capital_deployed");
-  const capFree = capNum("capital_available");
-  const allocUsed = capUsed;
-  const allocFree = capFree;
-  // Canonical venue values remain decimal strings. Do not derive a ratio via
-  // IEEE-754; surface the exact signed margin balance instead.
-  const account = NTStore.account || {};
-  const walletAvailable = account.displayAuthoritative === true;
-  const marginBalance = walletAvailable ? account.marginBalance : null;
-  const marginTone = marginBalance != null && NTDecimal.isNegative(marginBalance) ? "var(--neg)" : "var(--text)";
+  const usedByStrat = {};
+  (NTStore.positions || []).forEach(p => {
+    const notional = Math.abs((Number(p.qty) || 0) * (Number(p.ltp) || Number(p.entry) || 0));
+    usedByStrat[p.strat] = (usedByStrat[p.strat] || 0) + notional;
+  });
+  let allocUsed = capNum("capital_deployed");
+  let allocFree = capNum("capital_available");
+  if (!allocUsed && !allocFree) {
+    NTStore.strategies.forEach(s => {
+      const slice = s.initEquity || 0;
+      const used  = usedByStrat[s.code] || 0;
+      allocUsed += used;
+      allocFree += Math.max(0, slice - used);
+    });
+  }
+  // Wallet truth deduplicated by account_source — kept as a sub-line for
+  // per-account margin ratio context (futures uses leveraged margin so
+  // wallet's "used" is far smaller than position notional).
+  const walletSeen = {};
+  let walletTotal = 0, walletFree = 0, walletUsed = 0;
+  Object.keys((NTData && NTData._accountState && NTData._accountState.strategies) || {}).forEach(sid => {
+    const a = NTData._accountState.strategies[sid] || {};
+    const src = String(a.account_type || "") + "|" + String(a.account_source || a.source || "");
+    if (walletSeen[src]) return;
+    walletSeen[src] = 1;
+    walletTotal += Number(a.balance_total) || 0;
+    walletFree  += Number(a.balance_free)  || 0;
+    walletUsed  += Number(a.margin_used)   || 0;
+  });
+  const marginRatio = walletTotal > 0 ? walletUsed / walletTotal : 0;
+  const mrPct = marginRatio * 100;
+  const mrTone = mrPct>50 ? "var(--neg)" : mrPct>25 ? "var(--warn)" : "var(--text)";
+  const walletTip = walletTotal > 0
+    ? `Binance futures wallet (deduped by account): total ${$fmt.usd(walletTotal,0)} · free ${$fmt.usd(walletFree,0)} · used ${$fmt.usd(walletUsed,0)}`
+    : "Wallet truth not yet published — waiting on first heartbeat";
   return (<>
     <MarketTickerBillboard/>
-    <div className="dim" style={{border:"1px solid var(--line)",borderBottom:"none",background:"var(--bg-2)",padding:"5px 10px",fontSize:10}}>
-      Strategy capital and PnL cards below are a legacy journal estimate — not account authority. Binance account truth is shown in Logs &amp; Reports → Account.
-    </div>
-    {diagnosticUnavailable && <div data-testid="legacy-pnl-unavailable" style={{border:"1px solid var(--warn)",borderBottom:"none",background:"var(--bg-2)",padding:"8px 10px",fontSize:11}}>
-      <span className="chip warn" style={{marginRight:8}}>{diagnosticStatusLabel}</span>
-      <span>{unavailableReason || NTStore.capitalSummaryUnavailableReason || "Strategy-owned PnL coverage is incomplete"}</span>
-      <span className="dim"> · {coverageText} · {unknownText} · {pnl7dUnknownText} · Known realized subtotal {signedMoneyOrDash(knownRealized)}</span>
-    </div>}
     <div className={"kpi-strip"+(compact?" compact":"")} style={{gridTemplateColumns:"repeat(7, minmax(118px, 1fr))",overflowX:"auto"}} aria-live="polite" aria-atomic="false">
       {/* Item 37 (Option B, 2026-04-26): when sum(notional) > sum(equity)
           the per-strategy free clamps to 0, so Total < Free + In positions
@@ -728,14 +656,14 @@ function AggKpi({compact=false}){
           OVER-LEVERAGED badge on the In Positions tile so the operator
           sees the breach instead of just a math inconsistency. */}
       {(() => {
-        const overLeveraged = allocUsed == null || allocatedCapital == null ? 0 : Math.max(0, allocUsed - allocatedCapital);
+        const overLeveraged = Math.max(0, allocUsed - allocatedCapital);
         return (<>
           {/* INT-019: Portfolio cards show ALLOCATED capital (per-strategy
               YAML budget); the Account tab shows VENUE balance (real wallet).
               Renaming the cards prevents the historical confusion where
               both surfaces displayed the same word with different numbers. */}
-          <div className="kpi" title={"Sum of per-strategy allocated equity from each YAML's initial_equity. This stays constant; PnL is shown in adjacent tiles."}><div className="k-l">Allocated equity</div><div className="k-v tnum">{moneyOrDash(allocatedCapital)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
-          <div className="kpi" title={"Allocated equity available after known USDT PnL and active deployment. Reporting is USDT only · no conversion. For venue free balance, see Logs & Reports → Account."}><div className="k-l">Allocated free</div><div className="k-v tnum">{moneyOrDash(allocFree)}</div><div className="k-s">{allocFree != null && allocatedCapital>0?((allocFree/allocatedCapital)*100).toFixed(0)+"% of total":"—"} · USDT only · no conversion</div></div>
+          <div className="kpi" title={"Sum of per-strategy allocated equity from each YAML's initial_equity. This stays constant; PnL is shown in adjacent tiles."}><div className="k-l">Allocated equity</div><div className="k-v tnum">{$fmt.usd(allocatedCapital,0)}</div><div className="k-s">{(NTStore.strategies||[]).length} strategies · {runningN} running</div></div>
+          <div className="kpi" title={"Allocated equity available after known USDT PnL and active deployment. Reporting is USDT only · no conversion. For venue free balance, see Logs & Reports → Account."}><div className="k-l">Allocated free</div><div className="k-v tnum">{$fmt.usd(allocFree,0)}</div><div className="k-s">{allocatedCapital>0?((allocFree/allocatedCapital)*100).toFixed(0)+"% of total":"—"} · USDT only · no conversion</div></div>
           <div className="kpi" title={"Capital deployed: sum of |qty × LTP| across all open positions."}>
             <div className="k-l" style={{display:"flex",alignItems:"center",gap:6}}>
               Capital deployed
@@ -743,163 +671,21 @@ function AggKpi({compact=false}){
                 title={`Open notional exceeds allocated equity by ${$fmt.usd(overLeveraged,0)}. One or more strategies are leveraged beyond their YAML slice — Allocated ≠ Free + In positions until rebalance.`}
               >OVER-LEV {$fmt.usd(overLeveraged,0)}</span>}
             </div>
-            <div className="k-v tnum">{moneyOrDash(allocUsed)}</div>
-            <div className="k-s">{allocUsed != null && allocatedCapital>0?((allocUsed/allocatedCapital)*100).toFixed(0)+"% of total":"—"} · open notional</div>
+            <div className="k-v tnum">{$fmt.usd(allocUsed,0)}</div>
+            <div className="k-s">{allocatedCapital>0?((allocUsed/allocatedCapital)*100).toFixed(0)+"% of total":"—"} · open notional</div>
           </div>
         </>);
       })()}
-      <div className="kpi" title={"7d rolling PnL from closed live_trades in the last seven days. Reporting is USDT only · no conversion."}><div className="k-l">7d rolling PnL</div><div className="k-v tnum" style={{color:pnl7d==null?"var(--warn)":(pnl7d>=0?"var(--pos)":"var(--neg)")}}>{signedMoneyOrDash(pnl7d)}</div><div className="k-s">closed trades · rolling window · {pnl7dUnknownText}</div></div>
-      <div className="kpi" title={"Realized PnL from closed live_trades. Allocation remains unchanged by this value. " + coverageText + "; " + unknownText + ". Reporting is USDT only · no conversion."}><div className="k-l">Realized PnL</div><div className="k-v tnum" style={{color:real==null?"var(--warn)":(real>=0?"var(--pos)":"var(--neg)")}}>{signedMoneyOrDash(real)}</div><div className="k-s">{coverageText} · {unknownText}</div></div>
-      <div className="kpi" title={"Unrealized PnL from open live_trades. Capital available includes known uPnL only. Reporting is USDT only · no conversion."}><div className="k-l">Unrealized PnL</div><div className="k-v tnum" style={{color:unreal==null?"var(--warn)":(unreal>=0?"var(--pos)":"var(--neg)")}}>{signedMoneyOrDash(unreal)}</div><div className="k-s">{openN} open position{openN===1?"":"s"}</div></div>
-      <div className="kpi" title={"Exact Binance-authoritative total margin balance. For the full signed venue snapshot, see Logs & Reports → Account."}><div className="k-l">Margin balance</div><div className="k-v tnum" style={{color:marginTone}}>{walletAvailable ? NTDecimal.usd(marginBalance,2) : "—"}</div><div className="k-s">{walletAvailable?"authoritative signed account value":"authoritative wallet unavailable"}</div></div>
+      <div className="kpi" title={"7d rolling PnL from closed live_trades in the last seven days. Reporting is USDT only · no conversion."}><div className="k-l">7d rolling PnL</div><div className="k-v tnum" style={{color:pnl7d>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(pnl7d,0)}</div><div className="k-s">closed trades · rolling window</div></div>
+      <div className="kpi" title={"Realized PnL from closed live_trades. Allocation remains unchanged by this value. " + coverageText + "; " + unknownText + ". Reporting is USDT only · no conversion."}><div className="k-l">Realized PnL</div><div className="k-v tnum" style={{color:real>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(real)}</div><div className="k-s">{coverageText} · {unknownText}</div></div>
+      <div className="kpi" title={"Unrealized PnL from open live_trades. Capital available includes known uPnL only. Reporting is USDT only · no conversion."}><div className="k-l">Unrealized PnL</div><div className="k-v tnum" style={{color:unreal>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(unreal)}</div><div className="k-s">{openN} open position{openN===1?"":"s"}</div></div>
+      {/* INT-019: 'Venue margin' instead of 'Margin ratio' — and show only
+          when we have venue wallet data; otherwise we'd be showing a metric
+          derived from allocated capital that the operator might confuse
+          with venue exposure. */}
+      <div className="kpi" title={"Real Binance futures-wallet margin usage (deduped by account). For full venue snapshot, see Logs & Reports → Account."}><div className="k-l">Venue margin</div><div className="k-v tnum" style={{color:mrTone}}>{walletTotal>0 ? mrPct.toFixed(1)+"%" : "—"}</div><div className="k-s">{walletTotal>0?"futures wallet · liquidation >80%":"awaiting wallet snapshot"}</div></div>
     </div>
   </>
-  );
-}
-
-function StrategyWalletsPanel(){
-  const cap = NTStore.capitalSummary || {};
-  const accounting = cap.strategy_accounting || {};
-  const rows = Array.isArray(cap.strategies) ? cap.strategies : [];
-  const mode = String(accounting.mode || "off").toLowerCase();
-  const status = String(accounting.status || "off").toLowerCase();
-  const pool = accounting.pool || null;
-  const epoch = accounting.epoch || null;
-  const hasSelectedScope = typeof (pool && pool.key) === "string" && pool.key.trim() !== ""
-    && typeof (epoch && epoch.id) === "string" && epoch.id.trim() !== "";
-  const selectionMatchesSummary = hasSelectedScope
-    && cap.pool_key === pool.key
-    && cap.epoch_id === epoch.id;
-  const hasScopedRows = rows.length > 0 && rows.every(row =>
-    typeof row.pool_key === "string" && row.pool_key.trim() !== ""
-    && typeof row.epoch_id === "string" && row.epoch_id.trim() !== ""
-  );
-  const poolKeys = Array.from(new Set(rows.map(r=>r.pool_key).filter(Boolean)));
-  const epochIds = Array.from(new Set(rows.map(r=>r.epoch_id).filter(Boolean)));
-  const singlePool = poolKeys.length <= 1;
-  const singleEpoch = epochIds.length <= 1;
-  const selectedPoolMatches = !pool || !pool.key || poolKeys.length === 0 || poolKeys[0] === pool.key;
-  const selectedEpochMatches = !epoch || !epoch.id || epochIds.length === 0 || epochIds[0] === epoch.id;
-  const available = _capitalSummaryIsFresh(cap)
-    && mode === "display"
-    && accounting.authoritative === true
-    && accounting.display_ready === true
-    && status === "available"
-    && String(epoch && epoch.state || "").toUpperCase() === "ACTIVE"
-    && String(accounting.coverage_status || "").toUpperCase() === "COMPLETE"
-    && selectionMatchesSummary
-    && hasScopedRows
-    && singlePool
-    && selectedPoolMatches
-    && singleEpoch
-    && selectedEpochMatches;
-  const statusTone = available ? "pos" : status === "shadow" ? "warn" : status === "off" ? "info" : "neg";
-  const statusLabel = available
-    ? "AVAILABLE"
-    : status === "shadow" ? "SHADOW"
-    : status === "off" ? "OFF"
-    : "UNAVAILABLE";
-  const reason = !_capitalSummaryIsFresh(cap)
-    ? String(NTStore.capitalSummaryUnavailableReason || accounting.reason || "Strategy accounting projection is stale")
-    : status === "available" && !hasSelectedScope
-    ? "Strategy wallet display requires an explicit pool and epoch selection."
-    : status === "available" && !selectionMatchesSummary
-    ? "Selected pool and epoch do not match the top-level strategy summary."
-    : status === "available" && !hasScopedRows
-    ? "Strategy wallet rows are missing pool or epoch scope."
-    : !singlePool || !selectedPoolMatches
-    ? "Mixed or mismatched pool rows are not displayed without an explicit consolidated view."
-    : !singleEpoch || !selectedEpochMatches
-    ? "Mixed or mismatched epoch rows are not displayed in one loss-contribution ranking."
-    : String(accounting.reason || "Strategy wallet display prerequisites are not satisfied.");
-  const money = value => value == null ? "—" : NTDecimal.usd(value, 3);
-  const pct = value => value == null ? "—" : NTDecimal.number(value, 3) + "%";
-  const tone = value => value == null ? "var(--text-2)" : NTDecimal.isNegative(value) ? "var(--neg)" : "var(--text)";
-
-  // Default-off is a strict compatibility contract: existing operators see
-  // no new strategy-accounting surface until shadow/display is selected.
-  if (mode === "off" || status === "off") return null;
-
-  if (!available) {
-    return (
-      <section data-testid="strategy-wallets-unavailable" aria-labelledby="strategy-wallets-title">
-        <div className="sect" id="strategy-wallets-title" style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
-          <span>Strategy virtual wallets · loss contribution</span>
-          <span className={"chip "+statusTone}>{statusLabel || "UNAVAILABLE"}</span>
-        </div>
-        <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",padding:"12px 14px"}}>
-          <div style={{fontWeight:650}}>Authoritative strategy allocation display unavailable</div>
-          <div className="dim" style={{fontSize:12,marginTop:4}}>{reason}</div>
-          <div className="mono dim" style={{fontSize:10,marginTop:8}}>
-            mode {mode} · pool {pool && pool.key || "unselected"} · epoch {epoch && epoch.id || "none"} · coverage {accounting.coverage_status || "unavailable"}
-          </div>
-          <div className="dim" style={{fontSize:11,marginTop:8}}>
-            Shadow diagnostics never authorize display, change submitted quantity, or replace the separate Binance account report.
-          </div>
-        </div>
-      </section>
-    );
-  }
-
-  return (
-    <section data-testid="strategy-wallets" aria-labelledby="strategy-wallets-title">
-      <div className="sect" id="strategy-wallets-title" style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
-        <span>Strategy virtual wallets · loss contribution</span>
-        <span className="chip pos">AUTHORITATIVE STRATEGY PROJECTION</span>
-      </div>
-      <div data-testid="strategy-wallets-scope" style={{border:"1px solid var(--line)",borderBottom:"none",background:"var(--bg-2)",padding:"9px 12px",display:"flex",justifyContent:"space-between",gap:12,flexWrap:"wrap"}}>
-        <div>
-          <b>{pool && pool.kind || "Strategy"} pool</b>
-          <span className="mono dim" style={{fontSize:10,marginLeft:8}}>{pool && pool.key || rows[0] && rows[0].pool_key || "—"}</span>
-        </div>
-        <div className="mono dim" style={{fontSize:10,textAlign:"right"}}>
-          <div>epoch {epoch && epoch.id || rows[0] && rows[0].epoch_id || "—"} · {epoch && epoch.state || rows[0] && rows[0].epoch_state || "—"} · coverage {accounting.coverage_status || "unknown"}</div>
-          <div>HOUSE unattributed {money(accounting.unattributed_balance)} · rounding {money(accounting.rounding_balance)}</div>
-        </div>
-      </div>
-      <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto"}}>
-        <table className="row-tbl">
-          <thead><tr>
-            <th className="r">Loss rank</th><th>Strategy</th><th className="r">Opening</th>
-            <th className="r">Net contributed</th><th className="r">Trading contribution</th>
-            <th className="r">Realized wallet</th><th className="r">Downside uPnL</th>
-            <th className="r">Held</th><th className="r">Committed</th><th className="r">Max deployable</th>
-            <th className="r">Reservation health</th>
-          </tr></thead>
-          <tbody>
-            {rows.length === 0 ? (
-              <tr><td colSpan="11" className="dim" style={{padding:14}}>No strategy allocations are available for the selected pool and epoch.</td></tr>
-            ) : rows.map(row=>(
-              <tr key={(row.pool_key||"")+"|"+(row.epoch_id||"")+"|"+row.strategy_id}>
-                <td data-label="Loss rank" className="r mono">{row.loss_contribution_rank == null ? "—" : "#"+row.loss_contribution_rank}</td>
-                <td data-label="Strategy">
-                  <div style={{fontWeight:650}}>{row.strategy_name || row.strategy_id}</div>
-                  <div className="mono dim" style={{fontSize:10}}>{row.strategy_id}</div>
-                  <div data-testid="strategy-wallet-coverage" className="mono dim" style={{fontSize:9,marginTop:3}}>{row.coverage_status || "unknown"}</div>
-                  {row.availability_reason && <div className="dim" style={{fontSize:10,marginTop:3}}>{row.availability_reason}</div>}
-                </td>
-                <td data-label="Opening" className="r mono">{money(row.opening_allocation)}</td>
-                <td data-label="Net contributed" className="r mono" style={{color:tone(row.net_contributed_capital)}}>{money(row.net_contributed_capital)}</td>
-                <td data-label="Trading contribution" className="r mono" style={{color:tone(row.trading_contribution)}}>{money(row.trading_contribution)}</td>
-                <td data-label="Realized wallet" className="r mono" style={{color:tone(row.realized_wallet)}}>{money(row.realized_wallet)}</td>
-                <td data-label="Downside uPnL" className="r mono" style={{color:tone(row.downside_unrealized_pnl)}}>{money(row.downside_unrealized_pnl)}</td>
-                <td data-label="Held" className="r mono">{money(row.held_capital)}</td>
-                <td data-label="Committed" className="r mono">{money(row.committed_capital)}</td>
-                <td data-label="Max deployable" className="r mono">{money(row.max_deployable)}</td>
-                <td data-label="Reservation health" data-testid="strategy-wallet-capital-state" className="r mono" style={{fontSize:10,lineHeight:1.65}}>
-                  {Array.isArray(row.reservation_health) && row.reservation_health.length
-                    ? row.reservation_health.map(item=><div key={item.reservation_id}>{item.state || "UNKNOWN"}</div>)
-                    : <span className="dim">none</span>}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div className="dim" style={{fontSize:10,marginTop:6}}>
-        Strategy allocation truth only. Binance wallet, margin, and available balance remain in Logs &amp; Reports → Account.
-      </div>
-    </section>
   );
 }
 
@@ -1123,8 +909,6 @@ function PortfolioPage({setRoute, onAction}){
       </div>
     </div>
     <AggKpi/>
-
-    <StrategyWalletsPanel/>
 
     <BtcRegimePanel/>
 
@@ -2612,15 +2396,6 @@ function TradeJournalTable({defaultStrat}={}){
     const s = strats.find(x => x.code === code || x.id === code);
     return s ? s.id : code;
   };
-  const journalPnlOrNull = value => {
-    if (typeof value !== "number" && typeof value !== "string") return null;
-    if (typeof value === "string" && !value.trim()) return null;
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : null;
-  };
-  const renderJournalPnl = value => value == null
-    ? <span title="UNAVAILABLE">—</span>
-    : $fmt.signedUsd(value,2);
   const params = () => {
     const p = {status: status, limit: 1000};
     const sid = sidForCode(strat);
@@ -2667,8 +2442,8 @@ function TradeJournalTable({defaultStrat}={}){
           {rows.map((t,i)=>{
             const when = t.exit_time || t.entry_time;
             const exitOrLtp = Number(t.exit_price || t.current_price || 0);
-            const real = journalPnlOrNull(t.realized_pnl);
-            const unreal = journalPnlOrNull(t.unrealized_pnl);
+            const real = Number(t.realized_pnl) || 0;
+            const unreal = Number(t.unrealized_pnl) || 0;
             return (
               <tr key={(t.id || i)+"-"+(t.status || "")}>
                 <td className="mono dim" style={{fontSize:11}}>{when ? $fmt.ago(when) : "—"}</td>
@@ -2680,8 +2455,8 @@ function TradeJournalTable({defaultStrat}={}){
                 <td className="r mono">{$fmt.qty(exitOrLtp)}</td>
                 <td className="r mono">{$fmt.qty(Number(t.qty)||0)}</td>
                 <td className="r mono">{$fmt.usd(Number(t.capital_deployed)||0,0)}</td>
-                <td className="r mono" style={{color:real==null?"var(--warn)":(real>=0?"var(--pos)":"var(--neg)")}}>{renderJournalPnl(real)}</td>
-                <td className="r mono" style={{color:unreal==null?"var(--warn)":(unreal>=0?"var(--pos)":"var(--neg)")}}>{renderJournalPnl(unreal)}</td>
+                <td className="r mono" style={{color:real>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(real,2)}</td>
+                <td className="r mono" style={{color:unreal>=0?"var(--pos)":"var(--neg)"}}>{$fmt.signedUsd(unreal,2)}</td>
                 <td className="dim" style={{fontSize:11,maxWidth:260,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}} title={t.reason || t.entry_tag || ""}>{t.reason || t.entry_tag || "—"}</td>
               </tr>
             );
@@ -2819,8 +2594,6 @@ function HealthPage({onAction}){
         </div>
       ))}
     </div>
-
-    <V3.IdentityRepairPanel onAction={onAction}/>
 
     <div className="sect" style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap"}}>
       <span>Manual recovery <span className="dim" style={{fontWeight:400,textTransform:"none",letterSpacing:0,marginLeft:8,fontSize:11}}>{strategyTargets.length} strategy target{strategyTargets.length===1?"":"s"} validated by backend</span></span>
@@ -3301,58 +3074,6 @@ function MobileBottomNav({route, setRoute, onNotif, onKill, unreadCount}){
 // every component. Extracts the strategy code from scope and looks up the
 // real backend strategy_id via NTStore.strategies.
 // ═════════════════════════════════════════════════════════════════════════
-function _accountingExecutionAction(preview, prior) {
-  return {
-    title:"Execute accounting reset",
-    scope:"Accounting pool · "+prior._accountingPoolId,
-    severity:"high",
-    description:"Signed preview baseline: "+preview.baseline.amount+" "+preview.baseline.asset+". The final signed source will be read again before one atomic epoch activation.",
-    effects:[
-      "Close the current accounting epoch",
-      "Open the exact Binance baseline under HOUSE/UNATTRIBUTED",
-      "Start the replacement epoch with entry authorization blocked",
-    ],
-    confirmWord:"RESET",
-    confirmLabel:"Execute reset",
-    _accountingAction:"execute",
-    _accountingPoolId:prior._accountingPoolId,
-    _accountingReason:prior._accountingReason,
-    _accountingPreview:preview,
-  };
-}
-
-function _capitalAdjustmentTargetsFromAction(action) {
-  return (action._capitalAdjustmentStrategyIds || []).map(strategyId => ({
-    strategy_id: strategyId,
-    target_realized_wallet: String((action.values || {})["target:"+strategyId] || ""),
-  }));
-}
-
-function _capitalAdjustmentExecutionAction(preview, prior) {
-  const economics = Array.isArray(preview.economics) ? preview.economics : [];
-  return {
-    title:"Execute fixed-capital adjustment",
-    scope:"Accounting pool · "+prior._accountingPoolId,
-    severity:"high",
-    description:"Execute only this matching, unexpired preview. Capital basis moves between strategies and HOUSE; no Binance withdrawal is initiated.",
-    effects:economics.map(row =>
-      String(row.strategy_id)+": "+String(row.current_realized_wallet)+" → "+String(row.requested_target)+
-      " · delta "+String(row.computed_delta)+" · HOUSE "+String(row.resulting_house)
-    ).concat([
-      "Append the fixed-capital transfer and bind version/hash atomically",
-      "Prepare HOUSE capital only; any external withdrawal remains manual",
-    ]),
-    confirmWord:"ADJUST",
-    confirmLabel:"Execute adjustment",
-    _capitalAdjustmentAction:"execute",
-    _accountingPoolId:prior._accountingPoolId,
-    _capitalAdjustmentReason:prior._capitalAdjustmentReason,
-    _capitalAdjustmentTargets:prior._capitalAdjustmentTargets,
-    _capitalAdjustmentStrategyIds:prior._capitalAdjustmentStrategyIds,
-    _capitalAdjustmentPreview:preview,
-  };
-}
-
 function _dispatchAction(action) {
   if (!action || !window.NTBus) return;
   const title = String(action.title || "").toLowerCase().trim();
@@ -3368,35 +3089,6 @@ function _dispatchAction(action) {
   const sid = action._strategyId || (strat && strat.id);
 
   try {
-    // Accounting reset actions are intentionally identified by a private,
-    // explicit discriminator.  Never infer a financial mutation from title text.
-    if (action._accountingAction === "preview") {
-      return NTBus.previewAccountingReset(
-        action._accountingPoolId,
-        action._accountingReason
-      );
-    }
-    if (action._accountingAction === "execute") {
-      return NTBus.executeAccountingReset(action);
-    }
-    if (action._capitalAdjustmentAction === "preview") {
-      const reason = String((action.values || {}).reason || "");
-      const targets = _capitalAdjustmentTargetsFromAction(action);
-      action._capitalAdjustmentReason = reason;
-      action._capitalAdjustmentTargets = targets;
-      return NTBus.previewCapitalAdjustment(action._accountingPoolId, reason, targets);
-    }
-    if (action._capitalAdjustmentAction === "execute") {
-      return NTBus.executeCapitalAdjustment(action);
-    }
-    if (action._reservationRecoveryAction === true) {
-      return NTBus.recoverCapitalReservation(
-        action._accountingPoolId,
-        action._capitalReservationId,
-        String((action.values || {}).reason || "")
-      );
-    }
-
     // ── Strategy lifecycle ───────────────────────────────────────────────
     if (title === "start strategy"       && sid) return NTBus.startStrategy(sid);
     if (title === "stop strategy"        && sid) return NTBus.stopStrategy(sid);
@@ -3506,14 +3198,6 @@ function _dispatchAction(action) {
     }
     if (action._orphanAction === "purge" && Array.isArray(action._orphanIds)) {
       return NTBus.purgeOrphans(action._orphanIds);
-    }
-
-    // ── Identity repair: queue fresh proof only; never present as repaired ──
-    if (title === "queue identity repair") {
-      return NTBus.queueIdentityRepair(
-        action._identityRepairId,
-        action._identityRepairVersion
-      );
     }
 
     // ── Manual recovery controls (Health page) ───────────────────────────
@@ -3735,66 +3419,7 @@ function App(){
   useEffect(()=>{localStorage.setItem("v3.route",route);},[route]);
 
   const onAction = (opts) => setPending(opts);
-  const doConfirm = (action) => {
-    setPending(null);
-    const dispatched = _dispatchAction(action);
-    if (action._accountingAction === "preview") {
-      Promise.resolve(dispatched).then((preview)=>{
-        setPending(_accountingExecutionAction(preview, action));
-      }).catch((error)=>{
-        NTBus.toast("Accounting reset preview failed", String(error && error.message || error), "neg");
-      });
-      return;
-    }
-    if (action._accountingAction === "execute") {
-      Promise.resolve(dispatched).catch((error)=>{
-        if (error && error.status === 409) {
-          return NTBus.previewAccountingReset(
-            action._accountingPoolId,
-            action._accountingReason
-          ).then((preview)=>{
-            NTBus.toast("Accounting preview refreshed", "Signed evidence changed; review the replacement preview", "warn");
-            setPending(_accountingExecutionAction(preview, action));
-          });
-        }
-        NTBus.toast("Accounting reset failed", String(error && error.message || error), "neg");
-      }).catch((error)=>{
-        NTBus.toast("Accounting preview refresh failed", String(error && error.message || error), "neg");
-      });
-      return;
-    }
-    if (action._capitalAdjustmentAction === "preview") {
-      Promise.resolve(dispatched).then((preview)=>{
-        setPending(_capitalAdjustmentExecutionAction(preview, action));
-      }).catch((error)=>{
-        NTBus.toast("Capital adjustment preview failed", String(error && error.message || error), "neg");
-      });
-      return;
-    }
-    if (action._capitalAdjustmentAction === "execute") {
-      Promise.resolve(dispatched).catch((error)=>{
-        if (error && error.status === 409) {
-          return NTBus.previewCapitalAdjustment(
-            action._accountingPoolId,
-            action._capitalAdjustmentReason,
-            action._capitalAdjustmentTargets
-          ).then((preview)=>{
-            NTBus.toast("Capital preview refreshed", "The prior preview was stale; review the replacement economics", "warn");
-            setPending(_capitalAdjustmentExecutionAction(preview, action));
-          });
-        }
-        NTBus.toast("Capital adjustment failed", String(error && error.message || error), "neg");
-      }).catch((error)=>{
-        NTBus.toast("Capital preview refresh failed", String(error && error.message || error), "neg");
-      });
-      return;
-    }
-    if (action._reservationRecoveryAction === true) {
-      Promise.resolve(dispatched).catch((error)=>{
-        NTBus.toast("Reservation recovery failed", String(error && error.message || error), "neg");
-      });
-    }
-  };
+  const doConfirm = (action) => { setPending(null); _dispatchAction(action); };
 
   const handleKill = () => {
     if (killArmed) { handleDisarm(); return; }

@@ -61,8 +61,6 @@ _create_owned ./relay_state              "$MGR_UID" "$MGR_GID" 750
 # Without this, Docker auto-creates the bind-mount target as root and the
 # non-root (UID 1000) service cannot write → crash-loop / unhealthy.
 _create_owned ./logs/binance-data-updater "$MGR_UID" "$MGR_GID" 755
-# accounting-coordinator is deliberately read-only and writes only its liveness
-# marker to Compose tmpfs; it owns no host bind directory to provision here.
 # redis runs as 1000:1000 and writes its AOF/RDB to ./data/redis (RC-006:
 # sibling FM-14 — same non-root-writer-on-bind-mount class as data-updater).
 _create_owned ./data/redis               "$MGR_UID" "$MGR_GID" 750

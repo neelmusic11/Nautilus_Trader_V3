@@ -5,7 +5,6 @@ REPO = Path(__file__).resolve().parents[1]
 MANAGER_DOCKERFILE = REPO / "nui" / "manager" / "Dockerfile"
 RUNNER_DOCKERFILE = REPO / "runner" / "Dockerfile"
 COMPOSE = REPO / "docker-compose.yml"
-DOCKERIGNORE = REPO / ".dockerignore"
 START_SH = REPO / "scripts" / "start.sh"
 ADMIN_PY = REPO / "nui" / "manager" / "routers" / "admin.py"
 
@@ -42,28 +41,6 @@ def test_runner_start_script_build_args_are_wired():
         '--build-arg NTV3_BUILD_DATE="${NTV3_BUILD_DATE}"',
     ):
         assert token in src
-
-
-def test_runner_build_context_excludes_branch_local_compiled_artifacts():
-    src = DOCKERIGNORE.read_text(encoding="utf-8")
-
-    # The local-mode image must compile from source inside its Python 3.12
-    # builder. Branch-local Python 3.13 extensions, virtualenvs, and build
-    # output are both unusable there and can add gigabytes to the context.
-    for token in (
-        "nautilus_core/.venv/",
-        "nautilus_core/build/",
-        "nautilus_core/target/",
-        "nautilus_core/**/*.so",
-    ):
-        assert token in src
-
-
-def test_runner_numpy_and_pyarrow_runtime_are_compatibly_pinned():
-    src = RUNNER_DOCKERFILE.read_text(encoding="utf-8")
-
-    assert "numpy==1.26.4" in src
-    assert '"pyarrow==22.0.0"' in src
 
 
 def test_admin_build_info_route_is_registered():

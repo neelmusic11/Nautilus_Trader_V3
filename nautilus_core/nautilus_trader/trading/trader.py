@@ -43,8 +43,6 @@ from nautilus_trader.data.engine import DataEngine
 from nautilus_trader.model.identifiers import AccountId
 from nautilus_trader.model.identifiers import ComponentId
 from nautilus_trader.model.identifiers import ExecAlgorithmId
-from nautilus_trader.model.identifiers import InstrumentId
-from nautilus_trader.model.identifiers import PositionId
 from nautilus_trader.model.identifiers import StrategyId
 from nautilus_trader.model.identifiers import TraderId
 from nautilus_trader.model.identifiers import Venue
@@ -458,32 +456,6 @@ class Trader(Component):
 
         for strategy in strategies:
             self.add_strategy(strategy)
-
-    def register_external_order_claim(
-        self,
-        strategy_id: StrategyId,
-        instrument_id: InstrumentId,
-        venue_position_id: PositionId | None = None,
-    ) -> None:
-        """Register an idempotent wildcard or exact native-position claim."""
-        self._exec_engine.register_external_order_claim(
-            strategy_id,
-            instrument_id,
-            venue_position_id,
-        )
-
-    def unregister_external_order_claim(
-        self,
-        strategy_id: StrategyId,
-        instrument_id: InstrumentId,
-        venue_position_id: PositionId | None = None,
-    ) -> None:
-        """Unregister an owned wildcard or exact native-position claim."""
-        self._exec_engine.unregister_external_order_claim(
-            strategy_id,
-            instrument_id,
-            venue_position_id,
-        )
 
     def add_exec_algorithm(self, exec_algorithm: Any) -> None:
         """

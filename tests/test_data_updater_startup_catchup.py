@@ -345,12 +345,7 @@ def test_startup_pg_ready_probe_proves_unqualified_writes_resolve_to_public(monk
     assert len(executed) == 1
     sql, params = executed[0]
     assert "has_schema_privilege('public', 'USAGE')" in sql
-    assert "to_regclass(format('%%I', table_name))" in sql
-    assert "to_regclass(format('public.%%I', table_name))" in sql
-    assert "format('%I'" not in sql, (
-        "literal PostgreSQL format markers must be escaped from psycopg2's "
-        "percent-style parameter parser"
-    )
+    assert "to_regclass(format('%I', table_name))" in sql
     assert "unqualified_relation IS DISTINCT FROM public_relation" in sql
     assert "VALUES" in sql and "'candles'" not in sql, (
         "required table names must be bound as parameters, not interpolated "

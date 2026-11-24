@@ -59,15 +59,6 @@ def test_check_commands_no_longer_select_then_update_race():
     )
 
 
-def test_check_commands_reserves_identity_rebind_for_the_bridge_orchestrator():
-    body = _check_commands_body()
-    assert (
-        "lower(command) NOT IN "
-        "('recon_adopt', 'force_exit', 'rebind_position_identity')"
-        in body
-    )
-
-
 # -- behavioural: claim is a real CAS + concurrent claims don't overlap ------
 
 _PG = "nt-v3-postgres"

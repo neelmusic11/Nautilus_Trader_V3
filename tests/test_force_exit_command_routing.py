@@ -30,7 +30,7 @@ def _func_body(path: Path, sig: str) -> str:
 
 def test_sdk_check_commands_excludes_force_exit():
     body = _func_body(CLIENT, "def check_commands(")
-    assert "NOT IN ('recon_adopt', 'force_exit', 'rebind_position_identity')" in body, (
+    assert "NOT IN ('recon_adopt', 'force_exit')" in body, (
         "SDK check_commands must exclude force_exit so the bridge is the sole "
         "claimer (the SDK daemon thread is the wrong place to submit exits)"
     )
@@ -89,32 +89,6 @@ def test_no_consumer_threshold_exceeds_inflight_close_window():
     assert "PROCESSING_NO_CONSUMER_SECS = 300" in src
 
 
-def test_every_generic_reaper_path_excludes_identity_repair_commands():
-    """Repair commands are capability records owned only by their executor."""
-    reaper = _func_body(COMMANDS, "def _run_command_reaper(")
-    no_consumer = _func_body(COMMANDS, "def _sweep_no_consumer(")
-    exclusion = "lower(command) <> 'rebind_position_identity'"
-
-    # Two expired-processing selectors, two corresponding UPDATEs, and the
-    # stale-pending selector/update must all be unable to select the repair verb.
-    assert reaper.count(exclusion) >= 6
-    # The independent lease-free/no-consumer transaction must also exclude it
-    # in both discovery and the guarded per-row UPDATE.
-    assert no_consumer.count(exclusion) >= 2
-
-
-def test_generic_sdk_and_manager_share_identity_repair_ownership_boundary():
-    sdk = _func_body(CLIENT, "def check_commands(")
-    reaper = _func_body(COMMANDS, "def _run_command_reaper(")
-
-    assert (
-        "lower(command) NOT IN "
-        "('recon_adopt', 'force_exit', 'rebind_position_identity')"
-        in sdk
-    )
-    assert "lower(command) <> 'rebind_position_identity'" in reaper
-
-
 # ── F2: the close order MUST carry the cmd:<id> tag (load-bearing correlation) ──
 # A full behavioural test needs nautilus_trader + a mocked order_factory/instrument
 # (impractical in this suite); this structural gate locks the single load-bearing
@@ -123,8 +97,7 @@ def test_generic_sdk_and_manager_share_identity_repair_ownership_boundary():
 
 def test_close_order_builder_tags_cmd_id():
     body = _func_body(CLIENT, "def _submit_close_via_pg(")
-    assert '_close_tags.append(f"cmd:{command_id}")' in body
-    assert 'order_kwargs["tags"] = _close_tags' in body, (
+    assert 'order_kwargs["tags"] = [f"cmd:{command_id}"]' in body, (
         "the close order builder must tag the order cmd:<command_id> — the "
         "load-bearing correlation link for the CommandProjection"
     )

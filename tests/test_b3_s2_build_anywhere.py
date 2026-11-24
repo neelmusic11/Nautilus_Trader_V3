@@ -173,15 +173,7 @@ def test_s2_runner_defaults_to_local_nt_core_build():
     df = (REPO_ROOT / "runner" / "Dockerfile").read_text()
     assert "ARG NT_CORE_BUILD_MODE=local" in df
     assert "python -m venv /opt/ntv3-venv" in df
-    local_stage = df.split("FROM nt-core-base AS nt-core-local", 1)[1].split(
-        "FROM nt-core-base AS nt-core-release-wheel", 1
-    )[0]
-    assert "requirements-ntcore-build.lock" in local_stage
-    assert "python -m pip install --no-cache-dir --require-hashes" in local_stage
-    assert "python -m pip install --no-cache-dir --no-deps --no-build-isolation" in local_stage
-    assert "/build/nautilus_core" in local_stage
-    assert "python -m pip install --no-cache-dir --only-binary=:all: --require-hashes" in local_stage
-    assert "requirements-runtime.lock" in local_stage
+    assert "pip install --no-cache-dir --no-build-isolation /build/nautilus_core" in df
     assert "release-wheel" in df
     assert "nautilus_trader==1.224.0" in df
 

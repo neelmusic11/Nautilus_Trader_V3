@@ -120,14 +120,13 @@ echo
 # enforces this on every commit.
 # ----------------------------------------------------------------------------
 LIVE_TRADES_PREDICATE="exit_ts IS NOT NULL AND exit_ts < now() - INTERVAL '365 days' AND status IN ('closed', 'reconciled_closed')"
-ORDER_EVENTS_RETENTION_PREDICATE="created_at < now() - INTERVAL '180 days' AND event_type <> 'ENTRY_INTENT' AND request_id IS NULL AND pool_id IS NULL AND epoch_id IS NULL AND position_side IS NULL AND desired_capital IS NULL AND desired_quantity IS NULL AND desired_notional IS NULL AND requested_leverage IS NULL AND margin_mode IS NULL AND price_evidence IS NULL AND price_evidence_source IS NULL AND price_evidence_at IS NULL AND intent_config_hash IS NULL AND venue_trade_id IS NULL AND venue_fill_id IS NULL AND venue_event_id IS NULL AND position_id IS NULL AND venue_position_id IS NULL AND commission_asset IS NULL AND commission_currency IS NULL AND commission_amount IS NULL AND fee_price IS NULL AND fee_price_source IS NULL AND fee_price_at IS NULL"
 
 if [ "$MODE" = "--dry-run" ]; then
     echo "Time-series tables (180-day retention):"
     run_query "candles"            "SELECT count(*) FROM candles WHERE ts < now() - INTERVAL '365 days';"
     run_query "candles_5m"         "SELECT count(*) FROM candles_5m WHERE ts < now() - INTERVAL '365 days';"
     run_query "funding_rates"      "SELECT count(*) FROM funding_rates WHERE ts < now() - INTERVAL '180 days';"
-    run_query "order_events"       "SELECT count(*) FROM order_events WHERE $ORDER_EVENTS_RETENTION_PREDICATE;"
+    run_query "order_events"       "SELECT count(*) FROM order_events WHERE created_at < now() - INTERVAL '180 days';"
     run_query "reconciliation_log" "SELECT count(*) FROM reconciliation_log WHERE created_at < now() - INTERVAL '180 days';"
     echo
 
@@ -211,7 +210,7 @@ WITH eligible_months AS (
            date_trunc('month', created_at)::date AS m,
            count(*) AS live_count
       FROM order_events
-     WHERE $ORDER_EVENTS_RETENTION_PREDICATE
+     WHERE created_at < now() - INTERVAL '180 days'
      GROUP BY date_trunc('month', created_at)
 
     UNION ALL
@@ -318,7 +317,7 @@ log "==== hot-tier-trim --real start ===="
 trim_table "candles"            "DELETE FROM candles WHERE ts < now() - INTERVAL '365 days';"
 trim_table "candles_5m"         "DELETE FROM candles_5m WHERE ts < now() - INTERVAL '365 days';"
 trim_table "funding_rates"      "DELETE FROM funding_rates WHERE ts < now() - INTERVAL '180 days';"
-trim_table "order_events"       "DELETE FROM order_events WHERE $ORDER_EVENTS_RETENTION_PREDICATE;"
+trim_table "order_events"       "DELETE FROM order_events WHERE created_at < now() - INTERVAL '180 days';"
 trim_table "live_trades"        "DELETE FROM live_trades WHERE $LIVE_TRADES_PREDICATE;"
 trim_table "reconciliation_log" "DELETE FROM reconciliation_log WHERE created_at < now() - INTERVAL '180 days';"
 

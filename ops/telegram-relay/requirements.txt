@@ -3,4 +3,3 @@ aiohttp>=3.9.0          # Docker Unix-socket / TCP HTTP streaming + Telegram bot
 PyYAML>=6.0             # strategy config YAML parsing (queries.get_strategy_config)
 psycopg2-binary>=2.9.9  # PG LISTEN subscriber + every state read (V3 native)
 requests>=2.31.0        # Telegram API (sender.py)
-pydantic==2.14.3        # nui.sdk.settings immutable runtime configuration

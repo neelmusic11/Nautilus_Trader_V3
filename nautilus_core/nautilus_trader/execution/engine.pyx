@@ -150,7 +150,6 @@ cdef class ExecutionEngine(Component):
         self._external_clients: set[ClientId] = set((config.external_clients or []))
         self._oms_overrides: dict[StrategyId, OmsType] = {}
         self._external_order_claims: dict[InstrumentId, StrategyId] = {}
-        self._external_order_claims_exact: dict[tuple[InstrumentId, PositionId], StrategyId] = {}
 
         self._pos_id_generator: PositionIdGenerator = PositionIdGenerator(
             trader_id=msgbus.trader_id,
@@ -326,11 +325,7 @@ cdef class ExecutionEngine(Component):
         """
         return self._external_clients.copy()
 
-    cpdef StrategyId get_external_order_claim(
-        self,
-        InstrumentId instrument_id,
-        PositionId venue_position_id = None,
-    ):
+    cpdef StrategyId get_external_order_claim(self, InstrumentId instrument_id):
         """
         Get any external order claim for the given instrument ID.
 
@@ -346,14 +341,6 @@ cdef class ExecutionEngine(Component):
         """
         Condition.not_none(instrument_id, "instrument_id")
 
-        if venue_position_id is None:
-            venue_position_id = PositionId(f"{instrument_id.value}-BOTH")
-
-        if venue_position_id is not None:
-            exact = self._external_order_claims_exact.get((instrument_id, venue_position_id))
-            if exact is not None:
-                return exact
-
         return self._external_order_claims.get(instrument_id)
 
     cpdef set[InstrumentId] get_external_order_claims_instruments(self):
@@ -365,23 +352,7 @@ cdef class ExecutionEngine(Component):
         set[InstrumentId]
 
         """
-        cdef set instruments = set(self._external_order_claims.keys())
-        cdef tuple key
-
-        for key in self._external_order_claims_exact:
-            instruments.add(key[0])
-
-        return instruments
-
-    cpdef bint has_external_order_claims_exact(self, InstrumentId instrument_id):
-        """Return whether any exact native-position claim exists for the instrument."""
-        cdef tuple key
-
-        Condition.not_none(instrument_id, "instrument_id")
-        for key in self._external_order_claims_exact:
-            if key[0] == instrument_id:
-                return True
-        return False
+        return set(self._external_order_claims.keys())
 
     cpdef set[ExecutionClient] get_clients_for_orders(self, list[Order] orders):
         """
@@ -584,13 +555,9 @@ cdef class ExecutionEngine(Component):
             StrategyId existing
         for instrument_id in strategy.external_order_claims:
             existing = self._external_order_claims.get(instrument_id)
-            if existing is not None and existing != strategy.id:
+            if existing:
                 raise InvalidConfiguration(
                     f"External order claim for {instrument_id} already exists for {existing}",
-                )
-            if self.has_external_order_claims_exact(instrument_id):
-                raise InvalidConfiguration(
-                    f"External order wildcard claim for {instrument_id} conflicts with exact claims",
                 )
 
             # Register strategy to claim external orders for this instrument
@@ -600,94 +567,6 @@ cdef class ExecutionEngine(Component):
             self._log.info(
                 f"Registered external order claims for {strategy}: {strategy.external_order_claims}",
             )
-
-    cpdef void register_external_order_claim(
-        self,
-        StrategyId strategy_id,
-        InstrumentId instrument_id,
-        PositionId venue_position_id = None,
-    ):
-        """Idempotently register a wildcard or exact native-position claim."""
-        Condition.not_none(strategy_id, "strategy_id")
-        Condition.not_none(instrument_id, "instrument_id")
-
-        if venue_position_id is None:
-            if self.has_external_order_claims_exact(instrument_id):
-                raise InvalidConfiguration(
-                    f"External order wildcard claim for {instrument_id} conflicts with exact claims",
-                )
-            existing = self._external_order_claims.get(instrument_id)
-            if existing is not None and existing != strategy_id:
-                raise InvalidConfiguration(
-                    f"External order claim for {instrument_id} already exists for {existing}",
-                )
-            self._external_order_claims[instrument_id] = strategy_id
-            return
-
-        Condition.not_none(venue_position_id, "venue_position_id")
-        if venue_position_id.value not in (
-            f"{instrument_id.value}-LONG",
-            f"{instrument_id.value}-SHORT",
-            f"{instrument_id.value}-BOTH",
-        ):
-            raise InvalidConfiguration(
-                f"Exact external order claim requires canonical instrument LONG, SHORT or BOTH position ID, "
-                f"was {venue_position_id}",
-            )
-        wildcard = self._external_order_claims.get(instrument_id)
-        if wildcard is not None:
-            raise InvalidConfiguration(
-                f"Exact external order claim for {instrument_id} conflicts with wildcard {wildcard}",
-            )
-        key = (instrument_id, venue_position_id)
-        both_key = (instrument_id, PositionId(f"{instrument_id.value}-BOTH"))
-        if key == both_key:
-            for exact_key in self._external_order_claims_exact:
-                if exact_key[0] == instrument_id and exact_key != key:
-                    raise InvalidConfiguration(
-                        f"Exact BOTH claim for {instrument_id} conflicts with directional claims",
-                    )
-        elif both_key in self._external_order_claims_exact:
-            raise InvalidConfiguration(
-                f"Exact directional claim for {instrument_id} conflicts with BOTH claim",
-            )
-        existing = self._external_order_claims_exact.get(key)
-        if existing is not None and existing != strategy_id:
-            raise InvalidConfiguration(
-                f"Exact external order claim for {venue_position_id} already exists for {existing}",
-            )
-        self._external_order_claims_exact[key] = strategy_id
-
-    cpdef void unregister_external_order_claim(
-        self,
-        StrategyId strategy_id,
-        InstrumentId instrument_id,
-        PositionId venue_position_id = None,
-    ):
-        """Idempotently unregister an owned wildcard or exact native-position claim."""
-        Condition.not_none(strategy_id, "strategy_id")
-        Condition.not_none(instrument_id, "instrument_id")
-
-        if venue_position_id is None:
-            existing = self._external_order_claims.get(instrument_id)
-            if existing is None:
-                return
-            if existing != strategy_id:
-                raise InvalidConfiguration(
-                    f"Cannot unregister external order claim for {instrument_id} owned by {existing}",
-                )
-            del self._external_order_claims[instrument_id]
-            return
-
-        key = (instrument_id, venue_position_id)
-        existing = self._external_order_claims_exact.get(key)
-        if existing is None:
-            return
-        if existing != strategy_id:
-            raise InvalidConfiguration(
-                f"Cannot unregister exact external order claim for {venue_position_id} owned by {existing}",
-            )
-        del self._external_order_claims_exact[key]
 
     cpdef void deregister_client(self, ExecutionClient client):
         """

@@ -24,7 +24,6 @@ from nautilus_trader.adapters.binance.common.enums import BinanceOrderSide
 from nautilus_trader.adapters.binance.common.enums import BinanceOrderStatus
 from nautilus_trader.adapters.binance.common.enums import BinanceOrderType
 from nautilus_trader.adapters.binance.common.enums import BinanceTimeInForce
-from nautilus_trader.adapters.binance.common.symbol import binance_hedge_position_id
 from nautilus_trader.core.datetime import millis_to_nanos
 from nautilus_trader.core.datetime import unix_nanos_to_dt
 from nautilus_trader.core.uuid import UUID4
@@ -42,6 +41,7 @@ from nautilus_trader.model.identifiers import AccountId
 from nautilus_trader.model.identifiers import ClientOrderId
 from nautilus_trader.model.identifiers import InstrumentId
 from nautilus_trader.model.identifiers import OrderListId
+from nautilus_trader.model.identifiers import PositionId
 from nautilus_trader.model.identifiers import TradeId
 from nautilus_trader.model.identifiers import VenueOrderId
 from nautilus_trader.model.objects import Currency
@@ -98,11 +98,9 @@ class BinanceUserTrade(msgspec.Struct, frozen=True):
         ts_init: int,
         use_position_ids: bool = True,
     ) -> FillReport:
-        venue_position_id = binance_hedge_position_id(
-            instrument_id,
-            self.positionSide,
-            use_position_ids=use_position_ids,
-        )
+        venue_position_id: PositionId | None = None
+        if self.positionSide is not None and use_position_ids:
+            venue_position_id = PositionId(f"{instrument_id}-{self.positionSide}")
 
         order_side = OrderSide.BUY if self.isBuyer or self.buyer else OrderSide.SELL
         liquidity_side = LiquiditySide.MAKER if self.isMaker or self.maker else LiquiditySide.TAKER
@@ -270,10 +268,6 @@ class BinanceOrder(msgspec.Struct, frozen=True):
             client_order_id=client_order_id,
             order_list_id=order_list_id,
             venue_order_id=VenueOrderId(str(self.orderId)),
-            venue_position_id=binance_hedge_position_id(
-                instrument_id,
-                self.positionSide,
-            ),
             order_side=enum_parser.parse_binance_order_side(self.side),
             order_type=order_type,
             contingency_type=contingency_type,

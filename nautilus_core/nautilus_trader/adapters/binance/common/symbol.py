@@ -19,8 +19,6 @@ import json
 
 from nautilus_trader.adapters.binance.common.enums import BinanceAccountType
 from nautilus_trader.core.correctness import PyCondition
-from nautilus_trader.model.identifiers import InstrumentId
-from nautilus_trader.model.identifiers import PositionId
 
 
 ################################################################################
@@ -29,31 +27,6 @@ from nautilus_trader.model.identifiers import PositionId
 
 # Stablecoin quote assets used to identify linear (USDT-M) perpetuals
 _LINEAR_QUOTES = ("USDT", "BUSD", "TUSD", "FDUSD", "USDC", "DAI")
-
-
-def binance_hedge_position_id(
-    instrument_id: InstrumentId,
-    position_side: object | None,
-    *,
-    use_position_ids: bool = True,
-) -> PositionId | None:
-    """
-    Return Binance's canonical native hedge-leg ID from explicit side evidence.
-
-    ``BOTH`` is one-way mode and deliberately maps to the existing instrument
-    wildcard.  The helper never derives a leg from BUY/SELL order direction.
-    Unknown side evidence fails closed.
-    """
-    if not use_position_ids or position_side is None:
-        return None
-
-    value = getattr(position_side, "value", position_side)
-    normalized = str(value).upper()
-    if normalized == "BOTH":
-        return None
-    if normalized not in {"LONG", "SHORT"}:
-        raise ValueError(f"Unsupported Binance position side: {position_side!r}")
-    return PositionId(f"{instrument_id}-{normalized}")
 
 
 class BinanceSymbol(str):

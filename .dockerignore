@@ -3,13 +3,6 @@
 !runner/**
 !nautilus_core/
 !nautilus_core/**
-# Local compiled-runtime validation deliberately leaves its generated output
-# in the worktree. The runner image rebuilds Core from source with Python 3.12,
-# so do not transfer incompatible branch-local virtualenv/build artifacts.
-nautilus_core/.venv/
-nautilus_core/build/
-nautilus_core/target/
-nautilus_core/**/*.so
 # A3.T5-β.1 finding #7 + A2.T3 / AUD-023 (2026-05-26): manager image build
 # context is project root (was ./nui). Allow `nui/` for the carved-routers
 # package hierarchy (A3.T1.*) and `alembic/` for A2.T3's boot-time
@@ -19,8 +12,3 @@ nautilus_core/**/*.so
 !nui/**
 !alembic/
 !alembic/**
-# Phase 2 builds telegram-relay from the project root so it can reuse nui/.
-# Re-open only the parent path and the relay subtree needed by its Dockerfile.
-!ops/
-!ops/telegram-relay/
-!ops/telegram-relay/**

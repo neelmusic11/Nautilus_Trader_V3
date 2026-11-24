@@ -8,8 +8,6 @@ gates; the contract is the runtime behaviour of the module.
 from __future__ import annotations
 
 import importlib
-import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -66,12 +64,7 @@ def test_settings_rejects_invalid_mode_literal() -> None:
 def test_from_env_defaults_when_unset(monkeypatch) -> None:
     """No env vars set → all fields use the declared defaults."""
     for key in (
-        "BINANCE_MODE", "STRATEGY_MODE", "ACCOUNTING_MODE",
-        "ACCOUNTING_LEDGER_MODE", "STRATEGY_ACCOUNTING_MODE",
-        "STRATEGY_ACCOUNTING_DISPLAY_MAX_AGE_SECONDS",
-        "CAPITAL_RESERVATION_MODE",
-        "ACCOUNTING_POOL_KIND",
-        "ACCOUNTING_SPOT_MARKETS", "INSTRUMENT_PROVIDER_URL",
+        "BINANCE_MODE", "STRATEGY_MODE", "INSTRUMENT_PROVIDER_URL",
         "INSTRUMENT_PROVIDER_CA_PATH", "INSTRUMENT_PROVIDER_CLIENT_CERT_PATH",
         "INSTRUMENT_PROVIDER_CLIENT_KEY_PATH",
         "REDIS_MEM_WARN_BYTES", "REDIS_MEM_CRIT_BYTES",
@@ -81,12 +74,6 @@ def test_from_env_defaults_when_unset(monkeypatch) -> None:
     s = Settings.from_env()
     assert s.binance_mode == "demo"
     assert s.strategy_mode == "demo"
-    assert s.accounting_mode == "off"
-    assert s.accounting_ledger_mode == "shadow"
-    assert s.strategy_accounting_mode == "off"
-    assert s.strategy_accounting_display_max_age_seconds == 30
-    assert s.capital_reservation_mode == "off"
-    assert s.accounting_pool_kind == "futures"
     assert s.instrument_provider_url == ""
     assert s.redis_mem_warn_bytes == 1536 * 1024 * 1024
     assert s.redis_mem_crit_bytes == 1843 * 1024 * 1024
@@ -100,7 +87,6 @@ def test_from_env_overrides_from_environment(monkeypatch) -> None:
     from environment when present."""
     monkeypatch.setenv("BINANCE_MODE", "live")
     monkeypatch.setenv("STRATEGY_MODE", "testnet")
-    monkeypatch.setenv("ACCOUNTING_MODE", "observe")
     monkeypatch.setenv("INSTRUMENT_PROVIDER_URL", "https://sidecar.local:8443")
     monkeypatch.setenv("INSTRUMENT_PROVIDER_CA_PATH", "/etc/ssl/ca.pem")
     monkeypatch.setenv("REDIS_MEM_WARN_BYTES", str(2 * 1024**3))
@@ -112,7 +98,6 @@ def test_from_env_overrides_from_environment(monkeypatch) -> None:
     s = Settings.from_env()
     assert s.binance_mode == "live"
     assert s.strategy_mode == "testnet"
-    assert s.accounting_mode == "observe"
     assert s.instrument_provider_url == "https://sidecar.local:8443"
     assert s.instrument_provider_ca_path == "/etc/ssl/ca.pem"
     assert s.redis_mem_warn_bytes == 2 * 1024**3
@@ -145,110 +130,6 @@ def test_unknown_mode_string_coerces_to_demo_with_warning(monkeypatch, caplog) -
     assert s.binance_mode == "demo"
     assert any("BINANCE_MODE" in r.getMessage() and "demmo" in r.getMessage()
                for r in caplog.records)
-
-
-def test_invalid_accounting_mode_fails_closed(monkeypatch) -> None:
-    monkeypatch.setenv("ACCOUNTING_MODE", "enabled")
-    with pytest.raises(ValidationError):
-        Settings.from_env()
-
-
-def test_phase2_accounting_settings_are_immutable_and_fail_closed(monkeypatch) -> None:
-    monkeypatch.setenv("ACCOUNTING_LEDGER_MODE", "active")
-    monkeypatch.setenv("ACCOUNTING_POOL_KIND", "spot")
-    monkeypatch.setenv("ACCOUNTING_SPOT_MARKETS", "BTCUSDT:BTC:USDT")
-    settings = Settings.from_env()
-    assert settings.accounting_ledger_mode == "active"
-    assert settings.accounting_pool_kind == "spot"
-    assert settings.accounting_spot_markets == "BTCUSDT:BTC:USDT"
-    with pytest.raises(ValidationError):
-        Settings(accounting_ledger_mode="write")
-
-
-@pytest.mark.parametrize("mode", ["off", "shadow", "display"])
-def test_phase3_strategy_accounting_mode_accepts_only_supported_values(
-    monkeypatch,
-    mode: str,
-) -> None:
-    monkeypatch.setenv("STRATEGY_ACCOUNTING_MODE", mode)
-    assert Settings.from_env().strategy_accounting_mode == mode
-
-
-def test_phase3_strategy_accounting_mode_defaults_off_and_is_immutable(
-    monkeypatch,
-) -> None:
-    monkeypatch.delenv("STRATEGY_ACCOUNTING_MODE", raising=False)
-    settings = Settings.from_env()
-    assert settings.strategy_accounting_mode == "off"
-    with pytest.raises(ValidationError):
-        settings.strategy_accounting_mode = "shadow"  # type: ignore[misc]
-
-
-@pytest.mark.parametrize("mode", ["observe", "active", "enabled", ""])
-def test_phase3_strategy_accounting_mode_rejects_unsupported_values(
-    monkeypatch,
-    mode: str,
-) -> None:
-    monkeypatch.setenv("STRATEGY_ACCOUNTING_MODE", mode)
-    with pytest.raises(ValidationError):
-        Settings.from_env()
-
-
-@pytest.mark.parametrize("value", ["1", "15", "30"])
-def test_task45_display_max_age_accepts_only_bounded_integer_seconds(
-    monkeypatch, value: str,
-) -> None:
-    monkeypatch.setenv("STRATEGY_ACCOUNTING_DISPLAY_MAX_AGE_SECONDS", value)
-    assert Settings.from_env().strategy_accounting_display_max_age_seconds == int(value)
-
-
-@pytest.mark.parametrize("value", ["", "0", "31", "1.5", "seconds", " 3 "])
-def test_task45_display_max_age_rejects_empty_out_of_range_or_noncanonical(
-    monkeypatch, value: str,
-) -> None:
-    monkeypatch.setenv("STRATEGY_ACCOUNTING_DISPLAY_MAX_AGE_SECONDS", value)
-    with pytest.raises((ValidationError, ValueError)):
-        Settings.from_env()
-
-
-@pytest.mark.parametrize("mode", ["off", "observe", "enforce"])
-def test_phase4_capital_reservation_mode_accepts_only_supported_values(
-    monkeypatch,
-    mode: str,
-) -> None:
-    monkeypatch.setenv("CAPITAL_RESERVATION_MODE", mode)
-    assert Settings.from_env().capital_reservation_mode == mode
-
-
-def test_phase4_capital_reservation_mode_defaults_off_and_is_immutable(
-    monkeypatch,
-) -> None:
-    monkeypatch.delenv("CAPITAL_RESERVATION_MODE", raising=False)
-    settings = Settings.from_env()
-    assert settings.capital_reservation_mode == "off"
-    with pytest.raises(ValidationError):
-        settings.capital_reservation_mode = "observe"  # type: ignore[misc]
-
-
-@pytest.mark.parametrize("mode", ["", "shadow", "display", "active", "enabled"])
-def test_phase4_capital_reservation_mode_rejects_empty_and_unsupported_values(
-    monkeypatch,
-    mode: str,
-) -> None:
-    monkeypatch.setenv("CAPITAL_RESERVATION_MODE", mode)
-    with pytest.raises(ValidationError):
-        Settings.from_env()
-
-
-def test_phase4_capital_reservation_mode_is_read_once_by_cached_settings(
-    monkeypatch,
-) -> None:
-    monkeypatch.setenv("CAPITAL_RESERVATION_MODE", "observe")
-    first = get_settings()
-    monkeypatch.setenv("CAPITAL_RESERVATION_MODE", "enforce")
-    second = get_settings()
-    assert first is second
-    assert second.capital_reservation_mode == "observe"
 
 
 def test_malformed_int_env_falls_back_with_warning(monkeypatch, caplog) -> None:
@@ -321,37 +202,6 @@ def test_module_exports_canonical_api() -> None:
         "get_settings",
         "reset_settings_cache_for_tests",
     }
-
-
-def test_settings_imports_from_runner_sdk_bind_mount_topology(tmp_path: Path) -> None:
-    """Runner containers mount ``nui/sdk`` as the top-level ``sdk`` package."""
-    env = os.environ.copy()
-    env.pop("STRATEGY_ACCOUNTING_MODE", None)
-    env["PYTHONPATH"] = str(REPO_ROOT / "nui")
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            (
-                "from sdk.settings import get_settings; "
-                "assert get_settings().strategy_accounting_mode == 'off'"
-            ),
-        ],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert result.returncode == 0, result.stderr
-
-
-def test_settings_uses_unambiguous_package_relative_risk_calendar_import() -> None:
-    source = (REPO_ROOT / "nui/sdk/settings.py").read_text()
-
-    assert "from .risk_calendar import validate_iana_timezone" in source
-    assert "except ImportError" not in source
 
 
 def test_settings_holds_no_dsn_field() -> None:

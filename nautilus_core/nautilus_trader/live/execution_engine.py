@@ -18,11 +18,8 @@ import math
 import os
 from asyncio import Queue
 from collections import Counter
-from collections import OrderedDict
 from collections.abc import Iterable
-from dataclasses import replace
 from decimal import Decimal
-from itertools import count
 from typing import Any
 from typing import Final
 from typing import cast
@@ -48,17 +45,12 @@ from nautilus_trader.execution.messages import GenerateExecutionMassStatus
 from nautilus_trader.execution.messages import GenerateFillReports
 from nautilus_trader.execution.messages import GenerateOrderStatusReport
 from nautilus_trader.execution.messages import GenerateOrderStatusReports
-from nautilus_trader.execution.messages import GeneratePositionReadiness
 from nautilus_trader.execution.messages import GeneratePositionStatusReports
 from nautilus_trader.execution.messages import QueryOrder
 from nautilus_trader.execution.reports import ExecutionMassStatus
 from nautilus_trader.execution.reports import ExecutionReport
 from nautilus_trader.execution.reports import FillReport
 from nautilus_trader.execution.reports import OrderStatusReport
-from nautilus_trader.execution.reports import PositionReadinessEnvelope
-from nautilus_trader.execution.reports import PositionReadinessHealth
-from nautilus_trader.execution.reports import PositionReadinessOutcome
-from nautilus_trader.execution.reports import PositionReadinessRequest
 from nautilus_trader.execution.reports import PositionStatusReport
 from nautilus_trader.live.enqueue import ThrottledEnqueuer
 from nautilus_trader.live.reconciliation import adjust_fills_for_partial_window
@@ -101,13 +93,6 @@ from nautilus_trader.model.orders import OrderUnpacker
 from nautilus_trader.model.position import Position
 
 
-_POSITION_READINESS_GENERATIONS = count(1)
-
-
-class _ExternalOrderClaimRecoveryRequired(RuntimeError):
-    """Raised when exact claim ownership cannot be resolved without guessing a side."""
-
-
 class LiveExecutionEngine(ExecutionEngine):
     """
     Provides a high-performance asynchronous live execution engine.
@@ -133,8 +118,6 @@ class LiveExecutionEngine(ExecutionEngine):
     """
 
     _sentinel: Final[None] = None
-    _position_readiness_registry_limit: Final[int] = 256
-    _position_readiness_terminal_tombstone_limit: Final[int] = 1024
 
     def __init__(
         self,
@@ -164,14 +147,6 @@ class LiveExecutionEngine(ExecutionEngine):
         self._order_local_activity_ns: dict[ClientOrderId, int] = {}
         self._position_local_activity_ns: dict[InstrumentId, int] = {}
         self._position_recon_retries: Counter[InstrumentId] = Counter()
-        self._position_readiness_flights: dict[
-            tuple[ClientId, AccountId, InstrumentId],
-            asyncio.Task[PositionReadinessEnvelope],
-        ] = {}
-        self._position_readiness_flight_generations: dict[
-            tuple[ClientId, AccountId, InstrumentId], int
-        ] = {}
-        self._position_readiness_terminal_tombstones: OrderedDict[str, None] = OrderedDict()
         self._recent_fills_cache: dict[TradeId, int] = {}  # TradeId -> timestamp_ns (TTL cache)
         self._inferred_fill_ts: dict[ClientOrderId, int] = {}
         self._fill_application_audit: dict[ClientOrderId, list[tuple[TradeId, str, int]]] = {}
@@ -294,10 +269,6 @@ class LiveExecutionEngine(ExecutionEngine):
         self._msgbus.register(
             endpoint="ExecEngine.generate_position_report",
             handler=self.generate_position_report,
-        )
-        self._msgbus.register(
-            endpoint="ExecEngine.generate_position_readiness",
-            handler=self.generate_position_readiness,
         )
 
     @property
@@ -1843,200 +1814,6 @@ class LiveExecutionEngine(ExecutionEngine):
         self._log.debug(f"Received {command!r}")
         self._loop.create_task(self._generate_and_publish_position_report(command))
 
-    def generate_position_readiness(self, command: GeneratePositionReadiness) -> None:
-        """
-        Publish one terminal envelope, deduplicated within bounded retention.
-
-        Request IDs remain tombstoned in insertion order until the bounded core-owned
-        registry reaches capacity. The oldest tombstone is then evicted, making that
-        ID eligible for a new terminal request while bounding process memory. This is
-        duplicate-suppression QoS only: unique request IDs, exact consumer correlation,
-        and monotonic generations remain the safety boundary.
-        """
-        self._log.debug(f"Received {command!r}")
-        if command.request_id in self._position_readiness_terminal_tombstones:
-            return
-        task = self._loop.create_task(self._request_and_publish_position_readiness(command))
-        task.add_done_callback(
-            lambda task: self._publish_cancelled_position_readiness_if_needed(task, command),
-        )
-
-    def _record_position_readiness_terminal_tombstone(self, request_id: str) -> None:
-        """Retain a request ID exactly once for the configured bounded window."""
-        tombstones = self._position_readiness_terminal_tombstones
-        tombstones[request_id] = None
-        while len(tombstones) > self._position_readiness_terminal_tombstone_limit:
-            tombstones.popitem(last=False)
-
-    async def _request_and_publish_position_readiness(
-        self,
-        command: GeneratePositionReadiness,
-    ) -> None:
-        envelope = await self.request_position_readiness(command)
-        self._publish_position_readiness_terminal(command, envelope)
-
-    def _publish_position_readiness_terminal(
-        self,
-        command: GeneratePositionReadiness,
-        envelope: PositionReadinessEnvelope,
-    ) -> None:
-        if command.request_id in self._position_readiness_terminal_tombstones:
-            return
-        self._msgbus.publish(
-            topic=f"reports.position_readiness.{command.client_id}",
-            msg=envelope,
-        )
-        self._record_position_readiness_terminal_tombstone(command.request_id)
-
-    def _publish_cancelled_position_readiness_if_needed(
-        self,
-        task: asyncio.Task[None],
-        command: GeneratePositionReadiness,
-    ) -> None:
-        if not task.cancelled():
-            return
-
-        generation = self._next_position_readiness_generation()
-        self._publish_position_readiness_terminal(
-            command,
-            self._position_readiness_terminal(
-                request=self._position_readiness_request(command, generation),
-                outcome=PositionReadinessOutcome.CANCELLED,
-                detail="position readiness publication task cancelled",
-            ),
-        )
-
-    async def request_position_readiness(
-        self,
-        command: GeneratePositionReadiness,
-        timeout_secs: float = 5.0,
-    ) -> PositionReadinessEnvelope:
-        """
-        Return one terminal, account-pinned readiness envelope for ``command``.
-
-        Callers provide correlation and scope, never the generation. Concurrent
-        equivalent queries share one venue call while each gets its own terminal
-        envelope correlated to its request ID.
-        """
-        key = (command.client_id, command.account_id, command.instrument_id)
-        self._evict_completed_position_readiness_flights()
-        task = self._position_readiness_flights.get(key)
-        if task is None:
-            generation = self._next_position_readiness_generation()
-            request = self._position_readiness_request(command, generation)
-            if len(self._position_readiness_flights) >= self._position_readiness_registry_limit:
-                return self._position_readiness_terminal(
-                    request=request,
-                    outcome=PositionReadinessOutcome.FAILED,
-                    detail="position readiness registry capacity exhausted",
-                )
-            task = self._loop.create_task(
-                self._run_position_readiness(key, request, timeout_secs),
-            )
-            self._position_readiness_flights[key] = task
-            self._position_readiness_flight_generations[key] = generation
-        else:
-            generation = self._position_readiness_flight_generations[key]
-
-        try:
-            shared = await asyncio.shield(task)
-        except asyncio.CancelledError:
-            return self._position_readiness_terminal(
-                request=self._position_readiness_request(command, generation),
-                outcome=PositionReadinessOutcome.CANCELLED,
-                detail="caller cancelled position readiness request",
-            )
-
-        return replace(
-            shared,
-            request=self._position_readiness_request(command, shared.request.generation),
-        )
-
-    def _next_position_readiness_generation(self) -> int:
-        """Allocate a strictly increasing process-wide generation."""
-        return next(_POSITION_READINESS_GENERATIONS)
-
-    def _position_readiness_request(
-        self,
-        command: GeneratePositionReadiness,
-        generation: int,
-    ) -> PositionReadinessRequest:
-        return PositionReadinessRequest(
-            client_id=command.client_id,
-            account_id=command.account_id,
-            instrument_id=command.instrument_id,
-            request_id=command.request_id,
-            generation=generation,
-        )
-
-    async def _run_position_readiness(
-        self,
-        key: tuple[ClientId, AccountId, InstrumentId],
-        request: PositionReadinessRequest,
-        timeout_secs: float,
-    ) -> PositionReadinessEnvelope:
-        try:
-            client = self._clients.get(request.client_id)
-            if client is None:
-                return self._position_readiness_terminal(
-                    request=request,
-                    outcome=PositionReadinessOutcome.FAILED,
-                    detail="execution client was not registered",
-                )
-            envelope = await asyncio.wait_for(
-                client.generate_position_readiness(request),
-                timeout=timeout_secs,
-            )
-            if envelope.request != request:
-                return self._position_readiness_terminal(
-                    request=request,
-                    outcome=PositionReadinessOutcome.LATE_RESPONSE,
-                    detail="client returned a mismatched readiness envelope",
-                )
-            return envelope
-        except TimeoutError:
-            return self._position_readiness_terminal(
-                request=request,
-                outcome=PositionReadinessOutcome.TIMEOUT,
-                detail="position readiness request timed out",
-            )
-        except Exception as exc:
-            self._log.exception("Position readiness request failed", exc)
-            return self._position_readiness_terminal(
-                request=request,
-                outcome=PositionReadinessOutcome.FAILED,
-                detail="position_readiness_request_failed",
-            )
-        finally:
-            current = self._position_readiness_flights.get(key)
-            if current is asyncio.current_task():
-                self._position_readiness_flights.pop(key, None)
-                self._position_readiness_flight_generations.pop(key, None)
-
-    def _position_readiness_terminal(
-        self,
-        *,
-        request: PositionReadinessRequest,
-        outcome: PositionReadinessOutcome,
-        detail: str,
-    ) -> PositionReadinessEnvelope:
-        return PositionReadinessEnvelope(
-            request=request,
-            outcome=outcome,
-            health=PositionReadinessHealth.DEGRADED,
-            position_mode="UNKNOWN",
-            mode_source_timestamp_ns=None,
-            mode_source_generation=None,
-            completed_at_ns=self._clock.timestamp_ns(),
-            detail=detail,
-        )
-
-    def _evict_completed_position_readiness_flights(self) -> None:
-        for key, task in tuple(self._position_readiness_flights.items()):
-            if task.done():
-                self._position_readiness_flights.pop(key, None)
-                self._position_readiness_flight_generations.pop(key, None)
-
     async def _generate_and_publish_position_report(
         self,
         command: GeneratePositionStatusReports,
@@ -3334,12 +3111,6 @@ class LiveExecutionEngine(ExecutionEngine):
         if self._is_shutting_down:
             return True  # Skip reconciliation during shutdown
 
-        try:
-            self._validate_external_order_claim_identity(report)
-        except _ExternalOrderClaimRecoveryRequired as exc:
-            self._log.error(str(exc))
-            return False
-
         client_order_id = self._resolve_client_order_id(report)
 
         # Reset retry count
@@ -3347,13 +3118,6 @@ class LiveExecutionEngine(ExecutionEngine):
 
         self._log.debug(f"Reconciling order for {client_order_id!r}", LogColor.MAGENTA)
         order: Order = self._cache.order(client_order_id)
-
-        if order is not None:
-            try:
-                self._validate_cached_external_order_claim_owner(report, order)
-            except _ExternalOrderClaimRecoveryRequired as exc:
-                self._log.error(str(exc))
-                return False
 
         if order is None:
             instrument = self._cache.instrument(report.instrument_id)
@@ -3364,11 +3128,7 @@ class LiveExecutionEngine(ExecutionEngine):
                 )
                 return True  # Filtered instrument not loaded
 
-            try:
-                order = self._generate_order(report, is_external)
-            except _ExternalOrderClaimRecoveryRequired as exc:
-                self._log.error(str(exc))
-                return False
+            order = self._generate_order(report, is_external)
 
             if order is None:
                 # External order dropped
@@ -3799,50 +3559,6 @@ class LiveExecutionEngine(ExecutionEngine):
 
     # -- ORDER AND EVENTS GENERATION ---------------------------------------------------------------
 
-    def _validate_external_order_claim_identity(self, report: OrderStatusReport) -> None:
-        if not self.has_external_order_claims_exact(report.instrument_id):
-            return
-
-        venue_position_id = report.venue_position_id
-        canonical_long = f"{report.instrument_id}-LONG"
-        canonical_short = f"{report.instrument_id}-SHORT"
-        if venue_position_id is None:
-            if self.get_external_order_claim(report.instrument_id) is not None:
-                return
-            raise _ExternalOrderClaimRecoveryRequired(
-                f"Cannot reconcile external order {report.client_order_id} for "
-                f"{report.instrument_id}: exact claims exist but venue position side "
-                f"{venue_position_id!r} is missing or contradictory; recovery is required",
-            )
-        if venue_position_id.value not in (
-            canonical_long,
-            canonical_short,
-        ):
-            raise _ExternalOrderClaimRecoveryRequired(
-                f"Cannot reconcile external order {report.client_order_id} for "
-                f"{report.instrument_id}: exact claims exist but venue position side "
-                f"{venue_position_id!r} is missing or contradictory; recovery is required",
-            )
-
-    def _validate_cached_external_order_claim_owner(
-        self,
-        report: OrderStatusReport,
-        order: Order,
-    ) -> None:
-        if not self.has_external_order_claims_exact(report.instrument_id):
-            return
-
-        strategy_id = self.get_external_order_claim(
-            report.instrument_id,
-            report.venue_position_id,
-        )
-        if strategy_id is not None and strategy_id != order.strategy_id:
-            raise _ExternalOrderClaimRecoveryRequired(
-                f"Cannot reconcile cached external order {order.client_order_id} for "
-                f"{report.instrument_id}: exact claim owner {strategy_id} differs from "
-                f"cached strategy {order.strategy_id}; recovery is required",
-            )
-
     def _generate_order(
         self,
         report: OrderStatusReport,
@@ -3882,12 +3598,7 @@ class LiveExecutionEngine(ExecutionEngine):
 
         # Check if any strategy has claimed external orders for this instrument
         # This allows strategies to resume managing existing orders on restart
-        self._validate_external_order_claim_identity(report)
-
-        strategy_id = self.get_external_order_claim(
-            report.instrument_id,
-            report.venue_position_id,
-        )
+        strategy_id = self.get_external_order_claim(report.instrument_id)
 
         if strategy_id is None:
             # All unclaimed reconciliation uses EXTERNAL strategy ID

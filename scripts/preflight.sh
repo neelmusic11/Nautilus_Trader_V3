@@ -13,76 +13,6 @@ chk()  { echo -e "${GRN}[ ok ]${RST} $*"; PASS=$((PASS+1)); }
 warn() { echo -e "${YEL}[warn]${RST} $*"; WARN=$((WARN+1)); }
 fail() { echo -e "${RED}[FAIL]${RST} $*"; FAIL=$((FAIL+1)); }
 
-validate_strategy_accounting_runner_envs() {
-  local expected_accounting_mode=$1
-  local expected_reservation_mode=$2
-  shift 2
-  "$@" config --format json | python3 -c '
-# BEGIN_STRATEGY_ACCOUNTING_COMPOSE_VALIDATOR
-import json
-import sys
-
-
-def as_mapping(value):
-    if isinstance(value, dict):
-        return value
-    if isinstance(value, list):
-        result = {}
-        for item in value:
-            if isinstance(item, str) and "=" in item:
-                key, resolved = item.split("=", 1)
-                result[key] = resolved
-        return result
-    return {}
-
-
-expected_accounting = sys.argv[1]
-expected_reservation = sys.argv[2]
-if expected_accounting not in {"off", "shadow", "display"}:
-    print("STRATEGY_ACCOUNTING_MODE expectation is invalid", file=sys.stderr)
-    raise SystemExit(1)
-if expected_reservation not in {"off", "observe", "enforce"}:
-    print("CAPITAL_RESERVATION_MODE expectation is invalid", file=sys.stderr)
-    raise SystemExit(1)
-try:
-    model = json.load(sys.stdin)
-except json.JSONDecodeError:
-    print("unable to parse rendered Compose model", file=sys.stderr)
-    raise SystemExit(1)
-runner_services = []
-for name, service in model.get("services", {}).items():
-    labels = as_mapping(service.get("labels", {}))
-    image = str(service.get("image", ""))
-    if "nautilus.strategy_id" in labels or "nt-v3-nautilus-runner" in image:
-        runner_services.append((name, as_mapping(service.get("environment", {}))))
-
-if not runner_services:
-    print("no runnable strategy service found in rendered Compose model", file=sys.stderr)
-    raise SystemExit(1)
-
-invalid = []
-for name, environment in runner_services:
-    actual_accounting = environment.get("STRATEGY_ACCOUNTING_MODE")
-    actual_reservation = environment.get("CAPITAL_RESERVATION_MODE")
-    if (
-        actual_accounting not in {"off", "shadow", "display"}
-        or actual_reservation not in {"off", "observe", "enforce"}
-        or actual_accounting != expected_accounting
-        or actual_reservation != expected_reservation
-    ):
-        invalid.append(name)
-
-if invalid:
-    print(
-        "rendered runner service has missing/empty/invalid STRATEGY_ACCOUNTING_MODE or CAPITAL_RESERVATION_MODE: "
-        + ", ".join(sorted(invalid)),
-        file=sys.stderr,
-    )
-    raise SystemExit(1)
-# END_STRATEGY_ACCOUNTING_COMPOSE_VALIDATOR
-' "$expected_accounting_mode" "$expected_reservation_mode"
-}
-
 echo -e "${BLU}NT-V3 preflight${RST}"
 echo ""
 
@@ -143,45 +73,6 @@ SECRETS=(
   pg_marketdata_dsn
   trading_ops_dsn
 )
-ACCOUNTING_MODE="${ACCOUNTING_MODE:-off}"
-STRATEGY_ACCOUNTING_MODE="${STRATEGY_ACCOUNTING_MODE-off}"
-CAPITAL_RESERVATION_MODE="${CAPITAL_RESERVATION_MODE-off}"
-if [[ -z "${RISK_TIMEZONE:-}" ]]; then
-  fail "RISK_TIMEZONE is required; rerun ./scripts/init-secrets.sh"
-elif ! python3 - "${RISK_TIMEZONE}" <<'PY'
-import sys
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-try:
-    ZoneInfo(sys.argv[1])
-except (ZoneInfoNotFoundError, ValueError):
-    raise SystemExit(1)
-PY
-then
-  fail "RISK_TIMEZONE=${RISK_TIMEZONE} is an invalid IANA timezone"
-else
-  chk "RISK_TIMEZONE=${RISK_TIMEZONE} is a valid IANA timezone"
-  SERVER_RISK_TIMEZONE="$(./scripts/init-secrets.sh --detect-risk-timezone)"
-  if [[ "${SERVER_RISK_TIMEZONE}" != "${RISK_TIMEZONE}" ]]; then
-    warn "Persisted RISK_TIMEZONE=${RISK_TIMEZONE} differs from server timezone ${SERVER_RISK_TIMEZONE}; the persisted risk day remains unchanged"
-  fi
-fi
-case "$ACCOUNTING_MODE" in
-  off|observe|display) ;;
-  *) fail "ACCOUNTING_MODE=${ACCOUNTING_MODE} is invalid (expected off|observe|display)" ;;
-esac
-case "$STRATEGY_ACCOUNTING_MODE" in
-  off|shadow|display) ;;
-  *) fail "STRATEGY_ACCOUNTING_MODE=${STRATEGY_ACCOUNTING_MODE} is invalid (expected off|shadow|display)" ;;
-esac
-case "$CAPITAL_RESERVATION_MODE" in
-  off|observe|enforce) ;;
-  *) fail "CAPITAL_RESERVATION_MODE=${CAPITAL_RESERVATION_MODE} is invalid (expected off|observe|enforce)" ;;
-esac
-if [[ "$ACCOUNTING_MODE" != "off" ]]; then
-  SECRETS+=(accounting_dsn accounting_manager_dsn "binance_${ACCOUNTING_BINANCE_MODE:-demo}_api_key" "binance_${ACCOUNTING_BINANCE_MODE:-demo}_api_secret")
-  [[ -n "${ACCOUNTING_ACCOUNT_NAMESPACE:-}" ]] \
-    || fail "ACCOUNTING_ACCOUNT_NAMESPACE is required when ACCOUNTING_MODE=${ACCOUNTING_MODE}"
-fi
 SECRETS_DIR="$REPO_ROOT/secrets"
 if [[ ! -d "$SECRETS_DIR" ]]; then
   fail "secrets/ directory missing — run ./scripts/init-secrets.sh"
@@ -200,23 +91,11 @@ fi
 # Without this, start.sh succeeds but no trading occurs (silent failure mode).
 echo ""
 echo "── Strategy plugins ──"
-source "$REPO_ROOT/scripts/lib/_overlay_args.sh"
-RUNNER_OVERLAYS=()
-collect_overlay_names RUNNER_OVERLAYS
-RUNNER_COMPOSE_ARGS=(-f docker-compose.yml)
-collect_overlay_args RUNNER_COMPOSE_ARGS
-overlay_count=${#RUNNER_OVERLAYS[@]}
+overlay_count=$(find strategies.d -maxdepth 1 -name '*.yml' -not -name '*.example' 2>/dev/null | wc -l | tr -d ' ')
 if [[ "$overlay_count" -eq 0 ]]; then
   warn "No strategy overlays found in strategies.d/*.yml — platform will run with zero strategies. Copy strategies.d/_TEMPLATE_DO_NOT_RUN.yml.example to <name>.yml to add one."
 else
   chk "$overlay_count strategy overlay(s) found in strategies.d/"
-  if validate_strategy_accounting_runner_envs \
-    "$STRATEGY_ACCOUNTING_MODE" "$CAPITAL_RESERVATION_MODE" \
-    docker compose "${RUNNER_COMPOSE_ARGS[@]}"; then
-    chk "rendered runner environments set STRATEGY_ACCOUNTING_MODE=${STRATEGY_ACCOUNTING_MODE} and CAPITAL_RESERVATION_MODE=${CAPITAL_RESERVATION_MODE}"
-  else
-    fail "rendered runner environments must explicitly receive STRATEGY_ACCOUNTING_MODE=${STRATEGY_ACCOUNTING_MODE} and CAPITAL_RESERVATION_MODE=${CAPITAL_RESERVATION_MODE}"
-  fi
   if [[ -z "${STRATEGIES_DIR:-}" ]]; then
     fail "STRATEGIES_DIR not set in .env — overlays will fail to mount strategy code. Set STRATEGIES_DIR=<absolute host path to your strategy code repo> in .env."
   elif [[ "${STRATEGIES_DIR}" != /* ]]; then

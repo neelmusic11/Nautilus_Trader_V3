@@ -701,63 +701,6 @@
   // ===== Recon panel (expanded) =====
   function ReconPanel({ onAction }){
     const recon = NTStore.systemHealth.recon;
-    const accountingPool = NTStore.account && NTStore.account.pool;
-    const accountingResetPoolId = accountingPool && accountingPool.id;
-    const accountingRecon = NTStore.accountingReconciliation;
-    const capitalSummary = NTStore.capitalSummary || {};
-    const strategyAccounting = capitalSummary.strategy_accounting || {};
-    const reservationHealth = strategyAccounting.reservation_health || null;
-    const capitalPoolId = reservationHealth && reservationHealth.pool_id;
-    const capitalPanelPoolId = capitalPoolId || accountingResetPoolId
-      || (strategyAccounting.pool && strategyAccounting.pool.key);
-    const reservationMode = ["off","observe","enforce"].includes(String(strategyAccounting.reservation_mode || "off").toLowerCase())
-      ? String(strategyAccounting.reservation_mode || "off").toLowerCase() : "off";
-    const accountingFresh = !!(window.NTData && NTData._capitalSummaryIsFresh
-      && NTData._capitalSummaryIsFresh(capitalSummary));
-    const reservationHealthAsOf = Date.parse(reservationHealth && reservationHealth.source_fresh_at || "");
-    const reservationMaxAgeSeconds = Number(strategyAccounting.display_max_age_seconds);
-    const reservationHealthAgeMs = Date.now() - reservationHealthAsOf;
-    const reservationStrategiesValid = !!reservationHealth
-      && Array.isArray(reservationHealth.strategies);
-    const reservationHealthFresh = !!reservationHealth
-      && reservationStrategiesValid
-      && Number.isFinite(reservationHealthAsOf)
-      && Number.isInteger(reservationMaxAgeSeconds)
-      && reservationMaxAgeSeconds >= 1 && reservationMaxAgeSeconds <= 30
-      && reservationHealthAgeMs >= -1000
-      && reservationHealthAgeMs <= reservationMaxAgeSeconds * 1000;
-    const capitalRows = reservationStrategiesValid
-      ? reservationHealth.strategies : [];
-    const exactMaxDeployable = value => /^(0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(
-      String(value == null ? "" : value)
-    );
-    const capitalRowsReady = capitalRows.length > 0 && capitalRows.every(row =>
-      row && row.block_reason == null && exactMaxDeployable(row.max_deployable)
-    );
-    const capitalOperationsReady = accountingFresh
-      && !!capitalPoolId
-      && reservationHealthFresh
-      && !reservationHealth.block_reason
-      && capitalRowsReady;
-    const recoveryActionsReady = capitalOperationsReady && reservationMode === "enforce";
-    const reservationRows = capitalRows.reduce((rows, strategy) => rows.concat(
-      (Array.isArray(strategy.reservations) ? strategy.reservations : []).map(reservation =>
-        Object.assign({strategy_id:strategy.strategy_id}, reservation)
-      )
-    ), []);
-    const fixed3 = value => {
-      const match = /^(0|[1-9][0-9]*)(?:\.([0-9]+))?$/.exec(String(value == null ? "" : value));
-      if (!match) return "";
-      const fraction = (match[2] || "").padEnd(3, "0");
-      if (/[^0]/.test(fraction.slice(3))) return "";
-      return match[1]+"."+fraction.slice(0,3);
-    };
-    useEffect(()=>{
-      if (!accountingResetPoolId || !window.NTBus || !NTBus.refreshAccountingReconciliation) return;
-      NTBus.refreshAccountingReconciliation(accountingResetPoolId).catch(function(error){
-        NTBus.toast("Accounting reconciliation unavailable", String(error && error.message || error), "warn");
-      });
-    },[accountingResetPoolId]);
     const perStrat = NTStore.strategies.map(s => ({
       code: s.code, name: s.name, r: s.reconcile
     }));
@@ -770,103 +713,6 @@
         <div className="hl-cell"><div className="h-l">Conflicts</div><div className="h-v" style={{color: recon.conflicts>0?"var(--warn)":"var(--pos)"}}>{recon.conflicts}</div><div className="h-s">drift &gt; tolerance</div></div>
         <div className="hl-cell"><div className="h-l">State</div><div className="h-v" style={{textTransform:"capitalize"}}>{recon.state}</div><div className="h-s">{recon.detail}</div></div>
       </div>
-
-      {accountingResetPoolId && <div data-testid="accounting-reset-controls" style={{border:"1px solid var(--line)",background:"var(--bg-2)",marginTop:14,padding:14}}>
-        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap"}}>
-          <div>
-            <div className="uc dim mb">Accounting pool reset · explicit signed proof</div>
-            <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
-              <span className="chip info">{accountingRecon ? accountingRecon.status : "LOADING"}</span>
-              {accountingRecon && accountingRecon.epoch_state && <span className="chip pos">{accountingRecon.epoch_state}</span>}
-              <span className="mono dim" style={{fontSize:11}}>{accountingResetPoolId}</span>
-            </div>
-            <div className="dim" style={{fontSize:11,marginTop:6}}>
-              {accountingRecon && accountingRecon.entry_authorization_enabled
-                ? "Entry authorization enabled"
-                : "Entries remain blocked until an independent authorization step"}
-            </div>
-          </div>
-          <button className="btn danger" onClick={()=>onAction({
-            title:"Fetch signed reset preview",
-            scope:"Accounting pool · "+accountingResetPoolId,
-            severity:"med",
-            description:"Fetch fresh signed Binance account, position, and open-order evidence. This step does not mutate an epoch.",
-            effects:["Require fresh, flat, orderless signed evidence","Create a short-lived immutable preview","Write an operator audit record"],
-            confirmLabel:"Fetch signed preview",
-            _accountingAction:"preview",
-            _accountingPoolId:accountingResetPoolId,
-            _accountingReason:"operator-requested reset",
-          })}>Preview accounting reset</button>
-        </div>
-      </div>}
-
-      {capitalPanelPoolId && <div data-testid="capital-adjustment-controls" style={{border:"1px solid var(--line)",background:"var(--bg-2)",marginTop:14,padding:14}}>
-        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap"}}>
-          <div>
-            <div className="uc dim mb">Fixed-capital operations · complete absolute targets</div>
-            <div className="dim" style={{fontSize:11,maxWidth:760}}>
-              Deposits and withdrawals remain HOUSE cash movements. A strategy reduction can Prepare HOUSE capital; the actual manual external withdrawal appears only after signed venue ingestion.
-            </div>
-          </div>
-          <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
-          <span className={"chip "+(reservationMode === "enforce" ? "pos" : "info")}>RESERVATION {reservationMode.toUpperCase()}</span>
-          <button className="btn primary" disabled={!capitalOperationsReady} onClick={()=>onAction({
-            title:"Preview fixed-capital adjustment",
-            scope:"Accounting pool · "+capitalPanelPoolId,
-            severity:"med",
-            description:"Submit one complete absolute target-realized-wallet vector. This preview is immutable, short-lived, and does not write capital transfers.",
-            inputs:[{
-              key:"reason",kind:"text",label:"Required reason",default:"",required:true,mono:false,
-              placeholder:"Operational reason for this capital adjustment",
-            }].concat(capitalRows.map(row=>({
-              key:"target:"+row.strategy_id,kind:"text",label:row.strategy_id+" target realized wallet",
-              testId:"capital-target-"+row.strategy_id,
-              default:fixed3(row.realized_wallet),required:true,pattern:"^(?:0|[1-9][0-9]*)\\.[0-9]{3}$",
-              placeholder:"0.000",
-            }))),
-            effects:["Validate the complete sorted strategy vector","Preview exact deltas and resulting HOUSE capital","No raw delta write or external withdrawal"],
-            confirmLabel:"Create preview",
-            _capitalAdjustmentAction:"preview",
-            _accountingPoolId:capitalPoolId,
-            _capitalAdjustmentStrategyIds:capitalRows.map(row=>row.strategy_id).sort(),
-          })}>Preview capital targets</button>
-          </div>
-        </div>
-        {!reservationHealthFresh && <div className="chip neg" style={{marginTop:10}}>Reservation health unavailable</div>}
-        {reservationHealth && reservationHealth.block_reason && <div className="chip neg" style={{marginTop:10}}>BLOCKED · {reservationHealth.block_reason}</div>}
-        <div style={{overflow:"auto",marginTop:12}}>
-          <table className="row-tbl">
-            <thead><tr><th>Strategy</th><th className="r">Fixed opening</th><th className="r">Net contributed</th><th className="r">Trading contribution</th><th className="r">Realized wallet</th><th className="r">Downside uPnL</th><th className="r">Held</th><th className="r">Committed</th><th className="r">Max deployable</th></tr></thead>
-            <tbody>{capitalRows.length ? capitalRows.map(row=><tr key={row.strategy_id}>
-              <td className="mono">{row.strategy_id}</td>
-              <td className="r mono">{row.opening_allocation == null ? "—" : row.opening_allocation}</td>
-              <td className="r mono">{row.net_contributed_capital == null ? "—" : row.net_contributed_capital}</td>
-              <td className="r mono">{row.trading_contribution == null ? "—" : row.trading_contribution}</td>
-              <td className="r mono">{row.realized_wallet == null ? "—" : row.realized_wallet}</td>
-              <td className="r mono">{row.downside_unrealized_pnl == null ? "—" : row.downside_unrealized_pnl}</td>
-              <td className="r mono">{row.held == null ? "—" : row.held}</td>
-              <td className="r mono">{row.committed == null ? "—" : row.committed}</td>
-              <td className="r mono">{row.max_deployable == null ? "—" : row.max_deployable}</td>
-            </tr>) : <tr><td colSpan="9" className="dim" style={{padding:12}}>Bounded reservation health is unavailable.</td></tr>}</tbody>
-          </table>
-        </div>
-        <div data-testid="reservation-health" style={{marginTop:12}}>
-          <div className="uc dim mb">Reservation health</div>
-          {reservationRows.length ? reservationRows.map(reservation=><div key={reservation.reservation_id} style={{borderTop:"1px solid var(--line)",padding:"8px 0",display:"flex",justifyContent:"space-between",gap:10,alignItems:"center",flexWrap:"wrap"}}>
-            <div className="mono" style={{fontSize:11}}>{reservation.strategy_id} · {reservation.reservation_id} · {reservation.state || "UNKNOWN"}</div>
-            {reservation.orphan_recovery_candidate === true && recoveryActionsReady
-              ? <button className="ibtn warn" onClick={()=>onAction({
-                  title:"Recover proven orphan reservation",scope:reservation.strategy_id+" · "+reservation.reservation_id,severity:"high",
-                  description:"The database will re-prove terminal/no-fill orphan state under locks and append the audit record atomically.",
-                  inputs:[{key:"reason",kind:"text",label:"Required recovery reason",default:"",required:true,mono:false}],
-                  effects:["Re-prove the orphan invariant","Release only this reservation","Append one atomic audit event"],
-                  confirmWord:"RECOVER",confirmLabel:"Recover reservation",
-                  _reservationRecoveryAction:true,_accountingPoolId:capitalPoolId,_capitalReservationId:reservation.reservation_id,
-                })}>Recover proven orphan</button>
-              : <span className="chip info">{reservation.orphan_recovery_candidate === true && reservationMode !== "enforce" ? "RECOVERY REQUIRES ENFORCE" : "RECOVERY BLOCKED"}</span>}
-          </div>) : <div className="dim" style={{fontSize:11}}>No active or recoverable reservations.</div>}
-        </div>
-      </div>}
 
       <div style={{display:"grid",gridTemplateColumns:"2fr 1fr",gap:0,border:"1px solid var(--line)",background:"var(--bg-2)",marginTop:14}}>
         <div style={{padding:0,borderRight:"1px solid var(--line)"}}>
@@ -1355,53 +1201,26 @@
   // ===== Account report (balances) =====
   function AccountReport(){
     const a = NTStore.account;
-    const authoritative = a.displayAuthoritative === true;
-    const state = String(a.status || "missing");
-    const states = {
-      fresh: {label:"FRESH", tone:"pos", detail:"Binance signed account observation"},
-      stale: {label:"STALE", tone:"warn", detail:"Last observation exceeded the freshness limit"},
-      reconstructing: {label:"RECONSTRUCTING", tone:"warn", detail:"Active epoch is rebuilding from venue evidence"},
-      missing: {label:"MISSING", tone:"neg", detail:"No signed account observation is available"},
-      invalid_mode: {label:"INVALID MODE", tone:"neg", detail:"Futures Single-Asset Mode could not be proven"},
-    };
-    const stateView = states[state] || states.missing;
-    const money = v => v != null ? NTDecimal.usd(v, 2) : "—";
-    const negative = v => v != null && NTDecimal.isNegative(v);
-    const epoch = a.epoch || {};
     return (<>
-      <div data-testid="account-authority-state" style={{border:"1px solid var(--line)",background:"var(--bg-2)",padding:"10px 14px",marginBottom:12,display:"flex",justifyContent:"space-between",gap:16,alignItems:"center"}}>
-        <div>
-          <span className={"chip "+stateView.tone} style={{marginRight:8}}>{stateView.label}</span>
-          <b>Binance Futures USDT account</b>
-          <div className="dim" style={{fontSize:11,marginTop:4}}>{stateView.detail}</div>
-        </div>
-        <div className="mono dim" style={{fontSize:10,textAlign:"right"}}>
-          <div>source {a.source || "binance_futures_signed_account"}</div>
-          <div>epoch {epoch.id || "none"} · event {a.sourceEventTime ? $fmt.ago(Date.parse(a.sourceEventTime)) : "unknown"} · fetched {a.fetchedAt ? $fmt.ago(Date.parse(a.fetchedAt)) : "unknown"}</div>
-        </div>
-      </div>
       <div className="hl-grid">
-        <div className="hl-cell" data-testid="account-wallet-balance"><div className="h-l">Wallet balance</div><div className="h-v">{authoritative ? money(a.total) : "—"}</div><div className="h-s">{authoritative && a.asOf ? "as of "+$fmt.ago(a.asOf) : stateView.label.toLowerCase()}</div></div>
-        <div className="hl-cell"><div className="h-l">Available</div><div className="h-v">{authoritative ? money(a.free) : "—"}</div><div className="h-s">{authoritative ? "signed account value" : "authoritative value unavailable"}</div></div>
-        <div className="hl-cell"><div className="h-l">Realized · active epoch</div><div className="h-v" style={{color:authoritative && negative(a.realizedPnl)?"var(--neg)":"var(--text)"}}>{authoritative ? money(a.realizedPnl) : "—"}</div><div className="h-s">realized PnL + funding + commission</div></div>
-        <div className="hl-cell"><div className="h-l">Unrealized</div><div className="h-v" style={{color:authoritative && negative(a.unrealizedPnl)?"var(--neg)":"var(--text)"}}>{authoritative ? money(a.unrealizedPnl) : "—"}</div><div className="h-s">fresh signed observation only</div></div>
+        <div className="hl-cell"><div className="h-l">Total equity</div><div className="h-v">{$fmt.usd(a.total,0)}</div><div className="h-s">as of {$fmt.ago(a.asOf)}</div></div>
+        <div className="hl-cell"><div className="h-l">Free</div><div className="h-v">{$fmt.usd(a.free,0)}</div><div className="h-s">{a.total>0?((a.free/a.total)*100).toFixed(0)+"% of total":"—"}</div></div>
+        <div className="hl-cell"><div className="h-l">Used / held</div><div className="h-v">{$fmt.usd(a.used,0)}</div><div className="h-s">{a.total>0?((a.used/a.total)*100).toFixed(0)+"% of total":"—"}</div></div>
+        <div className="hl-cell"><div className="h-l">Margin ratio</div><div className="h-v" style={{color: a.marginRatio>0.5?"var(--warn)":"var(--text)"}}>{(a.marginRatio*100).toFixed(1)}%</div><div className="h-s">healthy &lt; 50%</div></div>
       </div>
 
-      <div className="sect">{authoritative ? "Authoritative asset balance" : "Diagnostic comparison"}</div>
+      <div className="sect">Asset balances</div>
       <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"hidden"}}>
-        {!authoritative && <div className="dim" style={{padding:"10px 14px",borderBottom:"1px solid var(--line)",fontSize:11}}>
-          legacy journal estimate — not account authority
-        </div>}
         <table className="row-tbl">
           <thead><tr><th>Asset</th><th className="r">Total</th><th className="r">Free</th><th className="r">Used</th><th className="r">USD value</th></tr></thead>
           <tbody>
             {a.balances.map((b,i)=>(
               <tr key={i}>
                 <td className="mono" style={{fontWeight:600}}>{b.asset}</td>
-                <td className="r mono">{b.total != null ? NTDecimal.number(b.total,4) : "—"}</td>
-                <td className="r mono">{b.free != null ? NTDecimal.number(b.free,4) : "—"}</td>
-                <td className="r mono">{b.used != null ? NTDecimal.number(b.used,4) : "—"}</td>
-                <td className="r mono">{NTDecimal.usd(b.usd != null ? b.usd : b.total,0)}</td>
+                <td className="r mono">{b.total.toLocaleString(undefined,{maximumFractionDigits:4})}</td>
+                <td className="r mono">{b.free.toLocaleString(undefined,{maximumFractionDigits:4})}</td>
+                <td className="r mono">{b.used.toLocaleString(undefined,{maximumFractionDigits:4})}</td>
+                <td className="r mono">{b.usd!=null ? $fmt.usd(b.usd,0) : $fmt.usd(b.total,0)}</td>
               </tr>
             ))}
           </tbody>
@@ -1556,220 +1375,6 @@
     </>);
   }
 
-  // ===== Task 19 · Reconciliation identity repair (Health page) =====
-  const IDENTITY_REPAIR_REQUIRED_CHECKS = Object.freeze([
-    "native_readiness",
-    "identity_mismatch",
-    "position_mode_matches",
-    "position_mode_source",
-    "opening_order_matches",
-    "direction_matches",
-    "quantity_matches",
-    "entry_price_matches",
-    "no_conflicting_candidate",
-    "freshness_validated_at_observation",
-  ]);
-  const IDENTITY_REPAIR_REQUIRED_SCOPE = Object.freeze([
-    "manager_strategy_id",
-    "nt_strategy_id",
-    "venue",
-    "account_id",
-    "position_mode",
-    "journal_position_mode_source",
-    "readiness_client_id",
-    "instrument_id",
-    "journal_cache_position_id",
-    "cache_position_id",
-    "reported_position_id",
-    "opening_client_order_id",
-    "direction",
-  ]);
-  function identityRepairEvidenceReady(row,detail){
-    if (!row || !detail || !detail.repair ||
-        detail.repair.repair_id !== row.repair_id ||
-        detail.repair.candidate_version !== row.candidate_version) return false;
-    if (row.command_eligible !== true || detail.repair.command_eligible !== true) return false;
-    for (const key of IDENTITY_REPAIR_REQUIRED_SCOPE) {
-      const detailValue = detail.repair[key];
-      if (typeof detailValue !== "string" || !detailValue || detailValue.trim() !== detailValue ||
-          detailValue !== row[key]) return false;
-    }
-    if (detail.repair.journal_position_mode_source !== "runner_config" ||
-        !["HEDGING","NETTING"].includes(detail.repair.position_mode) ||
-        !["LONG","SHORT"].includes(detail.repair.direction) ||
-        detail.repair.cache_position_id !== detail.repair.reported_position_id ||
-        detail.repair.journal_cache_position_id === detail.repair.cache_position_id) return false;
-    const checks = detail.repair.evidence_checks;
-    if (!checks || typeof checks !== "object" || Array.isArray(checks)) return false;
-    const keys = Object.keys(checks);
-    return keys.length === IDENTITY_REPAIR_REQUIRED_CHECKS.length &&
-      IDENTITY_REPAIR_REQUIRED_CHECKS.every(key =>
-        Object.prototype.hasOwnProperty.call(checks,key) && checks[key] === true
-      );
-  }
-  function IdentityRepairPanel({onAction}){
-    const store = NTStore.identityRepairs || {};
-    const rows = Array.isArray(store.rows) ? store.rows : [];
-    const [selected,setSelected] = useState(null);
-    const selectedId = selected ? selected.repairId : null;
-    const selectedVersion = selected ? selected.candidateVersion : null;
-    const revokeDetail = () => {
-      if (window.NTBus && NTBus.revokeIdentityRepairDetail) {
-        NTBus.revokeIdentityRepairDetail();
-      }
-    };
-    const detail = store.detail && store.detail.repair &&
-      store.detail.repair.repair_id === selectedId &&
-      store.detail.repair.candidate_version === selectedVersion ? store.detail : null;
-    const stateLabel = (row) => {
-      if (row.automated_decision === "hard_block" || row.scope_complete === false) return "Hard blocked";
-      if (row.command_status === "pending" || row.command_status === "processing") return "Fresh proof queued";
-      if (row.lifecycle_state === "repairing") return "Fresh proof queued";
-      if (row.verification_state === "manual_review_required") return "Manual review required";
-      if (row.lifecycle_state === "pending_verification") return "Pending verification";
-      if (row.lifecycle_state === "verification_failed") return "Verification failed";
-      if (row.lifecycle_state === "operator_repaired") return "Operator repaired";
-      if (row.lifecycle_state === "auto_repaired") return "Auto repaired";
-      return row.command_eligible ? "Needs decision" : String(row.lifecycle_state || "Unavailable");
-    };
-    const stateTone = (label) => {
-      if (label === "Operator repaired" || label === "Auto repaired") return "pos";
-      if (label === "Hard blocked" || label === "Verification failed") return "neg";
-      return "warn";
-    };
-    useEffect(() => () => revokeDetail(), []);
-    useEffect(() => {
-      if (selectedId === null) return;
-      const row = rows.find(item => item.repair_id === selectedId);
-      if (!row) {
-        revokeDetail();
-        setSelected(null);
-        return;
-      }
-      if (row.candidate_version !== selectedVersion) {
-        setSelected({repairId:row.repair_id,candidateVersion:row.candidate_version});
-        if (window.NTBus && NTBus.fetchIdentityRepairDetail) {
-          NTBus.fetchIdentityRepairDetail(row.repair_id,row.candidate_version).catch(function (e) {
-            NTBus.toast("Identity repair detail", (e && e.message) || "Unavailable", "neg");
-          });
-        }
-      }
-    }, [rows, selectedId, selectedVersion]);
-    const review = (row) => {
-      const same = selectedId === row.repair_id && selectedVersion === row.candidate_version;
-      if (same) {
-        revokeDetail();
-        setSelected(null);
-        return;
-      }
-      setSelected({repairId:row.repair_id,candidateVersion:row.candidate_version});
-      if (window.NTBus && NTBus.fetchIdentityRepairDetail) {
-        NTBus.fetchIdentityRepairDetail(row.repair_id,row.candidate_version).catch(function (e) {
-          NTBus.toast("Identity repair detail", (e && e.message) || "Unavailable", "neg");
-        });
-      }
-    };
-
-    return (
-      <section data-testid="identity-repair-panel" style={{marginTop:18}}>
-        <div className="sect" style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap"}}>
-          <span>Position identity repair <span className="dim" style={{fontWeight:400,textTransform:"none",letterSpacing:0,marginLeft:8,fontSize:11}}>exact account · mode · instrument · opening order</span></span>
-          <span className={"chip "+(store.autoEnqueueEnabled?"neg":"pos")} style={{fontSize:9}}>
-            {store.autoEnqueueEnabled ? "AUTO ENQUEUE ON · RELEASE BLOCKED" : "AUTO ENQUEUE OFF"}
-          </span>
-        </div>
-
-        {store.loading && <div className="dim" style={{padding:"16px 14px",border:"1px solid var(--line)"}}>Loading identity-repair candidates…</div>}
-        {store.available === false && <div role="alert" style={{padding:"14px",border:"1px solid var(--warn)",background:"var(--bg-2)"}}>
-          <div style={{fontWeight:600}}>Identity-repair capability unavailable</div>
-          <div className="dim" style={{fontSize:11,marginTop:4}}>No repair action is possible. Check the dedicated manager secret, role, and migration before retrying.</div>
-        </div>}
-        {store.available === true && rows.length === 0 && <div className="dim" style={{padding:"16px 14px",border:"1px solid var(--line)"}}>No identity mismatches need review.</div>}
-
-        {store.available === true && rows.length > 0 && <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflowX:"auto"}}>
-          <table className="row-tbl" style={{fontSize:11}}>
-            <thead><tr><th>Scope</th><th>Journal → native identity</th><th>Evidence</th><th>Status</th><th className="r">Operator action</th></tr></thead>
-            <tbody>
-              {rows.map(row => {
-                const label = stateLabel(row);
-                const reasons = Array.isArray(row.decision_reason_codes) ? row.decision_reason_codes : [];
-                const open = selectedId === row.repair_id && selectedVersion === row.candidate_version;
-                const evidenceReady = identityRepairEvidenceReady(row,detail);
-                return <React.Fragment key={row.repair_id}>
-                  <tr data-testid={"identity-repair-row-"+row.repair_id}>
-                    <td>
-                      <div style={{fontWeight:600}}>{row.manager_strategy_id || "—"}</div>
-                      <div className="mono dim" style={{fontSize:10}}>{[row.venue,row.account_id,row.position_mode].filter(Boolean).join(" · ")}</div>
-                      <div className="mono dim" style={{fontSize:10}}>{row.instrument_id || "—"} · {row.direction || "—"}</div>
-                    </td>
-                    <td className="mono" style={{fontSize:10}}>
-                      <div>{row.journal_cache_position_id || "—"}</div>
-                      <div style={{color:"var(--accent)"}}>→ {row.reported_position_id || row.cache_position_id || "—"}</div>
-                      <div className="dim">opening {row.opening_client_order_id || "—"}</div>
-                    </td>
-                    <td>
-                      <div>version <span className="mono">{row.candidate_version}</span> · seen {row.occurrence_count || 1}×</div>
-                      <div className="dim">qty {row.cache_quantity || "—"} / {row.reported_quantity || "—"}</div>
-                      <div style={{display:"flex",gap:4,flexWrap:"wrap",marginTop:4}}>
-                        {reasons.map(reason=><span key={reason} className="chip info" style={{fontSize:8}}>{String(reason).replaceAll("_"," ")}</span>)}
-                      </div>
-                    </td>
-                    <td><span className={"chip "+stateTone(label)} style={{fontSize:9}}>{label}</span></td>
-                    <td className="r">
-                      <div style={{display:"flex",gap:6,justifyContent:"flex-end",flexWrap:"wrap"}}>
-                        <button className="ibtn" onClick={()=>review(row)}>{open?"Hide":"Review"}</button>
-                        <button data-testid="identity-repair-confirm" className="ibtn warn"
-                          disabled={!row.command_eligible || store.autoEnqueueEnabled || !evidenceReady}
-                          onClick={()=>onAction({
-                            title:"Queue identity repair",
-                            scope:"Repair #"+row.repair_id+" · candidate version "+row.candidate_version,
-                            severity:"high",
-                            description:"Approve this displayed candidate version and queue a fresh Core readiness proof. The database will still reject stale or changed ownership evidence.",
-                            effects:["Record authenticated operator approval","Queue one idempotent command for candidate version "+row.candidate_version,"Acquire fresh raw-native proof","Commit only by database compare-and-swap","Run separate post-commit verification","This does not mark the position repaired"],
-                            confirmWord:"REPAIR "+row.repair_id,
-                            confirmLabel:"Queue fresh proof",
-                            _identityRepairId:row.repair_id,
-                            _identityRepairVersion:row.candidate_version,
-                          })}>Queue fresh proof</button>
-                      </div>
-                    </td>
-                  </tr>
-                  {open && <tr><td colSpan="5" style={{background:"var(--bg-3)",padding:12}}>
-                    {!detail && <span className="dim">Loading exact evidence and audit timeline…</span>}
-                    {detail && <div style={{display:"grid",gridTemplateColumns:"minmax(260px,1fr) minmax(260px,1fr)",gap:14}}>
-                      <div>
-                        <div className="uc dim" style={{fontSize:9,marginBottom:6}}>immutable identity</div>
-                        <div className="mono" style={{fontSize:10}}>manager StrategyId {detail.repair.manager_strategy_id || "—"}</div>
-                        <div className="mono" style={{fontSize:10}}>NT StrategyId {detail.repair.nt_strategy_id || "—"}</div>
-                        <div className="mono" style={{fontSize:10}}>mode source {detail.repair.journal_position_mode_source || "—"}</div>
-                        <div className="mono" style={{fontSize:10,marginTop:4}}>journal PositionId {detail.repair.journal_cache_position_id || "—"}</div>
-                        <div className="mono" style={{fontSize:10}}>current cache PositionId {detail.repair.cache_position_id || "—"}</div>
-                        <div className="mono" style={{fontSize:10,marginBottom:10}}>native reported PositionId {detail.repair.reported_position_id || "—"}</div>
-                        <div className="uc dim" style={{fontSize:9,marginBottom:6}}>cache / native / journal</div>
-                        <div className="mono" style={{fontSize:10}}>qty {detail.repair.cache_quantity || "—"} / {detail.repair.reported_quantity || "—"} / {detail.repair.journal_quantity || "—"}</div>
-                        <div className="mono" style={{fontSize:10}}>entry price {detail.repair.cache_entry_price || "—"} / {detail.repair.reported_entry_price || "—"} / {detail.repair.journal_entry_price || "—"}</div>
-                        <div className="mono dim" style={{fontSize:10,marginTop:4}}>native observed {detail.repair.reported_observed_at || "—"}</div>
-                        <div className="mono dim" style={{fontSize:10}}>receipt accepted {detail.repair.readiness_evidence_received_at || "—"}</div>
-                        <div className="mono dim" style={{fontSize:10,marginBottom:10}}>fresh when recorded {(detail.repair.evidence_checks || {}).freshness_validated_at_observation ? "pass" : "fail"} · journal revision {detail.repair.journal_identity_revision || "—"}</div>
-                        <div className="uc dim" style={{fontSize:9,marginBottom:6}}>Evidence checks</div>
-                        {Object.entries(detail.repair.evidence_checks || {}).map(([key,value])=><div key={key} style={{display:"flex",justifyContent:"space-between",gap:12,borderBottom:"1px solid var(--line)",padding:"3px 0"}}><span>{key.replaceAll("_"," ")}</span><span className={value?"pos":"neg"}>{value?"pass":"fail"}</span></div>)}
-                      </div>
-                      <div>
-                        <div className="uc dim" style={{fontSize:9,marginBottom:6}}>Audit timeline</div>
-                        {(detail.audit || []).slice(0,8).map(event=><div key={event.audit_id} style={{borderBottom:"1px solid var(--line)",padding:"4px 0"}}><span className="mono">{event.event_type}</span><span className="dim"> · {event.actor || "system"} · v{event.candidate_version || "—"}</span></div>)}
-                        {(!detail.audit || detail.audit.length===0) && <span className="dim">No audit events.</span>}
-                      </div>
-                    </div>}
-                  </td></tr>}
-                </React.Fragment>;
-              })}
-            </tbody>
-          </table>
-        </div>}
-      </section>
-    );
-  }
-
   // ===== P2-5 · Runbooks page (Logs & Reports → Runbooks sub-tab) =====
   function RunbooksPage(){
     const [open,setOpen] = useState(null);  // expanded RB code
@@ -1820,7 +1425,7 @@
   window.V3 = {
     SSEDot, CompStatesChips, SystemStatus,
     PerformanceTab, CommandsTab, MetadataTab, OrdersTab,
-    DataPipelineSection, ReconPanel, OrphanPanel, IdentityRepairPanel,
+    DataPipelineSection, ReconPanel, OrphanPanel,
     RunbooksPage,
     BellPopover, SessionChip,
     AuditLog, PositionsReport, AccountReport,

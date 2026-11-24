@@ -13,7 +13,6 @@
 #  limitations under the License.
 # -------------------------------------------------------------------------------------------------
 
-import msgspec
 import pytest
 
 from nautilus_trader.adapters.binance.common.enums import BinanceEnvironment
@@ -60,21 +59,6 @@ def test_exec_client_config_documentation_accuracy(default_exec_config):
     assert config.use_trade_lite is False
     assert config.treat_expired_as_canceled is False
     assert config.recv_window_ms == 5_000
-    assert config.capital_reservation_mode == "off"
-
-
-@pytest.mark.parametrize("mode", ["off", "observe", "enforce"])
-def test_exec_client_config_capital_reservation_mode_round_trips(mode):
-    config = BinanceExecClientConfig(capital_reservation_mode=mode)
-
-    restored = BinanceExecClientConfig.parse(config.json())
-
-    assert restored.capital_reservation_mode == mode
-
-
-def test_exec_client_config_rejects_invalid_capital_reservation_mode():
-    with pytest.raises((ValueError, msgspec.ValidationError), match="capital_reservation_mode"):
-        BinanceExecClientConfig(capital_reservation_mode="permissive")
 
 
 def test_data_client_config_with_valid_parameters():

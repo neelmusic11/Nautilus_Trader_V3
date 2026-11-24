@@ -236,18 +236,6 @@ def enqueue_command(
                 "SELECT state, version FROM strategy_terminal_kill_latch WHERE strategy_id=? FOR UPDATE",
                 (sid,),
             ).fetchone()
-            if latch is None:
-                db.execute(
-                    "INSERT INTO strategy_terminal_kill_latch "
-                    "(strategy_id,state,reason,source,latched_at,version) "
-                    "VALUES (?,'NOT_KILLED',?,'reactivation_baseline',?,1)",
-                    (
-                        sid,
-                        "initial trusted reactivation baseline",
-                        now_dt,
-                    ),
-                )
-                latch = ("NOT_KILLED", 1)
             if latch is not None:
                 state = str(latch["state"] if hasattr(latch, "keys") else latch[0]).strip()
                 version = latch["version"] if hasattr(latch, "keys") else latch[1]
@@ -453,7 +441,6 @@ def _sweep_no_consumer(db, now: float) -> int:
         """SELECT id, strategy_id, target_position_ids, acked_at
            FROM nui_commands
            WHERE status='processing'
-             AND lower(command) <> 'rebind_position_identity'
              AND lease_expires_ts IS NULL
              AND acked_at IS NOT NULL
              AND acked_at < ?""",
@@ -510,7 +497,6 @@ def _sweep_no_consumer(db, now: float) -> int:
                    next_action=?,
                    venue_raw=COALESCE(venue_raw, ?::jsonb)
                WHERE id=? AND status='processing'
-                 AND lower(command) <> 'rebind_position_identity'
                  AND lease_expires_ts IS NULL""",
             (now_dt, next_action, evidence, cmd_id),  # T-P2-05: timestamptz (completed_at)
         )
@@ -563,7 +549,6 @@ def _run_command_reaper() -> None:
                     (int(r[0]), str(r[1])) for r in db.execute(
                         """SELECT id, strategy_id FROM nui_commands
                            WHERE status='processing'
-                             AND lower(command) <> 'rebind_position_identity'
                              AND lease_expires_ts < ?
                              AND retry_count < ?""",
                         (now_dt, MAX_RETRIES),  # T-P2-05: timestamptz (lease_expires_ts <)
@@ -575,7 +560,6 @@ def _run_command_reaper() -> None:
                     int(r[0]) for r in db.execute(
                         """SELECT id FROM nui_commands
                            WHERE status='processing'
-                             AND lower(command) <> 'rebind_position_identity'
                              AND lease_expires_ts < ?
                              AND retry_count >= ?""",
                         (now_dt, MAX_RETRIES),  # T-P2-05: timestamptz (lease_expires_ts <)
@@ -588,7 +572,6 @@ def _run_command_reaper() -> None:
                        SET status='pending', retry_count=retry_count+1, acked_at=NULL,
                            lease_expires_ts=NULL, lease_id=NULL
                        WHERE status='processing'
-                         AND lower(command) <> 'rebind_position_identity'
                          AND lease_expires_ts < ?
                          AND retry_count < ?""",
                     (now_dt, MAX_RETRIES)  # T-P2-05: timestamptz (lease_expires_ts <)
@@ -623,7 +606,6 @@ def _run_command_reaper() -> None:
                            completed_at=?,
                            error_detail='max_retries_exceeded'
                        WHERE status='processing'
-                         AND lower(command) <> 'rebind_position_identity'
                          AND lease_expires_ts < ?
                          AND retry_count >= ?""",
                     (now_dt, now_dt, MAX_RETRIES)  # T-P2-05: timestamptz (completed_at + lease_expires_ts <)
@@ -658,9 +640,7 @@ def _run_command_reaper() -> None:
                 stale_pending_ids = [
                     int(r[0]) for r in db.execute(
                         """SELECT id FROM nui_commands
-                           WHERE status='pending'
-                             AND lower(command) <> 'rebind_position_identity'
-                             AND issued_at < ?""",
+                           WHERE status='pending' AND issued_at < ?""",
                         (now_dt - timedelta(seconds=STALE_PENDING_SECS),),  # T-P2-05: timestamptz (issued_at <)
                     ).fetchall()
                 ]
@@ -670,9 +650,7 @@ def _run_command_reaper() -> None:
                            lifecycle_state='failed',
                            completed_at=?,
                            error_detail='no_consumer_claimed_timeout'
-                       WHERE status='pending'
-                         AND lower(command) <> 'rebind_position_identity'
-                         AND issued_at < ?""",
+                       WHERE status='pending' AND issued_at < ?""",
                     # T-P2-05: timestamptz (completed_at + issued_at <)
                     (now_dt, now_dt - timedelta(seconds=STALE_PENDING_SECS)),
                 )

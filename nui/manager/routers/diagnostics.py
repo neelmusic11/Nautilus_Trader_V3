@@ -25,8 +25,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
 from typing import Optional
 
 import psycopg2.extras
@@ -37,9 +35,6 @@ from fastapi.security import HTTPAuthorizationCredentials
 from nui.manager.auth import security, _SESSION_COOKIE
 
 router = APIRouter(prefix="/api/v1", tags=["diagnostics"])
-
-_LEGACY_ACCOUNT_LABEL = "legacy journal estimate — not account authority"
-_ACCOUNT_FRESH_AFTER_S = 30.0
 
 
 def _require_authed_local(
@@ -101,184 +96,6 @@ def _float_or_none(value) -> Optional[float]:
         return float(value)
     except Exception:
         return None
-
-
-def _decimal_string(value) -> Optional[str]:
-    if value is None:
-        return None
-    try:
-        return format(Decimal(value), ".18f")
-    except (InvalidOperation, TypeError, ValueError):
-        return None
-
-
-def _utc_iso(value) -> Optional[str]:
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        if value.tzinfo is None:
-            value = value.replace(tzinfo=timezone.utc)
-        return value.astimezone(timezone.utc).isoformat()
-    return str(value)
-
-
-def _build_accounting_account_model(
-    row,
-    *,
-    now: Optional[datetime] = None,
-    accounting_mode: str,
-) -> dict:
-    """Build the Phase-1 Binance-authoritative account read model.
-
-    Authoritative monetary values stay decimal strings at the API boundary.
-    The manager and relay keep equivalent builders because the relay image does
-    not contain the ``nui`` package; parity is locked by accounting tests.
-    """
-    data = dict(row or {})
-    now = now or datetime.now(timezone.utc)
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc)
-    fetched_at = data.get("fetched_at")
-    age_s = None
-    if isinstance(fetched_at, datetime):
-        fetched = fetched_at
-        if fetched.tzinfo is None:
-            fetched = fetched.replace(tzinfo=timezone.utc)
-        age_s = max(0.0, (now - fetched.astimezone(timezone.utc)).total_seconds())
-
-    stored_state = str(data.get("freshness_state") or "MISSING").upper()
-    pool_mode = str(data.get("pool_account_mode") or "").upper()
-    snapshot_mode = str(data.get("snapshot_account_mode") or "").upper()
-    pool_kind = str(data.get("pool_kind") or "").upper()
-    pool_asset = str(data.get("asset") or "").upper()
-    snapshot_asset = str(data.get("snapshot_asset") or "").upper()
-    pool_state = str(data.get("eligibility_state") or "").upper()
-    epoch_state = str(data.get("epoch_state") or "").upper()
-    has_pool = data.get("pool_id") is not None
-    has_epoch = data.get("epoch_id") is not None
-    has_snapshot = data.get("snapshot_id") is not None
-    required_amounts_present = all(
-        data.get(field) is not None
-        for field in (
-            "wallet_balance",
-            "total_margin_balance",
-            "total_unrealized_profit",
-            "available_balance",
-        )
-    )
-    invalid_evidence = (
-        pool_state == "INELIGIBLE"
-        or pool_kind != "FUTURES"
-        or pool_asset != "USDT"
-        or pool_mode != "SINGLE_ASSET"
-        or (
-            has_snapshot
-            and (
-                stored_state == "INVALID_MODE"
-                or snapshot_asset != "USDT"
-                or snapshot_mode != "SINGLE_ASSET"
-            )
-        )
-    )
-    stale_evidence = pool_state == "STALE" or (
-        has_snapshot
-        and (
-            stored_state == "STALE"
-            or (
-                stored_state == "FRESH"
-                and (age_s is None or age_s > _ACCOUNT_FRESH_AFTER_S)
-            )
-        )
-    )
-
-    if not has_pool:
-        status = "missing"
-    elif invalid_evidence:
-        status = "invalid_mode"
-    elif stale_evidence:
-        status = "stale"
-    elif not has_epoch:
-        status = "reconstructing"
-    elif not has_snapshot or stored_state == "MISSING" or not required_amounts_present:
-        status = "missing"
-    elif (
-        pool_state == "RECONSTRUCTING"
-        or epoch_state in {"PREPARING", "RECONSTRUCTING"}
-        or stored_state == "RECONSTRUCTING"
-    ):
-        status = "reconstructing"
-    elif (
-        epoch_state == "BLOCKED"
-        or stored_state != "FRESH"
-        or age_s is None
-        or age_s > _ACCOUNT_FRESH_AFTER_S
-        or pool_state != "ELIGIBLE"
-        or epoch_state != "ACTIVE"
-    ):
-        status = "stale"
-    else:
-        status = "fresh"
-
-    return {
-        "pool": ({
-            "id": str(data.get("pool_id")),
-            "key": data.get("pool_key"),
-            "kind": data.get("pool_kind"),
-            "venue": data.get("venue"),
-            "asset": data.get("asset"),
-            "eligibility_state": data.get("eligibility_state"),
-            "ineligibility_reason": data.get("ineligibility_reason"),
-        } if data.get("pool_id") is not None else None),
-        "source": "binance_futures_signed_account",
-        "epoch": ({
-            "id": str(data.get("epoch_id")),
-            "state": data.get("epoch_state"),
-            "cutoff_at": _utc_iso(data.get("cutoff_at")),
-            "is_reconstructed": bool(data.get("is_reconstructed")),
-            "reconstruction_method": data.get("reconstruction_method"),
-        } if data.get("epoch_id") is not None else None),
-        "status": status,
-        "freshness": {
-            "state": status,
-            "age_s": age_s,
-            "fresh_after_s": _ACCOUNT_FRESH_AFTER_S,
-        },
-        "wallet_balance": _decimal_string(data.get("wallet_balance")),
-        "margin_balance": _decimal_string(data.get("total_margin_balance")),
-        "available_balance": _decimal_string(data.get("available_balance")),
-        "realized_pnl": (
-            _decimal_string(data.get("realized_pnl")) if status == "fresh" else None
-        ),
-        "unrealized_pnl": _decimal_string(data.get("total_unrealized_profit")),
-        "source_event_time": _utc_iso(data.get("source_event_time")),
-        "fetched_at": _utc_iso(fetched_at),
-        "reconstruction": {
-            "state": data.get("epoch_state") or (
-                "RECONSTRUCTING" if status == "reconstructing" else None
-            ),
-            "is_reconstructed": bool(data.get("is_reconstructed")),
-            "method": data.get("reconstruction_method"),
-        },
-        "accounting_mode": accounting_mode,
-        "display_authoritative": accounting_mode == "display" and status == "fresh",
-    }
-
-
-def _read_accounting_account_model(
-    cur,
-    *,
-    now: Optional[datetime] = None,
-    accounting_mode: str,
-) -> dict:
-    """Read the bounded manager model through its fixed definer capability."""
-    cur.execute("SELECT * FROM public.read_accounting_manager_account_model()")
-    row = cur.fetchone()
-    model = row.get("model") if isinstance(row, dict) and "model" in row else row
-    if isinstance(model, str):
-        model = json.loads(model)
-    return _build_accounting_account_model(
-        model, now=now, accounting_mode=accounting_mode
-    )
 
 
 def _core_account_state_rows() -> list[dict]:
@@ -361,8 +178,13 @@ def _binance_24h_ticker(root: str, timeout_s: float) -> Optional[dict]:
     }
 
 
-def _legacy_account_state() -> dict:
-    """Return the pre-accounting diagnostic projection for compatibility."""
+@router.get("/account-state")
+def get_account_state(_=Depends(_require_authed_local)):
+    """Return latest account state data published by strategies.
+
+    Prefers deduped NT-core AccountState snapshots. Falls back to ``account_*``
+    metadata keys written by strategies via NautilusUIClient.report_account_state().
+    """
     from nui.manager import manager as _mgr
     core_rows = [
         row for row in _core_account_state_rows()
@@ -410,57 +232,6 @@ def _legacy_account_state() -> dict:
         result[sid]["_updated_at"] = _ua.timestamp() if hasattr(_ua, "timestamp") else _ua
         result[sid]["source"] = "metadata_fallback"
     return {"strategies": result, "source": "metadata_fallback"}
-
-
-@router.get("/account-state")
-def get_account_state(_=Depends(_require_authed_local)):
-    """Return Binance account truth plus explicitly demoted legacy diagnostics.
-
-    Compatibility remains delegated to ``_legacy_account_state``: it calls
-    ``_core_account_state_rows`` and ``_core_account_row_has_balance_evidence(row)``
-    before the metadata query ``WHERE key LIKE 'account_%'``. Its labelled
-    sources remain ``"source": "nt_core_account_state"`` and
-    ``"source": "metadata_fallback"`` inside the diagnostic section.
-    """
-    from nui.manager import manager as _mgr
-    from nui.sdk.settings import get_settings
-
-    mode = get_settings().accounting_mode
-    if _mgr._pg_accounting_conn is None:
-        accounting = _build_accounting_account_model(
-            None, accounting_mode=mode
-        )
-    else:
-        try:
-            with _mgr._pg_accounting_conn.connection() as pg_conn:
-                with pg_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                    accounting = _read_accounting_account_model(
-                        cur, accounting_mode=mode
-                    )
-        except Exception as exc:
-            _mgr.log.warning(f"[ACCOUNT_STATE] accounting read failed: {exc}")
-            accounting = _build_accounting_account_model(
-                None, accounting_mode=mode
-            )
-
-    try:
-        legacy = _legacy_account_state()
-    except Exception as exc:
-        _mgr.log.warning(f"[ACCOUNT_STATE] legacy diagnostic read failed: {exc}")
-        legacy = {"strategies": {}, "source": "legacy_diagnostic_unavailable"}
-    legacy_diagnostics = {
-        "label": _LEGACY_ACCOUNT_LABEL,
-        "authority": "diagnostic_only",
-        "source": legacy.get("source"),
-        "strategies": legacy.get("strategies", {}),
-    }
-    # Keep ``strategies`` at top level for existing diagnostic consumers while
-    # adding the canonical authoritative fields to the existing endpoint.
-    return {
-        **accounting,
-        "strategies": legacy_diagnostics["strategies"],
-        "legacy_diagnostics": legacy_diagnostics,
-    }
 
 
 @router.get("/adapter-config")
@@ -585,32 +356,12 @@ def get_component_health(_=Depends(_require_authed_local)):
             "RESUMING": "blue", "RESETTING": "blue", "DISPOSING": "grey",
             "DISPOSED": "grey", "DEGRADING": "yellow", "DEGRADED": "yellow",
             "FAULTING": "red", "FAULTED": "red",
-            "STALE": "yellow", "UNKNOWN": "red",
         }
         result = []
         for r in rows:
             d = dict(r)
-            if d.get("component_id") == "accounting-coordinator":
-                age_s = _row_age_s(d.get("created_at"))
-                d["age_s"] = age_s
-                if age_s is None or age_s > 30.0:
-                    d["state"] = "STALE"
             d["severity"] = _severity_map.get(d["state"], "grey")
             result.append(d)
-        from nui.sdk.settings import get_settings
-        if get_settings().accounting_mode != "off" and not any(
-            row.get("component_id") == "accounting-coordinator" for row in result
-        ):
-            result.append({
-                "component_id": "accounting-coordinator",
-                "component_type": "ACCOUNTING_COORDINATOR",
-                "state": "UNKNOWN",
-                "trader_id": "nt-v3",
-                "ts_event": None,
-                "created_at": None,
-                "age_s": None,
-                "severity": "red",
-            })
         return {"components": result}
     except Exception as exc:
         _mgr.log.error(f"[COMPONENT] health query failed: {exc}")

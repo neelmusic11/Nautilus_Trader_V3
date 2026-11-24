@@ -86,8 +86,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Optional
 
-import psycopg2.extras
-
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Path as FPath, Query
 from fastapi.security import HTTPAuthorizationCredentials
 
@@ -424,97 +422,6 @@ def get_open_trades(sid: str = Depends(_check_strategy_exists_local)):
 # Analytics (PG-backed via pg_trades)
 # ─────────────────────────────────────────────────────────────────────────────
 
-_STRATEGY_ACCOUNTING_POOL_KEYS = (
-    "binance_usdtm_futures",
-    "binance_spot",
-)
-
-def _read_strategy_wallet_for_profit(sid: str) -> dict | None:
-    """Read the existing projection; off mode leaves legacy analytics untouched."""
-    from nui.manager import manager as _mgr
-    from nui.manager.routers.reports import _build_strategy_accounting_payload
-    from nui.sdk.settings import get_settings
-
-    mode = str(getattr(get_settings(), "strategy_accounting_mode", "off")).lower()
-    if mode == "off":
-        return None
-    unavailable = {
-        "strategy_id": sid,
-        "status": "unavailable",
-        "availability_status": "unavailable",
-        "availability_reason": "strategy accounting projection is unavailable",
-        "authority": "shadow_only",
-        "authority_label": "strategy allocation truth unavailable",
-    }
-    if _mgr._pg_accounting_conn is None:
-        return unavailable
-    try:
-        with _mgr._pg_accounting_conn.connection() as connection:
-            with connection.cursor(
-                cursor_factory=psycopg2.extras.RealDictCursor
-            ) as cursor:
-                matches = []
-                for pool_key in _STRATEGY_ACCOUNTING_POOL_KEYS:
-                    cursor.execute(
-                        "SELECT * FROM public.strategy_capital_pnl_summary(%s,%s,%s,true)",
-                        ("USDT", None, pool_key),
-                    )
-                    payload = _build_strategy_accounting_payload(
-                        [dict(row) for row in cursor.fetchall()],
-                        strategy_accounting_mode=mode,
-                    )
-                    matches.extend(
-                        row for row in payload["strategies"]
-                        if row.get("strategy_id") == sid
-                    )
-        if len(matches) == 1:
-            return matches[0]
-        if len(matches) > 1:
-            return {
-                **unavailable,
-                "availability_reason": "strategy is present in multiple accounting pools",
-            }
-        return unavailable
-    except Exception as exc:
-        _mgr.log.warning("[STRATEGIES] strategy wallet read failed for %s: %s", sid, exc)
-        return unavailable
-
-
-def _with_strategy_wallet_profit(sid: str, legacy: dict) -> dict:
-    wallet = _read_strategy_wallet_for_profit(sid)
-    if wallet is None:
-        return legacy
-    diagnostics = {**legacy, "strategy_wallet": wallet}
-    if wallet.get("authority") != "strategy_allocation_truth":
-        return diagnostics
-    return {
-        **diagnostics,
-        "total_profit_abs": wallet.get("loss_contribution"),
-        "realized_pnl": wallet.get("loss_contribution"),
-        "current_capital": wallet.get("realized_wallet"),
-        "accounting_source": wallet.get("accounting_source"),
-    }
-
-
-def _with_strategy_wallet_profit_all(sid: str, legacy: dict) -> dict:
-    """Attach the wallet and replace only the aggregate when it is authoritative.
-
-    Direction splits remain legacy trade analytics because the epoch wallet does
-    not yet provide a provable long/short decomposition.
-    """
-    wallet = _read_strategy_wallet_for_profit(sid)
-    if wallet is None:
-        return legacy
-    diagnostics = {**legacy, "strategy_wallet": wallet}
-    if wallet.get("authority") != "strategy_allocation_truth":
-        return diagnostics
-    aggregate = dict(legacy.get("all") or {})
-    aggregate.update({
-        "profit_abs": wallet.get("loss_contribution"),
-        "accounting_source": wallet.get("accounting_source"),
-    })
-    return {**diagnostics, "all": aggregate}
-
 @router.get("/strategies/{sid}/profit")
 def get_profit(sid: str = Depends(_check_strategy_exists_local)):
     from nui.manager import manager as _mgr
@@ -523,11 +430,11 @@ def get_profit(sid: str = Depends(_check_strategy_exists_local)):
     open_cnt = _mgr.pg_trades.open_trade_count(sid)
 
     if not closed:
-        return _with_strategy_wallet_profit(sid, {
+        return {
             "trade_count": 0, "closed_count": 0, "open_count": open_cnt,
             "profit_today": 0.0, "profit_today_realized": 0.0,
             "profit_7d": 0.0, "profit_mtd": 0.0,
-        })
+        }
 
     pnls    = [r["pnl_pct"] for r in closed if r["pnl_pct"] is not None]
     pnl_abs = [r["pnl_abs"] for r in closed if r["pnl_abs"] is not None]
@@ -571,7 +478,7 @@ def get_profit(sid: str = Depends(_check_strategy_exists_local)):
     _ann_ret = statistics.mean(_monthly_rets) * 12 if _monthly_rets else 0.0
     calmar   = round(_ann_ret / abs(max_dd), 3) if max_dd < 0 else 0.0
 
-    return _with_strategy_wallet_profit(sid, {
+    return {
         "trade_count":      len(pnls),
         "closed_count":     len(pnls),
         "open_count":       open_cnt,
@@ -594,15 +501,14 @@ def get_profit(sid: str = Depends(_check_strategy_exists_local)):
         "profit_today_realized":  round(profit_today, 4),
         "profit_7d":              round(profit_7d, 4),
         "profit_mtd":             round(profit_mtd, 4),
-    })
+    }
 
 
 @router.get("/strategies/{sid}/profit_all")
 def get_profit_all(sid: str = Depends(_check_strategy_exists_local)):
     """Profit split by direction (long vs short). W2-004: PG-backed."""
     from nui.manager import manager as _mgr
-    result = _mgr.pg_trades.profit_by_direction(sid)
-    return _with_strategy_wallet_profit_all(sid, result)
+    return _mgr.pg_trades.profit_by_direction(sid)
 
 
 @router.get("/strategies/{sid}/stats")

@@ -69,12 +69,7 @@ def _writer():
 
 
 def _stmts(writer, verb: str) -> list[tuple[str, tuple]]:
-    return [
-        (s, p)
-        for s, p in writer._conn.executed
-        if s.strip().lower().startswith(verb)
-        or (verb == "update" and "update live_trades" in s.lower())
-    ]
+    return [(s, p) for s, p in writer._conn.executed if s.strip().lower().startswith(verb)]
 
 
 # ── 1. open INSERT dual-writes entry/qty/stake companions ──────────────────────
@@ -100,12 +95,6 @@ def test_close_update_writes_numeric_companions():
         symbol="BTC", entry_time_ns=1_700_000_000_000_000_000,
         exit_price=110.0, exit_time_ns=1_700_000_100_000_000_000,
         exit_reason="stop", pnl_pct=10.0, pnl_abs=20.0, hold_bars=5, hold_hours=1.0,
-        nt_position_id="BTC-1",
-        account_id="BINANCE-FUTURES-master",
-        declared_position_mode="HEDGING",
-        position_mode_source="runner_config",
-        instrument_id="BTCUSDT-PERP.BINANCE",
-        nt_strategy_id="TEST-STRATEGY-T1",
     )
     updates = [s for s, _ in _stmts(w, "update") if "live_trades" in s.lower()]
     assert updates, "log_trade_close must emit an UPDATE live_trades"
@@ -117,16 +106,7 @@ def test_close_update_writes_numeric_companions():
 # ── 3. update_open_upnl dual-writes current_price/upnl companions ───────────────
 def test_upnl_update_writes_numeric_companions():
     w = _writer()
-    w.update_open_upnl([{
-        "nt_position_id": "BTC-1",
-        "current_price": 105.0,
-        "upnl_usdt": 10.0,
-        "account_id": "BINANCE-FUTURES-master",
-        "declared_position_mode": "HEDGING",
-        "position_mode_source": "runner_config",
-        "instrument_id": "BTCUSDT-PERP.BINANCE",
-        "nt_strategy_id": "TEST-STRATEGY-T1",
-    }])
+    w.update_open_upnl([("BTC-1", 105.0, 10.0, "BTC", "long")])
     updates = [s for s, _ in _stmts(w, "update") if "live_trades" in s.lower()]
     assert updates, "update_open_upnl must emit an UPDATE live_trades"
     joined = "\n".join(updates)
@@ -220,16 +200,7 @@ def test_writer_emits_matching_param_arity():
     calls += w._conn.executed
 
     w = _writer()
-    w.update_open_upnl([{
-        "nt_position_id": "BTC-1",
-        "current_price": 105.0,
-        "upnl_usdt": 10.0,
-        "account_id": "BINANCE-FUTURES-master",
-        "declared_position_mode": "HEDGING",
-        "position_mode_source": "runner_config",
-        "instrument_id": "BTCUSDT-PERP.BINANCE",
-        "nt_strategy_id": "TEST-STRATEGY-T1",
-    }])
+    w.update_open_upnl([("BTC-1", 105.0, 10.0, "BTC", "long")])
     calls += w._conn.executed
 
     assert calls, "expected the writer to emit at least one parameterized statement"

@@ -83,11 +83,7 @@ import os
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-
-# Works for both repository-root ``nui.sdk`` imports and the runner's
-# bind-mounted top-level ``sdk`` package without masking dependency failures.
-from .risk_calendar import validate_iana_timezone
+from pydantic import BaseModel, ConfigDict, Field
 
 log = logging.getLogger(__name__)
 
@@ -130,63 +126,6 @@ class Settings(BaseModel):
             "strategies' nui_pg_wiring._resolve_nui_mode reads to "
             "populate the NUI display banner."
         ),
-    )
-    accounting_mode: Literal["off", "observe", "display"] = Field(
-        default="off",
-        description=(
-            "Phase-1 account-truth feature mode. 'off' disables signed reads, "
-            "'observe' ingests without changing headlines, and 'display' permits "
-            "the existing headline read path to use observations. Reads "
-            "ACCOUNTING_MODE and fails validation on any other value."
-        ),
-    )
-    accounting_ledger_mode: Literal["shadow", "active"] = Field(
-        default="shadow",
-        description="Phase-2 journal/reconciliation mode. Reads ACCOUNTING_LEDGER_MODE.",
-    )
-    strategy_accounting_mode: Literal["off", "shadow", "display"] = Field(
-        default="off",
-        description=(
-            "Phase-3 strategy attribution mode. 'off' preserves legacy runtime "
-            "behavior, 'shadow' compares without changing submitted quantity, and "
-            "'display' permits existing read surfaces to publish strategy wallets. "
-            "Reads STRATEGY_ACCOUNTING_MODE and fails validation on any other value."
-        ),
-    )
-    strategy_accounting_display_max_age_seconds: int = Field(
-        default=30,
-        ge=1,
-        le=30,
-        description=(
-            "Maximum client lifetime for an authoritative strategy-capital "
-            "projection. Reads STRATEGY_ACCOUNTING_DISPLAY_MAX_AGE_SECONDS; "
-            "defaults to the frozen 30-second source-freshness boundary."
-        ),
-    )
-    capital_reservation_mode: Literal["off", "observe", "enforce"] = Field(
-        default="off",
-        description=(
-            "Phase-4 reservation rollout mode. 'off' is an exact no-op, "
-            "'observe' records future reservation decisions without enforcing "
-            "them, and 'enforce' enables the future submit-boundary fence. Reads "
-            "CAPITAL_RESERVATION_MODE; an explicitly empty or unknown value "
-            "fails validation."
-        ),
-    )
-    risk_timezone: str = Field(
-        default="UTC",
-        description=(
-            "Confirmed deployment-local IANA risk calendar. Reads RISK_TIMEZONE; "
-            "defaults fail-safe to UTC when configuration is absent."
-        ),
-    )
-    accounting_pool_kind: Literal["futures", "spot"] = Field(
-        default="futures",
-        description="Accounting pool adapter selected for the coordinator.",
-    )
-    accounting_spot_markets: str = Field(
-        default="",
-        description="Comma-separated SYMBOL:BASE:QUOTE Spot accounting markets.",
     )
 
     # ── A-6 instrument-provider sidecar ─────────────────────────────────
@@ -285,11 +224,6 @@ class Settings(BaseModel):
         ),
     )
 
-    @field_validator("risk_timezone")
-    @classmethod
-    def _validate_risk_timezone(cls, value: str) -> str:
-        return validate_iana_timezone(value)
-
     @classmethod
     def from_env(cls) -> "Settings":
         """Resolve every field from os.environ.
@@ -314,31 +248,6 @@ class Settings(BaseModel):
             os.environ.get("STRATEGY_MODE", "").strip().lower()
             or binance_mode
         )
-        accounting_mode = (
-            os.environ.get("ACCOUNTING_MODE", "off") or "off"
-        ).strip().lower()
-        accounting_ledger_mode = (
-            os.environ.get("ACCOUNTING_LEDGER_MODE", "shadow") or "shadow"
-        ).strip().lower()
-        strategy_accounting_mode = (
-            os.environ["STRATEGY_ACCOUNTING_MODE"].strip().lower()
-            if "STRATEGY_ACCOUNTING_MODE" in os.environ
-            else "off"
-        )
-        strategy_accounting_display_max_age_seconds = _strict_bounded_int_env(
-            "STRATEGY_ACCOUNTING_DISPLAY_MAX_AGE_SECONDS",
-            default=30,
-            minimum=1,
-            maximum=30,
-        )
-        capital_reservation_mode = (
-            os.environ["CAPITAL_RESERVATION_MODE"].strip().lower()
-            if "CAPITAL_RESERVATION_MODE" in os.environ
-            else "off"
-        )
-        accounting_pool_kind = (
-            os.environ.get("ACCOUNTING_POOL_KIND", "futures") or "futures"
-        ).strip().lower()
 
         if binance_mode not in _VALID_MODES:
             log.warning(
@@ -356,18 +265,6 @@ class Settings(BaseModel):
         return cls(
             binance_mode=binance_mode,  # type: ignore[arg-type]
             strategy_mode=strategy_mode,  # type: ignore[arg-type]
-            accounting_mode=accounting_mode,  # type: ignore[arg-type]
-            accounting_ledger_mode=accounting_ledger_mode,  # type: ignore[arg-type]
-            strategy_accounting_mode=strategy_accounting_mode,  # type: ignore[arg-type]
-            strategy_accounting_display_max_age_seconds=(
-                strategy_accounting_display_max_age_seconds
-            ),
-            capital_reservation_mode=capital_reservation_mode,  # type: ignore[arg-type]
-            risk_timezone=(os.environ.get("RISK_TIMEZONE", "UTC") or "UTC").strip(),
-            accounting_pool_kind=accounting_pool_kind,  # type: ignore[arg-type]
-            accounting_spot_markets=os.environ.get(
-                "ACCOUNTING_SPOT_MARKETS", ""
-            ).strip(),
             instrument_provider_url=os.environ.get(
                 "INSTRUMENT_PROVIDER_URL", "",
             ).strip(),
@@ -419,21 +316,6 @@ def _int_env(name: str, *, default: int) -> int:
             name, raw, default,
         )
         return default
-
-
-def _strict_bounded_int_env(
-    name: str, *, default: int, minimum: int, maximum: int,
-) -> int:
-    """Read a canonical bounded integer; explicit invalid input fails closed."""
-    if name not in os.environ:
-        return default
-    raw = os.environ[name]
-    if not raw or raw != raw.strip() or not raw.isascii() or not raw.isdecimal():
-        raise ValueError(f"{name} must be a canonical integer")
-    value = int(raw)
-    if not minimum <= value <= maximum:
-        raise ValueError(f"{name} must be between {minimum} and {maximum}")
-    return value
 
 
 @lru_cache(maxsize=1)

@@ -1,21 +1,11 @@
 import re
 
-import pytest
-
 from nui.sdk.pg_trade_writer import PgTradeWriter
 
 # Match an UPDATE that assigns to the `qty` column directly, while permitting
 # similarly-named columns like `filled_qty`. Looks for `SET ... qty =` with a
 # word boundary before `qty` and any non-`;` chars in between.
 QTY_SET_PATTERN = re.compile(r"\bSET\b[^;]*\bqty\b\s*=", re.IGNORECASE)
-
-
-def _assert_exact_one_opening_identity(sql: str) -> None:
-    normalized = " ".join(sql.lower().split())
-    assert "with exact_target as" in normalized
-    assert "nullif(btrim(opening_order_id), '') is not null" in normalized
-    assert "having count(*) = 1" in normalized
-    assert "where id = (select id from exact_target)" in normalized
 
 
 class _FakeCursor:
@@ -62,49 +52,24 @@ def test_update_open_upnl_does_not_mutate_qty():
 
     writer.update_open_upnl(
         [
-            {
-                "nt_position_id": "API3USDT.BINANCE-S11-000",
-                "current_price": 0.3498,
-                "upnl_usdt": -12.5,
-                "account_id": "BINANCE-SPOT-master",
-                "declared_position_mode": "NETTING",
-                "position_mode_source": "runner_config",
-                "instrument_id": "API3USDT.BINANCE",
-                "nt_strategy_id": "Newstrategy4dcaCTL_NTStrategy-N4",
-            },
+            (
+                "API3USDT.BINANCE-S11-000",
+                0.3498,
+                -12.5,
+                "API3",
+                "long",
+            ),
         ],
     )
 
     assert writer._conn.committed is True
     update_sqls = [
         sql for sql, _params in writer._conn.executed
-        if "update live_trades" in sql.lower()
+        if sql.strip().lower().startswith("update")
     ]
     assert update_sqls, "expected at least one UPDATE statement"
     for sql in update_sqls:
         assert not QTY_SET_PATTERN.search(sql), f"UPDATE must not assign qty: {sql}"
-        for predicate in (
-            "strategy_id = %s",
-            "venue = %s",
-            "account_id = %s",
-            "declared_position_mode = %s",
-            "position_mode_source = %s",
-            "instrument_id = %s",
-            "nt_strategy_id = %s",
-            "nt_position_id = %s",
-        ):
-            assert predicate in sql
-
-
-def test_update_open_upnl_rejects_legacy_incomplete_tuple():
-    writer = PgTradeWriter(strategy_id="S11", venue="BINANCE")
-    writer._conn = _FakeConn()
-
-    writer.update_open_upnl(
-        [("COLLIDING-PID", 0.3498, -12.5, "API3", "long")],
-    )
-
-    assert writer._conn.executed == []
 
 
 class _IdempotentOpenCursor:
@@ -142,9 +107,9 @@ class _IdempotentOpenConn:
         raise AssertionError("rollback should not be called")
 
 
-def test_log_trade_open_incomplete_identity_does_not_adopt_by_bare_position_id():
+def test_log_trade_open_reuses_existing_open_row_for_same_nt_position_id():
     writer = PgTradeWriter(strategy_id="at-v11-ho", venue="BINANCE")
-    writer._conn = _CaptureConn(fetches=[(777,)])
+    writer._conn = _IdempotentOpenConn()
 
     pg_id = writer.log_trade_open(
         symbol="BTC",
@@ -167,22 +132,23 @@ def test_log_trade_open_incomplete_identity_does_not_adopt_by_bare_position_id()
     assert writer._conn.committed is True
     assert len(writer._conn.cursor_obj.calls) == 2
     lock_sql, lock_params = writer._conn.cursor_obj.calls[0]
-    insert_sql, insert_params = writer._conn.cursor_obj.calls[1]
+    select_sql, select_params = writer._conn.cursor_obj.calls[1]
     assert "pg_advisory_xact_lock" in lock_sql
-    assert lock_params == (
-        "at-v11-ho:BINANCE:::ATV11-BTC-1700000000123-LONG",
-    )
-    assert "INSERT INTO live_trades" in insert_sql
-    assert "ON CONFLICT DO NOTHING" in insert_sql
-    assert "ATV11-BTC-1700000000123-LONG" in insert_params
-    assert not any(
-        "FROM live_trades" in sql and "nt_position_id = %s" in sql
-        for sql, _params in writer._conn.cursor_obj.calls
-    )
+    assert lock_params == ("at-v11-ho:ATV11-BTC-1700000000123-LONG",)
+    assert "FROM live_trades" in select_sql
+    assert "nt_position_id = %s" in select_sql
+    assert select_params == ("at-v11-ho", "ATV11-BTC-1700000000123-LONG")
 
 
-def test_log_trade_open_never_backfills_opening_order_identity_on_retry():
-    """A coarse same-position retry must not mutate immutable identity."""
+def test_log_trade_open_backfills_opening_order_id_on_same_position_retry():
+    """Multi-fill retry: same nt_position_id row must retain opening coid.
+
+    S8 CHZ/XVG showed the failure mode in production: the row had aggregate
+    price/qty from later fill/position updates but an empty opening_order_id.
+    When log_trade_open finds an existing open row by nt_position_id and the
+    caller carries an opening_order_id, it must backfill that field before
+    returning the row id.
+    """
     writer = PgTradeWriter(strategy_id="s8_elliotv5ho_5m_binance_nt", venue="BINANCE")
     writer._conn = _CaptureConn(fetches=[(777,)])
 
@@ -193,12 +159,23 @@ def test_log_trade_open_never_backfills_opening_order_identity_on_retry():
     )
 
     assert pg_id == 777
-    identity_updates = [
+    backfill_updates = [
         (sql, params) for sql, params in writer._conn.cursor_obj.calls
         if "UPDATE live_trades" in sql
         and "opening_order_id" in sql
     ]
-    assert identity_updates == []
+    assert backfill_updates, (
+        "existing same-position row must backfill opening_order_id before "
+        "returning the id"
+    )
+    backfill_sql, backfill_params = backfill_updates[0]
+    assert "opening_order_id IS NULL" in backfill_sql
+    assert "status = 'open'" in backfill_sql
+    assert backfill_params == (
+        "O-20260715-094500-NT-S8-3",
+        "s8_elliotv5ho_5m_binance_nt",
+        "S8-ELLIOT-CHZUSDT-PERP-1-LONG",
+    )
     assert writer._conn.rolled_back is False
 
 
@@ -294,120 +271,9 @@ def _insert_params_from_calls(calls):
         if "INSERT INTO live_trades" in sql:
             return params
     raise AssertionError(
-        "no INSERT INTO live_trades captured; calls were:\n  "
+        f"no INSERT INTO live_trades captured; calls were:\n  "
         + "\n  ".join(sql[:80] for sql, _ in calls)
     )
-
-
-def test_log_trade_open_inserts_the_complete_identity_tuple_initially():
-    writer = PgTradeWriter(strategy_id="s8_elliotv5ho_5m_binance_nt", venue="BINANCE")
-    writer._conn = _CaptureConn(fetches=[None, (123,)])
-
-    writer.log_trade_open(
-        nt_position_id="ElliotV5HO_NT-S8-ETH-LONG",
-        opening_order_id="O-20261012-120000-NT-S8-1",
-        account_id="BINANCE-001",
-        declared_position_mode="HEDGING",
-        position_mode_source="runner_config",
-        instrument_id="ETHUSDT-PERP.BINANCE",
-        nt_strategy_id="ElliotV5HO_NT-S8",
-        **_open_kwargs(symbol="ETHUSDT-PERP"),
-    )
-
-    insert_sql, insert_params = next(
-        (sql, params)
-        for sql, params in writer._conn.cursor_obj.calls
-        if "INSERT INTO live_trades" in sql
-    )
-    for column in (
-        "account_id",
-        "declared_position_mode",
-        "position_mode_source",
-        "instrument_id",
-        "nt_strategy_id",
-        "nt_position_id",
-        "opening_order_id",
-    ):
-        assert column in insert_sql
-    for value in (
-        "BINANCE-001",
-        "HEDGING",
-        "runner_config",
-        "ETHUSDT-PERP.BINANCE",
-        "ElliotV5HO_NT-S8",
-        "ElliotV5HO_NT-S8-ETH-LONG",
-        "O-20261012-120000-NT-S8-1",
-    ):
-        assert value in insert_params
-
-
-def test_log_trade_open_complete_conflict_requeries_exact_identity_scope():
-    writer = PgTradeWriter(strategy_id="s8_elliotv5ho_5m_binance_nt", venue="BINANCE")
-    writer._conn = _CaptureConn(fetches=[None, None, (456,)])
-
-    pg_id = writer.log_trade_open(
-        nt_position_id="ElliotV5HO_NT-S8-ETH-LONG",
-        opening_order_id="O-20261012-120000-NT-S8-1",
-        account_id="BINANCE-001",
-        declared_position_mode="HEDGING",
-        position_mode_source="runner_config",
-        instrument_id="ETHUSDT-PERP.BINANCE",
-        nt_strategy_id="ElliotV5HO_NT-S8",
-        **_open_kwargs(symbol="ETHUSDT-PERP"),
-    )
-
-    assert pg_id == 456
-    insert_sql = next(
-        sql for sql, _params in writer._conn.cursor_obj.calls
-        if "INSERT INTO live_trades" in sql
-    )
-    assert "ON CONFLICT DO NOTHING" in insert_sql
-    assert "ON CONFLICT (strategy_id, symbol, pos_dir)" not in insert_sql
-    exact_sql, exact_params = writer._conn.cursor_obj.calls[-1]
-    for predicate in (
-        "venue = %s",
-        "account_id = %s",
-        "declared_position_mode = %s",
-        "position_mode_source = %s",
-        "nt_position_id = %s",
-        "opening_order_id = %s",
-        "instrument_id = %s",
-        "nt_strategy_id = %s",
-    ):
-        assert predicate in exact_sql
-    assert exact_params == (
-        "s8_elliotv5ho_5m_binance_nt",
-        "BINANCE",
-        "BINANCE-001",
-        "HEDGING",
-        "runner_config",
-        "ElliotV5HO_NT-S8-ETH-LONG",
-        "O-20261012-120000-NT-S8-1",
-        "ETHUSDT-PERP.BINANCE",
-        "ElliotV5HO_NT-S8",
-    )
-
-
-@pytest.mark.parametrize("mode", ("", "UNKNOWN", "hedging"))
-def test_log_trade_open_quarantines_unapproved_declared_modes(mode):
-    writer = PgTradeWriter(strategy_id="s8_elliotv5ho_5m_binance_nt", venue="BINANCE")
-    writer._conn = _CaptureConn(fetches=[None, None, (456, None)])
-
-    writer.log_trade_open(
-        nt_position_id="ElliotV5HO_NT-S8-ETH-LONG",
-        opening_order_id="O-20261012-120000-NT-S8-1",
-        account_id="BINANCE-001",
-        declared_position_mode=mode,
-        position_mode_source="runner_config",
-        instrument_id="ETHUSDT-PERP.BINANCE",
-        nt_strategy_id="ElliotV5HO_NT-S8",
-        **_open_kwargs(symbol="ETHUSDT-PERP"),
-    )
-
-    first_lookup_sql = writer._conn.cursor_obj.calls[1][0]
-    assert "declared_position_mode = %s" not in first_lookup_sql
-    conflict_lookup_sql = writer._conn.cursor_obj.calls[-1][0]
-    assert "account_id IS NOT DISTINCT FROM %s" in conflict_lookup_sql
 
 
 def test_log_trade_open_normalises_venue_form_symbol_to_bare_form():
@@ -504,8 +370,11 @@ def test_log_trade_open_normalises_dotted_instrument_id_form():
     assert writer._conn.rolled_back is False  # R3-4
 
 
-def test_log_trade_open_race_recovery_rejects_null_pid_row():
-    """A legacy conflict cannot authorize a cache-position-id backfill.
+def test_log_trade_open_race_recovery_adopts_null_pid_row():
+    """F2 audit: when ON CONFLICT fires AND the winning row has NULL
+    nt_position_id, the SDK must UPDATE the row's pid to the SDK caller's
+    pid and return the row's id. This is the bridge-inserted-first case
+    (bridge inserts with NULL pid; SDK should adopt the row).
 
     Fetch sequence — each fetchone() consumes one item, regardless of
     how many `cur.execute()` calls happened in between (the advisory_lock
@@ -527,16 +396,36 @@ def test_log_trade_open_race_recovery_rejects_null_pid_row():
         **_open_kwargs(symbol="BUSDT-PERP"),
     )
 
-    assert pg_id is None
+    assert pg_id == 456, f"recovered id must be returned; got {pg_id!r}"
+    # R2-F8: must reach commit; rollback must not fire on the happy
+    # recovery path. If rollback fires, the backfill UPDATE was undone
+    # and the returned pg_id has stale state.
     assert writer._conn.rolled_back is False, (
-        "identity mismatch is a clean fail-closed outcome"
+        "race-recovery + backfill must commit; rollback indicates the "
+        "UPDATE raised and the backfill was undone"
     )
+    # F2 contract: backfill UPDATE must have fired to set the bridge row's
+    # nt_position_id to the SDK caller's value so subsequent log_trade_close
+    # by SDK-pid matches. R2-F5: WHERE must gate `status = 'open'` to
+    # avoid pid-poisoning a row that closed between SELECT and UPDATE.
     backfill_updates = [
         (sql, params) for sql, params in writer._conn.cursor_obj.calls
         if "UPDATE live_trades" in sql
         and "SET nt_position_id = %s" in sql
     ]
-    assert backfill_updates == []
+    assert backfill_updates, (
+        "F2 contract: expected a pid-backfill UPDATE on NULL-pid recovery; "
+        f"saw calls: {[sql[:60] for sql, _ in writer._conn.cursor_obj.calls]}"
+    )
+    backfill_sql, backfill_params = backfill_updates[0]
+    assert "status = 'open'" in backfill_sql, (
+        f"R2-F5 contract: backfill UPDATE must gate status='open'; "
+        f"got SQL: {backfill_sql}"
+    )
+    assert backfill_params == ("S4-B-1-LONG", 456), (
+        f"backfill UPDATE params must be (sdk_pid, row_id); "
+        f"got {backfill_params!r}"
+    )
 
 
 def test_log_trade_open_race_recovery_returns_null_when_pid_mismatch():
@@ -645,7 +534,7 @@ class _ProgrammableConn:
         self.rolled_back = True
 
 
-def test_log_trade_open_race_recovery_legacy_caller_rejects_bridge_pid():
+def test_log_trade_open_race_recovery_legacy_caller_with_bridge_pid():
     """R3-3 test-gap fix: covers the R2-F2 B4 branch — SDK caller passes
     no nt_position_id, existing row has a populated pid (e.g. bridge or
     another writer set it). SDK adopts the row id; logs the legacy-path
@@ -659,7 +548,11 @@ def test_log_trade_open_race_recovery_legacy_caller_rejects_bridge_pid():
 
     pg_id = writer.log_trade_open(**_open_kwargs(symbol="BUSDT-PERP"))
 
-    assert pg_id is None
+    # B4 contract: caller gets the existing row's id, NOT None.
+    assert pg_id == 789, (
+        f"B4 branch (SDK pid None, existing pid populated) must adopt "
+        f"existing id; got {pg_id!r}"
+    )
     # No backfill UPDATE — the row already has a pid.
     backfill_updates = [
         sql for sql, _ in writer._conn.cursor_obj.calls
@@ -672,7 +565,7 @@ def test_log_trade_open_race_recovery_legacy_caller_rejects_bridge_pid():
     assert writer._conn.rolled_back is False
 
 
-def test_log_trade_open_race_recovery_never_attempts_identity_update():
+def test_log_trade_open_race_recovery_rowcount_zero_returns_none():
     """R3-1 contract: if the race-recovery backfill UPDATE matches 0
     rows (the row closed between SELECT and UPDATE), the SDK must NOT
     return the (now-closed) row's id — that would hand the caller a
@@ -694,17 +587,21 @@ def test_log_trade_open_race_recovery_never_attempts_identity_update():
         f"R3-1 contract: rowcount=0 backfill must return None to avoid "
         f"handing caller a closed row's id; got {pg_id!r}"
     )
+    # Backfill UPDATE was attempted (the SQL captured) but matched 0 rows.
     backfill_updates = [
         sql for sql, _ in writer._conn.cursor_obj.calls
         if "UPDATE live_trades" in sql
         and "SET nt_position_id = %s" in sql
     ]
-    assert backfill_updates == []
+    assert len(backfill_updates) == 1, (
+        f"backfill UPDATE should be attempted exactly once; got: "
+        f"{backfill_updates}"
+    )
     # No rollback (clean log-and-return path, not exception path).
     assert writer._conn.rolled_back is False
 
 
-def test_log_trade_open_race_recovery_has_no_identity_update_failure_path():
+def test_log_trade_open_race_recovery_update_raises_pg_id_stays_none():
     """R3-5 mutant-resistant test for R2-F1 contract: if the backfill
     UPDATE itself raises (e.g. deadlock, statement_timeout), pg_id must
     NOT be set to existing_id. This locks the post-R2-F1 fix's ordering
@@ -723,10 +620,9 @@ def test_log_trade_open_race_recovery_has_no_identity_update_failure_path():
     assert pg_id is None, (
         f"R2-F1 contract: UPDATE raise must leave pg_id None; got {pg_id!r}"
     )
-    assert writer._conn.rolled_back is False
-    assert not any(
-        "SET nt_position_id" in sql
-        for sql, _params in writer._conn.cursor_obj.calls
+    # Outer except path must have rolled back.
+    assert writer._conn.rolled_back is True, (
+        "exception in backfill UPDATE must trigger rollback"
     )
 
 
@@ -751,8 +647,12 @@ def test_log_trade_open_empty_symbol_rejected_after_normalisation():
     )
 
 
-def test_log_trade_close_never_uses_null_pid_fallback():
-    """An identity-incomplete legacy row remains quarantined on close."""
+def test_log_trade_close_normalises_null_pid_fallback_symbol():
+    """F8 audit: log_trade_close's NULL-pid fallback at line 374 path also
+    must compare against the bare form. Drive: nt_position_id omitted →
+    skip pid-match; (symbol, entry_ts) UPDATE rowcount=0 → fires SELECT
+    COUNT(*) — must use normalised symbol — → SELECT returns 1 → UPDATE
+    on bare form."""
 
     class _NullPidCursor:
         def __init__(self):
@@ -810,11 +710,34 @@ def test_log_trade_close_never_uses_null_pid_fallback():
         # NO nt_position_id — exercises both legacy paths.
     )
 
-    assert writer._conn.cursor_obj.calls == []
+    select_count = [
+        params for sql, params in writer._conn.cursor_obj.calls
+        if "SELECT COUNT(*)" in sql
+    ]
+    assert select_count, "expected NULL-pid fallback SELECT COUNT(*)"
+    # SELECT tuple: (strategy_id, symbol)
+    assert select_count[0][1] == "MAGMA", (
+        f"NULL-pid fallback SELECT must use normalised symbol; "
+        f"got {select_count[0]!r}"
+    )
+
+    null_pid_updates = [
+        params for sql, params in writer._conn.cursor_obj.calls
+        if "UPDATE live_trades" in sql
+        and "nt_position_id IS NULL" in sql
+    ]
+    assert null_pid_updates, "expected NULL-pid UPDATE on count=1 path"
+    assert "MAGMA" in null_pid_updates[0], (
+        f"NULL-pid UPDATE must use bare-form symbol; "
+        f"got {null_pid_updates[0]!r}"
+    )
+    assert "MAGMAUSDT-PERP" not in null_pid_updates[0]
 
 
-def test_log_trade_close_refuses_incomplete_legacy_scope():
-    """A close without the immutable broker tuple must not mutate a row."""
+def test_log_trade_close_normalises_symbol_for_legacy_match():
+    """log_trade_close's (strategy_id, symbol, entry_ts) fallback path
+    must compare against the bare form so closes match the bare row that
+    log_trade_open wrote."""
 
     class _CloseCursor(_FakeCursor):
         def __init__(self):
@@ -855,54 +778,33 @@ def test_log_trade_close_refuses_incomplete_legacy_scope():
         pnl_pct=0.10,
     )
 
+    # No nt_position_id was passed, so the first UPDATE captured is the
+    # (strategy_id, symbol, entry_ts) match path. params tail is
+    # (strategy_id, symbol, entry_ts).
     update_calls = [
         (sql, params) for sql, params in writer._conn.cursor_obj.log
         if "UPDATE live_trades" in sql
     ]
-    assert update_calls == []
-
-
-def test_log_trade_close_uses_only_the_complete_immutable_route_tuple():
-    writer = PgTradeWriter(strategy_id="s4_ralli_v1_binance_nt", venue="BINANCE")
-    writer._conn = _FakeConn()
-
-    writer.log_trade_close(
-        symbol="MAGMAUSDT-PERP",
-        entry_time_ns=1_700_000_000_000_000_000,
-        exit_price=110.0,
-        exit_time_ns=1_700_000_900_000_000_000,
-        exit_reason="take_profit",
-        pnl_pct=0.10,
-        nt_position_id="position-1",
-        account_id="BINANCE-001",
-        declared_position_mode="HEDGING",
-        position_mode_source="runner_config",
-        instrument_id="MAGMAUSDT-PERP.BINANCE",
-        nt_strategy_id="RalliV1_NTStrategy-S4",
+    assert update_calls, "expected at least one UPDATE live_trades"
+    _, params = update_calls[0]
+    # symbol is the second-to-last param in the legacy (strategy_id, symbol,
+    # entry_ts) tuple.
+    assert "MAGMA" in params, (
+        f"venue-form MAGMAUSDT-PERP must normalise to 'MAGMA' in UPDATE "
+        f"params; got {params!r}"
     )
-
-    calls = [
-        (sql, params) for sql, params in writer._conn.executed
-        if "UPDATE live_trades" in sql
-    ]
-    assert len(calls) == 1
-    sql, params = calls[0]
-    _assert_exact_one_opening_identity(sql)
-    for predicate in (
-        "strategy_id = %s", "venue = %s", "account_id = %s",
-        "declared_position_mode = %s", "position_mode_source = %s",
-        "instrument_id = %s", "nt_strategy_id = %s", "nt_position_id = %s",
-    ):
-        assert predicate in sql
-    assert params[:8] == (
-        "s4_ralli_v1_binance_nt", "BINANCE", "BINANCE-001", "HEDGING",
-        "runner_config", "MAGMAUSDT-PERP.BINANCE", "RalliV1_NTStrategy-S4",
-        "position-1",
+    assert "MAGMAUSDT-PERP" not in params, (
+        f"venue-form must NOT appear in UPDATE params; got {params!r}"
     )
 
 
-def test_update_open_upnl_never_backfills_identity_after_pid_miss():
-    """Telemetry updates cannot claim an incomplete row's identity."""
+def test_update_open_upnl_normalises_symbol_for_null_pid_backfill():
+    """update_open_upnl's NULL-pid fallback SELECT/UPDATE must compare
+    against the bare form so the legacy backfill matches the bare row
+    log_trade_open wrote.
+
+    Drive: primary UPDATE returns rowcount=0 (no pid match) → triggers the
+    legacy NULL-pid SELECT COUNT(*) — which uses the normalised symbol."""
 
     class _UpnlCursor:
         def __init__(self):
@@ -944,37 +846,29 @@ def test_update_open_upnl_never_backfills_identity_after_pid_miss():
     writer._conn = _UpnlConn()
 
     writer.update_open_upnl(
-        [{
-            "nt_position_id": "S4-BASUSDT-PERP-1-LONG",
-            "current_price": 0.5,
-            "upnl_usdt": -1.2,
-            "account_id": "BINANCE-FUTURES-master",
-            "declared_position_mode": "HEDGING",
-            "position_mode_source": "runner_config",
-            "instrument_id": "BASUSDT-PERP.BINANCE",
-            "nt_strategy_id": "RalliV1_NTStrategy-S4",
-        }],
+        [("S4-BASUSDT-PERP-1-LONG", 0.5, -1.2, "BASUSDT-PERP", "long")],
     )
 
-    assert len(writer._conn.cursor_obj.calls) == 1
-    sql, params = writer._conn.cursor_obj.calls[0]
-    _assert_exact_one_opening_identity(sql)
-    assert "nt_position_id = %s" in sql
-    assert "SET nt_position_id" not in sql
-    assert params[:8] == (
-        "s4_ralli_v1_binance_nt",
-        "BINANCE",
-        "BINANCE-FUTURES-master",
-        "HEDGING",
-        "runner_config",
-        "BASUSDT-PERP.BINANCE",
-        "RalliV1_NTStrategy-S4",
-        "S4-BASUSDT-PERP-1-LONG",
+    # Expect: (1) UPDATE by nt_pid — rowcount=0 (set above); (2) SELECT
+    # COUNT(*) — uses normalised symbol; (3) UPDATE backfill — uses
+    # normalised symbol.
+    select_calls = [
+        params for sql, params in writer._conn.cursor_obj.calls
+        if "SELECT COUNT(*)" in sql
+    ]
+    assert select_calls, "expected SELECT COUNT(*) on NULL-pid fallback"
+    # SELECT tuple: (strategy_id, symbol, pos_dir)
+    assert select_calls[0][1] == "BAS", (
+        f"venue-form BASUSDT-PERP must normalise to 'BAS' in SELECT params; "
+        f"got {select_calls[0]!r}"
     )
 
 
-def test_ensure_open_row_completeness_never_backfills_identity_after_pid_miss():
-    """Aggregate cache refresh cannot turn a NULL pid row into an owner."""
+def test_ensure_open_row_completeness_normalises_symbol():
+    """ensure_open_row_completeness was already half-normalising via
+    .upper().strip() — that left the `-PERP` suffix and 1000-prefix
+    intact, so the NULL-pid backfill could not match bare rows. Now uses
+    the canonical normaliser."""
 
     class _EnsureCursor:
         def __init__(self):
@@ -1016,44 +910,18 @@ def test_ensure_open_row_completeness_never_backfills_identity_after_pid_miss():
     writer._conn = _EnsureConn()
 
     writer.ensure_open_row_completeness(
-        [{
-            "nt_position_id": "S4-1000PEPE-1-LONG",
-            "entry_price": 0.0001,
-            "qty": 100.0,
-            "upnl_usdt": None,
-            "account_id": "BINANCE-FUTURES-master",
-            "declared_position_mode": "HEDGING",
-            "position_mode_source": "runner_config",
-            "instrument_id": "1000PEPEUSDT-PERP.BINANCE",
-            "nt_strategy_id": "RalliV1_NTStrategy-S4",
-        }],
+        [("S4-1000PEPE-1-LONG", "1000PEPEUSDT", "long", 0.0001, 100.0, None)],
     )
 
-    assert len(writer._conn.cursor_obj.calls) == 1
-    sql, params = writer._conn.cursor_obj.calls[0]
-    assert "nt_position_id = %s" in sql
-    assert "SET nt_position_id" not in sql
-    assert params[:8] == (
-        "s4_ralli_v1_binance_nt",
-        "BINANCE",
-        "BINANCE-FUTURES-master",
-        "HEDGING",
-        "runner_config",
-        "1000PEPEUSDT-PERP.BINANCE",
-        "RalliV1_NTStrategy-S4",
-        "S4-1000PEPE-1-LONG",
+    select_calls = [
+        params for sql, params in writer._conn.cursor_obj.calls
+        if "SELECT COUNT(*)" in sql
+    ]
+    assert select_calls, "expected NULL-pid fallback SELECT"
+    # SELECT tuple: (strategy_id, sym, pos_dir)
+    assert select_calls[0][1] == "PEPE", (
+        f"1000PEPEUSDT must normalise to 'PEPE'; got {select_calls[0]!r}"
     )
-
-
-def test_ensure_open_row_completeness_rejects_legacy_incomplete_tuple():
-    writer = PgTradeWriter(strategy_id="S4", venue="BINANCE")
-    writer._conn = _FakeConn()
-
-    writer.ensure_open_row_completeness(
-        [("COLLIDING-PID", "BTC", "long", 100.0, 1.0, None)],
-    )
-
-    assert writer._conn.executed == []
 
 
 def test_ensure_open_row_completeness_refreshes_aggregate_truth_fields():
@@ -1093,21 +961,17 @@ def test_ensure_open_row_completeness_refreshes_aggregate_truth_fields():
     writer._conn = _EnsureConn()
 
     writer.ensure_open_row_completeness(
-        [{
-            "nt_position_id": "S5-E5HO30-1000XECUSDT-PERP-2-LONG",
-            "entry_price": 0.007623436573483474,
-            "qty": 10628.0,
-            "upnl_usdt": -2.37461404,
-            "account_id": "BINANCE-FUTURES-master",
-            "declared_position_mode": "HEDGING",
-            "position_mode_source": "runner_config",
-            "instrument_id": "1000XECUSDT-PERP.BINANCE",
-            "nt_strategy_id": "ElliotV5HO_30m_NTStrategy-S5",
-        }],
+        [(
+            "S5-E5HO30-1000XECUSDT-PERP-2-LONG",
+            "1000XECUSDT-PERP",
+            "long",
+            0.007623436573483474,
+            10628.0,
+            -2.37461404,
+        )],
     )
 
     sql, params = writer._conn.cursor_obj.calls[0]
-    _assert_exact_one_opening_identity(sql)
     sql_l = sql.lower()
     assert "coalesce(entry_price, 0) <= 0" not in sql_l
     assert "coalesce(qty, 0) <= 0" not in sql_l
@@ -1115,10 +979,7 @@ def test_ensure_open_row_completeness_refreshes_aggregate_truth_fields():
     assert "entry_price_num" in sql_l
     assert "qty_num" in sql_l
     assert "upnl_usdt_num" in sql_l
-    assert "set direction" not in sql_l
-    assert "side      =" not in sql_l
-    assert "pos_dir   =" not in sql_l
-    assert params[10:22] == (
+    assert params[3:15] == (
         0.007623436573483474,
         0.007623436573483474,
         0.007623436573483474,

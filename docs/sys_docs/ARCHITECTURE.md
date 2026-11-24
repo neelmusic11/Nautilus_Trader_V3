@@ -182,7 +182,6 @@ NT-V3/
 | `redis` (3.1.14+) | redis:7-alpine | NT-core MessageBus stream broker (AOF persistence, noeviction) |
 | `cdc-translator` (3.1.14+) | nt-v3-cdc-translator:latest | XREADGROUP consumer; projects NT-core events to canonical PG schema |
 | `health-monitor` | nt-v3-health-monitor:latest | Container health watch + translator-lag + translator handler-failure + Redis disk-growth + stablecoin canary alerts (3.1.15+) |
-| `accounting-coordinator` | nt-v3-accounting-coordinator:latest | Phase 1 signed Binance account/income observer; advisory-lock single writer with passive followers |
 | `telegram-relay` | nt-v3-telegram-relay:latest | Outbound Telegram alerts |
 | `backup-scheduler` | nt-v3-backup-scheduler:latest | pgBackRest backups + cold archive + hot-tier-trim cron |
 | `<strategy>` | User-supplied | NautilusTrader + bridge actor + Redis MsgBus publisher (3.1.14+) |
@@ -949,74 +948,6 @@ the same commit. The pre-commit hook
 `scripts/sync_schema_migrations_checksums.sh` will auto-append the tail
 INSERT for the ledger.
 
-#### 4.1.J — Phase 1 Binance accounting observations
-
-Phase 1 adds an observation plane; it does not add a strategy wallet or a
-trading control plane. Binance supplies signed evidence for the shared Futures
-USDT account, but Phase 1 keeps its epoch and read model in `RECONSTRUCTING` and
-therefore withholds the authoritative headline. Signed account observations
-retain wallet, margin, available, and unrealized values. Exchange-signed
-`REALIZED_PNL`, `FUNDING_FEE`, and `COMMISSION` income events retain their
-original signs, but their aggregate is not exposed as realized headline PnL
-without an active epoch. Per-runner NT account rows and `live_trades` remain
-explicitly labelled diagnostics because multiple runners can repeat one
-shared account value.
-
-`accounting-coordinator` reuses the signed transport in
-`nui/sdk/venue_binance.py`, the canonical DSN resolver, PostgreSQL, the existing
-component-state event table, and the `nautilus_events` notification channel.
-It targets a five-second poll and writes exact `NUMERIC(38,18)` observations to:
-
-| Table | Phase 1 responsibility |
-|---|---|
-| `accounting_pools` | Stable venue/account/pool identity and eligibility |
-| `accounting_epochs` | Approved fixed reconstruction cutoff and immutable provenance |
-| `venue_account_snapshots` | Signed account values, source/fetch time, revision, mode, and freshness |
-| `venue_account_events` | Idempotent raw Binance income events |
-| `accounting_ingestion_watermarks` | Transactional covered-through cursor, overlap boundary, and last successful fetch |
-
-A PostgreSQL session advisory lock derived from the pool key elects one writer.
-A follower that cannot acquire the lock performs no signed read and no write.
-For an eligible Binance Futures USDT pool without an epoch, the leader invokes
-the `accounting_owner`-owned `SECURITY DEFINER` function
-`ensure_approved_accounting_epoch`. It can only create or return the approved
-`RECONSTRUCTING` / `VENUE_INCOME_REPLAY` epoch with fixed cutoff
-`2026-10-22 19:11:53+00`; the coordinator has no direct epoch insert/update
-grant. If the leader session disappears, PostgreSQL releases the lock and a
-follower can take over; it resumes that same epoch and re-reads a five-minute
-income overlap without crossing the cutoff. Stable venue identity deduplicates
-overlap before the watermark moves, and events plus watermark commit in one
-transaction. `cursor_event_time` means income covered through the successful
-window end and advances even when the window contains no events.
-
-The observation is eligible only when a USDT row and Futures Single-Asset Mode
-are proven. A snapshot older than 30 seconds is stale. Missing evidence,
-invalid mode, reconstruction, or failed account/income reads remain explicit
-states; the read model never substitutes a legacy sum. A valid decimal zero is
-preserved as evidence, but it is not an authoritative Phase 1 headline. The
-existing `/api/v1/account-state` and `/api/v1/reports/capital-summary` routes,
-NUI Account/Portfolio surfaces, and Telegram summary expose the same state.
-Only `ACCOUNTING_MODE=display` plus a `fresh` active-epoch model could permit
-the Binance values to occupy the headline, and the Phase 1 coordinator never
-produces that combination.
-
-The mode boundary is intentionally narrow:
-
-| Mode | Coordinator | Account headline |
-|---|---|---|
-| `off` (default) | No signed reads; health heartbeat reports `off` | Authoritative values unavailable; legacy data stays diagnostic |
-| `observe` | Persists signed observations and health state | No authoritative headline cutover |
-| `display` | Same observation behavior as `observe` | Unavailable in Phase 1 because the model remains `reconstructing` |
-
-Mode changes are deployment operations requiring operator approval. The
-code-complete checkpoint authorizes neither `off → observe` nor
-`observe → display`; the latter remains a post-canary operator gate and still
-fails closed while the epoch is `RECONSTRUCTING`. Phase 1's only epoch creation
-is the constrained automatic fixed-cutoff bootstrap above; it cannot activate, reset, or tie out
-an epoch, seed a configured wallet, allocate capital, reserve orders, change
-strategy sizing, or alter entry/exit execution. See the
-[accounting coordinator runbook](runbooks/accounting-coordinator.md).
-
 ### 4.2 SQLite WAL (manager-local state)
 
 The manager maintains a local SQLite database (`nui_manager.db`, WAL mode) for
@@ -1084,26 +1015,10 @@ secrets/
   jwt_secret.secret             ← 256-bit random JWT signing key
   postgres_password.secret      ← PG superuser password
   telegram_token.secret         ← optional Telegram bot token
-  accounting_dsn.secret         ← scoped accounting_coordinator login DSN
-  accounting_manager_dsn.secret ← separately provisioned accounting_manager read-only DSN
-  binance_*_api_{key,secret}.secret ← signed read credentials selected for the approved venue mode
 ```
 
 Secrets are never baked into images. The manager reads them at startup from
 `/run/secrets/` (Docker) or `secrets/` (bare-metal fallback).
-
-Alembic revision 011 creates the no-login `accounting_owner`,
-`accounting_ingest`, and `accounting_reader` capability roles plus the
-service-facing `accounting_coordinator` and `accounting_manager` roles. The
-credential provisioning workflow makes only the required service role a login;
-the grant workflow gives the coordinator observation writes, manager/relay
-named reads, and no accounting mutation rights to `strategy_user`. The
-coordinator and manager credentials are provisioned separately. The manager
-mounts `accounting_manager_dsn.secret` as `/run/secrets/accounting_dsn`, opens
-a dedicated `accounting_manager` pool, and uses that pool for account-state and
-accounting health reads. The accounting health probe queries only the five
-accounting tables, not the general manager pool or the component-state event
-table. All new objects are revoked from `PUBLIC` before narrow grants.
 
 ---
 
@@ -1369,23 +1284,6 @@ deploy.
 - **Forensic recovery**: if canonical schema is corrupted, full
   XGROUP DESTROY + restart replays from offset 0; idempotent inserts
   rebuild canonical state. See [`CDC_TRANSLATOR_RUNBOOK.md`](CDC_TRANSLATOR_RUNBOOK.md) §6.
-
-### 8.3.3 Accounting coordinator is unavailable
-
-- **Trading impact:** none. The coordinator observes signed account state and
-  has no strategy sizing, reservation, order, or exit authority.
-- **Display impact:** its health becomes stale/unknown and authoritative account
-  values are withheld; legacy rows remain diagnostic only.
-- **Leader loss:** the advisory lock is session-scoped. A healthy follower can
-  become leader and resumes the approved reconstruction epoch with overlap
-  ingestion; a successful empty window still advances covered-through.
-- **Recovery boundary:** the coordinator may idempotently bootstrap the one
-  fixed-cutoff reconstruction epoch through its constrained database function.
-  Operators must not create or activate a replacement epoch, record tie-out
-  evidence, reset accounting, or promote `observe` to `display` as incident
-  recovery. Diagnose credentials, role grants, account mode, and source
-  freshness using the
-  [runbook](runbooks/accounting-coordinator.md).
 
 ### 8.4 SSE client disconnect
 

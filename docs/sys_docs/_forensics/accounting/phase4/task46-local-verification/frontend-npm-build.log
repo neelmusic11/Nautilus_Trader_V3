@@ -1,7 +1,0 @@
-
-> nautilus-ui-v3@3.0.0 build
-> babel components --out-dir dist --presets=@babel/preset-react --source-maps=false --retain-lines
-
-Successfully compiled 2 files with Babel (564ms).
-
-TASK46_COMMAND_EXIT=0

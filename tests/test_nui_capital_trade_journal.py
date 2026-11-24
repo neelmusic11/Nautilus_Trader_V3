@@ -5,9 +5,6 @@ Trade history must be backed by live_trades through authenticated reports
 endpoints, with a server-side CSV export for all/per-strategy journals.
 """
 
-import csv
-import io
-from decimal import Decimal
 from pathlib import Path
 
 
@@ -15,7 +12,6 @@ ROOT = Path(__file__).resolve().parents[1]
 REPORTS = ROOT / "nui" / "manager" / "routers" / "reports.py"
 NT_DATA = ROOT / "nui" / "manager" / "static" / "v3" / "data" / "nt_data.js"
 APP = ROOT / "nui" / "manager" / "static" / "v3" / "components" / "v3_app.jsx"
-MIGRATION = ROOT / "alembic" / "versions" / "015_fix_nui_pnl_misattribution.py"
 
 
 def test_reports_exposes_capital_summary_and_trade_journal_csv() -> None:
@@ -27,79 +23,6 @@ def test_reports_exposes_capital_summary_and_trade_journal_csv() -> None:
     assert "live_trades" in src
     assert "Content-Disposition" in src
     assert "text/csv" in src
-
-
-def test_trade_journal_preserves_applicable_unknown_and_known_zero(monkeypatch) -> None:
-    from nui.manager.routers import reports
-
-    closed_unknown = reports._adapt_journal_row({
-        "id": 1,
-        "status": "closed",
-        "symbol": "UNKNOWN-CLOSED",
-        "realized_pnl": None,
-        "unrealized_pnl": Decimal("999"),
-    })
-    open_unpriced = reports._adapt_journal_row({
-        "id": 2,
-        "status": "open",
-        "symbol": "UNPRICED-OPEN",
-        "realized_pnl": Decimal("999"),
-        "unrealized_pnl": None,
-    })
-    closed_zero = reports._adapt_journal_row({
-        "id": 3,
-        "status": "closed",
-        "symbol": "KNOWN-ZERO",
-        "realized_pnl": Decimal("0"),
-        "unrealized_pnl": None,
-    })
-
-    assert closed_unknown["realized_pnl"] is None
-    assert closed_unknown["unrealized_pnl"] == 0.0
-    assert closed_unknown["net_pnl"] is None
-    assert open_unpriced["realized_pnl"] == 0.0
-    assert open_unpriced["unrealized_pnl"] is None
-    assert open_unpriced["net_pnl"] is None
-    assert closed_zero["realized_pnl"] == 0.0
-    assert closed_zero["unrealized_pnl"] == 0.0
-    assert closed_zero["net_pnl"] == 0.0
-    for invalid in (Decimal("NaN"), Decimal("Infinity"), "not-a-number", True):
-        invalid_closed = reports._adapt_journal_row({
-            "status": "closed", "realized_pnl": invalid,
-        })
-        assert invalid_closed["realized_pnl"] is None
-        assert invalid_closed["net_pnl"] is None
-
-    rows = [closed_unknown, open_unpriced, closed_zero]
-    monkeypatch.setattr(reports, "_fetch_trade_journal", lambda **_kwargs: (rows, 3))
-    payload = reports.get_trade_journal(
-        strategy=None, status="all", symbol=None, limit=1000, offset=0, _={},
-    )
-    assert payload["journal"][0]["realized_pnl"] is None
-    assert payload["journal"][0]["net_pnl"] is None
-    assert payload["journal"][1]["unrealized_pnl"] is None
-    assert payload["journal"][1]["net_pnl"] is None
-    assert payload["journal"][2]["realized_pnl"] == 0.0
-    assert payload["journal"][2]["net_pnl"] == 0.0
-
-    response = reports.download_trade_journal_csv(
-        strategy=None, status="all", symbol=None, limit=50000, offset=0, _={},
-    )
-    exported = list(csv.DictReader(io.StringIO(response.body.decode("utf-8"))))
-    assert exported[0]["realized_pnl"] == ""
-    assert exported[0]["net_pnl"] == ""
-    assert exported[1]["unrealized_pnl"] == ""
-    assert exported[1]["net_pnl"] == ""
-    assert float(exported[2]["realized_pnl"]) == 0.0
-    assert float(exported[2]["net_pnl"]) == 0.0
-
-
-def test_trade_journal_sql_keeps_unpriced_open_pnl_unknown() -> None:
-    src = REPORTS.read_text(encoding="utf-8")
-    query = src[src.index("def _fetch_trade_journal"):src.index("# Reports — Orders")]
-
-    assert "COALESCE(lt.upnl_usdt_num, lt.upnl_usdt::numeric, 0)" not in query
-    assert "COALESCE(lt.upnl_usdt_num, lt.upnl_usdt::numeric)" in query
 
 
 def test_diagnostics_exposes_dedicated_market_ticker() -> None:
@@ -136,12 +59,7 @@ def test_dashboard_integrates_capital_pnl_into_original_kpi_strip() -> None:
     agg = src[agg_start:portfolio_start]
 
     assert "CapitalSummaryTable" not in src
-    assert "function CapitalSummaryTable" not in src
-    assert "const cap = NTStore.capitalSummary || {};" in agg
-    assert agg.count('className={"kpi-strip"') == 1
-    assert agg.count('<table className="row-tbl">') == 1
-    assert "Strategy virtual wallets · loss contribution" in agg
-    assert '<th className="r">Loss rank</th>' in agg
+    assert "<table" not in agg
     assert "MarketTickerBillboard" in agg
     assert "BTC" in ticker
     assert "ETH" in ticker
@@ -149,8 +67,8 @@ def test_dashboard_integrates_capital_pnl_into_original_kpi_strip() -> None:
     assert "ageLabel" in ticker
     assert "stale" in ticker
     assert "source" in ticker
-    assert "Allocated equity" in agg
-    assert "Allocated free" in agg
+    assert "Allocated capital" in agg
+    assert "Capital available" in agg
     assert "Capital deployed" in agg
     assert "7d rolling PnL" in agg
     assert "Realized PnL" in agg
@@ -164,29 +82,11 @@ def test_dashboard_integrates_capital_pnl_into_original_kpi_strip() -> None:
 
 
 def test_capital_summary_treats_zero_current_price_as_missing() -> None:
-    reports = REPORTS.read_text(encoding="utf-8")
-    handler = reports[
-        reports.index("def get_capital_summary")
-        : reports.index('@router.get("/reports/accounting-drift")')
-    ]
-    migration = MIGRATION.read_text(encoding="utf-8")
-    upgrade_sql = migration.split('_REVISION_015_FUNCTION = r"""', 1)[1].split(
-        '"""\n\n\n_REVISION_014_FUNCTION', 1
-    )[0]
-    compact_upgrade = "".join(upgrade_sql.lower().split())
-    zero_price_guard = (
-        "nullif(coalesce(lt.current_price_num,lt.current_price::numeric),0)"
-    )
+    src = REPORTS.read_text(encoding="utf-8")
+    block = src[src.index('def get_capital_summary') : src.index('@router.get("/reports/portfolio-realized-pnl")')]
 
-    assert handler.count("strategy_capital_pnl_summary") == 2
-    assert "strategy_capital_pnl_summary(%s,%s,%s,false)" in handler
-    assert "strategy_capital_pnl_summary(%s,%s,%s,true)" in handler
-    assert "live_trades" not in handler
-    assert zero_price_guard in compact_upgrade
-    assert compact_upgrade.count(zero_price_guard) >= 4
-    assert f"{zero_price_guard}isnotnull" in compact_upgrade
-    assert f"{zero_price_guard}isnull" in compact_upgrade
-    assert "asopen_unpriced_count" in compact_upgrade
+    assert "NULLIF(COALESCE(current_price_num, current_price::numeric), 0)" in block
+    assert "NULLIF(COALESCE(entry_price_num, entry_price::numeric), 0)" in block
 
 
 def test_account_report_dedupes_shared_strategy_wallet_snapshots() -> None:

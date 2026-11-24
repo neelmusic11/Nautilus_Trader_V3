@@ -209,31 +209,6 @@ def test_clean_run_is_silent_and_succeeds(tmp_path):
     _assert_all_vacuums_attempted(ops)
 
 
-def test_order_event_retention_excludes_phase3_evidence(tmp_path):
-    """Legacy lifecycle rows remain trimmable; Phase-3 evidence stays append-only."""
-    proc, ops, _ = _run_trim(tmp_path, [])
-    assert proc.returncode == 0
-    order_delete = next(
-        line for line in ops.splitlines()
-        if line.startswith("OP: DELETE FROM order_events ")
-    )
-    for guard in (
-        "event_type <> 'ENTRY_INTENT'",
-        "request_id IS NULL",
-        "pool_id IS NULL",
-        "epoch_id IS NULL",
-        "venue_trade_id IS NULL",
-        "venue_fill_id IS NULL",
-        "venue_event_id IS NULL",
-        "commission_amount IS NULL",
-        "fee_price IS NULL",
-    ):
-        assert guard in order_delete
-
-    source = SCRIPT.read_text(encoding="utf-8")
-    assert source.count("$ORDER_EVENTS_RETENTION_PREDICATE") >= 3
-
-
 # ── VACUUM runs with the maintenance timeout exemption (U-OPS-vacuum-timeout) ─
 def test_vacuum_uses_maintenance_timeout_exemption(tmp_path):
     """The VACUUM session must set statement_timeout=0 (maintenance must not be

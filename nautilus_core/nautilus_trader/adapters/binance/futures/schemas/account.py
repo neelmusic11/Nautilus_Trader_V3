@@ -21,7 +21,6 @@ from nautilus_trader.adapters.binance.common.enums import BinanceFuturesPosition
 from nautilus_trader.adapters.binance.common.enums import BinanceOrderSide
 from nautilus_trader.adapters.binance.common.enums import BinanceOrderType
 from nautilus_trader.adapters.binance.common.enums import BinanceTimeInForce
-from nautilus_trader.adapters.binance.common.symbol import binance_hedge_position_id
 from nautilus_trader.adapters.binance.futures.enums import BinanceFuturesEnumParser
 from nautilus_trader.core.datetime import millis_to_nanos
 from nautilus_trader.core.uuid import UUID4
@@ -36,6 +35,7 @@ from nautilus_trader.model.enums import TriggerType
 from nautilus_trader.model.identifiers import AccountId
 from nautilus_trader.model.identifiers import ClientOrderId
 from nautilus_trader.model.identifiers import InstrumentId
+from nautilus_trader.model.identifiers import PositionId
 from nautilus_trader.model.identifiers import VenueOrderId
 from nautilus_trader.model.objects import AccountBalance
 from nautilus_trader.model.objects import Currency
@@ -182,6 +182,8 @@ class BinanceFuturesPositionRisk(msgspec.Struct, kw_only=True, frozen=True):
     ) -> PositionStatusReport:
         net_size = Decimal(self.positionAmt)
 
+        venue_position_id: PositionId | None = None
+
         if self.positionSide in (
             BinanceFuturesPositionSide.LONG,
             BinanceFuturesPositionSide.SHORT,
@@ -191,10 +193,9 @@ class BinanceFuturesPositionRisk(msgspec.Struct, kw_only=True, frozen=True):
                 if self.positionSide == BinanceFuturesPositionSide.LONG
                 else PositionSide.SHORT
             )
+            venue_position_id = PositionId(f"{instrument_id}-{self.positionSide.value}")
         else:
             position_side = enum_parser.parse_futures_position_side(net_size)
-
-        venue_position_id = binance_hedge_position_id(instrument_id, self.positionSide)
 
         avg_px_open = Decimal(self.entryPrice) if self.entryPrice else None
 
@@ -405,10 +406,6 @@ class BinanceFuturesAlgoOrder(msgspec.Struct, frozen=True):
             client_order_id=client_order_id,
             order_list_id=None,
             venue_order_id=venue_order_id,
-            venue_position_id=binance_hedge_position_id(
-                instrument_id,
-                self.positionSide,
-            ),
             order_side=order_side,
             order_type=order_type,
             contingency_type=ContingencyType.NO_CONTINGENCY,

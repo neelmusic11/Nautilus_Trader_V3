@@ -13,8 +13,6 @@
 #  limitations under the License.
 # -------------------------------------------------------------------------------------------------
 
-from typing import Literal
-
 from nautilus_trader.adapters.binance.common.constants import BINANCE_VENUE
 from nautilus_trader.adapters.binance.common.enums import BinanceAccountType
 from nautilus_trader.adapters.binance.common.enums import BinanceEnvironment
@@ -26,9 +24,6 @@ from nautilus_trader.config import LiveDataClientConfig
 from nautilus_trader.config import LiveExecClientConfig
 from nautilus_trader.config import PositiveInt
 from nautilus_trader.model.identifiers import Venue
-
-
-CapitalReservationMode = Literal["off", "observe", "enforce"]
 
 
 class BinanceInstrumentProviderConfig(InstrumentProviderConfig, frozen=True):
@@ -199,11 +194,6 @@ class BinanceExecClientConfig(LiveExecClientConfig, frozen=True):
         precedence. It's applicable to futures only. Defaults to ``None`` (no enforcement).
     log_rejected_due_post_only_as_warning : bool, default True
         If order rejected events where `due_post_only` is True should be logged as warnings.
-    capital_reservation_mode : {"off", "observe", "enforce"}, default "off"
-        The fixed-capital reservation boundary mode. ``off`` and ``observe`` preserve
-        legacy Binance submission and symbol-configuration behavior. ``enforce``
-        requires exact reservation evidence for increasing orders and makes core
-        symbol-configuration paths read-only.
 
     Warnings
     --------
@@ -236,10 +226,3 @@ class BinanceExecClientConfig(LiveExecClientConfig, frozen=True):
     futures_margin_types: dict[BinanceSymbol, BinanceFuturesMarginType] | None = None
     futures_default_margin_type: BinanceFuturesMarginType | None = None
     log_rejected_due_post_only_as_warning: bool = True
-    capital_reservation_mode: CapitalReservationMode = "off"
-
-    def __post_init__(self) -> None:
-        if self.capital_reservation_mode not in ("off", "observe", "enforce"):
-            raise ValueError(
-                "capital_reservation_mode must be one of: off, observe, enforce",
-            )

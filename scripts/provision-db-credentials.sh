@@ -53,7 +53,6 @@ PG_CONTAINER="${PG_CONTAINER:-nt-v3-postgres}"
 PG_HOST="${PG_HOST:-postgres}"       # hostname services use on nautilus-net
 PG_PORT="${PG_PORT:-5432}"
 PG_DB="${PG_DB:-nt_trading}"
-PG_BOOTSTRAP_USER="${PG_BOOTSTRAP_USER:-nt_trading_ops}"
 
 # ── ROLES table — role | dsn_slot (secret filename base) | description ────────
 # dsn_slot is the secrets/<slot>.secret file that the service's *_DSN_FILE env
@@ -63,10 +62,6 @@ ROLES=(
   "marketdata_writer|pg_marketdata_dsn|binance-data-updater (PG_MARKETDATA_DSN_FILE)"
   "marketdata_reader|pg_reader_dsn|health-monitor (read-only)"
   "relay_rw|pg_relay_dsn|telegram-relay (scoped read + relay_state/command writes)"
-  "identity_repair_manager|identity_repair_manager_dsn|manager identity-repair read + intent capability only"
-  "identity_repair_executor|pg_identity_repair_executor_dsn|audited Futures bridge claim/apply/verification capability only"
-  "accounting_coordinator|accounting_dsn|Phase-1 signed observation writer only"
-  "accounting_manager|accounting_manager_dsn|manager accounting reads + approved reset/reconciliation functions only"
 )
 
 role_known() {  # is $1 a role in the ROLES table?
@@ -118,7 +113,7 @@ apply_role() {  # ensure LOGIN + set password live. Password via env+\getenv (ne
                 # PASSWORD :'pw' so psql quotes it (no dollar-quote breakout).
   local role="$1" pw="$2"
   ROLE_NEW_PW="$pw" docker exec -i -e ROLE_NEW_PW -u postgres "$PG_CONTAINER" \
-    psql -U "$PG_BOOTSTRAP_USER" -v ON_ERROR_STOP=1 -q "$PG_DB" <<SQL
+    psql -v ON_ERROR_STOP=1 -q "$PG_DB" <<SQL
 \getenv rolepw ROLE_NEW_PW
 DO \$do\$
 BEGIN

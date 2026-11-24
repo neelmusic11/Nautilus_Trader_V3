@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import threading
 
+import pytest
 from nautilus_trader.model.enums import OrderSide, PositionSide
 
 import nui.sdk.client as client_mod
@@ -85,8 +86,8 @@ class _FakeActor:
         self.order_factory = _FakeOrderFactory()
         self.submitted = []
 
-    def submit_order(self, order, position_id=None, params=None):
-        self.submitted.append((order, position_id, params))
+    def submit_order(self, order, position_id=None):
+        self.submitted.append((order, position_id))
 
 
 class _FakeResult:
@@ -232,10 +233,9 @@ def test_submit_close_uses_cache_id_for_futures(monkeypatch):
     c._submit_close_via_pg(pg_row, fraction=1.0, reduce_only=True,
                            order_type="market", command_id=3)
     assert len(c._actor.submitted) == 1
-    _order, position_id, params = c._actor.submitted[0]
+    _order, position_id = c._actor.submitted[0]
     assert str(position_id) == VENUE_LONG  # closed under the LIVE cache id
     assert _order["tags"] == ["safety", "cmd:3"]
-    assert params == {"accounting": {"classification": "EXIT_REDUCE"}}
 
 
 def test_submit_close_keeps_stored_id_for_spot(monkeypatch):
@@ -250,7 +250,6 @@ def test_submit_close_keeps_stored_id_for_spot(monkeypatch):
     }
     c._submit_close_via_pg(pg_row, fraction=1.0, reduce_only=True,
                            order_type="market", command_id=4)
-    _order, position_id, params = c._actor.submitted[0]
+    _order, position_id = c._actor.submitted[0]
     assert str(position_id) == "S11-DCA-BTC-1"  # spot keeps the stored id
     assert _order["tags"] == ["safety", "cmd:4"]
-    assert params == {"accounting": {"classification": "EXIT_REDUCE"}}

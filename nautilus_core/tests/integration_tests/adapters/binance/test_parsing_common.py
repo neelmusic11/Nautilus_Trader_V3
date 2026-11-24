@@ -25,7 +25,6 @@ from nautilus_trader.adapters.binance.common.enums import BinanceOrderType
 from nautilus_trader.adapters.binance.common.enums import BinanceTimeInForce
 from nautilus_trader.adapters.binance.common.schemas.account import BinanceOrder
 from nautilus_trader.adapters.binance.common.schemas.market import BinanceCandlestick
-from nautilus_trader.adapters.binance.common.symbol import binance_hedge_position_id
 from nautilus_trader.adapters.binance.futures.enums import BinanceFuturesEnumParser
 from nautilus_trader.adapters.binance.futures.schemas.account import BinanceFuturesBalanceInfo
 from nautilus_trader.adapters.binance.spot.enums import BinanceSpotEnumParser
@@ -49,23 +48,6 @@ class TestBinanceCommonParsing:
     def setup(self):
         self._spot_enum_parser = BinanceSpotEnumParser()
         self._futures_enum_parser = BinanceFuturesEnumParser()
-
-    @pytest.mark.parametrize(
-        ("position_side", "suffix"),
-        [
-            (BinanceFuturesPositionSide.LONG, "LONG"),
-            (BinanceFuturesPositionSide.SHORT, "SHORT"),
-            (BinanceFuturesPositionSide.BOTH, None),
-        ],
-    )
-    def test_canonical_binance_hedge_position_id(self, position_side, suffix):
-        result = binance_hedge_position_id(BTCUSDT_BINANCE.id, position_side)
-        expected = None if suffix is None else PositionId(f"{BTCUSDT_BINANCE.id}-{suffix}")
-        assert result == expected
-
-    def test_canonical_binance_hedge_position_id_rejects_unknown_side(self):
-        with pytest.raises(ValueError, match="Unsupported Binance position side"):
-            binance_hedge_position_id(BTCUSDT_BINANCE.id, "BUY")
 
     @pytest.mark.parametrize(
         ("order_type", "expected"),
@@ -496,7 +478,6 @@ class TestBinanceOrderParsing:
             origQty="0.1",
             executedQty="0.1",
             avgPrice="50100.00",  # Futures-specific field
-            positionSide="LONG",
             status=BinanceOrderStatus.FILLED,
             timeInForce=BinanceTimeInForce.GTC,
             type=BinanceOrderType.LIMIT,
@@ -516,34 +497,3 @@ class TestBinanceOrderParsing:
         )
 
         assert report.avg_px == Decimal("50100.00")
-        assert report.venue_position_id == PositionId(f"{report.instrument_id}-LONG")
-
-    @pytest.mark.parametrize("position_side", ["BOTH", None])
-    def test_binance_order_one_way_position_side_uses_wildcard(self, position_side):
-        order = BinanceOrder(
-            symbol="BTCUSDT",
-            orderId=12346,
-            clientOrderId="test-order-one-way",
-            price="50000.00",
-            origQty="0.1",
-            executedQty="0",
-            avgPrice="0",
-            status=BinanceOrderStatus.NEW,
-            timeInForce=BinanceTimeInForce.GTC,
-            type=BinanceOrderType.LIMIT,
-            side=BinanceOrderSide.SELL,
-            positionSide=position_side,
-            time=1700000000000,
-            updateTime=1700000001000,
-        )
-
-        report = order.parse_to_order_status_report(
-            account_id=AccountId("BINANCE-001"),
-            instrument_id=TestInstrumentProvider.btcusdt_binance().id,
-            report_id=UUID4(),
-            enum_parser=self._futures_enum_parser,
-            treat_expired_as_canceled=False,
-            ts_init=0,
-        )
-
-        assert report.venue_position_id is None

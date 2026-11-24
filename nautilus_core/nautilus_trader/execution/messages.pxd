@@ -14,6 +14,7 @@
 # -------------------------------------------------------------------------------------------------
 
 from cpython.datetime cimport datetime
+
 from nautilus_trader.core.message cimport Command
 from nautilus_trader.core.rust.common cimport LogLevel
 from nautilus_trader.core.rust.model cimport OrderSide
@@ -90,19 +91,6 @@ cdef class GeneratePositionStatusReports(ExecutionReportCommand):
 
     @staticmethod
     cdef dict to_dict_c(GeneratePositionStatusReports obj)
-
-
-cdef class GeneratePositionReadiness(ExecutionReportCommand):
-    cdef readonly ClientId client_id
-    cdef readonly AccountId account_id
-    cdef readonly str request_id
-    cdef readonly int contract_version
-
-    @staticmethod
-    cdef GeneratePositionReadiness from_dict_c(dict values)
-
-    @staticmethod
-    cdef dict to_dict_c(GeneratePositionReadiness obj)
 
 
 cdef class GenerateExecutionMassStatus(ExecutionReportCommand):

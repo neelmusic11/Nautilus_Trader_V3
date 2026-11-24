@@ -60,14 +60,13 @@ window.NTStore = {
 
   // ── Aggregates (derived from strategies on every fetchAllData cycle) ───
   summary: { aggEquity: 0, aggPnlToday: 0, aggPnl7d: 0, aggOpenPos: 0 },
-  // Null means no capital-summary response object is retained. Initial and
-  // in-flight state stays unknown; settled failure stores an explicit
-  // unavailable object. Strategy-money cards never use legacy store fallback.
-  capitalSummary: null,
-  capitalSummaryLoading: true,
-  capitalSummaryGeneration: 0,
-  capitalSummaryReceivedAt: null,
-  capitalSummaryUnavailableReason: "Capital summary has not loaded",
+  capitalSummary: {
+    allocated_capital: 0, capital_available: 0, capital_deployed: 0,
+    realized_pnl: 0, unrealized_pnl: 0, net_pnl: 0, pnl_7d: 0,
+    current_capital: 0, currency: "USDT", conversion_applied: false,
+    coverage: { closed_total: 0, closed_verified: 0, closed_unknown: 0 },
+    status: "ok", risk_capital_complete: false,
+  },
   portfolioPnl: {
     range: "All", period: "day", realized_only: true, currency: "USDT", conversion_applied: false,
     points: [],
@@ -84,11 +83,7 @@ window.NTStore = {
   // ── Account ───────────────────────────────────────────────────────────
   account: {
     asOf: 0, total: 0, free: 0, used: 0, marginRatio: 0,
-    balances: [], transfers: [], status: "missing", freshness: null,
-    source: null, pool: null, epoch: null, marginBalance: null,
-    realizedPnl: null, unrealizedPnl: null,
-    sourceEventTime: null, fetchedAt: null, displayAuthoritative: false,
-    authorityLabel: "legacy journal estimate — not account authority",
+    balances: [], transfers: [],
   },
 
   // ── Risk engine ───────────────────────────────────────────────────────
@@ -136,11 +131,6 @@ window.NTStore = {
   // ── Operator controls ─────────────────────────────────────────────────
   manager: { killSwitch: false, staleHeartbeats: [] },
   recovery: { actions: [], targets: [], activeOp: null, lastOps: [] },
-  identityRepairs: {
-    available: null, loading: true, error: "", autoEnqueueEnabled: false,
-    total: 0, rows: [], detail: null,
-  },
-  accountingReconciliation: null,
 
   // ── Session + metadata ────────────────────────────────────────────────
   session: {
@@ -266,78 +256,12 @@ window.NTStore = {
   ],
 };
 
-// Exact fixed-point helpers for Binance-authoritative decimal strings. These
-// never pass account money through IEEE-754; rounding happens only at the
-// requested display precision.
-window.NTDecimal = (function () {
-  function parse(value) {
-    if (value == null) return null;
-    var raw = String(value).trim();
-    var match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(raw);
-    if (!match) return null;
-    return {
-      raw: raw,
-      negative: match[1] === "-",
-      whole: match[2],
-      fraction: match[3] || "",
-    };
-  }
-
-  function rounded(value, dp) {
-    var parsed = parse(value);
-    if (!parsed) return null;
-    var kept = parsed.fraction.slice(0, dp).padEnd(dp, "0");
-    var digits = (parsed.whole + kept).replace(/^0+(?=\d)/, "") || "0";
-    var scaled = BigInt(digits);
-    if ((parsed.fraction.charAt(dp) || "0") >= "5") scaled += 1n;
-    var divisor = 10n ** BigInt(dp);
-    var whole = dp ? (scaled / divisor).toString() : scaled.toString();
-    var fraction = dp ? (scaled % divisor).toString().padStart(dp, "0") : "";
-    return {
-      negative: parsed.negative && scaled !== 0n,
-      whole: whole,
-      fraction: fraction,
-    };
-  }
-
-  function grouped(whole) {
-    return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  }
-
-  function number(value, dp) {
-    var valueParts = rounded(value, dp);
-    if (!valueParts) return "—";
-    return (valueParts.negative ? "-" : "") + grouped(valueParts.whole)
-      + (dp ? "." + valueParts.fraction : "");
-  }
-
-  return {
-    string: function (value) {
-      var parsed = parse(value);
-      return parsed ? parsed.raw : null;
-    },
-    isNegative: function (value) {
-      var parsed = parse(value);
-      return !!(parsed && parsed.negative && /[1-9]/.test(parsed.whole + parsed.fraction));
-    },
-    number: number,
-    usd: function (value, dp) {
-      var rendered = number(value, dp);
-      if (rendered === "—") return rendered;
-      return rendered.charAt(0) === "-" ? "-$" + rendered.slice(1) : "$" + rendered;
-    },
-  };
-})();
-
 (function () {
   "use strict";
 
   // ─── Login state + access token ───────────────────────────────────────────
   var _accessToken = null;
   var _refreshToken = null;
-  var _identityRepairDetailSeq = 0;
-  var _identityRepairDetailOwner = null;
-  var _identityRepairListSeq = 0;
   // DP-10: monotonic counter; each fetchEquity call increments before fetch,
   // and only commits if the counter hasn't advanced by the time the response
   // arrives (drops stale responses from slow range switches).
@@ -544,9 +468,7 @@ window.NTDecimal = (function () {
           try { var j = JSON.parse(t || "{}"); msg = (j && (j.detail || j.message)) ? String(j.detail || j.message) : String(t || ""); }
           catch (_e) { msg = String(t || ""); }
           msg = msg || ("HTTP " + r.status + " " + (r.statusText || ""));
-          var error = new Error(msg);
-          error.status = r.status;
-          throw error;
+          throw new Error(msg);
         });
       }
       return r;
@@ -963,35 +885,6 @@ window.NTDecimal = (function () {
     //     { strategies: { sid: { balance_total, balance_free, asset_balances: {USDT:0, BTC:0,...} } } }
     //   SSE shape (NT AccountState event):
     //     { balances: [{asset, total, free, used}], margins: [] }
-    if (resp && resp.display_authoritative === true) {
-      // Presence checks are deliberate: a valid authoritative zero must stay
-      // zero and must never truthiness-fallback to a legacy runner sum.
-      var wallet = NTDecimal.string(resp.wallet_balance);
-      var margin = NTDecimal.string(resp.margin_balance);
-      var available = NTDecimal.string(resp.available_balance);
-      return {
-        asOf: resp.fetched_at ? Date.parse(resp.fetched_at) : Date.now(),
-        total: wallet,
-        free: available,
-        used: null,
-        marginBalance: margin,
-        marginRatio: null,
-        balances: wallet != null ? [{asset: "USDT", total: wallet, free: available, used: null, usd: wallet}] : [],
-        transfers: [],
-        status: String(resp.status || "missing"),
-        freshness: resp.freshness || null,
-        source: resp.source || null,
-        pool: resp.pool || null,
-        epoch: resp.epoch || null,
-        realizedPnl: NTDecimal.string(resp.realized_pnl),
-        unrealizedPnl: NTDecimal.string(resp.unrealized_pnl),
-        sourceEventTime: resp.source_event_time || null,
-        fetchedAt: resp.fetched_at || null,
-        displayAuthoritative: true,
-        authorityLabel: "Binance signed account observation",
-      };
-    }
-
     var total = 0, free = 0;
     var pollUsed = null;
     var assetMap = {};   // asset → {total, free, used, usd}
@@ -1055,18 +948,6 @@ window.NTDecimal = (function () {
       marginRatio: total > 0 ? (used / total) : 0,
       balances:    balances,
       transfers:   [],
-      status:       String((resp && resp.status) || "missing"),
-      freshness:    (resp && resp.freshness) || null,
-      source:       (resp && resp.source) || null,
-      pool:         (resp && resp.pool) || null,
-      epoch:        (resp && resp.epoch) || null,
-      marginBalance:null,
-      realizedPnl:  null,
-      unrealizedPnl:null,
-      sourceEventTime: (resp && resp.source_event_time) || null,
-      fetchedAt:    (resp && resp.fetched_at) || null,
-      displayAuthoritative: false,
-      authorityLabel: "legacy journal estimate — not account authority",
     };
   }
 
@@ -1275,7 +1156,6 @@ window.NTDecimal = (function () {
     _quotes:        {quotes: []},
     _marketTicker:  {tickers: []},
     _accountState:  {strategies: {}},
-    _runnerAccountState: null,
     _sysinfo:       {},
     _systemStats:   {},   // /api/v1/admin/system-stats
     _dbStats:       {},   // /api/v1/admin/db-stats
@@ -1345,120 +1225,12 @@ window.NTDecimal = (function () {
       .catch(function (e) { console.warn("[NTData] market-ticker:", e.message); });
   }
 
-  function _identityRepairDetailIsOwned(owner) {
-    return !!owner && _identityRepairDetailOwner === owner &&
-      owner.epoch === _identityRepairDetailSeq;
-  }
-
-  function _revokeIdentityRepairDetail(notify) {
-    _identityRepairDetailSeq += 1;
-    _identityRepairDetailOwner = null;
-    if (window.NTStore && window.NTStore.identityRepairs) {
-      window.NTStore.identityRepairs.detail = null;
-    }
-    if (notify !== false && window._ntForceUpdate) window._ntForceUpdate();
-  }
-
   // ─── NTBus: command + lifecycle helpers for components ────────────────────
   // This is what action buttons call. Every write operation goes through here.
   window.NTBus = {
     toast: _toast,
     apiFetch: apiFetch,
     forceUpdate: function () { if (window._ntForceUpdate) window._ntForceUpdate(); },
-
-    refreshAccountState: function () {
-      return apiFetch("/api/v1/account-state").then(function (r) { return r.json(); })
-        .then(function (d) {
-          NTData._accountState = d;
-          window.NTStore.account = _transformAccount(d);
-          if (window._ntForceUpdate) window._ntForceUpdate();
-          return d;
-        });
-    },
-
-    refreshAccountingReconciliation: function (poolId) {
-      if (!poolId) return Promise.resolve(null);
-      return apiFetch("/api/v1/accounting/pools/" + encodeURIComponent(poolId) + "/reconciliation")
-        .then(function (r) { return r.json(); })
-        .then(function (data) {
-          window.NTStore.accountingReconciliation = data;
-          if (window._ntForceUpdate) window._ntForceUpdate();
-          return data;
-        });
-    },
-
-    previewAccountingReset: function (poolId, reason) {
-      return apiFetch("/api/v1/accounting/pools/" + encodeURIComponent(poolId) + "/reset/preview", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({reason: reason}),
-      }).then(function (r) { return r.json(); });
-    },
-
-    executeAccountingReset: function (action) {
-      var poolId = action && action._accountingPoolId;
-      var preview = action && action._accountingPreview;
-      if (!poolId || !preview) return Promise.reject(new Error("Accounting reset preview is missing"));
-      return apiFetch("/api/v1/accounting/pools/" + encodeURIComponent(poolId) + "/reset", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({
-          preview_id: preview.preview_id,
-          preview_token: preview.preview_token,
-          payload_hash: preview.payload_hash,
-          source_hash: preview.source_hash,
-        }),
-      }).then(function (r) { return r.json(); }).then(function (result) {
-        _toast("Accounting reset complete", "New epoch is active with entries blocked", "info", 30000);
-        var tolerateRefreshFailure = function (error) {
-          _toast("Accounting view refresh failed", String(error && error.message || error), "warn");
-          return null;
-        };
-        return Promise.all([
-          window.NTBus.refreshAccountState().catch(tolerateRefreshFailure),
-          window.NTBus.refreshAccountingReconciliation(poolId).catch(tolerateRefreshFailure),
-        ]).then(function () { return result; });
-      });
-    },
-
-    previewCapitalAdjustment: function (poolId, reason, targets) {
-      return apiFetch("/api/v1/accounting/pools/" + encodeURIComponent(poolId) + "/capital-adjustments/preview", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({reason: reason, targets: targets}),
-      }).then(function (r) { return r.json(); });
-    },
-
-    executeCapitalAdjustment: function (action) {
-      var poolId = action && action._accountingPoolId;
-      var preview = action && action._capitalAdjustmentPreview;
-      if (!poolId || !preview) return Promise.reject(new Error("Capital adjustment preview is missing"));
-      return apiFetch("/api/v1/accounting/pools/" + encodeURIComponent(poolId) + "/capital-adjustments/execute", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({
-          preview_id: preview.preview_id,
-          preview_token: preview.preview_token,
-          reason: action._capitalAdjustmentReason,
-          targets: action._capitalAdjustmentTargets,
-        }),
-      }).then(function (r) { return r.json(); }).then(function (result) {
-        _toast("Capital adjustment complete", "Fixed-capital transfer recorded; HOUSE and strategy basis refreshed", "info", 30000);
-        return fetchAllData().then(function () { return result; });
-      });
-    },
-
-    recoverCapitalReservation: function (poolId, reservationId, reason) {
-      return apiFetch("/api/v1/accounting/pools/" + encodeURIComponent(poolId) +
-        "/reservations/" + encodeURIComponent(reservationId) + "/recover", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({reason: reason}),
-      }).then(function (r) { return r.json(); }).then(function (result) {
-        _toast("Reservation recovered", "Proven orphan released with an atomic audit record", "info", 30000);
-        return fetchAllData().then(function () { return result; });
-      });
-    },
 
     // Strategy lifecycle
     startStrategy: function (sid)  { return apiFetch("/api/v1/strategies/" + encodeURIComponent(sid) + "/start",  {method: "POST"}).then(_afterCmd(sid, "start")); },
@@ -1677,60 +1449,6 @@ window.NTDecimal = (function () {
 
     refreshData: function () { return fetchAllData(); },
     refreshMarketTicker: function () { return fetchMarketTicker(); },
-
-    revokeIdentityRepairDetail: function () {
-      _revokeIdentityRepairDetail(true);
-    },
-
-    fetchIdentityRepairDetail: function (repairId, candidateVersion) {
-      var owner = {
-        repairId: repairId,
-        candidateVersion: candidateVersion,
-        epoch: ++_identityRepairDetailSeq,
-      };
-      _identityRepairDetailOwner = owner;
-      if (window.NTStore && window.NTStore.identityRepairs) {
-        window.NTStore.identityRepairs.detail = null;
-      }
-      if (window._ntForceUpdate) window._ntForceUpdate();
-      return apiFetch("/api/v1/identity-repairs/" + encodeURIComponent(repairId))
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-          if (!_identityRepairDetailIsOwned(owner) ||
-              !d || !d.repair ||
-              d.repair.repair_id !== owner.repairId ||
-              d.repair.candidate_version !== owner.candidateVersion) {
-            return null;
-          }
-          window.NTStore.identityRepairs.detail = d || null;
-          if (window._ntForceUpdate) window._ntForceUpdate();
-          return d;
-        })
-        .catch(function (error) {
-          if (!_identityRepairDetailIsOwned(owner)) return null;
-          throw error;
-        });
-    },
-
-    queueIdentityRepair: function (repairId, candidateVersion) {
-      return apiFetch("/api/v1/identity-repairs/commands", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({
-          repair_id: repairId,
-          expected_candidate_version: candidateVersion,
-        }),
-      }).then(function (r) { return r.json(); })
-        .then(function (d) {
-          _toast(
-            "Identity repair queued",
-            "Fresh venue proof and post-commit verification are still required.",
-            "warn",
-            9000
-          );
-          return fetchAllData().then(function () { return d; });
-        });
-    },
 
     fetchPortfolioPnl: function (range, period) {
       range = range || "All";
@@ -2211,165 +1929,8 @@ window.NTDecimal = (function () {
     }).catch(function () {});
   }
 
-  var _capitalSummaryRequestGeneration = 0;
-  var _capitalSummaryExpiryTimer = null;
-
-  function _clearCapitalSummaryExpiryTimer() {
-    if (_capitalSummaryExpiryTimer) {
-      clearTimeout(_capitalSummaryExpiryTimer);
-      _capitalSummaryExpiryTimer = null;
-    }
-  }
-
-  function _capitalSummaryIsFresh(capitalSummary, nowMs) {
-    var accounting = capitalSummary && capitalSummary.strategy_accounting;
-    if (!accounting || accounting.authoritative !== true || accounting.display_ready !== true) return false;
-    if (String(accounting.mode || "").toLowerCase() !== "display" ||
-        String(accounting.status || "").toLowerCase() !== "available") return false;
-    var asOfMs = Date.parse(accounting.projection_as_of || "");
-    var maxAgeSeconds = Number(accounting.display_max_age_seconds);
-    if (!Number.isFinite(asOfMs) || !Number.isInteger(maxAgeSeconds) || maxAgeSeconds < 1 || maxAgeSeconds > 30) return false;
-    var ageMs = (nowMs == null ? Date.now() : nowMs) - asOfMs;
-    return ageMs >= -1000 && ageMs <= maxAgeSeconds * 1000;
-  }
-  NTData._capitalSummaryIsFresh = _capitalSummaryIsFresh;
-
-  function _armCapitalSummaryExpiryTimer(capitalSummary, requestGeneration) {
-    _clearCapitalSummaryExpiryTimer();
-    var accounting = capitalSummary && capitalSummary.strategy_accounting;
-    var asOfMs = Date.parse(accounting && accounting.projection_as_of || "");
-    var maxAgeSeconds = Number(accounting && accounting.display_max_age_seconds);
-    if (window.NTStore.capitalSummaryGeneration !== requestGeneration ||
-        window.NTStore.capitalSummary !== capitalSummary ||
-        !Number.isFinite(asOfMs) || !Number.isInteger(maxAgeSeconds) ||
-        maxAgeSeconds < 1 || maxAgeSeconds > 30) return;
-    var delayMs = Math.max(0, asOfMs + maxAgeSeconds * 1000 - Date.now() + 1);
-    _capitalSummaryExpiryTimer = setTimeout(function () {
-      _capitalSummaryExpiryTimer = null;
-      if (window.NTStore.capitalSummaryGeneration !== requestGeneration ||
-          window.NTStore.capitalSummary !== capitalSummary) return;
-      if (_capitalSummaryIsFresh(capitalSummary)) {
-        _armCapitalSummaryExpiryTimer(capitalSummary, requestGeneration);
-        return;
-      }
-      _markCapitalSummaryUnavailable(
-        "Strategy accounting projection aged past its display threshold",
-        requestGeneration,
-        capitalSummary
-      );
-    }, delayMs);
-  }
-
-  function _markCapitalSummaryUnavailable(reason, requestGeneration, acceptedCapitalSummary) {
-    var expiringAccepted = acceptedCapitalSummary != null;
-    if (expiringAccepted) {
-      if (window.NTStore.capitalSummaryGeneration !== requestGeneration ||
-          window.NTStore.capitalSummary !== acceptedCapitalSummary) return;
-    } else if (requestGeneration !== _capitalSummaryRequestGeneration) return;
-    _clearCapitalSummaryExpiryTimer();
-    var preserveLoading = expiringAccepted && window.NTStore.capitalSummaryLoading === true;
-    var previous = window.NTStore.capitalSummary || {};
-    var previousAccounting = previous.strategy_accounting || {};
-    window.NTStore.capitalSummary = {
-      strategies: [],
-      strategy_accounting: {
-        mode: previousAccounting.mode || "off",
-        status: "unavailable",
-        reason: reason,
-        display_ready: false,
-        authoritative: false,
-        pool: previousAccounting.pool || null,
-        epoch: previousAccounting.epoch || null,
-        coverage_status: "unavailable",
-        projection_as_of: null,
-        display_max_age_seconds: previousAccounting.display_max_age_seconds || 30,
-        reservation_health: null,
-      },
-      legacy_diagnostics: previous.legacy_diagnostics || null,
-    };
-    window.NTStore.capitalSummaryLoading = preserveLoading;
-    window.NTStore.capitalSummaryGeneration = requestGeneration;
-    window.NTStore.capitalSummaryReceivedAt = null;
-    window.NTStore.capitalSummaryUnavailableReason = reason;
-    NTData._capitalSummaryByStrategy = [];
-    if (window._ntForceUpdate) window._ntForceUpdate();
-  }
-
-  function _fetchCapitalSummaryPayload(timeoutMs) {
-    var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
-    var timer = null;
-    var timeout = new Promise(function (_resolve, reject) {
-      timer = setTimeout(function () {
-        reject(new Error("timeout " + timeoutMs + "ms: /api/v1/reports/capital-summary"));
-        if (ctrl) { try { ctrl.abort(); } catch (_e) {} }
-      }, timeoutMs);
-    });
-    var request = apiFetch("/api/v1/reports/capital-summary", {
-      timeout: 0,
-      signal: ctrl ? ctrl.signal : undefined,
-    }).then(function (r) { return r.json(); });
-    return Promise.race([request, timeout]).finally(function () {
-      if (timer) { clearTimeout(timer); timer = null; }
-    });
-  }
-
-  function _fetchCapitalSummary() {
-    var requestGeneration = ++_capitalSummaryRequestGeneration;
-    window.NTStore.capitalSummaryLoading = true;
-    if (window._ntForceUpdate) window._ntForceUpdate();
-    return _fetchCapitalSummaryPayload(10000)
-      .then(function (d) {
-        if (requestGeneration !== _capitalSummaryRequestGeneration) return null;
-        if (!d) {
-          _markCapitalSummaryUnavailable("Capital summary response is empty", requestGeneration);
-          return null;
-        }
-        var summary = d.summary || {};
-        var strategies = Array.isArray(d.strategies) ? d.strategies : [];
-        var strategyAccounting = d.strategy_accounting || {
-          mode: "off", status: "off", reason: "strategy accounting is off",
-          display_ready: false, authoritative: false, pool: null, epoch: null,
-          coverage_status: "unavailable", unattributed_balance: null,
-          rounding_balance: null, projection_as_of: null,
-          display_max_age_seconds: 30, reservation_health: null,
-        };
-        window.NTStore.capitalSummary = Object.assign({}, summary, {
-          strategies: strategies,
-          strategy_accounting: strategyAccounting,
-          legacy_diagnostics: d.legacy_diagnostics || null,
-        });
-        window.NTStore.capitalSummaryLoading = false;
-        window.NTStore.capitalSummaryGeneration = requestGeneration;
-        window.NTStore.capitalSummaryReceivedAt = Date.now();
-        window.NTStore.capitalSummaryUnavailableReason = _capitalSummaryIsFresh(window.NTStore.capitalSummary)
-          ? null
-          : String(strategyAccounting.reason || "Strategy accounting projection is unavailable or stale");
-        NTData._capitalSummaryByStrategy = strategies;
-        _armCapitalSummaryExpiryTimer(window.NTStore.capitalSummary, requestGeneration);
-        if (window._ntForceUpdate) window._ntForceUpdate();
-        return d;
-      })
-      .catch(function (e) {
-        if (requestGeneration !== _capitalSummaryRequestGeneration) return null;
-        _markCapitalSummaryUnavailable(
-          "Capital summary request failed: " + String(e && e.message || "unavailable"),
-          requestGeneration
-        );
-        console.warn("[NTData] capital-summary:", e.message);
-        return null;
-      });
-  }
-
-  window.addEventListener("pagehide", _clearCapitalSummaryExpiryTimer);
-
   // ─── Fetch all data from backend ──────────────────────────────────────────
   function fetchAllData() {
-    var identityRepairListSeq = ++_identityRepairListSeq;
-    if (window.NTStore.capitalSummary != null &&
-        !_capitalSummaryIsFresh(window.NTStore.capitalSummary)) {
-      window.NTStore.capitalSummaryUnavailableReason = "Strategy accounting projection aged past its display threshold";
-    }
-    var capitalSummaryJob = _fetchCapitalSummary();
     var jobs = [
       apiFetch("/api/v1/portfolio").then(function (r) { return r.json(); })
         .then(_applyPortfolio)
@@ -2382,47 +1943,6 @@ window.NTDecimal = (function () {
       apiFetch("/api/v1/admin/health").then(function (r) { return r.json(); })
         .then(function (d) { NTData._adminHealth = d; window.NTStore.systemHealth = _transformSystemHealth(d); })
         .catch(function (e) { console.warn("[NTData] admin/health:", e.message); }),
-
-      apiFetch("/api/v1/identity-repairs?limit=50&offset=0").then(function (r) { return r.json(); })
-        .then(function (d) {
-          if (identityRepairListSeq !== _identityRepairListSeq) return;
-          var nextRows = d && Array.isArray(d.repairs) ? d.repairs : [];
-          if (_identityRepairDetailOwner && !nextRows.some(function (row) {
-            return row.repair_id === _identityRepairDetailOwner.repairId &&
-                   row.candidate_version === _identityRepairDetailOwner.candidateVersion;
-          })) {
-            _revokeIdentityRepairDetail(false);
-          }
-          var previousDetail = window.NTStore.identityRepairs.detail;
-          var detailRepair = previousDetail && previousDetail.repair;
-          var keepDetail = detailRepair && nextRows.some(function (row) {
-            return row.repair_id === detailRepair.repair_id &&
-                   row.candidate_version === detailRepair.candidate_version;
-          });
-          window.NTStore.identityRepairs = {
-            available: true,
-            loading: false,
-            error: "",
-            autoEnqueueEnabled: d && d.auto_enqueue_enabled === true,
-            total: d && Number.isInteger(d.total) ? d.total : 0,
-            rows: nextRows,
-            detail: keepDetail ? previousDetail : null,
-          };
-        })
-        .catch(function (e) {
-          if (identityRepairListSeq !== _identityRepairListSeq) return;
-          _revokeIdentityRepairDetail(false);
-          window.NTStore.identityRepairs = {
-            available: false,
-            loading: false,
-            error: (e && e.message) || "unavailable",
-            autoEnqueueEnabled: false,
-            total: 0,
-            rows: [],
-            detail: null,
-          };
-          console.warn("[NTData] identity-repairs:", e.message);
-        }),
 
       apiFetch("/api/v1/audit?limit=100").then(function (r) { return r.json(); })
         .then(function (d) { window.NTStore.audit = _transformAudit(d); })
@@ -2439,10 +1959,16 @@ window.NTDecimal = (function () {
         })
         .catch(function (e) { console.warn("[NTData] notif/feed:", e.message); }),
 
-      NTBus.refreshAccountState()
+      apiFetch("/api/v1/account-state").then(function (r) { return r.json(); })
+        .then(function (d) { NTData._accountState = d; window.NTStore.account = _transformAccount(d); })
         .catch(function (e) { console.warn("[NTData] account-state:", e.message); }),
 
-      capitalSummaryJob,
+      apiFetch("/api/v1/reports/capital-summary").then(function (r) { return r.json(); })
+        .then(function (d) {
+          window.NTStore.capitalSummary = (d && d.summary) || window.NTStore.capitalSummary;
+          NTData._capitalSummaryByStrategy = (d && d.strategies) || [];
+        })
+        .catch(function (e) { console.warn("[NTData] capital-summary:", e.message); }),
 
       apiFetch("/api/v1/reports/portfolio-realized-pnl?range=All&period=day").then(function (r) { return r.json(); })
         .then(function (d) {
@@ -3298,10 +2824,8 @@ window.NTDecimal = (function () {
     _sseSource.addEventListener("account_state", function (e) {
       try {
         var d = JSON.parse(e.data);
-        // Runner AccountState remains diagnostic and can never replace the
-        // canonical state/provenance, including stale or non-display states.
-        NTData._runnerAccountState = d;
-        NTBus.refreshAccountState().catch(function () {});
+        NTData._accountState = d;
+        window.NTStore.account = _transformAccount(d);
         if (window._ntForceUpdate) window._ntForceUpdate();
       } catch (_e) {}
     });
