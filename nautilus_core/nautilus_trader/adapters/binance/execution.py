@@ -14,9 +14,13 @@
 # -------------------------------------------------------------------------------------------------
 
 import asyncio
+import re
 from collections.abc import Awaitable
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from decimal import Decimal
+from decimal import InvalidOperation
+from uuid import UUID
 
 import msgspec
 
@@ -99,6 +103,52 @@ from nautilus_trader.model.orders import StopLimitOrder
 from nautilus_trader.model.orders import StopMarketOrder
 from nautilus_trader.model.orders import TrailingStopMarketOrder
 from nautilus_trader.model.position import Position
+
+
+_CAPITAL_SPOT_ENTRY_FIELDS = frozenset(
+    {
+        "classification",
+        "request_id",
+        "reservation_id",
+        "approved_order_quantity",
+        "approved_reservation_requirement",
+        "owner_strategy_id",
+        "symbol",
+        "position_side",
+        "native_side",
+        "claim_id",
+    },
+)
+_CAPITAL_SPOT_IDENTITY_FIELDS = (
+    "request_id",
+    "reservation_id",
+    "owner_strategy_id",
+    "symbol",
+    "position_side",
+    "native_side",
+    "claim_id",
+)
+_CAPITAL_UUID_FIELDS = frozenset({"reservation_id", "claim_id", "lease_id"})
+_CAPITAL_IDENTITY_MAX_BYTES = 128
+_CAPITAL_PG_BIGINT_MAX = (1 << 63) - 1
+_CAPITAL_FIXED_POINT_RE = re.compile(
+    r"(?:0|[1-9][0-9]{0,19})(?:\.[0-9]{1,18})?\Z",
+)
+
+
+class _CapitalReservationFenceChanged(RuntimeError):
+    def __init__(self, reason: str, *, attempted: bool) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.attempted = attempted
+
+
+class _CapitalReductionGroupLock:
+    __slots__ = ("lock", "references")
+
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self.references = 0
 
 
 def _normalize_reconciliation_symbols(symbols: object) -> list[str]:
@@ -298,6 +348,7 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
         self._use_gtd: bool = config.use_gtd
         self._use_reduce_only: bool = config.use_reduce_only
         self._use_position_ids: bool = config.use_position_ids
+        self._capital_reservation_mode = config.capital_reservation_mode
         self._treat_expired_as_canceled: bool = config.treat_expired_as_canceled
         self._log_rejected_due_post_only_as_warning: bool = (
             config.log_rejected_due_post_only_as_warning
@@ -388,6 +439,10 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
         self._active_symbols_cache: tuple[str | None, set[str], list[BinanceOrder]] | None = None
         self._generate_order_status_retries: dict[ClientOrderId, int] = {}
         self._triggered_algo_order_ids: set[ClientOrderId] = set()
+        self._capital_reduction_group_locks: dict[
+            tuple[str, str, PositionSide],
+            _CapitalReductionGroupLock,
+        ] = {}
 
         self._retry_manager_pool = RetryManagerPool[None](
             pool_size=100,
@@ -912,6 +967,21 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
         await self._update_account_state()
 
     async def _submit_order(self, command: SubmitOrder) -> None:
+        if self._capital_reservation_mode == "enforce":
+            accounting = (
+                command.params.get("accounting") if isinstance(command.params, dict) else None
+            )
+            if (
+                isinstance(accounting, dict)
+                and accounting.get("classification") == "ENTRY_INCREASE"
+                and accounting.get("owner_strategy_id") != str(command.strategy_id)
+            ):
+                self._deny_order_pre_submit(
+                    command.order,
+                    "CAPITAL_RESERVATION_COMMAND_STRATEGY_MISMATCH",
+                )
+                return
+
         position_side = self._get_position_side_from_position_id(
             position_id=command.position_id,
             exec_spawn_id=command.order.exec_spawn_id,
@@ -923,10 +993,46 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
         order: Order,
         position_side: BinanceFuturesPositionSide | None,
         params: dict[str, object] | None = None,
+        *,
+        reduction_guarded: bool = False,
+        reduction_prevalidated: bool = False,
     ) -> None:
         if order.is_closed:
             self._log.warning(f"Cannot submit already closed order {order}")
             return
+
+        if (
+            self._capital_reservation_mode == "enforce"
+            and not reduction_guarded
+            and self._is_capital_reduction_candidate(order, position_side, params)
+        ):
+            reduction_key = self._capital_reduction_lock_key(order, position_side, params)
+            if reduction_key is not None:
+                async with self._hold_capital_reduction_group_locks((reduction_key,)):
+                    await self._submit_order_inner(
+                        order,
+                        position_side,
+                        params,
+                        reduction_guarded=True,
+                        reduction_prevalidated=reduction_prevalidated,
+                    )
+                return
+
+        guarded_entry = False
+        if self._capital_reservation_mode == "enforce" and not reduction_prevalidated:
+            reservation_error = self._validate_capital_reservation_order(
+                order,
+                position_side,
+                params,
+            )
+            if reservation_error:
+                self._deny_order_pre_submit(order, reservation_error)
+                return
+            accounting = params.get("accounting") if isinstance(params, dict) else None
+            guarded_entry = (
+                isinstance(accounting, dict)
+                and accounting.get("classification") == "ENTRY_INCREASE"
+            )
 
         try:
             price_match = self._extract_price_match(order, params)
@@ -941,24 +1047,93 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
 
         self._log.debug(f"Submitting {order}, position_side={position_side}")
 
-        # Generate event here to ensure correct ordering of events
-        self.generate_order_submitted(
-            strategy_id=order.strategy_id,
-            instrument_id=order.instrument_id,
-            client_order_id=order.client_order_id,
-            ts_event=self._clock.timestamp_ns(),
+        await self._submit_order_with_retries(
+            order,
+            position_side,
+            price_match,
+            params,
+            guarded_entry=guarded_entry,
         )
 
+    async def _submit_order_with_retries(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+        price_match: str | None,
+        params: dict[str, object] | None,
+        *,
+        guarded_entry: bool,
+    ) -> None:
+
+        if not guarded_entry:
+            # Generate event here to ensure correct ordering of events
+            self.generate_order_submitted(
+                strategy_id=order.strategy_id,
+                instrument_id=order.instrument_id,
+                client_order_id=order.client_order_id,
+                ts_event=self._clock.timestamp_ns(),
+            )
+
         retry_manager = await self._retry_manager_pool.acquire()
-        try:
-            await retry_manager.run(
-                "submit_order",
-                [order.client_order_id],
-                self._submit_order_method[order.order_type],
+        attempted = False
+        submitted = False
+
+        async def submit_guarded_entry() -> None:
+            nonlocal attempted, submitted
+            accounting = params.get("accounting") if isinstance(params, dict) else None
+            reservation_error = (
+                "CAPITAL_RESERVATION_UNCLASSIFIED_ORDER"
+                if not isinstance(accounting, dict)
+                or accounting.get("classification") != "ENTRY_INCREASE"
+                else self._validate_capital_reservation_order(order, position_side, params)
+            )
+            if reservation_error:
+                raise _CapitalReservationFenceChanged(
+                    reservation_error,
+                    attempted=attempted,
+                )
+            if not submitted:
+                self.generate_order_submitted(
+                    strategy_id=order.strategy_id,
+                    instrument_id=order.instrument_id,
+                    client_order_id=order.client_order_id,
+                    ts_event=self._clock.timestamp_ns(),
+                )
+                submitted = True
+            attempted = True
+            await self._submit_order_method[order.order_type](
                 order,
                 position_side,
                 price_match,
             )
+
+        try:
+            try:
+                if guarded_entry:
+                    await retry_manager.run(
+                        "submit_order",
+                        [order.client_order_id],
+                        submit_guarded_entry,
+                    )
+                else:
+                    await retry_manager.run(
+                        "submit_order",
+                        [order.client_order_id],
+                        self._submit_order_method[order.order_type],
+                        order,
+                        position_side,
+                        price_match,
+                    )
+            except _CapitalReservationFenceChanged as exc:
+                if exc.attempted:
+                    self._log.error(
+                        f"Capital reservation fence changed after a submission attempt for "
+                        f"{order.client_order_id}; aborting retries with recovery required: "
+                        f"{exc.reason}",
+                    )
+                else:
+                    self._deny_order_pre_submit(order, exc.reason)
+                return
             if not retry_manager.result:
                 # Determine if the rejection was specifically due to a POST-ONLY order
                 # that would have executed immediately as a taker (GTX_ORDER_REJECT -5022).
@@ -1035,6 +1210,284 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
             reason=reason,
             ts_event=self._clock.timestamp_ns(),
         )
+
+    def _validate_capital_spot_identity(
+        self,
+        order: Order,
+        accounting: dict[str, object],
+    ) -> str | None:
+        identity_error = self._validate_capital_identity_fields(
+            accounting,
+            _CAPITAL_SPOT_IDENTITY_FIELDS,
+        )
+        if identity_error:
+            return identity_error
+        if accounting["owner_strategy_id"] != str(order.strategy_id):
+            return "CAPITAL_RESERVATION_OWNER_STRATEGY_MISMATCH"
+        symbol = str(BinanceSymbol(order.instrument_id.symbol.value))
+        if accounting["symbol"] != symbol:
+            return "CAPITAL_RESERVATION_SYMBOL_MISMATCH"
+        if accounting["position_side"] != "BOTH":
+            return "CAPITAL_RESERVATION_POSITION_SIDE_MISMATCH"
+        if accounting["native_side"] != order_side_to_str(order.side):
+            return "CAPITAL_RESERVATION_NATIVE_SIDE_MISMATCH"
+        return None
+
+    def _validate_capital_spot_amounts(
+        self,
+        order: Order,
+        accounting: dict[str, object],
+    ) -> str | None:
+        approved_quantity = self._capital_decimal(accounting["approved_order_quantity"])
+        if approved_quantity is None or approved_quantity != Decimal(str(order.quantity)):
+            return "CAPITAL_RESERVATION_ORDER_QUANTITY_MISMATCH"
+        if self._capital_decimal(accounting["approved_reservation_requirement"]) is None:
+            return "CAPITAL_RESERVATION_INVALID_RESERVATION_REQUIREMENT"
+        return None
+
+    def _validate_capital_reservation_order(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+        params: dict[str, object] | None,
+    ) -> str | None:
+        """Return a pre-submit reservation denial; Futures adds config fencing."""
+        if self._is_proven_capital_reduction(order, position_side, params):
+            return None
+        if not self._binance_account_type.is_spot_or_margin:
+            return "CAPITAL_RESERVATION_UNCLASSIFIED_ORDER"
+
+        accounting = params.get("accounting") if isinstance(params, dict) else None
+        if not isinstance(accounting, dict):
+            return "CAPITAL_RESERVATION_UNCLASSIFIED_ORDER"
+        if accounting.get("classification") != "ENTRY_INCREASE":
+            return "CAPITAL_RESERVATION_UNCLASSIFIED_ORDER"
+        if set(accounting) != _CAPITAL_SPOT_ENTRY_FIELDS:
+            return "CAPITAL_RESERVATION_ENVELOPE_STRUCTURE"
+        identity_error = self._validate_capital_spot_identity(order, accounting)
+        if identity_error:
+            return identity_error
+        return self._validate_capital_spot_amounts(order, accounting)
+
+    @staticmethod
+    def _validate_capital_identity_fields(
+        accounting: dict[str, object],
+        fields: tuple[str, ...],
+    ) -> str | None:
+        for field in fields:
+            value = accounting[field]
+            try:
+                encoded = value.encode("utf-8") if isinstance(value, str) else b""
+            except UnicodeEncodeError:
+                return f"CAPITAL_RESERVATION_INVALID_{field.upper()}"
+            if (
+                not isinstance(value, str)
+                or not value
+                or value != value.strip()
+                or len(encoded) > _CAPITAL_IDENTITY_MAX_BYTES
+            ):
+                return f"CAPITAL_RESERVATION_INVALID_{field.upper()}"
+            if field in _CAPITAL_UUID_FIELDS:
+                try:
+                    canonical_uuid = str(UUID(value))
+                except ValueError:
+                    return f"CAPITAL_RESERVATION_INVALID_{field.upper()}"
+                if canonical_uuid != value:
+                    return f"CAPITAL_RESERVATION_INVALID_{field.upper()}"
+        return None
+
+    @staticmethod
+    def _capital_decimal(value: object) -> Decimal | None:
+        if not isinstance(value, str) or _CAPITAL_FIXED_POINT_RE.fullmatch(value) is None:
+            return None
+        try:
+            parsed = Decimal(value)
+        except InvalidOperation:
+            return None
+        return parsed if parsed.is_finite() and parsed > 0 else None
+
+    def _is_proven_capital_reduction(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+        params: dict[str, object] | None,
+    ) -> bool:
+        if self._is_venue_enforced_capital_reduction(order, position_side):
+            return True
+        reduction_group = self._capital_reduction_group(order, position_side, params)
+        return (
+            reduction_group is not None
+            and Decimal(str(order.quantity)) <= reduction_group[1]
+        )
+
+    def _is_capital_reduction_candidate(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+        params: dict[str, object] | None,
+    ) -> bool:
+        if self._is_venue_enforced_capital_reduction(order, position_side):
+            return False
+        accounting = params.get("accounting") if isinstance(params, dict) else None
+        return (
+            isinstance(accounting, dict)
+            and accounting.get("classification") == "EXIT_REDUCE"
+        ) or (isinstance(order.tags, list) and "safety" in order.tags)
+
+    def _capital_reduction_lock_key(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+        params: dict[str, object] | None,
+    ) -> tuple[str, str, PositionSide] | None:
+        del position_side
+        if not self._binance_account_type.is_spot_or_margin:
+            return None
+        accounting = params.get("accounting") if isinstance(params, dict) else None
+        if not isinstance(accounting, dict) or accounting.get("classification") != "EXIT_REDUCE":
+            return None
+        if order.side == OrderSide.SELL:
+            native_side = PositionSide.LONG
+        elif order.side == OrderSide.BUY:
+            native_side = PositionSide.SHORT
+        else:  # pragma: no cover - OrderSide is exhaustive at this boundary
+            return None
+        return str(order.strategy_id), str(order.instrument_id), native_side
+
+    @asynccontextmanager
+    async def _hold_capital_reduction_group_locks(
+        self,
+        keys: tuple[tuple[str, str, PositionSide], ...],
+    ):
+        ordered_keys = sorted(
+            set(keys),
+            key=lambda key: (key[0], key[1], key[2].value),
+        )
+        entries: list[tuple[tuple[str, str, PositionSide], _CapitalReductionGroupLock]] = []
+        acquired: list[_CapitalReductionGroupLock] = []
+
+        # The execution client and its asyncio locks are confined to one event loop. Registry
+        # mutations therefore remain atomic because no await occurs while references change.
+        for key in ordered_keys:
+            entry = self._capital_reduction_group_locks.get(key)
+            if entry is None:
+                entry = _CapitalReductionGroupLock()
+                self._capital_reduction_group_locks[key] = entry
+            entry.references += 1
+            entries.append((key, entry))
+
+        try:
+            for _, entry in entries:
+                await entry.lock.acquire()
+                acquired.append(entry)
+            yield
+        finally:
+            for entry in reversed(acquired):
+                entry.lock.release()
+            for key, entry in entries:
+                entry.references -= 1
+                if entry.references == 0:
+                    current = self._capital_reduction_group_locks.get(key)
+                    if current is entry:
+                        self._capital_reduction_group_locks.pop(key)
+
+    def _is_venue_enforced_capital_reduction(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+    ) -> bool:
+        del order, position_side
+        return False
+
+    def _capital_reduction_group(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+        params: dict[str, object] | None,
+    ) -> tuple[tuple[str, str, PositionSide], Decimal] | None:
+        del position_side
+        if not self._binance_account_type.is_spot_or_margin:
+            return None
+        accounting = params.get("accounting") if isinstance(params, dict) else None
+        if not isinstance(accounting, dict) or accounting.get("classification") != "EXIT_REDUCE":
+            return None
+
+        if order.side == OrderSide.SELL:
+            native_side = PositionSide.LONG
+        elif order.side == OrderSide.BUY:
+            native_side = PositionSide.SHORT
+        else:  # pragma: no cover - OrderSide is exhaustive at this boundary
+            return None
+        positions = self._cache.positions_open(
+            instrument_id=order.instrument_id,
+            strategy_id=order.strategy_id,
+            side=native_side,
+        )
+        open_quantity = sum((Decimal(str(position.quantity)) for position in positions), Decimal(0))
+        outstanding = self._capital_reduction_outstanding(order, native_side)
+        if outstanding is None:
+            return None
+        key = (str(order.strategy_id), str(order.instrument_id), native_side)
+        return key, max(open_quantity - outstanding, Decimal(0))
+
+    def _capital_reduction_outstanding(
+        self,
+        order: Order,
+        native_side: PositionSide,
+    ) -> Decimal | None:
+        cached_orders = {
+            cached.client_order_id: cached
+            for cached in self._cache.orders_open(
+                instrument_id=order.instrument_id,
+                strategy_id=order.strategy_id,
+            )
+        }
+        for cached in self._cache.orders_inflight(
+            instrument_id=order.instrument_id,
+            strategy_id=order.strategy_id,
+        ):
+            if cached.status == OrderStatus.SUBMITTED:
+                cached_orders.setdefault(cached.client_order_id, cached)
+
+        reducing_side = OrderSide.SELL if native_side == PositionSide.LONG else OrderSide.BUY
+        outstanding = Decimal(0)
+        for cached in cached_orders.values():
+            if cached.side != reducing_side:
+                continue
+            cached_native_side = self._cached_order_native_side(cached)
+            if cached_native_side is None:
+                return None
+            if cached_native_side == native_side:
+                outstanding += Decimal(str(cached.leaves_qty))
+        return outstanding
+
+    def _cached_order_native_side(self, order: Order) -> PositionSide | None:
+        if not self._binance_account_type.is_spot_or_margin:
+            return None
+        if order.side == OrderSide.SELL:
+            return PositionSide.LONG
+        if order.side == OrderSide.BUY:
+            return PositionSide.SHORT
+        return None  # pragma: no cover - OrderSide is exhaustive at this boundary
+
+    def _all_proven_capital_reductions(
+        self,
+        orders: list[Order],
+        position_side: BinanceFuturesPositionSide | None,
+        params: dict[str, object] | None,
+    ) -> bool:
+        group_totals: dict[tuple[str, str, PositionSide], Decimal] = {}
+        group_available: dict[tuple[str, str, PositionSide], Decimal] = {}
+        for order in orders:
+            if self._is_venue_enforced_capital_reduction(order, position_side):
+                continue
+            reduction_group = self._capital_reduction_group(order, position_side, params)
+            if reduction_group is None:
+                return False
+            key, available = reduction_group
+            group_totals[key] = group_totals.get(key, Decimal(0)) + Decimal(str(order.quantity))
+            group_available.setdefault(key, available)
+        return all(group_totals[key] <= available for key, available in group_available.items())
 
     def _validate_order_pre_submit(self, order: Order) -> str | None:  # noqa: C901 (too complex)
         # Check order type and time-in-force validity
@@ -1199,6 +1652,47 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
             exec_spawn_id=None,
         )
 
+        if self._capital_reservation_mode == "enforce":
+            reduction_keys: list[tuple[str, str, PositionSide]] = []
+            for order in command.order_list.orders:
+                if self._is_venue_enforced_capital_reduction(order, position_side):
+                    continue
+                reduction_key = self._capital_reduction_lock_key(
+                    order,
+                    position_side,
+                    command.params,
+                )
+                if reduction_key is None:
+                    await self._submit_order_list_inner(command, position_side)
+                    return
+                reduction_keys.append(reduction_key)
+            if not reduction_keys:
+                await self._submit_order_list_inner(command, position_side)
+                return
+            async with self._hold_capital_reduction_group_locks(tuple(reduction_keys)):
+                await self._submit_order_list_inner(command, position_side)
+                return
+
+        await self._submit_order_list_inner(command, position_side)
+
+    async def _submit_order_list_inner(
+        self,
+        command: SubmitOrderList,
+        position_side: BinanceFuturesPositionSide | None,
+    ) -> None:
+
+        if self._capital_reservation_mode == "enforce" and not self._all_proven_capital_reductions(
+            command.order_list.orders,
+            position_side,
+            command.params,
+        ):
+            for order in command.order_list.orders:
+                self._deny_order_pre_submit(
+                    order,
+                    "CAPITAL_RESERVATION_ORDER_LIST_NOT_ALL_PROVEN_REDUCTIONS",
+                )
+            return
+
         for order in command.order_list.orders:
             if order.linked_order_ids:
                 # Deny all orders in the list if any have linked orders (OCO not supported)
@@ -1209,7 +1703,13 @@ class BinanceCommonExecutionClient(LiveExecutionClient):
                     )
                 return
 
-            await self._submit_order_inner(order, position_side, command.params)
+            await self._submit_order_inner(
+                order,
+                position_side,
+                command.params,
+                reduction_guarded=self._capital_reservation_mode == "enforce",
+                reduction_prevalidated=self._capital_reservation_mode == "enforce",
+            )
 
     async def _submit_stop_market_order(
         self,

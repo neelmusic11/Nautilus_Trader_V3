@@ -104,7 +104,10 @@ def _build_daily_summary(relay) -> str:
 
             badge = mode_badge(mode)
             n_pos = sum(1 for p in open_pos_all if p["strategy_id"] == sid)
-            pnl_row = pnl_stmt.get(sid, {})
+            pnl_row = queries.get_strategy_pnl_statement_row(pnl_stmt, sid)
+            pnl_unavailable = bool(
+                pnl_row.get("strategy_accounting_ambiguous")
+            )
             pnl   = float(pnl_row.get("realized_pnl", pnl_row.get("realized_pnl_usdt")) or 0.0)
             upnl  = float(pnl_row.get("open_unrealized_pnl", pnl_row.get("open_upnl_usdt")) or upnl_open.get(sid, 0.0))
             net   = float(pnl_row.get("known_net_pnl", pnl_row.get("known_net_pnl_usdt")) or (pnl + upnl))
@@ -118,13 +121,19 @@ def _build_daily_summary(relay) -> str:
             if unknown_open or unknown_closed:
                 gap = f"  · Unknown: {unknown_open} open/{unknown_closed} closed"
 
+            pnl_text = (
+                "PnL: unavailable — multiple accounting pools"
+                if pnl_unavailable else
+                f"Realized: ${pnl:+,.2f}  · uPnL: {upnl_str}  "
+                f"· Known net: {net_str}"
+            )
+
             total_pos += n_pos
             total_equity += eq
 
             lines.append(
                 f"  {badge} <b>{display}</b>\n"
-                f"     Pos: {n_pos}  · Realized: ${pnl:+,.2f}  "
-                f"· uPnL: {upnl_str}  · Known net: {net_str}  · Eq: {eq_str}{gap}"
+                f"     Pos: {n_pos}  · {pnl_text}  · Eq: {eq_str}{gap}"
             )
     else:
         # Fallback to container names if no strategies registered

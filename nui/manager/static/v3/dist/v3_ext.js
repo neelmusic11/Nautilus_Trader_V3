@@ -701,6 +701,63 @@
   // ===== Recon panel (expanded) =====
   function ReconPanel({ onAction }) {
     const recon = NTStore.systemHealth.recon;
+    const accountingPool = NTStore.account && NTStore.account.pool;
+    const accountingResetPoolId = accountingPool && accountingPool.id;
+    const accountingRecon = NTStore.accountingReconciliation;
+    const capitalSummary = NTStore.capitalSummary || {};
+    const strategyAccounting = capitalSummary.strategy_accounting || {};
+    const reservationHealth = strategyAccounting.reservation_health || null;
+    const capitalPoolId = reservationHealth && reservationHealth.pool_id;
+    const capitalPanelPoolId = capitalPoolId || accountingResetPoolId ||
+    strategyAccounting.pool && strategyAccounting.pool.key;
+    const reservationMode = ["off", "observe", "enforce"].includes(String(strategyAccounting.reservation_mode || "off").toLowerCase()) ?
+    String(strategyAccounting.reservation_mode || "off").toLowerCase() : "off";
+    const accountingFresh = !!(window.NTData && NTData._capitalSummaryIsFresh &&
+    NTData._capitalSummaryIsFresh(capitalSummary));
+    const reservationHealthAsOf = Date.parse(reservationHealth && reservationHealth.source_fresh_at || "");
+    const reservationMaxAgeSeconds = Number(strategyAccounting.display_max_age_seconds);
+    const reservationHealthAgeMs = Date.now() - reservationHealthAsOf;
+    const reservationStrategiesValid = !!reservationHealth &&
+    Array.isArray(reservationHealth.strategies);
+    const reservationHealthFresh = !!reservationHealth &&
+    reservationStrategiesValid &&
+    Number.isFinite(reservationHealthAsOf) &&
+    Number.isInteger(reservationMaxAgeSeconds) &&
+    reservationMaxAgeSeconds >= 1 && reservationMaxAgeSeconds <= 30 &&
+    reservationHealthAgeMs >= -1000 &&
+    reservationHealthAgeMs <= reservationMaxAgeSeconds * 1000;
+    const capitalRows = reservationStrategiesValid ?
+    reservationHealth.strategies : [];
+    const exactMaxDeployable = (value) => /^(0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(
+      String(value == null ? "" : value)
+    );
+    const capitalRowsReady = capitalRows.length > 0 && capitalRows.every((row) =>
+    row && row.block_reason == null && exactMaxDeployable(row.max_deployable)
+    );
+    const capitalOperationsReady = accountingFresh &&
+    !!capitalPoolId &&
+    reservationHealthFresh &&
+    !reservationHealth.block_reason &&
+    capitalRowsReady;
+    const recoveryActionsReady = capitalOperationsReady && reservationMode === "enforce";
+    const reservationRows = capitalRows.reduce((rows, strategy) => rows.concat(
+      (Array.isArray(strategy.reservations) ? strategy.reservations : []).map((reservation) =>
+      Object.assign({ strategy_id: strategy.strategy_id }, reservation)
+      )
+    ), []);
+    const fixed3 = (value) => {
+      const match = /^(0|[1-9][0-9]*)(?:\.([0-9]+))?$/.exec(String(value == null ? "" : value));
+      if (!match) return "";
+      const fraction = (match[2] || "").padEnd(3, "0");
+      if (/[^0]/.test(fraction.slice(3))) return "";
+      return match[1] + "." + fraction.slice(0, 3);
+    };
+    useEffect(() => {
+      if (!accountingResetPoolId || !window.NTBus || !NTBus.refreshAccountingReconciliation) return;
+      NTBus.refreshAccountingReconciliation(accountingResetPoolId).catch(function (error) {
+        NTBus.toast("Accounting reconciliation unavailable", String(error && error.message || error), "warn");
+      });
+    }, [accountingResetPoolId]);
     const perStrat = NTStore.strategies.map((s) => ({
       code: s.code, name: s.name, r: s.reconcile
     }));
@@ -712,6 +769,103 @@
     React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Symbols checked"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, recon.symbolsChecked), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "across ", (NTStore.strategies || []).length, " strategies")), /*#__PURE__*/
     React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Conflicts"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { color: recon.conflicts > 0 ? "var(--warn)" : "var(--pos)" } }, recon.conflicts), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "drift > tolerance")), /*#__PURE__*/
     React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "State"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { textTransform: "capitalize" } }, recon.state), /*#__PURE__*/React.createElement("div", { className: "h-s" }, recon.detail))
+    ),
+
+    accountingResetPoolId && /*#__PURE__*/React.createElement("div", { "data-testid": "accounting-reset-controls", style: { border: "1px solid var(--line)", background: "var(--bg-2)", marginTop: 14, padding: 14 } }, /*#__PURE__*/
+    React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" } }, /*#__PURE__*/
+    React.createElement("div", null, /*#__PURE__*/
+    React.createElement("div", { className: "uc dim mb" }, "Accounting pool reset \xB7 explicit signed proof"), /*#__PURE__*/
+    React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } }, /*#__PURE__*/
+    React.createElement("span", { className: "chip info" }, accountingRecon ? accountingRecon.status : "LOADING"),
+    accountingRecon && accountingRecon.epoch_state && /*#__PURE__*/React.createElement("span", { className: "chip pos" }, accountingRecon.epoch_state), /*#__PURE__*/
+    React.createElement("span", { className: "mono dim", style: { fontSize: 11 } }, accountingResetPoolId)
+    ), /*#__PURE__*/
+    React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 6 } },
+    accountingRecon && accountingRecon.entry_authorization_enabled ?
+    "Entry authorization enabled" :
+    "Entries remain blocked until an independent authorization step"
+    )
+    ), /*#__PURE__*/
+    React.createElement("button", { className: "btn danger", onClick: () => onAction({
+        title: "Fetch signed reset preview",
+        scope: "Accounting pool · " + accountingResetPoolId,
+        severity: "med",
+        description: "Fetch fresh signed Binance account, position, and open-order evidence. This step does not mutate an epoch.",
+        effects: ["Require fresh, flat, orderless signed evidence", "Create a short-lived immutable preview", "Write an operator audit record"],
+        confirmLabel: "Fetch signed preview",
+        _accountingAction: "preview",
+        _accountingPoolId: accountingResetPoolId,
+        _accountingReason: "operator-requested reset"
+      }) }, "Preview accounting reset")
+    )
+    ),
+
+    capitalPanelPoolId && /*#__PURE__*/React.createElement("div", { "data-testid": "capital-adjustment-controls", style: { border: "1px solid var(--line)", background: "var(--bg-2)", marginTop: 14, padding: 14 } }, /*#__PURE__*/
+    React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" } }, /*#__PURE__*/
+    React.createElement("div", null, /*#__PURE__*/
+    React.createElement("div", { className: "uc dim mb" }, "Fixed-capital operations \xB7 complete absolute targets"), /*#__PURE__*/
+    React.createElement("div", { className: "dim", style: { fontSize: 11, maxWidth: 760 } }, "Deposits and withdrawals remain HOUSE cash movements. A strategy reduction can Prepare HOUSE capital; the actual manual external withdrawal appears only after signed venue ingestion."
+
+    )
+    ), /*#__PURE__*/
+    React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } }, /*#__PURE__*/
+    React.createElement("span", { className: "chip " + (reservationMode === "enforce" ? "pos" : "info") }, "RESERVATION ", reservationMode.toUpperCase()), /*#__PURE__*/
+    React.createElement("button", { className: "btn primary", disabled: !capitalOperationsReady, onClick: () => onAction({
+        title: "Preview fixed-capital adjustment",
+        scope: "Accounting pool · " + capitalPanelPoolId,
+        severity: "med",
+        description: "Submit one complete absolute target-realized-wallet vector. This preview is immutable, short-lived, and does not write capital transfers.",
+        inputs: [{
+          key: "reason", kind: "text", label: "Required reason", default: "", required: true, mono: false,
+          placeholder: "Operational reason for this capital adjustment"
+        }].concat(capitalRows.map((row) => ({
+          key: "target:" + row.strategy_id, kind: "text", label: row.strategy_id + " target realized wallet",
+          testId: "capital-target-" + row.strategy_id,
+          default: fixed3(row.realized_wallet), required: true, pattern: "^(?:0|[1-9][0-9]*)\\.[0-9]{3}$",
+          placeholder: "0.000"
+        }))),
+        effects: ["Validate the complete sorted strategy vector", "Preview exact deltas and resulting HOUSE capital", "No raw delta write or external withdrawal"],
+        confirmLabel: "Create preview",
+        _capitalAdjustmentAction: "preview",
+        _accountingPoolId: capitalPoolId,
+        _capitalAdjustmentStrategyIds: capitalRows.map((row) => row.strategy_id).sort()
+      }) }, "Preview capital targets")
+    )
+    ),
+    !reservationHealthFresh && /*#__PURE__*/React.createElement("div", { className: "chip neg", style: { marginTop: 10 } }, "Reservation health unavailable"),
+    reservationHealth && reservationHealth.block_reason && /*#__PURE__*/React.createElement("div", { className: "chip neg", style: { marginTop: 10 } }, "BLOCKED \xB7 ", reservationHealth.block_reason), /*#__PURE__*/
+    React.createElement("div", { style: { overflow: "auto", marginTop: 12 } }, /*#__PURE__*/
+    React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
+    React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Strategy"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Fixed opening"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Net contributed"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Trading contribution"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Realized wallet"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Downside uPnL"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Held"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Committed"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Max deployable"))), /*#__PURE__*/
+    React.createElement("tbody", null, capitalRows.length ? capitalRows.map((row) => /*#__PURE__*/React.createElement("tr", { key: row.strategy_id }, /*#__PURE__*/
+    React.createElement("td", { className: "mono" }, row.strategy_id), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, row.opening_allocation == null ? "—" : row.opening_allocation), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, row.net_contributed_capital == null ? "—" : row.net_contributed_capital), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, row.trading_contribution == null ? "—" : row.trading_contribution), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, row.realized_wallet == null ? "—" : row.realized_wallet), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, row.downside_unrealized_pnl == null ? "—" : row.downside_unrealized_pnl), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, row.held == null ? "—" : row.held), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, row.committed == null ? "—" : row.committed), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, row.max_deployable == null ? "—" : row.max_deployable)
+    )) : /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("td", { colSpan: "9", className: "dim", style: { padding: 12 } }, "Bounded reservation health is unavailable.")))
+    )
+    ), /*#__PURE__*/
+    React.createElement("div", { "data-testid": "reservation-health", style: { marginTop: 12 } }, /*#__PURE__*/
+    React.createElement("div", { className: "uc dim mb" }, "Reservation health"),
+    reservationRows.length ? reservationRows.map((reservation) => /*#__PURE__*/React.createElement("div", { key: reservation.reservation_id, style: { borderTop: "1px solid var(--line)", padding: "8px 0", display: "flex", justifyContent: "space-between", gap: 10, alignItems: "center", flexWrap: "wrap" } }, /*#__PURE__*/
+    React.createElement("div", { className: "mono", style: { fontSize: 11 } }, reservation.strategy_id, " \xB7 ", reservation.reservation_id, " \xB7 ", reservation.state || "UNKNOWN"),
+    reservation.orphan_recovery_candidate === true && recoveryActionsReady ? /*#__PURE__*/
+    React.createElement("button", { className: "ibtn warn", onClick: () => onAction({
+        title: "Recover proven orphan reservation", scope: reservation.strategy_id + " · " + reservation.reservation_id, severity: "high",
+        description: "The database will re-prove terminal/no-fill orphan state under locks and append the audit record atomically.",
+        inputs: [{ key: "reason", kind: "text", label: "Required recovery reason", default: "", required: true, mono: false }],
+        effects: ["Re-prove the orphan invariant", "Release only this reservation", "Append one atomic audit event"],
+        confirmWord: "RECOVER", confirmLabel: "Recover reservation",
+        _reservationRecoveryAction: true, _accountingPoolId: capitalPoolId, _capitalReservationId: reservation.reservation_id
+      }) }, "Recover proven orphan") : /*#__PURE__*/
+    React.createElement("span", { className: "chip info" }, reservation.orphan_recovery_candidate === true && reservationMode !== "enforce" ? "RECOVERY REQUIRES ENFORCE" : "RECOVERY BLOCKED")
+    )) : /*#__PURE__*/React.createElement("div", { className: "dim", style: { fontSize: 11 } }, "No active or recoverable reservations.")
+    )
     ), /*#__PURE__*/
 
     React.createElement("div", { style: { display: "grid", gridTemplateColumns: "2fr 1fr", gap: 0, border: "1px solid var(--line)", background: "var(--bg-2)", marginTop: 14 } }, /*#__PURE__*/
@@ -1201,26 +1355,53 @@
   // ===== Account report (balances) =====
   function AccountReport() {
     const a = NTStore.account;
+    const authoritative = a.displayAuthoritative === true;
+    const state = String(a.status || "missing");
+    const states = {
+      fresh: { label: "FRESH", tone: "pos", detail: "Binance signed account observation" },
+      stale: { label: "STALE", tone: "warn", detail: "Last observation exceeded the freshness limit" },
+      reconstructing: { label: "RECONSTRUCTING", tone: "warn", detail: "Active epoch is rebuilding from venue evidence" },
+      missing: { label: "MISSING", tone: "neg", detail: "No signed account observation is available" },
+      invalid_mode: { label: "INVALID MODE", tone: "neg", detail: "Futures Single-Asset Mode could not be proven" }
+    };
+    const stateView = states[state] || states.missing;
+    const money = (v) => v != null ? NTDecimal.usd(v, 2) : "—";
+    const negative = (v) => v != null && NTDecimal.isNegative(v);
+    const epoch = a.epoch || {};
     return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/
+    React.createElement("div", { "data-testid": "account-authority-state", style: { border: "1px solid var(--line)", background: "var(--bg-2)", padding: "10px 14px", marginBottom: 12, display: "flex", justifyContent: "space-between", gap: 16, alignItems: "center" } }, /*#__PURE__*/
+    React.createElement("div", null, /*#__PURE__*/
+    React.createElement("span", { className: "chip " + stateView.tone, style: { marginRight: 8 } }, stateView.label), /*#__PURE__*/
+    React.createElement("b", null, "Binance Futures USDT account"), /*#__PURE__*/
+    React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 4 } }, stateView.detail)
+    ), /*#__PURE__*/
+    React.createElement("div", { className: "mono dim", style: { fontSize: 10, textAlign: "right" } }, /*#__PURE__*/
+    React.createElement("div", null, "source ", a.source || "binance_futures_signed_account"), /*#__PURE__*/
+    React.createElement("div", null, "epoch ", epoch.id || "none", " \xB7 event ", a.sourceEventTime ? $fmt.ago(Date.parse(a.sourceEventTime)) : "unknown", " \xB7 fetched ", a.fetchedAt ? $fmt.ago(Date.parse(a.fetchedAt)) : "unknown")
+    )
+    ), /*#__PURE__*/
     React.createElement("div", { className: "hl-grid" }, /*#__PURE__*/
-    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Total equity"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, $fmt.usd(a.total, 0)), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "as of ", $fmt.ago(a.asOf))), /*#__PURE__*/
-    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Free"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, $fmt.usd(a.free, 0)), /*#__PURE__*/React.createElement("div", { className: "h-s" }, a.total > 0 ? (a.free / a.total * 100).toFixed(0) + "% of total" : "—")), /*#__PURE__*/
-    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Used / held"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, $fmt.usd(a.used, 0)), /*#__PURE__*/React.createElement("div", { className: "h-s" }, a.total > 0 ? (a.used / a.total * 100).toFixed(0) + "% of total" : "—")), /*#__PURE__*/
-    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Margin ratio"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { color: a.marginRatio > 0.5 ? "var(--warn)" : "var(--text)" } }, (a.marginRatio * 100).toFixed(1), "%"), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "healthy < 50%"))
+    React.createElement("div", { className: "hl-cell", "data-testid": "account-wallet-balance" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Wallet balance"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, authoritative ? money(a.total) : "—"), /*#__PURE__*/React.createElement("div", { className: "h-s" }, authoritative && a.asOf ? "as of " + $fmt.ago(a.asOf) : stateView.label.toLowerCase())), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Available"), /*#__PURE__*/React.createElement("div", { className: "h-v" }, authoritative ? money(a.free) : "—"), /*#__PURE__*/React.createElement("div", { className: "h-s" }, authoritative ? "signed account value" : "authoritative value unavailable")), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Realized \xB7 active epoch"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { color: authoritative && negative(a.realizedPnl) ? "var(--neg)" : "var(--text)" } }, authoritative ? money(a.realizedPnl) : "—"), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "realized PnL + funding + commission")), /*#__PURE__*/
+    React.createElement("div", { className: "hl-cell" }, /*#__PURE__*/React.createElement("div", { className: "h-l" }, "Unrealized"), /*#__PURE__*/React.createElement("div", { className: "h-v", style: { color: authoritative && negative(a.unrealizedPnl) ? "var(--neg)" : "var(--text)" } }, authoritative ? money(a.unrealizedPnl) : "—"), /*#__PURE__*/React.createElement("div", { className: "h-s" }, "fresh signed observation only"))
     ), /*#__PURE__*/
 
-    React.createElement("div", { className: "sect" }, "Asset balances"), /*#__PURE__*/
-    React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "hidden" } }, /*#__PURE__*/
+    React.createElement("div", { className: "sect" }, authoritative ? "Authoritative asset balance" : "Diagnostic comparison"), /*#__PURE__*/
+    React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflow: "hidden" } },
+    !authoritative && /*#__PURE__*/React.createElement("div", { className: "dim", style: { padding: "10px 14px", borderBottom: "1px solid var(--line)", fontSize: 11 } }, "legacy journal estimate \u2014 not account authority"
+
+    ), /*#__PURE__*/
     React.createElement("table", { className: "row-tbl" }, /*#__PURE__*/
     React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Asset"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Total"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Free"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Used"), /*#__PURE__*/React.createElement("th", { className: "r" }, "USD value"))), /*#__PURE__*/
     React.createElement("tbody", null,
     a.balances.map((b, i) => /*#__PURE__*/
     React.createElement("tr", { key: i }, /*#__PURE__*/
     React.createElement("td", { className: "mono", style: { fontWeight: 600 } }, b.asset), /*#__PURE__*/
-    React.createElement("td", { className: "r mono" }, b.total.toLocaleString(undefined, { maximumFractionDigits: 4 })), /*#__PURE__*/
-    React.createElement("td", { className: "r mono" }, b.free.toLocaleString(undefined, { maximumFractionDigits: 4 })), /*#__PURE__*/
-    React.createElement("td", { className: "r mono" }, b.used.toLocaleString(undefined, { maximumFractionDigits: 4 })), /*#__PURE__*/
-    React.createElement("td", { className: "r mono" }, b.usd != null ? $fmt.usd(b.usd, 0) : $fmt.usd(b.total, 0))
+    React.createElement("td", { className: "r mono" }, b.total != null ? NTDecimal.number(b.total, 4) : "—"), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, b.free != null ? NTDecimal.number(b.free, 4) : "—"), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, b.used != null ? NTDecimal.number(b.used, 4) : "—"), /*#__PURE__*/
+    React.createElement("td", { className: "r mono" }, NTDecimal.usd(b.usd != null ? b.usd : b.total, 0))
     )
     )
     )
@@ -1375,6 +1556,220 @@
     );
   }
 
+  // ===== Task 19 · Reconciliation identity repair (Health page) =====
+  const IDENTITY_REPAIR_REQUIRED_CHECKS = Object.freeze([
+  "native_readiness",
+  "identity_mismatch",
+  "position_mode_matches",
+  "position_mode_source",
+  "opening_order_matches",
+  "direction_matches",
+  "quantity_matches",
+  "entry_price_matches",
+  "no_conflicting_candidate",
+  "freshness_validated_at_observation"]
+  );
+  const IDENTITY_REPAIR_REQUIRED_SCOPE = Object.freeze([
+  "manager_strategy_id",
+  "nt_strategy_id",
+  "venue",
+  "account_id",
+  "position_mode",
+  "journal_position_mode_source",
+  "readiness_client_id",
+  "instrument_id",
+  "journal_cache_position_id",
+  "cache_position_id",
+  "reported_position_id",
+  "opening_client_order_id",
+  "direction"]
+  );
+  function identityRepairEvidenceReady(row, detail) {
+    if (!row || !detail || !detail.repair ||
+    detail.repair.repair_id !== row.repair_id ||
+    detail.repair.candidate_version !== row.candidate_version) return false;
+    if (row.command_eligible !== true || detail.repair.command_eligible !== true) return false;
+    for (const key of IDENTITY_REPAIR_REQUIRED_SCOPE) {
+      const detailValue = detail.repair[key];
+      if (typeof detailValue !== "string" || !detailValue || detailValue.trim() !== detailValue ||
+      detailValue !== row[key]) return false;
+    }
+    if (detail.repair.journal_position_mode_source !== "runner_config" ||
+    !["HEDGING", "NETTING"].includes(detail.repair.position_mode) ||
+    !["LONG", "SHORT"].includes(detail.repair.direction) ||
+    detail.repair.cache_position_id !== detail.repair.reported_position_id ||
+    detail.repair.journal_cache_position_id === detail.repair.cache_position_id) return false;
+    const checks = detail.repair.evidence_checks;
+    if (!checks || typeof checks !== "object" || Array.isArray(checks)) return false;
+    const keys = Object.keys(checks);
+    return keys.length === IDENTITY_REPAIR_REQUIRED_CHECKS.length &&
+    IDENTITY_REPAIR_REQUIRED_CHECKS.every((key) =>
+    Object.prototype.hasOwnProperty.call(checks, key) && checks[key] === true
+    );
+  }
+  function IdentityRepairPanel({ onAction }) {
+    const store = NTStore.identityRepairs || {};
+    const rows = Array.isArray(store.rows) ? store.rows : [];
+    const [selected, setSelected] = useState(null);
+    const selectedId = selected ? selected.repairId : null;
+    const selectedVersion = selected ? selected.candidateVersion : null;
+    const revokeDetail = () => {
+      if (window.NTBus && NTBus.revokeIdentityRepairDetail) {
+        NTBus.revokeIdentityRepairDetail();
+      }
+    };
+    const detail = store.detail && store.detail.repair &&
+    store.detail.repair.repair_id === selectedId &&
+    store.detail.repair.candidate_version === selectedVersion ? store.detail : null;
+    const stateLabel = (row) => {
+      if (row.automated_decision === "hard_block" || row.scope_complete === false) return "Hard blocked";
+      if (row.command_status === "pending" || row.command_status === "processing") return "Fresh proof queued";
+      if (row.lifecycle_state === "repairing") return "Fresh proof queued";
+      if (row.verification_state === "manual_review_required") return "Manual review required";
+      if (row.lifecycle_state === "pending_verification") return "Pending verification";
+      if (row.lifecycle_state === "verification_failed") return "Verification failed";
+      if (row.lifecycle_state === "operator_repaired") return "Operator repaired";
+      if (row.lifecycle_state === "auto_repaired") return "Auto repaired";
+      return row.command_eligible ? "Needs decision" : String(row.lifecycle_state || "Unavailable");
+    };
+    const stateTone = (label) => {
+      if (label === "Operator repaired" || label === "Auto repaired") return "pos";
+      if (label === "Hard blocked" || label === "Verification failed") return "neg";
+      return "warn";
+    };
+    useEffect(() => () => revokeDetail(), []);
+    useEffect(() => {
+      if (selectedId === null) return;
+      const row = rows.find((item) => item.repair_id === selectedId);
+      if (!row) {
+        revokeDetail();
+        setSelected(null);
+        return;
+      }
+      if (row.candidate_version !== selectedVersion) {
+        setSelected({ repairId: row.repair_id, candidateVersion: row.candidate_version });
+        if (window.NTBus && NTBus.fetchIdentityRepairDetail) {
+          NTBus.fetchIdentityRepairDetail(row.repair_id, row.candidate_version).catch(function (e) {
+            NTBus.toast("Identity repair detail", e && e.message || "Unavailable", "neg");
+          });
+        }
+      }
+    }, [rows, selectedId, selectedVersion]);
+    const review = (row) => {
+      const same = selectedId === row.repair_id && selectedVersion === row.candidate_version;
+      if (same) {
+        revokeDetail();
+        setSelected(null);
+        return;
+      }
+      setSelected({ repairId: row.repair_id, candidateVersion: row.candidate_version });
+      if (window.NTBus && NTBus.fetchIdentityRepairDetail) {
+        NTBus.fetchIdentityRepairDetail(row.repair_id, row.candidate_version).catch(function (e) {
+          NTBus.toast("Identity repair detail", e && e.message || "Unavailable", "neg");
+        });
+      }
+    };
+
+    return (/*#__PURE__*/
+      React.createElement("section", { "data-testid": "identity-repair-panel", style: { marginTop: 18 } }, /*#__PURE__*/
+      React.createElement("div", { className: "sect", style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" } }, /*#__PURE__*/
+      React.createElement("span", null, "Position identity repair ", /*#__PURE__*/React.createElement("span", { className: "dim", style: { fontWeight: 400, textTransform: "none", letterSpacing: 0, marginLeft: 8, fontSize: 11 } }, "exact account \xB7 mode \xB7 instrument \xB7 opening order")), /*#__PURE__*/
+      React.createElement("span", { className: "chip " + (store.autoEnqueueEnabled ? "neg" : "pos"), style: { fontSize: 9 } },
+      store.autoEnqueueEnabled ? "AUTO ENQUEUE ON · RELEASE BLOCKED" : "AUTO ENQUEUE OFF"
+      )
+      ),
+
+      store.loading && /*#__PURE__*/React.createElement("div", { className: "dim", style: { padding: "16px 14px", border: "1px solid var(--line)" } }, "Loading identity-repair candidates\u2026"),
+      store.available === false && /*#__PURE__*/React.createElement("div", { role: "alert", style: { padding: "14px", border: "1px solid var(--warn)", background: "var(--bg-2)" } }, /*#__PURE__*/
+      React.createElement("div", { style: { fontWeight: 600 } }, "Identity-repair capability unavailable"), /*#__PURE__*/
+      React.createElement("div", { className: "dim", style: { fontSize: 11, marginTop: 4 } }, "No repair action is possible. Check the dedicated manager secret, role, and migration before retrying.")
+      ),
+      store.available === true && rows.length === 0 && /*#__PURE__*/React.createElement("div", { className: "dim", style: { padding: "16px 14px", border: "1px solid var(--line)" } }, "No identity mismatches need review."),
+
+      store.available === true && rows.length > 0 && /*#__PURE__*/React.createElement("div", { style: { border: "1px solid var(--line)", background: "var(--bg-2)", overflowX: "auto" } }, /*#__PURE__*/
+      React.createElement("table", { className: "row-tbl", style: { fontSize: 11 } }, /*#__PURE__*/
+      React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Scope"), /*#__PURE__*/React.createElement("th", null, "Journal \u2192 native identity"), /*#__PURE__*/React.createElement("th", null, "Evidence"), /*#__PURE__*/React.createElement("th", null, "Status"), /*#__PURE__*/React.createElement("th", { className: "r" }, "Operator action"))), /*#__PURE__*/
+      React.createElement("tbody", null,
+      rows.map((row) => {
+        const label = stateLabel(row);
+        const reasons = Array.isArray(row.decision_reason_codes) ? row.decision_reason_codes : [];
+        const open = selectedId === row.repair_id && selectedVersion === row.candidate_version;
+        const evidenceReady = identityRepairEvidenceReady(row, detail);
+        return /*#__PURE__*/React.createElement(React.Fragment, { key: row.repair_id }, /*#__PURE__*/
+        React.createElement("tr", { "data-testid": "identity-repair-row-" + row.repair_id }, /*#__PURE__*/
+        React.createElement("td", null, /*#__PURE__*/
+        React.createElement("div", { style: { fontWeight: 600 } }, row.manager_strategy_id || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "mono dim", style: { fontSize: 10 } }, [row.venue, row.account_id, row.position_mode].filter(Boolean).join(" · ")), /*#__PURE__*/
+        React.createElement("div", { className: "mono dim", style: { fontSize: 10 } }, row.instrument_id || "—", " \xB7 ", row.direction || "—")
+        ), /*#__PURE__*/
+        React.createElement("td", { className: "mono", style: { fontSize: 10 } }, /*#__PURE__*/
+        React.createElement("div", null, row.journal_cache_position_id || "—"), /*#__PURE__*/
+        React.createElement("div", { style: { color: "var(--accent)" } }, "\u2192 ", row.reported_position_id || row.cache_position_id || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "dim" }, "opening ", row.opening_client_order_id || "—")
+        ), /*#__PURE__*/
+        React.createElement("td", null, /*#__PURE__*/
+        React.createElement("div", null, "version ", /*#__PURE__*/React.createElement("span", { className: "mono" }, row.candidate_version), " \xB7 seen ", row.occurrence_count || 1, "\xD7"), /*#__PURE__*/
+        React.createElement("div", { className: "dim" }, "qty ", row.cache_quantity || "—", " / ", row.reported_quantity || "—"), /*#__PURE__*/
+        React.createElement("div", { style: { display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 } },
+        reasons.map((reason) => /*#__PURE__*/React.createElement("span", { key: reason, className: "chip info", style: { fontSize: 8 } }, String(reason).replaceAll("_", " ")))
+        )
+        ), /*#__PURE__*/
+        React.createElement("td", null, /*#__PURE__*/React.createElement("span", { className: "chip " + stateTone(label), style: { fontSize: 9 } }, label)), /*#__PURE__*/
+        React.createElement("td", { className: "r" }, /*#__PURE__*/
+        React.createElement("div", { style: { display: "flex", gap: 6, justifyContent: "flex-end", flexWrap: "wrap" } }, /*#__PURE__*/
+        React.createElement("button", { className: "ibtn", onClick: () => review(row) }, open ? "Hide" : "Review"), /*#__PURE__*/
+        React.createElement("button", { "data-testid": "identity-repair-confirm", className: "ibtn warn",
+          disabled: !row.command_eligible || store.autoEnqueueEnabled || !evidenceReady,
+          onClick: () => onAction({
+            title: "Queue identity repair",
+            scope: "Repair #" + row.repair_id + " · candidate version " + row.candidate_version,
+            severity: "high",
+            description: "Approve this displayed candidate version and queue a fresh Core readiness proof. The database will still reject stale or changed ownership evidence.",
+            effects: ["Record authenticated operator approval", "Queue one idempotent command for candidate version " + row.candidate_version, "Acquire fresh raw-native proof", "Commit only by database compare-and-swap", "Run separate post-commit verification", "This does not mark the position repaired"],
+            confirmWord: "REPAIR " + row.repair_id,
+            confirmLabel: "Queue fresh proof",
+            _identityRepairId: row.repair_id,
+            _identityRepairVersion: row.candidate_version
+          }) }, "Queue fresh proof")
+        )
+        )
+        ),
+        open && /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("td", { colSpan: "5", style: { background: "var(--bg-3)", padding: 12 } },
+        !detail && /*#__PURE__*/React.createElement("span", { className: "dim" }, "Loading exact evidence and audit timeline\u2026"),
+        detail && /*#__PURE__*/React.createElement("div", { style: { display: "grid", gridTemplateColumns: "minmax(260px,1fr) minmax(260px,1fr)", gap: 14 } }, /*#__PURE__*/
+        React.createElement("div", null, /*#__PURE__*/
+        React.createElement("div", { className: "uc dim", style: { fontSize: 9, marginBottom: 6 } }, "immutable identity"), /*#__PURE__*/
+        React.createElement("div", { className: "mono", style: { fontSize: 10 } }, "manager StrategyId ", detail.repair.manager_strategy_id || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "mono", style: { fontSize: 10 } }, "NT StrategyId ", detail.repair.nt_strategy_id || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "mono", style: { fontSize: 10 } }, "mode source ", detail.repair.journal_position_mode_source || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "mono", style: { fontSize: 10, marginTop: 4 } }, "journal PositionId ", detail.repair.journal_cache_position_id || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "mono", style: { fontSize: 10 } }, "current cache PositionId ", detail.repair.cache_position_id || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "mono", style: { fontSize: 10, marginBottom: 10 } }, "native reported PositionId ", detail.repair.reported_position_id || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "uc dim", style: { fontSize: 9, marginBottom: 6 } }, "cache / native / journal"), /*#__PURE__*/
+        React.createElement("div", { className: "mono", style: { fontSize: 10 } }, "qty ", detail.repair.cache_quantity || "—", " / ", detail.repair.reported_quantity || "—", " / ", detail.repair.journal_quantity || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "mono", style: { fontSize: 10 } }, "entry price ", detail.repair.cache_entry_price || "—", " / ", detail.repair.reported_entry_price || "—", " / ", detail.repair.journal_entry_price || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "mono dim", style: { fontSize: 10, marginTop: 4 } }, "native observed ", detail.repair.reported_observed_at || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "mono dim", style: { fontSize: 10 } }, "receipt accepted ", detail.repair.readiness_evidence_received_at || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "mono dim", style: { fontSize: 10, marginBottom: 10 } }, "fresh when recorded ", (detail.repair.evidence_checks || {}).freshness_validated_at_observation ? "pass" : "fail", " \xB7 journal revision ", detail.repair.journal_identity_revision || "—"), /*#__PURE__*/
+        React.createElement("div", { className: "uc dim", style: { fontSize: 9, marginBottom: 6 } }, "Evidence checks"),
+        Object.entries(detail.repair.evidence_checks || {}).map(([key, value]) => /*#__PURE__*/React.createElement("div", { key: key, style: { display: "flex", justifyContent: "space-between", gap: 12, borderBottom: "1px solid var(--line)", padding: "3px 0" } }, /*#__PURE__*/React.createElement("span", null, key.replaceAll("_", " ")), /*#__PURE__*/React.createElement("span", { className: value ? "pos" : "neg" }, value ? "pass" : "fail")))
+        ), /*#__PURE__*/
+        React.createElement("div", null, /*#__PURE__*/
+        React.createElement("div", { className: "uc dim", style: { fontSize: 9, marginBottom: 6 } }, "Audit timeline"),
+        (detail.audit || []).slice(0, 8).map((event) => /*#__PURE__*/React.createElement("div", { key: event.audit_id, style: { borderBottom: "1px solid var(--line)", padding: "4px 0" } }, /*#__PURE__*/React.createElement("span", { className: "mono" }, event.event_type), /*#__PURE__*/React.createElement("span", { className: "dim" }, " \xB7 ", event.actor || "system", " \xB7 v", event.candidate_version || "—"))),
+        (!detail.audit || detail.audit.length === 0) && /*#__PURE__*/React.createElement("span", { className: "dim" }, "No audit events.")
+        )
+        )
+        ))
+        );
+      })
+      )
+      )
+      )
+      ));
+
+  }
+
   // ===== P2-5 · Runbooks page (Logs & Reports → Runbooks sub-tab) =====
   function RunbooksPage() {
     const [open, setOpen] = useState(null); // expanded RB code
@@ -1425,7 +1820,7 @@
   window.V3 = {
     SSEDot, CompStatesChips, SystemStatus,
     PerformanceTab, CommandsTab, MetadataTab, OrdersTab,
-    DataPipelineSection, ReconPanel, OrphanPanel,
+    DataPipelineSection, ReconPanel, OrphanPanel, IdentityRepairPanel,
     RunbooksPage,
     BellPopover, SessionChip,
     AuditLog, PositionsReport, AccountReport,

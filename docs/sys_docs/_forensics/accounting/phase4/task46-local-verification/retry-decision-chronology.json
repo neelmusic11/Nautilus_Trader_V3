@@ -1,0 +1,208 @@
+{
+  "schema_version": 2,
+  "recorded_at_utc": "2026-11-18T18:43:13Z",
+  "scope": "Task 4.6 bootstrap failure, invalid 0cc artifact set, and final authorized 6eb canonical release chronology",
+  "nt_revision": "0cc25df3c09706ef8dc39ac6a21017c5a33afefb",
+  "final_nt_revision": "6eb28f132373e1d9c852b7c3396bf427b121a3f1",
+  "strategies_revision": "ce0fbe1493e8d48c902c8fb8a63047376f696900",
+  "events": [
+    {
+      "event": "first_canonical_phase4_failed_before_artifact_build",
+      "run_time_utc": "2026-11-18T15:38:40Z",
+      "completed_at_utc": "2026-11-18T15:45:40.717849909Z",
+      "completed_at_basis": "byte-identical retained FAIL evidence stat mtime",
+      "command": "bash scripts/test-accounting-release.sh phase4",
+      "exit_code": 1,
+      "error": "phase4-task45-ui failed to load tests: Cannot find module '@playwright/test'; Playwright then reported No tests found",
+      "artifact_state": {
+        "wheel": "not-participating",
+        "runner_image": "not-participating",
+        "manager_image": "not-participating",
+        "telegram_relay_image": "not-participating",
+        "strategies_section": "not-exercised"
+      },
+      "source": "phase4-first-attempt-fail.md",
+      "source_original_path": "docs/sys_docs/_forensics/accounting/phase4/2026-11-18T15-38-40Z-0cc25df3c097.md",
+      "bytes": 98423,
+      "sha256": "8cda1856308083f49d0e42b86387683e879ec942607b9d0d1e0a9aa8c9db8361"
+    },
+    {
+      "event": "parent_hard_gate_retry_authorization",
+      "time_utc": null,
+      "time_note": "The collaboration message carried no exposed wall-clock timestamp; none is invented.",
+      "source": "parent NEW_TASK in the retained collaboration transcript, delivered after the trapped FAIL and before retry preflight",
+      "conditions": [
+        "preserve the trapped FAIL evidence",
+        "verify exact Task 4.6 tags, build clients, builder cache, tracked/index status, root shim state, and disposable containers before retry",
+        "bootstrap exactly @playwright/test 1.65.0 in an external temporary directory with exactly four ignored root symlinks: .bin/playwright, @playwright/test, playwright, playwright-core",
+        "prove the CLI and all three packages resolve to version 1.65.0 under one temporary prefix without tracked/index changes",
+        "retry canonical Phase 4 once from the beginning only because the prior run stopped before wheel/image build and all three Task 4.6 tags were absent",
+        "stop on any new discrepancy and do not perform a second retry without reporting",
+        "after Phase 4 PASS, reuse the same audited shim for canonical Phase 3, then remove the shim and temporary runtime and prove both absent"
+      ]
+    },
+    {
+      "event": "read_only_pre_retry_inspection",
+      "observed_at_utc": "2026-11-18T15:46:42.351Z",
+      "source": "/home/neelesh/.codex/sessions/2026/11/18/rollout-2026-11-18T08-32-55-01a1eced-e3c8-7683-b47e-47ec50abf041.jsonl custom_tool_call_output for call_0868fb98db68427da2453cf2e6904deb",
+      "facts": {
+        "tags_absent": [
+          "nt-v3-accounting-task46-runner:0cc25df3c097",
+          "nt-v3-accounting-task46-manager:0cc25df3c097",
+          "nt-v3-accounting-task46-telegram-relay:0cc25df3c097"
+        ],
+        "independent_build_or_test_clients": 0,
+        "process_scan_note": "Only the inspection shell and its rg process matched the scan; no independent Docker build/buildx/buildctl/release/pytest/Playwright client was running.",
+        "builder_cache_total": "0B",
+        "builder_cache_reclaimable": "0B",
+        "task46_or_test_disposable_containers": 0,
+        "nt_tracked_index_clean": true,
+        "strategies_tracked_index_clean": true,
+        "root_playwright_shim_absent_before_bootstrap": true
+      }
+    },
+    {
+      "event": "audited_private_playwright_runtime",
+      "bootstrap_observed_at_utc": "2026-11-18T15:46:42.351Z",
+      "revalidation_observed_at_utc": "2026-11-18T15:47:08.246Z",
+      "source": "/home/neelesh/.codex/sessions/2026/11/18/rollout-2026-11-18T08-32-55-01a1eced-e3c8-7683-b47e-47ec50abf041.jsonl custom_tool_call_output for calls call_0868fb98db68427da2453cf2e6904deb and call_ac9321f0082544fc8ec144a432e1a0e0",
+      "temporary_prefix": "/tmp/task46-playwright-runtime.oLllEE",
+      "cli_version": "1.65.0",
+      "cli_resolved_path": "/tmp/task46-playwright-runtime.oLllEE/node_modules/@playwright/test/cli.js",
+      "links": {
+        ".bin/playwright": "/tmp/task46-playwright-runtime.oLllEE/node_modules/.bin/playwright",
+        "@playwright/test": "/tmp/task46-playwright-runtime.oLllEE/node_modules/@playwright/test",
+        "playwright": "/tmp/task46-playwright-runtime.oLllEE/node_modules/playwright",
+        "playwright-core": "/tmp/task46-playwright-runtime.oLllEE/node_modules/playwright-core"
+      },
+      "packages": {
+        "@playwright/test": {
+          "version": "1.65.0",
+          "package_json": "/tmp/task46-playwright-runtime.oLllEE/node_modules/@playwright/test/package.json"
+        },
+        "playwright": {
+          "version": "1.65.0",
+          "package_json": "/tmp/task46-playwright-runtime.oLllEE/node_modules/playwright/package.json"
+        },
+        "playwright-core": {
+          "version": "1.65.0",
+          "package_json": "/tmp/task46-playwright-runtime.oLllEE/node_modules/playwright-core/package.json"
+        }
+      },
+      "same_temporary_prefix_verified": true,
+      "tracked_index_unchanged": true
+    },
+    {
+      "event": "single_authorized_retry_and_exact_phase3_reuse",
+      "phase4_run_time_utc": "2026-11-18T15:47:16Z",
+      "phase4_completed_at_utc": "2026-11-18T16:12:23.144566882Z",
+      "phase4_exit_code": 0,
+      "phase4_source": "phase4-canonical-pass.log",
+      "phase3_run_time_utc": "2026-11-18T16:12:32Z",
+      "phase3_completed_at_utc": "2026-11-18T16:18:07.341383266Z",
+      "phase3_exit_code": 0,
+      "phase3_source": "phase3-canonical-reuse-pass.log",
+      "phase3_builds": 0
+    },
+    {
+      "event": "playwright_shim_and_runtime_cleanup",
+      "observed_at_utc": "2026-11-18T16:18:34.044Z",
+      "source": "/home/neelesh/.codex/sessions/2026/11/18/rollout-2026-11-18T08-32-55-01a1eced-e3c8-7683-b47e-47ec50abf041.jsonl custom_tool_call_output for call_318a7d4fd99847df9cdafcea6e786aea",
+      "root_shim_absent": true,
+      "temporary_runtime_absent": true,
+      "release_context_count": 0,
+      "disposable_container_count": 0,
+      "task46_container_references": {
+        "runner": 0,
+        "manager": 0,
+        "telegram_relay": 0
+      }
+    },
+    {
+      "event": "0cc_artifact_set_invalidated_by_real_relay_runtime_smoke",
+      "started_at_utc": "2026-11-18T17:32:52Z",
+      "completed_at_utc": "2026-11-18T17:32:52Z",
+      "source": "relay-runtime-smoke.log",
+      "source_sha256": "2b9ad7374bb05a1d3de1e30f95c93fed6fce45602b4c5513b1a285791c8812d6",
+      "result": "FAIL; relay.py could not import nui.sdk.settings because pydantic was absent",
+      "failed_image": "sha256:9f714cb22a4619c68fed688c7e19f6daf30e502f517761cf573388c14281dc26",
+      "container_references_before": 0,
+      "container_references_after": 0,
+      "classification": "invalid non-release candidate; prior 0cc Phase4/Phase3 PASS logs retained only as invalid-attempt history",
+      "removal_evidence": {
+        "inventory": "invalid-0cc-artifact-inventory.log",
+        "inventory_sha256": "fb7ca501d2e6356e598cb678e4942575bff3fe485a47fd2234b753ddb205339a",
+        "removal": "invalid-0cc-artifact-removal.log",
+        "removal_sha256": "e005993cee1621bac685556ae50252afa51857c58f98d28186eb5beb9d0e0ee9"
+      }
+    },
+    {
+      "event": "final_6eb_prebuild_authorization_and_playwright_bootstrap",
+      "source": "parent GO authorization and audited preflight transcript",
+      "time_note": "The parent authorization message carried no exposed wall-clock timestamp; none is invented.",
+      "nt_revision": "6eb28f132373e1d9c852b7c3396bf427b121a3f1",
+      "strategies_revision": "ce0fbe1493e8d48c902c8fb8a63047376f696900",
+      "input_tree_sha256": "184a194dd4c93cfe4d72d13c0347406d3db34c291d8814ec3c110b492e71713d",
+      "preflight": {
+        "exact_task46_tags_absent": true,
+        "builder_cache": "0B",
+        "independent_build_clients": 0,
+        "disposable_containers": 0,
+        "release_contexts": 0,
+        "nt_tracked_index_clean": true,
+        "strategies_tracked_index_clean": true,
+        "free_space": "90G"
+      },
+      "playwright": {
+        "temporary_prefix": "/tmp/task46-playwright-runtime.apA7r8",
+        "version": "1.65.0",
+        "exact_root_links": [
+          ".bin/playwright",
+          "@playwright/test",
+          "playwright",
+          "playwright-core"
+        ],
+        "same_temporary_prefix_verified": true,
+        "tracked_index_unchanged": true
+      },
+      "conditions": [
+        "run exactly one canonical Phase4 at the exact final heads",
+        "stop without retry on any discrepancy",
+        "only after Phase4 PASS run one canonical Phase3 exact-runner reuse with no build",
+        "preserve operational latest tags, Task44 image and all invalid-attempt evidence"
+      ]
+    },
+    {
+      "event": "final_6eb_canonical_phase4_and_phase3_reuse",
+      "phase4_run_time_utc": "2026-11-18T18:08:14Z",
+      "phase4_completed_at_utc": "2026-11-18T18:31:30Z",
+      "phase4_exit_code": 0,
+      "phase4_source": "phase4-canonical-final-6eb28f1.log",
+      "phase4_sha256": "cbe9db4cc7078edbcd5ea1daa0859d4cca804bad10c64f6c4561bc50ba9bf14f",
+      "phase3_run_time_utc": "2026-11-18T18:31:43Z",
+      "phase3_completed_at_utc": "2026-11-18T18:37:11Z",
+      "phase3_exit_code": 0,
+      "phase3_source": "phase3-canonical-reuse-final-6eb28f1.log",
+      "phase3_sha256": "47943e628f8afe088abfc474958a5bd5bbaecdd303841b08b6f95c60e6e7bb17",
+      "phase3_builds": 0,
+      "final_images": {
+        "runner": "sha256:b02b9b6cf0997cb59703315043a36b1d9ff9291f9c5e93726078a72278771280",
+        "manager": "sha256:e87562cfbf0d0ff8605e839b94c97aaf37eee9a3b65135f14d1ca783cb398000",
+        "telegram_relay": "sha256:2fa05521af1346066776b2f6c17526078494823d67f3747da1707d05c9f910c3"
+      },
+      "runtime_smokes": {
+        "manager": "PASS",
+        "telegram_relay_real_relay_py": "PASS"
+      },
+      "cleanup": {
+        "playwright_root_shim_absent": true,
+        "temporary_runtime_absent": true,
+        "release_contexts": 0,
+        "task46_container_references": 0,
+        "builder_cache_reclaimed": "12.75GB",
+        "builder_cache_final": "0B",
+        "dangling_images": 0
+      }
+    }
+  ]
+}

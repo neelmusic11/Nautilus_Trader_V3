@@ -166,6 +166,18 @@ def write_command(
                         (strategy_id,),
                     )
                     latch = cur.fetchone()
+                    if latch is None:
+                        cur.execute(
+                            "INSERT INTO strategy_terminal_kill_latch "
+                            "(strategy_id,state,reason,source,latched_at,version) "
+                            "VALUES (%s,'NOT_KILLED',%s,'reactivation_baseline',%s,1)",
+                            (
+                                strategy_id,
+                                "initial trusted reactivation baseline",
+                                now_dt,
+                            ),
+                        )
+                        latch = ("NOT_KILLED", 1)
                     if latch is not None:
                         state, version = latch[0], latch[1]
                         if state != "NOT_KILLED" or not isinstance(version, int) or isinstance(version, bool) or version <= 0:

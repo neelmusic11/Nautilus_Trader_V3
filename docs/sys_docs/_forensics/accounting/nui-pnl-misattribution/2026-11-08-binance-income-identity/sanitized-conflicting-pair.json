@@ -1,0 +1,39 @@
+{
+  "differing_fields": [
+    "income",
+    "time"
+  ],
+  "identity": {
+    "account_namespace": "ntv3-demo-primary",
+    "incomeType": "TRANSFER",
+    "tranId": "0"
+  },
+  "rows": [
+    {
+      "payload": {
+        "asset": "USDT",
+        "income": "37.14755508",
+        "incomeType": "TRANSFER",
+        "info": "TRANSFER",
+        "symbol": "",
+        "time": 1793242629000,
+        "tradeId": "",
+        "tranId": 0
+      },
+      "raw_payload_hash": "d78e326020303080b59a542e20d0d97ff1ef5379fc816d6a91f7e5277ad61654"
+    },
+    {
+      "payload": {
+        "asset": "USDT",
+        "income": "0.01000000",
+        "incomeType": "TRANSFER",
+        "info": "TRANSFER",
+        "symbol": "",
+        "time": 1793242633000,
+        "tradeId": "",
+        "tranId": 0
+      },
+      "raw_payload_hash": "79dd9aa756f703664299f9c73c5ad5a32d49f1451f141de002bc8a2ecd0461e2"
+    }
+  ]
+}

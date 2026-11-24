@@ -10,6 +10,100 @@ log() { echo -e "${BLU}[secrets]${RST} $*"; }
 ok()  { echo -e "${GRN}[ ok ]${RST} $*"; }
 warn(){ echo -e "${YEL}[warn]${RST} $*"; }
 
+update_env_key() {
+  local file="$1" key="$2" value="$3" temporary
+  temporary="$(mktemp "${file}.tmp.XXXXXX")"
+  if ! awk -v key="${key}" -v value="${value}" '
+      index($0, key "=") == 1 { print key "=" value; next }
+      { print }
+    ' "${file}" > "${temporary}"; then
+    rm -f "${temporary}"
+    return 1
+  fi
+  # Redirecting back into the existing inode preserves its mode on GNU/Linux
+  # and macOS without either platform's incompatible sed -i spelling.
+  if ! command cat "${temporary}" > "${file}"; then
+    rm -f "${temporary}"
+    return 1
+  fi
+  rm -f "${temporary}"
+}
+
+detect_server_iana_timezone() {
+  local platform detected=""
+  platform="$(uname -s 2>/dev/null || true)"
+  case "${platform}" in
+    Linux*)
+      # Linux and Windows-WSL normally publish the distro IANA zone here.
+      if grep -qiE '(microsoft|wsl)' /proc/version 2>/dev/null; then :; fi
+      [[ -r /etc/timezone ]] && detected="$(tr -d '[:space:]' < /etc/timezone)"
+      if [[ -z "${detected}" ]] && [[ -L /etc/localtime ]]; then
+        detected="$(readlink /etc/localtime 2>/dev/null || true)"
+        detected="${detected#*/usr/share/zoneinfo/}"
+      fi
+      if [[ -z "${detected}" ]] && command -v timedatectl >/dev/null 2>&1; then
+        detected="$(timedatectl show --property=Timezone --value 2>/dev/null || true)"
+      fi
+      ;;
+    Darwin*)
+      # macOS keeps /etc/localtime linked into the IANA zoneinfo tree.
+      detected="$(readlink /etc/localtime 2>/dev/null || true)"
+      detected="${detected#*/usr/share/zoneinfo/}"
+      detected="${detected#*/var/db/timezone/zoneinfo/}"
+      if [[ -z "${detected}" ]] && command -v systemsetup >/dev/null 2>&1; then
+        detected="$(systemsetup -gettimezone 2>/dev/null | sed 's/^Time Zone: //')"
+      fi
+      ;;
+    MINGW*|MSYS*|CYGWIN*)
+      # Native Microsoft/Windows shells do not reliably expose an IANA key;
+      # fail safe to UTC and require the operator to override it below.
+      detected="UTC"
+      ;;
+  esac
+  python3 - "${detected:-UTC}" <<'PY'
+import sys
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+value = sys.argv[1]
+try:
+    zone = ZoneInfo(value)
+    if zone.key != value:
+        raise ValueError
+except (ZoneInfoNotFoundError, ValueError):
+    value = "UTC"
+print(value)
+PY
+}
+
+validate_iana_timezone() {
+  python3 - "$1" <<'PY'
+import sys
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+value = sys.argv[1]
+try:
+    if not value or value != value.strip():
+        raise ValueError
+    zone = ZoneInfo(value)
+    if zone.key != value:
+        raise ValueError
+except (ZoneInfoNotFoundError, ValueError):
+    raise SystemExit(1)
+PY
+}
+
+if [[ "${1:-}" == "--detect-risk-timezone" ]]; then
+  detect_server_iana_timezone
+  exit 0
+fi
+
+if [[ "${1:-}" == "--update-env-key" ]]; then
+  [[ "$#" -eq 4 ]] || {
+    echo "usage: $0 --update-env-key FILE KEY VALUE" >&2
+    exit 2
+  }
+  update_env_key "$2" "$3" "$4"
+  exit 0
+fi
+
 # ── Generate or prompt ──────────────────────────────────────────────────────
 mkdir -p secrets
 chmod 700 secrets
@@ -72,6 +166,10 @@ PG_DSN_OPS="postgresql://nt_trading_ops:${PG_PASS}@postgres:5432/nt_trading"
 write_secret pg_dsn            "$PG_DSN_PROD"
 write_secret pg_marketdata_dsn "$PG_DSN_MD"
 write_secret trading_ops_dsn   "$PG_DSN_OPS"
+# Dedicated coordinator DSN is intentionally not derived from the bootstrap
+# password. The scoped value is populated by provision-db-credentials.sh.
+write_secret accounting_dsn ""
+write_secret accounting_manager_dsn ""
 
 # Optional
 prompt_secret telegram_bot_token "Telegram bot token (for alerts)" blank-ok
@@ -101,6 +199,28 @@ if [[ ! -f .env ]]; then
 else
   warn ".env already exists — keeping existing"
 fi
+
+# Deployment risk calendar — one setup questionnaire for every installer.
+# The confirmed IANA key is durable in .env; later server timezone changes do
+# not silently change the trading day.
+echo ""
+echo -e "${BLU}Risk calendar timezone${RST}"
+detected_risk_timezone="$(detect_server_iana_timezone)"
+echo "Detected server IANA timezone: ${detected_risk_timezone}"
+while true; do
+  read -rp "? Risk timezone [${detected_risk_timezone}]: " risk_timezone
+  risk_timezone="${risk_timezone:-${detected_risk_timezone}}"
+  if validate_iana_timezone "${risk_timezone}"; then
+    break
+  fi
+  warn "Invalid IANA timezone '${risk_timezone}' — enter a name such as UTC or Asia/Dubai."
+done
+if grep -q '^RISK_TIMEZONE=' .env; then
+  update_env_key .env RISK_TIMEZONE "${risk_timezone}"
+else
+  printf '\nRISK_TIMEZONE=%s\n' "${risk_timezone}" >> .env
+fi
+ok "Set RISK_TIMEZONE=${risk_timezone} in .env"
 
 # STRATEGIES_DIR — required for any strategy plugin to start. Prompt only if
 # .env doesn't already have a non-empty value. STRATEGIES_DIR is in .env (not

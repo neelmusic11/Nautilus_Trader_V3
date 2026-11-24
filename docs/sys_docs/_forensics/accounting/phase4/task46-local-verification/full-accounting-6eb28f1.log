@@ -1,0 +1,26 @@
+TASK46_COMMAND_STARTED_AT_UTC=2026-11-18T17:49:09Z
+TASK46_HEAD=6eb28f132373e1d9c852b7c3396bf427b121a3f1
+TASK46_COMMAND=python3 -m pytest -q tests/accounting
+........................................................................ [  7%]
+........................................................................ [ 14%]
+........................................................................ [ 21%]
+........................................................................ [ 28%]
+........................................................................ [ 35%]
+........................................................................ [ 43%]
+........................................................................ [ 50%]
+........................................................................ [ 57%]
+........................................................................ [ 64%]
+........................................................................ [ 71%]
+........................................................................ [ 79%]
+........................................................................ [ 86%]
+........................................................................ [ 93%]
+.................................................................        [100%]
+=============================== warnings summary ===============================
+tests/accounting/test_strategy_wallet_api.py::test_daily_summary_marks_cross_pool_strategy_unavailable
+  /home/neelesh/.config/superpowers/worktrees/NT-V3/binance-accounting-phase4-integration/ops/telegram-relay/daily_summary.py:47: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    today = datetime.datetime.utcnow().strftime("%Y-%m-%d")
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+1001 passed, 1 warning in 767.91s (0:12:47)
+TASK46_COMMAND_COMPLETED_AT_UTC=2026-11-18T18:01:58Z
+TASK46_COMMAND_EXIT=0

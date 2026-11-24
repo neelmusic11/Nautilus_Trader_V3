@@ -24,6 +24,7 @@ from nautilus_trader.adapters.binance.common.enums import BinanceOrderSide
 from nautilus_trader.adapters.binance.common.enums import BinanceOrderStatus
 from nautilus_trader.adapters.binance.common.enums import BinanceOrderType
 from nautilus_trader.adapters.binance.common.enums import BinanceTimeInForce
+from nautilus_trader.adapters.binance.common.symbol import binance_hedge_position_id
 from nautilus_trader.adapters.binance.execution import BinanceCommonExecutionClient
 from nautilus_trader.adapters.binance.futures.enums import BinanceFuturesEventType
 from nautilus_trader.adapters.binance.futures.enums import BinanceFuturesPositionUpdateReason
@@ -41,7 +42,6 @@ from nautilus_trader.model.enums import TrailingOffsetType
 from nautilus_trader.model.identifiers import AccountId
 from nautilus_trader.model.identifiers import ClientOrderId
 from nautilus_trader.model.identifiers import InstrumentId
-from nautilus_trader.model.identifiers import PositionId
 from nautilus_trader.model.identifiers import StrategyId
 from nautilus_trader.model.identifiers import TradeId
 from nautilus_trader.model.identifiers import VenueOrderId
@@ -160,11 +160,53 @@ class BinanceFuturesAccountUpdateMsg(msgspec.Struct, frozen=True):
         """
         Handle BinanceFuturesAccountUpdateMsg as payload of ACCOUNT_UPDATE.
         """
+        positions = []
+        positions_complete = bool(self.a.P)
+        funding_symbols = {position.s for position in self.a.P}
+        funding_symbol = (
+            next(iter(funding_symbols)) if len(funding_symbols) == 1 else None
+        )
+        for position in self.a.P:
+            try:
+                instrument_id = exec_client._get_cached_instrument_id(position.s)
+            except Exception:
+                positions_complete = False
+                continue
+            positions.append(
+                {
+                    "instrument_id": str(instrument_id),
+                    "symbol": position.s,
+                    "position_amount": position.pa,
+                    "position_side": position.ps.value,
+                    "margin_type": position.mt,
+                },
+            )
+            if (
+                position.mt.lower() != "isolated"
+                or funding_symbol is None
+                or position.s != funding_symbol
+            ):
+                positions_complete = False
+        info = {
+            "binance_account_update": {
+                "event_type": self.e,
+                "reason": self.a.m.value,
+                "transaction_time_ms": self.T,
+                "funding_symbol": funding_symbol,
+                "position_evidence_complete": (
+                    self.a.m == BinanceFuturesPositionUpdateReason.FUNDING_FEE
+                    and positions_complete
+                    and len(positions) == len(self.a.P)
+                ),
+                "positions": positions,
+            },
+        }
         exec_client.generate_account_state(
             balances=self.a.parse_to_account_balances(),
             margins=[],
             reported=True,
             ts_event=millis_to_nanos(self.T),
+            info=info,
         )
 
 
@@ -246,6 +288,7 @@ class BinanceFuturesOrderData(msgspec.Struct, kw_only=True, frozen=True):
             instrument_id=instrument_id,
             client_order_id=client_order_id,
             venue_order_id=venue_order_id,
+            venue_position_id=binance_hedge_position_id(instrument_id, self.ps),
             order_side=order_side,
             order_type=enum_parser.parse_binance_order_type(self.o),
             time_in_force=enum_parser.parse_binance_time_in_force(self.f),
@@ -376,9 +419,11 @@ class BinanceFuturesOrderData(msgspec.Struct, kw_only=True, frozen=True):
                 liq_commission_amount = float(liq_last_qty * liq_last_px * liq_fee)
                 liq_commission = Money(liq_commission_amount, liq_commission_asset)
 
-            liq_venue_position_id: PositionId | None = None
-            if exec_client.use_position_ids:
-                liq_venue_position_id = PositionId(f"{instrument_id}-{self.ps.value}")
+            liq_venue_position_id = binance_hedge_position_id(
+                instrument_id,
+                self.ps,
+                use_position_ids=exec_client.use_position_ids,
+            )
 
             # Note: We cannot use generate_order_filled without strategy_id and cached order
             # Send FillReport directly for exchange-generated liquidation/ADL orders
@@ -539,9 +584,11 @@ class BinanceFuturesOrderData(msgspec.Struct, kw_only=True, frozen=True):
                 commission_amount = float(last_qty * last_px * fee)
                 commission = Money(commission_amount, commission_asset)
 
-            venue_position_id: PositionId | None = None
-            if exec_client.use_position_ids:
-                venue_position_id = PositionId(f"{instrument_id}-{self.ps.value}")
+            venue_position_id = binance_hedge_position_id(
+                instrument_id,
+                self.ps,
+                use_position_ids=exec_client.use_position_ids,
+            )
 
             # Liquidations are always taker, regular trades use the 'm' field
             liquidity_side = (
@@ -958,9 +1005,11 @@ class BinanceFuturesAlgoOrderData(msgspec.Struct, kw_only=True, frozen=True):
             )
             return False
 
-        venue_position_id: PositionId | None = None
-        if exec_client.use_position_ids:
-            venue_position_id = PositionId(f"{instrument_id}-{self.ps.value}")
+        venue_position_id = binance_hedge_position_id(
+            instrument_id,
+            self.ps,
+            use_position_ids=exec_client.use_position_ids,
+        )
 
         exec_client.generate_order_filled(
             strategy_id=strategy_id,
@@ -1147,6 +1196,7 @@ class BinanceFuturesAlgoOrderData(msgspec.Struct, kw_only=True, frozen=True):
             instrument_id=instrument_id,
             client_order_id=client_order_id,
             venue_order_id=venue_order_id,
+            venue_position_id=binance_hedge_position_id(instrument_id, self.ps),
             order_side=order_side,
             order_type=enum_parser.parse_binance_order_type(self.o),
             time_in_force=enum_parser.parse_binance_time_in_force(self.f),

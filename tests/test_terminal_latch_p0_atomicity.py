@@ -37,6 +37,22 @@ def test_telegram_resume_queues_under_the_same_terminal_latch_lock() -> None:
     assert "_cw.write_reactivation_command(sid, \"resume\", {})" in bot
 
 
+def test_reactivation_writers_seed_missing_not_killed_latch_under_lock() -> None:
+    manager = (ROOT / "nui" / "manager" / "commands.py").read_text(
+        encoding="utf-8"
+    )
+    relay = (ROOT / "ops" / "telegram-relay" / "commands_writer.py").read_text(
+        encoding="utf-8"
+    )
+
+    for source in (manager, relay):
+        guarded = source.split("if require_terminal_latch_reset:", 1)[1]
+        assert "if latch is None:" in guarded
+        assert "INSERT INTO strategy_terminal_kill_latch" in guarded
+        assert "'NOT_KILLED'" in guarded
+        assert "reactivation_baseline" in guarded
+
+
 def test_graceful_strategy_restart_never_queues_an_unguarded_stop() -> None:
     bot = (ROOT / "ops" / "telegram-relay" / "bot_handler.py").read_text(encoding="utf-8")
 

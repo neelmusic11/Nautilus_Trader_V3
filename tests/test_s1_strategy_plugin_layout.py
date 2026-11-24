@@ -11,9 +11,6 @@ import os
 from pathlib import Path
 import subprocess
 
-import pytest
-
-
 REPO_ROOT = Path(__file__).resolve().parent.parent
 COMPOSE = REPO_ROOT / "docker-compose.yml"
 STRAT_DIR = REPO_ROOT / "strategies.d"
@@ -60,6 +57,8 @@ def test_compose_has_no_strategy_services():
         "backup-socket-proxy",    # WS-1 Stage 3 v2.6 — dedicated EXEC=1 proxy on internal backup-net
         "redis",                  # NT-core MessageBus stream broker (cdc-translator projector removed — Plan 14 S6)
         "instrument-provider",    # A-6 (Phase A.4) — shared Binance /exchangeInfo cache (mTLS sidecar)
+        "accounting-coordinator", # Phase 1 signed read-only account observer
+        "spot-accounting-coordinator",  # Spot pool observer; platform service
     }
     extras = set(service_names) - PLATFORM_SERVICES
     assert not extras, (

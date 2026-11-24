@@ -1,0 +1,205 @@
+{
+  "schema_version": 1,
+  "captured_at_utc": "2026-11-19T04:44:35Z",
+  "operator_overlay_mutation": "NOT_APPLIED",
+  "source_worktree": {
+    "path": "/home/neelesh/.config/superpowers/worktrees/NT-V3/universal-reconciliation-identity-repair-integration",
+    "head": "741efbecf7e71e9b50724aaacacbb310389762f4",
+    "classification": "protected dirty runtime worktree; read-only inventory only"
+  },
+  "strategies_repository": {
+    "path": "/home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/binance-accounting-phase4-integration",
+    "head": "ce0fbe1493e8d48c902c8fb8a63047376f696900"
+  },
+  "strategies": [
+    {
+      "slot": "S3",
+      "strategy_id": "s3_machete_v8b_binance_nt",
+      "overlay_name": "s3-machete-v8b.yml",
+      "strategies_path": "strategies/S3/S3_MacheteV8b_Binance",
+      "identity_evidence": [
+        "strategies/run.py",
+        "strategies/S3/S3_MACHETE_V8B_ARCHITECTURE.md",
+        "strategies/S3/S3_MacheteV8b_Binance/strategy_config.yaml"
+      ]
+    },
+    {
+      "slot": "S4",
+      "strategy_id": "s4_ralli_v1_binance_nt",
+      "overlay_name": "s4-ralli-v1.yml",
+      "strategies_path": "strategies/S4/S4_RalliV1_Binance",
+      "identity_evidence": [
+        "strategies/run.py",
+        "strategies/S4/S4_RALLI_V1_ARCHITECTURE.md",
+        "strategies/S4/S4_RalliV1_Binance/strategy_config.yaml"
+      ]
+    },
+    {
+      "slot": "S5",
+      "strategy_id": "s5_elliotv5ho_30m_binance_nt",
+      "overlay_name": "s5-elliot-v5ho-30m.yml",
+      "strategies_path": "strategies/S5/S5_ElliotV5HO_30m_Binance",
+      "identity_evidence": [
+        "strategies/run.py",
+        "strategies/S5/S5_ELLIOT_V5HO_30M_ARCHITECTURE.md",
+        "strategies/S5/S5_ElliotV5HO_30m_Binance/strategy_config.yaml"
+      ]
+    },
+    {
+      "slot": "S6",
+      "strategy_id": "at_v11_ho_binance_nt",
+      "overlay_name": "at-v11-ho.yml",
+      "strategies_path": "strategies/S6/S6_AdaptiveTrend_V11_HO_Binance",
+      "identity_evidence": [
+        "strategies/run.py",
+        "strategies/CANONICAL_CONFIG_SUPERSET.yaml",
+        "strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/S6_ADAPTIVE_TREND_V11_HO_ARCHITECTURE.md",
+        "strategies/S6/S6_AdaptiveTrend_V11_HO_Binance/at_v11_ho_nt_config.yaml"
+      ]
+    },
+    {
+      "slot": "S8",
+      "strategy_id": "s8_elliotv5ho_5m_binance_nt",
+      "overlay_name": "s8-elliotv5ho-5m.yml",
+      "strategies_path": "strategies/S8/S8_ElliotV5HO_5m_Binance",
+      "identity_evidence": [
+        "strategies/run.py",
+        "strategies/S8/S8_ElliotV5HO_5m_Binance/S8_ELLIOT_V5HO_5M_ARCHITECTURE.md",
+        "strategies/S8/S8_ElliotV5HO_5m_Binance/strategy_config.yaml"
+      ]
+    },
+    {
+      "slot": "S11",
+      "strategy_id": "ns4dca_ctl_binance_nt",
+      "overlay_name": "ns4dca-ctl.yml",
+      "strategies_path": "strategies/S11/S11_ns4dca_Binance",
+      "identity_evidence": [
+        "strategies/run.py",
+        "strategies/CANONICAL_CONFIG_SUPERSET.yaml",
+        "strategies/S11/S11_ns4dca_Binance/S11_NS4DCA_CTL_ARCHITECTURE.md",
+        "strategies/S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml"
+      ]
+    }
+  ],
+  "ignored_operator_overlays": [
+    {
+      "slot": "S6",
+      "path": "strategies.d/at-v11-ho.yml",
+      "git_ignored": true,
+      "mode": "0664",
+      "owner": "neelesh:neelesh",
+      "uid": 1000,
+      "gid": 1000,
+      "bytes": 4166,
+      "original_sha256": "f32e9e6c8d3539993a4f5131df52871d712bc816a93d0fb3debe656c0db50478",
+      "proposed_sha256": "232adf1f1feeaae98435da0f08c96be5d1cfa73f7b9832644386f94bd8e87c84",
+      "post_preparation_sha256": "f32e9e6c8d3539993a4f5131df52871d712bc816a93d0fb3debe656c0db50478",
+      "container": {
+        "name": "nt-v3-at-v11-ho",
+        "id": "16ca3a7eece2d800027d4b6c0c48bb86a83afe5d25f92011344576e476d7d145",
+        "image_id": "sha256:3fdcf7ab80359cb51f319524646c696017ccf022e482b33bed355416e8446925",
+        "compose_project": "nt-v3",
+        "compose_service": "at-v11-ho",
+        "state": "running",
+        "health": "unhealthy"
+      }
+    },
+    {
+      "slot": "S3",
+      "path": "strategies.d/s3-machete-v8b.yml",
+      "git_ignored": true,
+      "mode": "0664",
+      "owner": "neelesh:neelesh",
+      "uid": 1000,
+      "gid": 1000,
+      "bytes": 4060,
+      "original_sha256": "7f9772a380607c46d74fb0551db62f8c8dbc924ee3e5f07c4297d256765d7c38",
+      "proposed_sha256": "c38369faa5b88082401a66b633bf1794fca0050356cafde30f3a2cae7c1e8e57",
+      "post_preparation_sha256": "7f9772a380607c46d74fb0551db62f8c8dbc924ee3e5f07c4297d256765d7c38",
+      "container": {
+        "name": "nt-v3-s3-machete-v8b",
+        "id": "8581438fcb3f944b61ed66aa5dde1db51cdc956a6a10f88a37f12962cf187f37",
+        "image_id": "sha256:3fdcf7ab80359cb51f319524646c696017ccf022e482b33bed355416e8446925",
+        "compose_project": "nt-v3",
+        "compose_service": "s3-machete-v8b",
+        "state": "running",
+        "health": "unhealthy"
+      }
+    },
+    {
+      "slot": "S4",
+      "path": "strategies.d/s4-ralli-v1.yml",
+      "git_ignored": true,
+      "mode": "0664",
+      "owner": "neelesh:neelesh",
+      "uid": 1000,
+      "gid": 1000,
+      "bytes": 4598,
+      "original_sha256": "0aa3965745e64ff581cd080475467f7ec6053ead4d2489da1706c2b974bb4fd3",
+      "proposed_sha256": "3a913ac03614f953c416d3a42c9b8e46388cd9a18d3084775643a56a0fe48fd5",
+      "post_preparation_sha256": "0aa3965745e64ff581cd080475467f7ec6053ead4d2489da1706c2b974bb4fd3",
+      "container": {
+        "name": "nt-v3-s4-ralli-v1",
+        "id": "326c98f93f2e6451e1851e477982e1ec35de7003812f0721534e272a1819ef35",
+        "image_id": "sha256:3fdcf7ab80359cb51f319524646c696017ccf022e482b33bed355416e8446925",
+        "compose_project": "nt-v3",
+        "compose_service": "s4-ralli-v1",
+        "state": "running",
+        "health": "unhealthy"
+      }
+    },
+    {
+      "slot": "S5",
+      "path": "strategies.d/s5-elliot-v5ho-30m.yml",
+      "git_ignored": true,
+      "mode": "0664",
+      "owner": "neelesh:neelesh",
+      "uid": 1000,
+      "gid": 1000,
+      "bytes": 4127,
+      "original_sha256": "76b4cbf746a96c016739dd904104c022ef5079d15e0066b8f0db4fb0013f6f88",
+      "proposed_sha256": "884553ff7e8babf4d519b87bfc80b944d87a3b356b762c12c4e8972a9b9f2055",
+      "post_preparation_sha256": "76b4cbf746a96c016739dd904104c022ef5079d15e0066b8f0db4fb0013f6f88",
+      "container": {
+        "name": "nt-v3-s5-elliot-v5ho-30m",
+        "id": "f1be5327451f6b3670473eef799f6400d5b7003a0e1e7b67e4cd6358f84fc947",
+        "image_id": "sha256:3fdcf7ab80359cb51f319524646c696017ccf022e482b33bed355416e8446925",
+        "compose_project": "nt-v3",
+        "compose_service": "s5-elliot-v5ho-30m",
+        "state": "running",
+        "health": "unhealthy"
+      }
+    },
+    {
+      "slot": "S8",
+      "path": "strategies.d/s8-elliotv5ho-5m.yml",
+      "git_ignored": true,
+      "mode": "0664",
+      "owner": "neelesh:neelesh",
+      "uid": 1000,
+      "gid": 1000,
+      "bytes": 4036,
+      "original_sha256": "e6960aa561484b03686c138115eae3d8d42ca91be07a0cb7e9c38076b8b3de4d",
+      "proposed_sha256": "67e63da75bacac5f6e38550d23585cc25617d33d8a2dc4cf82dcbf65d7509604",
+      "post_preparation_sha256": "e6960aa561484b03686c138115eae3d8d42ca91be07a0cb7e9c38076b8b3de4d",
+      "container": {
+        "name": "nt-v3-s8-elliotv5ho-5m",
+        "id": "2823f47e9da622e9f54b3bd89072a7815e7602b7149625514fea3c209e3e8fb2",
+        "image_id": "sha256:3fdcf7ab80359cb51f319524646c696017ccf022e482b33bed355416e8446925",
+        "compose_project": "nt-v3",
+        "compose_service": "s8-elliotv5ho-5m",
+        "state": "running",
+        "health": "unhealthy"
+      }
+    }
+  ],
+  "tracked_s11_overlay": {
+    "path": "strategies.d/ns4dca-ctl.yml",
+    "mode": "0664",
+    "owner": "neelesh:neelesh",
+    "bytes": 4545,
+    "sha256": "65587c7ea4e620f5abc07ce32f66a96de699a699e4f40da4ec272624612069bb",
+    "reservation_default_expression": "${CAPITAL_RESERVATION_MODE-off}",
+    "explicit_empty_policy": "reject during immutable settings validation"
+  }
+}

@@ -313,6 +313,172 @@ class TestExecutionEngine:
         with pytest.raises(InvalidConfiguration):
             self.exec_engine.register_external_order_claims(strategy2)
 
+    def test_exact_external_order_claims_resolve_before_wildcard_and_are_idempotent(self) -> None:
+        instrument_id = InstrumentId.from_str("ETHUSDT-PERP.DYDX")
+        long_position_id = PositionId("ETHUSDT-PERP.DYDX-LONG")
+        strategy_id = StrategyId("S3-001")
+
+        self.exec_engine.register_external_order_claim(
+            strategy_id,
+            instrument_id,
+            long_position_id,
+        )
+        self.exec_engine.register_external_order_claim(
+            strategy_id,
+            instrument_id,
+            long_position_id,
+        )
+
+        assert (
+            self.exec_engine.get_external_order_claim(instrument_id, long_position_id)
+            == strategy_id
+        )
+        assert self.exec_engine.get_external_order_claim(instrument_id) is None
+        assert self.exec_engine.get_external_order_claims_instruments() == {instrument_id}
+
+    def test_exact_long_and_short_claims_can_have_different_strategies(self) -> None:
+        instrument_id = InstrumentId.from_str("ETHUSDT-PERP.DYDX")
+        long_position_id = PositionId("ETHUSDT-PERP.DYDX-LONG")
+        short_position_id = PositionId("ETHUSDT-PERP.DYDX-SHORT")
+        long_strategy = StrategyId("S3-001")
+        short_strategy = StrategyId("S4-001")
+
+        self.exec_engine.register_external_order_claim(
+            long_strategy,
+            instrument_id,
+            long_position_id,
+        )
+        self.exec_engine.register_external_order_claim(
+            short_strategy,
+            instrument_id,
+            short_position_id,
+        )
+
+        assert self.exec_engine.get_external_order_claim(instrument_id, long_position_id) == long_strategy
+        assert self.exec_engine.get_external_order_claim(instrument_id, short_position_id) == short_strategy
+
+    def test_exact_both_claim_resolves_missing_native_position_without_wildcard(self) -> None:
+        instrument_id = InstrumentId.from_str("ETHUSDT-PERP.DYDX")
+        both_position_id = PositionId("ETHUSDT-PERP.DYDX-BOTH")
+        strategy_id = StrategyId("S3-001")
+
+        self.exec_engine.register_external_order_claim(
+            strategy_id,
+            instrument_id,
+            both_position_id,
+        )
+
+        assert self.exec_engine.get_external_order_claim(instrument_id) == strategy_id
+        assert self.exec_engine.get_external_order_claim(instrument_id, both_position_id) == strategy_id
+        assert self.exec_engine.get_external_order_claims_instruments() == {instrument_id}
+
+        self.exec_engine.unregister_external_order_claim(
+            strategy_id,
+            instrument_id,
+            both_position_id,
+        )
+        assert self.exec_engine.get_external_order_claim(instrument_id) is None
+
+    @pytest.mark.parametrize("direction", ["LONG", "SHORT"])
+    def test_exact_both_claim_conflicts_with_directional_claims(self, direction: str) -> None:
+        instrument_id = InstrumentId.from_str("ETHUSDT-PERP.DYDX")
+        both_position_id = PositionId("ETHUSDT-PERP.DYDX-BOTH")
+        direction_position_id = PositionId(f"ETHUSDT-PERP.DYDX-{direction}")
+
+        self.exec_engine.register_external_order_claim(
+            StrategyId("S3-001"),
+            instrument_id,
+            direction_position_id,
+        )
+        with pytest.raises(InvalidConfiguration):
+            self.exec_engine.register_external_order_claim(
+                StrategyId("S3-001"),
+                instrument_id,
+                both_position_id,
+            )
+
+    def test_exact_duplicate_side_and_wildcard_conflicts_fail_closed(self) -> None:
+        instrument_id = InstrumentId.from_str("ETHUSDT-PERP.DYDX")
+        long_position_id = PositionId("ETHUSDT-PERP.DYDX-LONG")
+        self.exec_engine.register_external_order_claim(
+            StrategyId("S3-001"),
+            instrument_id,
+            long_position_id,
+        )
+
+        with pytest.raises(InvalidConfiguration):
+            self.exec_engine.register_external_order_claim(
+                StrategyId("S4-001"),
+                instrument_id,
+                long_position_id,
+            )
+
+        wildcard_strategy = Strategy(
+            config=StrategyConfig(
+                order_id_tag="004",
+                external_order_claims=["ETHUSDT-PERP.DYDX"],
+            ),
+        )
+        wildcard_strategy.register(
+            trader_id=self.trader_id,
+            portfolio=self.portfolio,
+            msgbus=self.msgbus,
+            cache=self.cache,
+            clock=self.clock,
+        )
+        with pytest.raises(InvalidConfiguration):
+            self.exec_engine.register_external_order_claims(wildcard_strategy)
+
+    @pytest.mark.parametrize(
+        "venue_position_id",
+        [
+            PositionId("OTHER-PERP.DYDX-LONG"),
+            PositionId("ETHUSDT-PERP.DYDX-long"),
+            PositionId("ETHUSDT-PERP.DYDX-NET"),
+        ],
+    )
+    def test_exact_external_order_claim_requires_canonical_instrument_side_identity(
+        self,
+        venue_position_id: PositionId,
+    ) -> None:
+        instrument_id = InstrumentId.from_str("ETHUSDT-PERP.DYDX")
+
+        with pytest.raises(InvalidConfiguration):
+            self.exec_engine.register_external_order_claim(
+                StrategyId("S3-001"),
+                instrument_id,
+                venue_position_id,
+            )
+
+    def test_runtime_exact_claim_unregister_is_owner_checked_and_idempotent(self) -> None:
+        instrument_id = InstrumentId.from_str("ETHUSDT-PERP.DYDX")
+        long_position_id = PositionId("ETHUSDT-PERP.DYDX-LONG")
+        strategy_id = StrategyId("S3-001")
+        self.exec_engine.register_external_order_claim(
+            strategy_id,
+            instrument_id,
+            long_position_id,
+        )
+
+        with pytest.raises(InvalidConfiguration):
+            self.exec_engine.unregister_external_order_claim(
+                StrategyId("S4-001"),
+                instrument_id,
+                long_position_id,
+            )
+
+        self.exec_engine.unregister_external_order_claim(
+            strategy_id,
+            instrument_id,
+            long_position_id,
+        )
+        self.exec_engine.unregister_external_order_claim(
+            strategy_id,
+            instrument_id,
+            long_position_id,
+        )
+        assert self.exec_engine.get_external_order_claim(instrument_id, long_position_id) is None
+
     def test_deregister_client_removes_client(self) -> None:
         # Arrange, Act
         self.exec_engine.deregister_client(self.exec_client)

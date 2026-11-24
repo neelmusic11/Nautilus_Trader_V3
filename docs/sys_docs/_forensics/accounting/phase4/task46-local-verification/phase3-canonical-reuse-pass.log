@@ -1,0 +1,1182 @@
+
+== phase3-settings-reuse-contract ==
+  python3 -m pytest -q tests/accounting/test_release_lane.py::test_phase3_plan_is_explicitly_scoped tests/accounting/test_release_lane.py::test_phase3_checkpoint_is_clear_before_feature_artifacts_exist tests/accounting/test_release_lane.py::test_phase3_checkpoint_rejects_materialized_planned_artifact tests/accounting/test_release_lane.py::test_phase3_checkpoint_accepts_collected_reset_artifacts tests/accounting/test_release_lane.py::test_preflight_validates_resolved_runner_environment_not_raw_occurrences tests/accounting/test_release_lane.py::test_phase3_platform_and_runner_mode_wiring_defaults_off tests/accounting/test_release_lane.py::test_hard_do_not_create_registry tests/accounting/test_release_lane.py::test_phase3_hard_do_not_create_registry tests/accounting/test_release_lane.py::test_phase3_wallet_route_guard_catches_decorator_bypass_forms tests/accounting/test_release_lane.py::test_designated_reuse_seams_remain_canonical tests/test_sdk_settings.py::test_from_env_defaults_when_unset tests/test_sdk_settings.py::test_phase3_strategy_accounting_mode_accepts_only_supported_values tests/test_sdk_settings.py::test_phase3_strategy_accounting_mode_defaults_off_and_is_immutable tests/test_sdk_settings.py::test_phase3_strategy_accounting_mode_rejects_unsupported_values tests/test_sdk_settings.py::test_settings_imports_from_runner_sdk_bind_mount_topology tests/test_sdk_settings.py::test_settings_uses_unambiguous_package_relative_risk_calendar_import 
+.....................                                                    [100%]
+21 passed in 6.97s
+
+== phase3-schema ==
+  python3 -m pytest -q tests/accounting/test_014_strategy_accounting.py tests/accounting/test_015_nui_pnl_misattribution.py tests/test_p1_05_role_separation_grants.py 
+................................................................         [100%]
+64 passed in 83.52s (0:01:23)
+
+== phase3-client-sdk ==
+  python3 -m pytest -q tests/accounting/test_strategy_accounting_client.py tests/test_sdk_equity_drawdown_reporting.py tests/test_sdk_pre_session_pnl_source.py 
+........................................................................ [ 40%]
+........................................................................ [ 81%]
+................................                                         [100%]
+=============================== warnings summary ===============================
+tests/test_sdk_equity_drawdown_reporting.py::test_poll_omitted_drawdown_persists_unavailable_not_zero
+  /home/neelesh/.config/superpowers/worktrees/NT-V3/binance-accounting-phase4-integration/tests/../nui/sdk/client.py:2409: DeprecationWarning: datetime.datetime.utcfromtimestamp() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.fromtimestamp(timestamp, datetime.UTC).
+    now_str = datetime.utcfromtimestamp(now).strftime("%Y-%m-%d %H:%M")
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+176 passed, 1 warning in 0.32s
+
+== phase3-attribution ==
+  python3 -m pytest -q tests/accounting/test_fill_attribution.py tests/accounting/test_funding_attribution.py tests/accounting/test_external_activity.py 
+.......................................                                  [100%]
+39 passed in 40.36s
+
+== phase3-wallet ==
+  python3 -m pytest -q tests/accounting/test_015_nui_pnl_misattribution.py tests/accounting/test_strategy_wallet_api.py tests/accounting/test_accounting_account_api.py tests/test_capital_summary_core_projection.py 
+........................................................................ [ 51%]
+.....................................................................    [100%]
+=============================== warnings summary ===============================
+tests/accounting/test_strategy_wallet_api.py::test_daily_summary_marks_cross_pool_strategy_unavailable
+  /home/neelesh/.config/superpowers/worktrees/NT-V3/binance-accounting-phase4-integration/ops/telegram-relay/daily_summary.py:47: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    today = datetime.datetime.utcnow().strftime("%Y-%m-%d")
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+141 passed, 1 warning in 10.11s
+
+== phase3-reset ==
+  python3 -m pytest -q tests/accounting/test_accounting_reset_api.py tests/accounting/test_reset_allocations_atomic.py 
+.................................................                        [100%]
+49 passed in 49.00s
+
+== phase3-ui-build ==
+  npm --prefix nui/manager/static/v3 run build 
+
+> nautilus-ui-v3@3.0.0 build
+> babel components --out-dir dist --presets=@babel/preset-react --source-maps=false --retain-lines
+
+Successfully compiled 2 files with Babel (608ms).
+
+== phase3-ui-contract ==
+  python3 -m pytest -q tests/test_frontend_build.py tests/test_sdk_settings.py 
+..........s..........................................................    [100%]
+68 passed, 1 skipped in 0.32s
+
+== phase3-ui ==
+  npx playwright test --config tests/ui/playwright.config.js tests/ui/accounting_strategy_wallets_manager.spec.js 
+
+Running 43 tests using 1 worker
+
+(node:3727966) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+[1/43] tests/ui/accounting_strategy_wallets_manager.spec.js:415:1 › display mode shows one Futures epoch loss ranking with exact three-decimal money
+[2/43] tests/ui/accounting_strategy_wallets_manager.spec.js:433:1 › shadow mode explains why wallets are unavailable without rendering money
+[3/43] tests/ui/accounting_strategy_wallets_manager.spec.js:448:1 › display mode fails closed when strategy rows span epochs
+[4/43] tests/ui/accounting_strategy_wallets_manager.spec.js:458:1 › display mode fails closed when row epoch differs from selected epoch
+[5/43] tests/ui/accounting_strategy_wallets_manager.spec.js:468:1 › display mode fails closed when any strategy row lacks pool or epoch scope
+[6/43] tests/ui/accounting_strategy_wallets_manager.spec.js:478:1 › shadow mode cannot become authoritative from contradictory availability flags
+[7/43] tests/ui/accounting_strategy_wallets_manager.spec.js:488:1 › display mode requires an explicit top-level pool and epoch selection
+[8/43] tests/ui/accounting_strategy_wallets_manager.spec.js:498:1 › present capital response without legacy summary fails closed instead of falling back
+[9/43] tests/ui/accounting_strategy_wallets_manager.spec.js:517:1 › unavailable legacy diagnostics mask present money and preserve unknown coverage
+[10/43] tests/ui/accounting_strategy_wallets_manager.spec.js:540:3 › conflict independently masks present legacy diagnostic money
+[11/43] tests/ui/accounting_strategy_wallets_manager.spec.js:540:3 › reason independently masks present legacy diagnostic money
+[12/43] tests/ui/accounting_strategy_wallets_manager.spec.js:554:1 › complete diagnostic zeros remain known zero after loading settles
+[13/43] tests/ui/accounting_strategy_wallets_manager.spec.js:570:1 › JSON arrays and objects cannot become numeric coverage counts
+[14/43] tests/ui/accounting_strategy_wallets_manager.spec.js:583:1 › settled capital summary failure clears authority and never restores runner fallback
+[15/43] tests/ui/accounting_strategy_wallets_manager.spec.js:627:3 › strategy-money cards fail closed for off
+[16/43] tests/ui/accounting_strategy_wallets_manager.spec.js:627:3 › strategy-money cards fail closed for shadow
+[17/43] tests/ui/accounting_strategy_wallets_manager.spec.js:627:3 › strategy-money cards fail closed for display_not_authoritative
+[18/43] tests/ui/accounting_strategy_wallets_manager.spec.js:627:3 › strategy-money cards fail closed for display_not_ready
+[19/43] tests/ui/accounting_strategy_wallets_manager.spec.js:627:3 › strategy-money cards fail closed for display_incomplete_coverage
+[20/43] tests/ui/accounting_strategy_wallets_manager.spec.js:627:3 › strategy-money cards fail closed for display_inactive_epoch
+[21/43] tests/ui/accounting_strategy_wallets_manager.spec.js:644:1 › client-side projection aging revokes strategy-money authority
+[22/43] tests/ui/accounting_strategy_wallets_manager.spec.js:661:1 › stale projection-expiry timer cannot revoke a newer accepted generation
+[23/43] tests/ui/accounting_strategy_wallets_manager.spec.js:686:1 › in-flight refresh cannot suspend expiry of the rendered accepted summary
+[24/43] tests/ui/accounting_strategy_wallets_manager.spec.js:724:1 › never-resolving capital-summary request times out and clears authority
+[25/43] tests/ui/accounting_strategy_wallets_manager.spec.js:740:1 › capital-summary timeout covers a response body that never finishes
+[26/43] tests/ui/accounting_strategy_wallets_manager.spec.js:768:1 › capital-summary timeout covers a stalled auth refresh before replay
+[27/43] tests/ui/accounting_strategy_wallets_manager.spec.js:800:1 › older capital-summary success cannot overwrite a newer failure
+[28/43] tests/ui/accounting_strategy_wallets_manager.spec.js:832:1 › fixed-capital panel requires complete exact targets and two-step confirmation
+[29/43] tests/ui/accounting_strategy_wallets_manager.spec.js:876:3 › allocation_increase preview shows exact basis, delta, and resulting HOUSE
+[30/43] tests/ui/accounting_strategy_wallets_manager.spec.js:876:3 › strategy_to_house_reduction preview shows exact basis, delta, and resulting HOUSE
+[31/43] tests/ui/accounting_strategy_wallets_manager.spec.js:905:1 › stale capital preview is not executed and replacement requires review
+[32/43] tests/ui/accounting_strategy_wallets_manager.spec.js:948:3 › insufficient_house preview fails closed
+[33/43] tests/ui/accounting_strategy_wallets_manager.spec.js:948:3 › insufficient_strategy_free_capital preview fails closed
+[34/43] tests/ui/accounting_strategy_wallets_manager.spec.js:971:1 › held committed and recovery-blocked reservation health stays bounded
+[35/43] tests/ui/accounting_strategy_wallets_manager.spec.js:998:3 › off reservation mode labels unavailable health and disables reservation actions
+[36/43] tests/ui/accounting_strategy_wallets_manager.spec.js:998:3 › observe reservation mode labels unavailable health and disables reservation actions
+[37/43] tests/ui/accounting_strategy_wallets_manager.spec.js:998:3 › enforce reservation mode labels unavailable health and disables reservation actions
+[38/43] tests/ui/accounting_strategy_wallets_manager.spec.js:1024:3 › off reservation mode does not block a fresh fixed-capital preview
+[39/43] tests/ui/accounting_strategy_wallets_manager.spec.js:1024:3 › observe reservation mode does not block a fresh fixed-capital preview
+[40/43] tests/ui/accounting_strategy_wallets_manager.spec.js:1038:1 › proven orphan recovery reuses ConfirmDialog and requires reason
+[41/43] tests/ui/accounting_strategy_wallets_manager.spec.js:1060:1 › Trade Journal distinguishes unknown PnL from known zero
+[42/43] tests/ui/accounting_strategy_wallets_manager.spec.js:1096:1 › disposable DB incident fixture preserves unknown PnL and independent account truth
+[43/43] tests/ui/accounting_strategy_wallets_manager.spec.js:1135:1 › incomplete shared-core PnL fails closed across Portfolio and Account
+  43 passed (2.1m)
+
+== phase3-task46-runner-reuse ==
+  docker image inspect nt-v3-accounting-task46-runner:0cc25df3c097 
+reused release image: nt-v3-accounting-task46-runner:0cc25df3c097
+reused release image digest: sha256:930568ecfa94b6517f48b5851750e9322b059bef0164f8d7b3f70aca08616ced
+reused release image source: accounting-phase4-task46
+reused release image commit: 0cc25df3c09706ef8dc39ac6a21017c5a33afefb
+reused release image core mode: release-wheel
+reused release image input tree sha256: f30ad77d15bd9abc3099a2e515731b035b941350ac2dcbc1f82e09643fb13c9f
+reused release image materials sha256: 1a4773e4c3780274888ef1fec64d785ef11f9057271769b1332470923352c4b8
+reused release image wheel sha256: c123c853b7a8500478b37b982d6e08dd53a81424a1d73be472563dd0f2cc8bf9
+
+== phase3-core-tests ==
+  docker run --rm --user 0 --volume /home/neelesh/.config/superpowers/worktrees/NT-V3/binance-accounting-phase4-integration/nautilus_core/tests:/opt/ntv3-venv/lib/python3.12/site-packages/tests:ro --volume /home/neelesh/.config/superpowers/worktrees/NT-V3/binance-accounting-phase4-integration/nui:/release-test-deps/nui:ro --workdir /tmp --entrypoint /bin/sh nt-v3-accounting-task46-runner:0cc25df3c097 -c export\ PYTHONPATH=/release-test-deps\ \&\&\ python\ -m\ pip\ install\ --quiet\ \"pytest\>=7.4.4\,\<8.0.0\"\ pytest-asyncio==0.23.8\ pytest-timeout\ \"pytest-mock\>=3.15.1\,\<4.0.0\"\ \"aiohttp\>=3.13.3\,\<4.0.0\"\ \"pytest-aiohttp\>=1.1.0\,\<2.0.0\"\ \&\&\ exec\ python\ -m\ pytest\ -q\ -p\ no:cacheprovider\ --import-mode=importlib\ \"\$@\" accounting-phase3-core-tests /opt/ntv3-venv/lib/python3.12/site-packages/tests/unit_tests/execution/test_engine.py /opt/ntv3-venv/lib/python3.12/site-packages/tests/unit_tests/live/test_execution_engine.py /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_parsing_common.py /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_parsing_ws.py /opt/ntv3-venv/lib/python3.12/site-packages/tests/integration_tests/adapters/binance/test_execution_futures.py 
+
+[notice] A new release of pip is available: 25.0.1 -> 26.3
+[notice] To update, run: pip install --upgrade pip
+........................................................................ [ 15%]
+........................................................................ [ 31%]
+........................................................................ [ 47%]
+........................................................................ [ 63%]
+........................................................................ [ 79%]
+........................................................................ [ 95%]
+.....................                                                    [100%]
+=============================== warnings summary ===============================
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_registered_clients_returns_expected
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_registered_clients_returns_expected is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_register_exec_client_for_routing
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_register_exec_client_for_routing is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_execute_skips_commands_for_external_clients
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_execute_skips_commands_for_external_clients is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_register_venue_routing
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_register_venue_routing is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_register_strategy_with_external_order_claims_when_claim
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_register_strategy_with_external_order_claims_when_claim is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_register_strategy_with_external_order_claims_when_no_claim
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_register_strategy_with_external_order_claims_when_no_claim is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_register_external_order_claims_conflict
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_register_external_order_claims_conflict is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_exact_external_order_claims_resolve_before_wildcard_and_are_idempotent
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_exact_external_order_claims_resolve_before_wildcard_and_are_idempotent is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_exact_long_and_short_claims_can_have_different_strategies
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_exact_long_and_short_claims_can_have_different_strategies is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_exact_both_claim_resolves_missing_native_position_without_wildcard
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_exact_both_claim_resolves_missing_native_position_without_wildcard is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_exact_both_claim_conflicts_with_directional_claims[LONG]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_exact_both_claim_conflicts_with_directional_claims[LONG] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_exact_both_claim_conflicts_with_directional_claims[SHORT]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_exact_both_claim_conflicts_with_directional_claims[SHORT] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_exact_duplicate_side_and_wildcard_conflicts_fail_closed
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_exact_duplicate_side_and_wildcard_conflicts_fail_closed is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_exact_external_order_claim_requires_canonical_instrument_side_identity[venue_position_id0]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_exact_external_order_claim_requires_canonical_instrument_side_identity[venue_position_id0] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_exact_external_order_claim_requires_canonical_instrument_side_identity[venue_position_id1]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_exact_external_order_claim_requires_canonical_instrument_side_identity[venue_position_id1] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_exact_external_order_claim_requires_canonical_instrument_side_identity[venue_position_id2]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_exact_external_order_claim_requires_canonical_instrument_side_identity[venue_position_id2] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_runtime_exact_claim_unregister_is_owner_checked_and_idempotent
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_runtime_exact_claim_unregister_is_owner_checked_and_idempotent is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_deregister_client_removes_client
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_deregister_client_removes_client is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_check_connected_when_client_disconnected_returns_false
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_check_connected_when_client_disconnected_returns_false is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_check_connected_when_client_connected_returns_true
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_check_connected_when_client_connected_returns_true is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_check_disconnected_when_client_disconnected_returns_true
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_check_disconnected_when_client_disconnected_returns_true is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_check_disconnected_when_client_connected_returns_false
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_check_disconnected_when_client_connected_returns_false is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_check_integrity_calls_check_on_cache
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_check_integrity_calls_check_on_cache is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_setting_of_position_id_counts
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_setting_of_position_id_counts is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_given_random_command_logs_and_continues
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_given_random_command_logs_and_continues is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_with_duplicate_client_order_id_logs
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_with_duplicate_client_order_id_logs is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_for_random_venue_logs
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_for_random_venue_logs is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_order_filled_with_unrecognized_strategy_id
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_order_filled_with_unrecognized_strategy_id is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_bracket_order_list_with_all_duplicate_client_order_id_logs_does_not_submit
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_bracket_order_list_with_all_duplicate_client_order_id_logs_does_not_submit is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_with_cleared_cache_logs_error
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_with_cleared_cache_logs_error is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_when_applying_event_to_order_with_invalid_state_trigger_logs
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_when_applying_event_to_order_with_invalid_state_trigger_logs is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_duplicate_order_accepted_event_logs_debug_not_warning
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_duplicate_order_accepted_event_logs_debug_not_warning is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_order_filled_event_when_order_not_found_in_cache_logs
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_order_filled_event_when_order_not_found_in_cache_logs is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_cancel_order_for_already_closed_order_logs_and_does_nothing
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_cancel_order_for_already_closed_order_logs_and_does_nothing is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_cancel_order_then_filled_reopens_order
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_cancel_order_then_filled_reopens_order is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_cancel_order_then_partially_filled_reopens_order
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_cancel_order_then_partially_filled_reopens_order is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_process_event_with_no_venue_order_id_logs_and_does_nothing
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_process_event_with_no_venue_order_id_logs_and_does_nothing is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_modify_order_for_already_closed_order_logs_and_does_nothing
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_modify_order_for_already_closed_order_logs_and_does_nothing is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_handle_order_event_with_random_client_order_id_and_order_id_cached
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_handle_order_event_with_random_client_order_id_and_order_id_cached is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_handle_order_event_with_random_client_order_id_and_order_id_not_cached
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_handle_order_event_with_random_client_order_id_and_order_id_not_cached is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_handle_duplicate_order_events_logs_error_and_does_not_apply
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_handle_duplicate_order_events_logs_error_and_does_not_apply is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_handle_order_fill_event_with_no_position_id_correctly_handles_fill
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_handle_order_fill_event_with_no_position_id_correctly_handles_fill is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_handle_order_fill_event
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_handle_order_fill_event is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_handle_multiple_partial_fill_events
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_handle_multiple_partial_fill_events is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_duplicate_fill_with_same_trade_id_and_data_is_skipped
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_duplicate_fill_with_same_trade_id_and_data_is_skipped is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_fill_with_same_trade_id_but_different_data_is_rejected_at_order_level
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_fill_with_same_trade_id_but_different_data_is_rejected_at_order_level is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_handle_position_opening_with_position_id_none
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_handle_position_opening_with_position_id_none is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_add_to_existing_position_on_order_fill
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_add_to_existing_position_on_order_fill is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_close_position_on_order_fill
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_close_position_on_order_fill is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_multiple_strategy_positions_opened
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_multiple_strategy_positions_opened is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_multiple_strategy_positions_one_active_one_closed
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_multiple_strategy_positions_one_active_one_closed is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_flip_position_on_opposite_filled_same_position_sell
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_flip_position_on_opposite_filled_same_position_sell is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_flip_position_on_opposite_filled_same_position_buy
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_flip_position_on_opposite_filled_same_position_buy is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_flip_position_on_flat_position_then_filled_reusing_position_id
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_flip_position_on_flat_position_then_filled_reusing_position_id is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_flip_position_when_netting_oms
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_flip_position_when_netting_oms is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_handle_updated_order_event
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_handle_updated_order_event is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_with_quote_quantity_and_no_prices_denies
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_with_quote_quantity_and_no_prices_denies is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_bracket_order_with_quote_quantity_and_no_prices_denies
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_bracket_order_with_quote_quantity_and_no_prices_denies is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_with_quote_quantity_and_quote_tick_converts_to_base_quantity[1-expected_quantity0]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_with_quote_quantity_and_quote_tick_converts_to_base_quantity[1-expected_quantity0] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_with_quote_quantity_and_quote_tick_converts_to_base_quantity[2-expected_quantity1]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_with_quote_quantity_and_quote_tick_converts_to_base_quantity[2-expected_quantity1] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_with_quote_quantity_and_trade_ticks_converts_to_base_quantity[1-expected_quantity0]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_with_quote_quantity_and_trade_ticks_converts_to_base_quantity[1-expected_quantity0] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_with_quote_quantity_and_trade_ticks_converts_to_base_quantity[2-expected_quantity1]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_with_quote_quantity_and_trade_ticks_converts_to_base_quantity[2-expected_quantity1] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_with_quote_quantity_and_conversion_disabled_keeps_quote_quantity
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_with_quote_quantity_and_conversion_disabled_keeps_quote_quantity is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_bracket_order_with_quote_quantity_and_ticks_converts_expected[1-expected_quantity0]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_bracket_order_with_quote_quantity_and_ticks_converts_expected[1-expected_quantity0] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_bracket_order_with_quote_quantity_and_ticks_converts_expected[2-expected_quantity1]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_bracket_order_with_quote_quantity_and_ticks_converts_expected[2-expected_quantity1] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_market_should_not_add_to_own_book
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_market_should_not_add_to_own_book is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_ioc_fok_should_not_add_to_own_book[3]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_ioc_fok_should_not_add_to_own_book[3] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_ioc_fok_should_not_add_to_own_book[2]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_ioc_fok_should_not_add_to_own_book[2] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_adds_to_own_book_bid
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_adds_to_own_book_bid is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_adds_to_own_book_ask
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_submit_order_adds_to_own_book_ask is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_cancel_order_removes_from_own_book
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_cancel_order_removes_from_own_book is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_rejected_order_removed_from_own_book
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_rejected_order_removed_from_own_book is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_ioc_fok_not_added_to_existing_own_book[3]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_ioc_fok_not_added_to_existing_own_book[3] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_ioc_fok_not_added_to_existing_own_book[2]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_ioc_fok_not_added_to_existing_own_book[2] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_status_filtering
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_status_filtering is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_filled_order_removes_from_own_book
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_filled_order_removes_from_own_book is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_order_updates_in_own_book
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_order_updates_in_own_book is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_position_flip_with_own_order_book
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_position_flip_with_own_order_book is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_with_crossed_orders
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_with_crossed_orders is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_with_contingent_orders
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_with_contingent_orders is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_order_status_filtering_parameterized[1-1.00-process_steps0-True]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_order_status_filtering_parameterized[1-1.00-process_steps0-True] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_order_status_filtering_parameterized[5-1.01-process_steps1-True]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_order_status_filtering_parameterized[5-1.01-process_steps1-True] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_order_status_filtering_parameterized[6-1.02-process_steps2-True]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_order_status_filtering_parameterized[6-1.02-process_steps2-True] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_order_status_filtering_parameterized[13-1.03-process_steps3-True]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_order_status_filtering_parameterized[13-1.03-process_steps3-True] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_order_status_filtering_parameterized[14-1.04-process_steps4-False]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_order_status_filtering_parameterized[14-1.04-process_steps4-False] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_order_status_filtering_parameterized[8-1.05-process_steps5-False]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_order_status_filtering_parameterized[8-1.05-process_steps5-False] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_combined_status_filtering
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_combined_status_filtering is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_status_integrity_during_transitions
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_status_integrity_during_transitions is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_race_conditions_and_edge_cases
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_race_conditions_and_edge_cases is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_order_overfill_removes_from_book
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_order_overfill_removes_from_book is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_order_denied_removes_from_book
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_order_denied_removes_from_book is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_accepted_buffer_filtering
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_own_book_accepted_buffer_filtering is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_find_client_by_account_id_routes_submit_order_with_account_id
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_find_client_by_account_id_routes_submit_order_with_account_id is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_find_client_by_account_id_routes_modify_order_with_account_id
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_find_client_by_account_id_routes_modify_order_with_account_id is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_find_client_by_account_id_routes_cancel_order_with_account_id
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_find_client_by_account_id_routes_cancel_order_with_account_id is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_client_routing_priority_explicit_client_id_first
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_client_routing_priority_explicit_client_id_first is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_client_routing_fallback_to_venue_when_account_id_not_found
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_client_routing_fallback_to_venue_when_account_id_not_found is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_client_routing_fallback_to_default_when_no_other_routing
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_client_routing_fallback_to_default_when_no_other_routing is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_query_account_routes_by_account_id
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_query_account_routes_by_account_id is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_query_account_with_explicit_client_id_takes_priority
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_query_account_with_explicit_client_id_takes_priority is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+unit_tests/execution/test_engine.py::TestExecutionEngine::test_multi_account_routing_priority_comprehensive
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  unit_tests/execution/test_engine.py::TestExecutionEngine::test_multi_account_routing_priority_comprehensive is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_canonical_binance_hedge_position_id[BinanceFuturesPositionSide.LONG-LONG]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_canonical_binance_hedge_position_id[BinanceFuturesPositionSide.LONG-LONG] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_canonical_binance_hedge_position_id[BinanceFuturesPositionSide.SHORT-SHORT]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_canonical_binance_hedge_position_id[BinanceFuturesPositionSide.SHORT-SHORT] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_canonical_binance_hedge_position_id[BinanceFuturesPositionSide.BOTH-None]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_canonical_binance_hedge_position_id[BinanceFuturesPositionSide.BOTH-None] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_canonical_binance_hedge_position_id_rejects_unknown_side
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_canonical_binance_hedge_position_id_rejects_unknown_side is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_order_type[BinanceOrderType.LIMIT-2]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_order_type[BinanceOrderType.LIMIT-2] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_order_type[BinanceOrderType.MARKET-1]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_order_type[BinanceOrderType.MARKET-1] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_order_type[BinanceOrderType.STOP-3]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_order_type[BinanceOrderType.STOP-3] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_order_type[BinanceOrderType.STOP_LOSS-3]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_order_type[BinanceOrderType.STOP_LOSS-3] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_order_type[BinanceOrderType.STOP_LOSS_LIMIT-4]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_order_type[BinanceOrderType.STOP_LOSS_LIMIT-4] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_order_type[BinanceOrderType.TAKE_PROFIT-2]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_order_type[BinanceOrderType.TAKE_PROFIT-2] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_order_type[BinanceOrderType.TAKE_PROFIT_LIMIT-4]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_order_type[BinanceOrderType.TAKE_PROFIT_LIMIT-4] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_order_type[BinanceOrderType.LIMIT_MAKER-2]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_order_type[BinanceOrderType.LIMIT_MAKER-2] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_futures_parse_binance_order_type[BinanceOrderType.LIMIT-2]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_futures_parse_binance_order_type[BinanceOrderType.LIMIT-2] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_futures_parse_binance_order_type[BinanceOrderType.MARKET-1]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_futures_parse_binance_order_type[BinanceOrderType.MARKET-1] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_futures_parse_binance_order_type[BinanceOrderType.STOP-4]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_futures_parse_binance_order_type[BinanceOrderType.STOP-4] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_futures_parse_binance_order_type[BinanceOrderType.STOP_MARKET-3]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_futures_parse_binance_order_type[BinanceOrderType.STOP_MARKET-3] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_futures_parse_binance_order_type[BinanceOrderType.TAKE_PROFIT-7]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_futures_parse_binance_order_type[BinanceOrderType.TAKE_PROFIT-7] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_futures_parse_binance_order_type[BinanceOrderType.TAKE_PROFIT_MARKET-6]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_futures_parse_binance_order_type[BinanceOrderType.TAKE_PROFIT_MARKET-6] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_futures_parse_binance_order_type[BinanceOrderType.TRAILING_STOP_MARKET-8]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_futures_parse_binance_order_type[BinanceOrderType.TRAILING_STOP_MARKET-8] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_futures_parse_binance_order_type[BinanceOrderType.LIQUIDATION-1]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_futures_parse_binance_order_type[BinanceOrderType.LIQUIDATION-1] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_futures_parse_binance_order_type[BinanceOrderType.ADL-1]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_futures_parse_binance_order_type[BinanceOrderType.ADL-1] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_futures_market_order_type_maps_to_market
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_futures_market_order_type_maps_to_market is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.SECOND_1-expected_type0]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.SECOND_1-expected_type0] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.MINUTE_1-expected_type1]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.MINUTE_1-expected_type1] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.MINUTE_3-expected_type2]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.MINUTE_3-expected_type2] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.MINUTE_5-expected_type3]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.MINUTE_5-expected_type3] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.MINUTE_15-expected_type4]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.MINUTE_15-expected_type4] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.MINUTE_30-expected_type5]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.MINUTE_30-expected_type5] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.HOUR_1-expected_type6]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.HOUR_1-expected_type6] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.HOUR_2-expected_type7]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.HOUR_2-expected_type7] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.HOUR_4-expected_type8]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.HOUR_4-expected_type8] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.HOUR_6-expected_type9]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.HOUR_6-expected_type9] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.HOUR_8-expected_type10]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.HOUR_8-expected_type10] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.HOUR_12-expected_type11]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.HOUR_12-expected_type11] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.DAY_1-expected_type12]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.DAY_1-expected_type12] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.DAY_1-expected_type13]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.DAY_1-expected_type13] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.WEEK_1-expected_type14]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.WEEK_1-expected_type14] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.MONTH_1-expected_type15]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_parse_bar_ws[BinanceKlineInterval.MONTH_1-expected_type15] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_position_id_to_binance_futures_position_side[position_id0-BinanceFuturesPositionSide.LONG]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_position_id_to_binance_futures_position_side[position_id0-BinanceFuturesPositionSide.LONG] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_position_id_to_binance_futures_position_side[position_id1-BinanceFuturesPositionSide.SHORT]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_position_id_to_binance_futures_position_side[position_id1-BinanceFuturesPositionSide.SHORT] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_position_id_to_binance_futures_position_side[position_id2-BinanceFuturesPositionSide.BOTH]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceCommonParsing::test_parse_position_id_to_binance_futures_position_side[position_id2-BinanceFuturesPositionSide.BOTH] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceOrderParsing::test_binance_order_spot_avg_px_calculated_from_cumulative_fields
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceOrderParsing::test_binance_order_spot_avg_px_calculated_from_cumulative_fields is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceOrderParsing::test_binance_order_spot_avg_px_none_when_zero_fills
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceOrderParsing::test_binance_order_spot_avg_px_none_when_zero_fills is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceOrderParsing::test_binance_order_futures_avg_px_from_avg_price_field
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceOrderParsing::test_binance_order_futures_avg_px_from_avg_price_field is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceOrderParsing::test_binance_order_one_way_position_side_uses_wildcard[BOTH]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceOrderParsing::test_binance_order_one_way_position_side_uses_wildcard[BOTH] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+integration_tests/adapters/binance/test_parsing_common.py::TestBinanceOrderParsing::test_binance_order_one_way_position_side_uses_wildcard[None]
+  /opt/ntv3-venv/lib/python3.12/site-packages/_pytest/fixtures.py:895: PytestRemovedIn8Warning: Support for nose tests is deprecated and will be removed in a future release.
+  integration_tests/adapters/binance/test_parsing_common.py::TestBinanceOrderParsing::test_binance_order_one_way_position_side_uses_wildcard[None] is using nose-specific method: `setup(self)`
+  To remove this warning, rename it to `setup_method(self)`
+  See docs: https://docs.pytest.org/en/stable/deprecations.html#support-for-tests-written-for-nose
+    fixture_result = next(generator)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+453 passed, 148 warnings in 5.16s
+
+== phase3-strategies ==
+  env PYTHONPATH=/home/neelesh/.config/superpowers/worktrees/Nautilus_Strategies/binance-accounting-phase4-integration python3 -m pytest -q tests/test_strategy_accounting_runner.py tests/test_strategy_capital_config.py tests/test_strategy_accounting_entry_paths.py tests/test_phase3_fill_funding_evidence.py 
+........................................................................ [ 38%]
+........................................................................ [ 77%]
+...........................................                              [100%]
+187 passed in 1.07s
+accounting release evidence: /home/neelesh/.config/superpowers/worktrees/NT-V3/binance-accounting-phase4-integration/docs/sys_docs/_forensics/accounting/phase3/2026-11-18T16-12-32Z-0cc25df3c097.md

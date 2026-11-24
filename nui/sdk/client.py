@@ -27,10 +27,12 @@ import math
 import time
 import json
 import logging
+import re
 import threading
 import uuid
 from datetime import datetime, timezone, timedelta  # T-P2-05: timedelta for lease_expires_ts
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Optional, Any, Callable
 
 import psycopg2
@@ -57,6 +59,66 @@ except ImportError:
         from structured_logging import log_event
 
 _log = logging.getLogger("nautilus_ui.sdk")
+
+
+class CapitalReservationDenied(RuntimeError):
+    """Raised when an enforce-mode reservation is not exact and durable."""
+
+
+@dataclass(frozen=True)
+class CapitalReservationPreparation:
+    """Mode-aware result consumed by the strategy entry seam.
+
+    Observe diagnostics are intentionally separate from enforce authorization.
+    Only a successful enforce result carries durable lifecycle identity.
+    """
+
+    mode: str
+    submitted_quantity: Decimal
+    observation: Optional[dict[str, Any]] = None
+    authorization: Optional[dict[str, Any]] = None
+    approved_reservation_requirement: Optional[Decimal] = None
+    reservation_id: Optional[str] = None
+    claim_id: Optional[str] = None
+    native_side: Optional[str] = None
+
+
+_RESERVATION_JSONB_FUNCTION_ARITIES = {
+    "evaluate_strategy_capital_reservation": 7,
+    "reserve_strategy_capital": 8,
+    "activate_strategy_instrument_claim": 2,
+    "mark_strategy_reservation_submitting": 2,
+    "mark_strategy_reservation_submitted": 3,
+    "consume_strategy_reservation": 5,
+    "amend_strategy_reservation": 4,
+    "begin_strategy_instrument_claim_release": 1,
+    "release_proven_unsubmitted_strategy_reservation": 1,
+    "authorize_symbol_risk_configuration": 6,
+    "validate_symbol_risk_configuration_mutation": 7,
+    "complete_symbol_risk_configuration": 8,
+}
+
+_RESERVATION_DECIMAL_RESULT_FIELDS = frozenset(
+    {
+        "allocation_pct",
+        "approved_order_quantity",
+        "approved_reservation_requirement",
+        "approved_capital_transfers",
+        "committed_quantity",
+        "frozen_allocated_budget",
+        "authority_frozen_allocated_budget",
+        "held_committed",
+        "held_quantity",
+        "max_deployable",
+        "opening_allocation",
+        "physical_headroom",
+        "realized_wallet",
+        "released_commitment",
+        "risk_valuation_usdt",
+        "safety_buffer_amount",
+        "safety_buffer_pct",
+    }
+)
 
 # Phase I (I-1, LD-I-4): cross-process safety-order tag. The STRING VALUE MUST
 # equal NS strategies/shared/hard_floor_stop.SAFETY_ORDER_TAG (and the future
@@ -86,6 +148,13 @@ class NautilusUIClient:
     account_summary_interval_s: int = 60       # Binance account-summary refresh cadence
     # Config-declared starting capital — the truth source for the drawdown baseline.
     initial_equity:  Optional[float] = None
+    # Exact core/runner-owned identity context for generic operator retry.
+    # If any field is absent, the default retry path refuses the entry before
+    # journaling or submission; it never infers account/mode/NT StrategyId.
+    runtime_account_id: str = ""
+    runtime_declared_position_mode: str = ""
+    runtime_position_mode_source: str = ""
+    runtime_nt_strategy_id: str = ""
 
     _lock:            threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _paused:          bool           = field(default=False,                  init=False, repr=False)
@@ -152,6 +221,30 @@ class NautilusUIClient:
                 from dsn import resolve_dsn
         return resolve_dsn("trading_ops")
 
+    @staticmethod
+    def _strategy_accounting_mode() -> str:
+        """Return the immutable Phase-3 mode from the canonical Settings."""
+        try:
+            from .settings import get_settings
+        except ImportError:
+            try:
+                from nui.sdk.settings import get_settings
+            except ImportError:
+                from settings import get_settings
+        return get_settings().strategy_accounting_mode
+
+    @staticmethod
+    def _capital_reservation_mode() -> str:
+        """Return the immutable Phase-4 mode from the canonical Settings."""
+        try:
+            from .settings import get_settings
+        except ImportError:
+            try:
+                from nui.sdk.settings import get_settings
+            except ImportError:
+                from settings import get_settings
+        return get_settings().capital_reservation_mode
+
     def _conn(self):
         """Return a thread-local PGConnection, opening one on first call per thread.
 
@@ -216,6 +309,1634 @@ class NautilusUIClient:
                 delattr(self._thread_local, "nui_conn")
             except AttributeError:
                 pass
+
+    @staticmethod
+    def _normalize_decimal(name: str, value: Decimal) -> Decimal:
+        """Exactly normalize signed NUMERIC(38,18) evidence without floats."""
+        if not isinstance(value, Decimal):
+            raise TypeError(f"{name} must be Decimal, got {type(value).__name__}")
+        if not value.is_finite():
+            raise ValueError(f"{name} must be finite")
+        if value == 0:
+            return Decimal(0)
+        sign, digits, exponent = value.as_tuple()
+        digits = list(digits)
+        while exponent < 0 and digits and digits[-1] == 0:
+            digits.pop()
+            exponent += 1
+        normalized = Decimal((sign, tuple(digits) or (0,), exponent))
+        if exponent < -18 or (normalized != 0 and normalized.adjusted() >= 20):
+            raise ValueError(f"{name} must be exactly representable as NUMERIC(38,18)")
+        return normalized
+
+    @classmethod
+    def _require_decimal(cls, name: str, value: Decimal, *, positive: bool = False) -> Decimal:
+        """Validate an exact non-negative/positive NUMERIC(38,18) input."""
+        normalized = cls._normalize_decimal(name, value)
+        if (positive and normalized <= 0) or (not positive and normalized < 0):
+            comparator = "positive" if positive else "non-negative"
+            raise ValueError(f"{name} must be {comparator}")
+        return normalized
+
+    @staticmethod
+    def _require_aware_datetime(name: str, value: datetime) -> datetime:
+        if not isinstance(value, datetime):
+            raise TypeError(f"{name} must be datetime, got {type(value).__name__}")
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError(f"{name} must be timezone-aware")
+        return value
+
+    @staticmethod
+    def _normalize_identity(name: str, value: str) -> str:
+        if not isinstance(value, str):
+            raise TypeError(f"{name} must be str, got {type(value).__name__}")
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError(f"{name} must be non-empty")
+        return normalized
+
+    @staticmethod
+    def _require_response_identity(
+        result: dict[str, Any],
+        key: str,
+        *,
+        expected: Optional[str] = None,
+        allow_uuid: bool = False,
+    ) -> Any:
+        value = result.get(key)
+        if allow_uuid and isinstance(value, uuid.UUID):
+            return value
+        if not isinstance(value, str) or not value.strip() or value != value.strip():
+            raise RuntimeError(f"response omitted exact {key} identity")
+        if expected is not None and value != expected:
+            raise RuntimeError(f"response returned cross-identity {key}")
+        return value
+
+    @staticmethod
+    def _require_replayed(result: dict[str, Any], *, optional: bool = False) -> None:
+        if optional and "replayed" not in result:
+            return
+        if not isinstance(result.get("replayed"), bool):
+            raise RuntimeError("response omitted strict replay evidence")
+
+    @classmethod
+    def _normalize_reservation_result(cls, payload: dict[str, Any]) -> dict[str, Any]:
+        result = dict(payload)
+        for key in _RESERVATION_DECIMAL_RESULT_FIELDS.intersection(result):
+            value = result[key]
+            if value is None:
+                continue
+            if isinstance(value, bool) or isinstance(value, float):
+                raise TypeError(f"{key} must be exact PostgreSQL NUMERIC evidence")
+            if isinstance(value, int):
+                value = Decimal(value)
+            result[key] = cls._normalize_decimal(key, value)
+        return result
+
+    @staticmethod
+    def _serialize_symbol_mutation_plan(
+        mutation_plan: dict[str, Any],
+        step_index: int,
+    ) -> tuple[str, str]:
+        if (
+            type(mutation_plan) is not dict
+            or len(mutation_plan) != 1
+            or "steps" not in mutation_plan
+        ):
+            raise TypeError("mutation_plan must contain only a steps list")
+        steps = mutation_plan["steps"]
+        if type(steps) is not list or len(steps) not in {1, 2}:
+            raise ValueError("mutation_plan must contain one or two exact steps")
+        if step_index < 1 or step_index > len(steps):
+            raise ValueError("step_index must identify a mutation_plan step")
+        seen_kinds: set[str] = set()
+        for step in steps:
+            if (
+                type(step) is not dict
+                or len(step) != 2
+                or "kind" not in step
+                or "value" not in step
+            ):
+                raise TypeError("each mutation step must contain only kind and value")
+            kind = step["kind"]
+            value = step["value"]
+            if not isinstance(kind, str) or kind not in {"MARGIN_TYPE", "LEVERAGE"}:
+                raise ValueError("mutation step kind is not canonical")
+            if kind in seen_kinds:
+                raise ValueError("mutation_plan contains a duplicate step kind")
+            seen_kinds.add(kind)
+            if isinstance(value, float):
+                raise TypeError("mutation step value must not be a float")
+            if not isinstance(value, str) or value != value.strip():
+                raise TypeError("mutation step value must be an exact string")
+            if kind == "MARGIN_TYPE":
+                if value not in {"ISOLATED", "CROSS", "CROSSED"}:
+                    raise ValueError("margin mutation target is not canonical")
+            elif (
+                len(value) > 39
+                or re.fullmatch(r"(?:0|[1-9][0-9]{0,19})\.[0-9]{18}", value) is None
+                or Decimal(value) <= 0
+            ):
+                raise ValueError("leverage mutation target is not canonical NUMERIC(38,18)")
+        serialized = json.dumps(
+            mutation_plan,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        if len(serialized.encode("utf-8")) > 256:
+            raise ValueError("mutation_plan exceeds the bounded canonical encoding")
+        return serialized, steps[step_index - 1]["kind"]
+
+    def _call_reservation_jsonb_function(
+        self,
+        function_name: str,
+        params: tuple[Any, ...],
+        *,
+        commit: bool,
+        validate: Optional[Callable[[dict[str, Any]], None]] = None,
+    ) -> dict[str, Any]:
+        """Call one allowlisted revision-016 JSONB capability transactionally."""
+        arity = _RESERVATION_JSONB_FUNCTION_ARITIES.get(function_name)
+        if arity is None or len(params) != arity:
+            raise ValueError("reservation function name or arity is not allowlisted")
+        placeholders = ",".join("?" for _ in range(arity))
+        sql = f"SELECT public.{function_name}({placeholders})::text"
+        connection = None
+        try:
+            with self._lock:
+                connection = self._conn()
+                row = connection.execute(sql, params).fetchone()
+                if row is None:
+                    raise RuntimeError(f"{function_name} returned no JSONB result")
+                try:
+                    payload = row[0]
+                except (KeyError, IndexError, TypeError):
+                    if not hasattr(row, "values") or len(row) != 1:
+                        raise RuntimeError(
+                            f"{function_name} returned an invalid JSONB row"
+                        ) from None
+                    payload = next(iter(row.values()))
+                if isinstance(payload, str):
+                    payload = json.loads(payload, parse_float=Decimal)
+                if not isinstance(payload, dict):
+                    raise RuntimeError(f"{function_name} must return one JSON object")
+                result = self._normalize_reservation_result(payload)
+                if validate is not None:
+                    validate(result)
+                if commit:
+                    connection.commit()
+                else:
+                    connection.rollback()
+                return result
+        except Exception:
+            if connection is not None:
+                try:
+                    connection.rollback()
+                except Exception:
+                    pass
+            raise
+
+    def record_strategy_entry_intent(
+        self,
+        *,
+        request_id: str,
+        pool: str,
+        client_order_id: str,
+        instrument_id: str,
+        side: str,
+        position_side: str,
+        desired_capital: Decimal,
+        desired_quantity: Decimal,
+        desired_notional: Decimal,
+        leverage: Optional[Decimal],
+        margin_mode: Optional[str],
+        intent_config_hash: str,
+        price_evidence: Optional[Decimal] = None,
+        price_evidence_source: Optional[str] = None,
+        price_evidence_at: Optional[datetime] = None,
+        trader_id: Optional[str] = None,
+        order_type: Optional[str] = None,
+        authority_epoch_id: Optional[str] = None,
+        authority_allocation_version: Optional[int] = None,
+        authority_allocation_config_hash: Optional[str] = None,
+        authority_capital_adjustment_version: Optional[int] = None,
+        authority_capital_adjustment_hash: Optional[str] = None,
+        authority_frozen_allocated_budget: Optional[Decimal] = None,
+    ) -> bool:
+        """Append immutable entry evidence without authorizing or resizing an order.
+
+        Off mode is an exact no-op. In Phase-3 shadow (and the separately
+        gated display mode), an unavailable/invalid accounting write is
+        diagnostic only: it is logged and False is returned so existing
+        readiness, sizing and submission behavior remains unchanged. A paired
+        unknown leverage/margin value is durable shadow evidence; it is never
+        guessed and remains ineligible for later authoritative display.
+        """
+        strategy_mode = self._strategy_accounting_mode()
+        reservation_mode = (
+            self._capital_reservation_mode() if strategy_mode == "off" else "off"
+        )
+        if strategy_mode == "off" and reservation_mode == "off":
+            return False
+        mode = strategy_mode if strategy_mode != "off" else reservation_mode
+
+        connection = None
+        try:
+            desired_capital = self._require_decimal("desired_capital", desired_capital)
+            desired_quantity = self._require_decimal(
+                "desired_quantity", desired_quantity, positive=True
+            )
+            desired_notional = self._require_decimal("desired_notional", desired_notional)
+            if (leverage is None) != (margin_mode is None):
+                raise ValueError(
+                    "leverage and margin_mode must both be known or both be unknown"
+                )
+            if leverage is not None:
+                leverage = self._require_decimal("leverage", leverage, positive=True)
+            if price_evidence is not None:
+                price_evidence = self._require_decimal("price_evidence", price_evidence)
+            if price_evidence_at is not None and (
+                price_evidence_at.tzinfo is None
+                or price_evidence_at.utcoffset() is None
+            ):
+                raise ValueError("price_evidence_at must be timezone-aware")
+            authority = self._sizing_authority_identity(
+                epoch_id=authority_epoch_id,
+                allocation_version=authority_allocation_version,
+                allocation_config_hash=authority_allocation_config_hash,
+                capital_adjustment_version=authority_capital_adjustment_version,
+                capital_adjustment_hash=authority_capital_adjustment_hash,
+                frozen_allocated_budget=authority_frozen_allocated_budget,
+                required=False,
+            )
+
+            params = (
+                str(pool).strip(),
+                self.strategy_id,
+                str(request_id).strip(),
+                str(client_order_id).strip(),
+                str(instrument_id).strip(),
+                str(side).strip().upper(),
+                str(position_side).strip().upper(),
+                None if trader_id is None else str(trader_id).strip(),
+                desired_capital,
+                desired_quantity,
+                desired_notional,
+                leverage,
+                None if margin_mode is None else str(margin_mode).strip().upper(),
+                price_evidence,
+                None if price_evidence_source is None else str(price_evidence_source).strip(),
+                price_evidence_at,
+                str(intent_config_hash).strip(),
+                None if order_type is None else str(order_type).strip().upper(),
+                *authority,
+            )
+            with self._lock:
+                connection = self._conn()
+                row = connection.execute(
+                    "SELECT public.record_strategy_entry_intent("
+                    "?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    params,
+                ).fetchone()
+                if row is None:
+                    raise RuntimeError("entry intent function returned no identity")
+                connection.commit()
+            return True
+        except Exception as exc:  # noqa: BLE001 - Phase-3 shadow is diagnostic only
+            if connection is not None:
+                try:
+                    connection.rollback()
+                except Exception:
+                    pass
+            _log.warning(
+                "[ACCOUNTING] %s entry intent was not recorded for %s/%s: %s; "
+                "the caller must preserve the active accounting-mode gate",
+                mode,
+                self.strategy_id,
+                client_order_id,
+                exc,
+            )
+            return False
+
+    def read_strategy_capital_snapshot(self, *, pool: str) -> Optional[dict[str, Any]]:
+        """Read the allocation basis through its named database capability.
+
+        Decimal values are returned unchanged. The Phase-3 caller may compare
+        this snapshot with its legacy sizing result, but this method never
+        reserves capital, acquires a claim, or changes submitted quantity.
+        """
+        strategy_mode = self._strategy_accounting_mode()
+        reservation_mode = (
+            self._capital_reservation_mode() if strategy_mode == "off" else "off"
+        )
+        if strategy_mode == "off" and reservation_mode == "off":
+            return None
+        mode = strategy_mode if strategy_mode != "off" else reservation_mode
+        try:
+            with self._lock:
+                connection = self._conn()
+                try:
+                    row = connection.execute(
+                        "SELECT * FROM public.read_strategy_capital_snapshot(?,?)",
+                        (str(pool).strip(), self.strategy_id),
+                    ).fetchone()
+                except Exception:
+                    try:
+                        connection.rollback()
+                    except Exception:
+                        pass
+                    raise
+                connection.rollback()
+            if row is None:
+                return None
+            if hasattr(row, "keys"):
+                return self._normalize_reservation_result(
+                    {key: row[key] for key in row.keys()}
+                )
+            keys = (
+                "pool_key",
+                "epoch_id",
+                "epoch_state",
+                "pool_eligibility",
+                "allocation_version",
+                "allocation_config_hash",
+                "activation_state",
+                "allocation_pct",
+                "opening_allocation",
+                "approved_capital_transfers",
+                "frozen_allocated_budget",
+                "allocation_basis",
+                "capital_adjustment_version",
+                "capital_adjustment_hash",
+                "realized_wallet",
+                "held_quantity",
+                "committed_quantity",
+                "physical_headroom",
+                "max_deployable",
+                "source_fresh_at",
+                "block_reason",
+            )
+            return self._normalize_reservation_result(dict(zip(keys, row)))
+        except Exception as exc:  # noqa: BLE001 - Phase-3 shadow is diagnostic only
+            _log.warning(
+                "[ACCOUNTING] %s capital snapshot unavailable for %s/%s: %s",
+                mode,
+                self.strategy_id,
+                pool,
+                exc,
+            )
+            return None
+
+    @staticmethod
+    def _normalize_native_side(side: str) -> str:
+        if not isinstance(side, str):
+            raise TypeError("native side must be a string")
+        normalized = side.strip().upper()
+        if normalized not in {"BUY", "SELL"}:
+            raise ValueError("native side must normalize to BUY or SELL")
+        return normalized
+
+    @classmethod
+    def _sizing_authority_identity(
+        cls,
+        *,
+        epoch_id: Optional[str],
+        allocation_version: Optional[int],
+        allocation_config_hash: Optional[str],
+        capital_adjustment_version: Optional[int],
+        capital_adjustment_hash: Optional[str],
+        frozen_allocated_budget: Optional[Decimal],
+        required: bool,
+    ) -> tuple[
+        Optional[str], Optional[int], Optional[str], Optional[int], Optional[str],
+        Optional[Decimal],
+    ]:
+        values = (
+            epoch_id,
+            allocation_version,
+            allocation_config_hash,
+            capital_adjustment_version,
+            capital_adjustment_hash,
+            frozen_allocated_budget,
+        )
+        if all(value is None for value in values):
+            if required:
+                raise ValueError("exact sizing authority evidence is required")
+            return values
+        required_values = (
+            epoch_id,
+            allocation_version,
+            allocation_config_hash,
+            capital_adjustment_version,
+            frozen_allocated_budget,
+        )
+        if any(value is None for value in required_values):
+            raise ValueError("sizing authority evidence must be complete")
+        if not isinstance(epoch_id, str) or epoch_id != epoch_id.strip():
+            raise ValueError("authority epoch id must be a canonical UUID")
+        try:
+            if str(uuid.UUID(epoch_id)) != epoch_id:
+                raise ValueError
+        except (ValueError, AttributeError, TypeError):
+            raise ValueError("authority epoch id must be a canonical UUID") from None
+        if (
+            isinstance(allocation_version, bool)
+            or not isinstance(allocation_version, int)
+            or allocation_version <= 0
+        ):
+            raise ValueError("authority allocation version must be a positive integer")
+        if (
+            isinstance(capital_adjustment_version, bool)
+            or not isinstance(capital_adjustment_version, int)
+            or capital_adjustment_version < 0
+        ):
+            raise ValueError(
+                "authority capital adjustment version must be a nonnegative integer"
+            )
+        for name, value in (("allocation config hash", allocation_config_hash),):
+            if (
+                not isinstance(value, str)
+                or not value
+                or value != value.strip()
+                or len(value.encode("utf-8")) > 128
+            ):
+                raise ValueError(f"authority {name} must be canonical text")
+        if capital_adjustment_version == 0:
+            if capital_adjustment_hash is not None:
+                raise ValueError(
+                    "authority capital adjustment hash must be absent at version zero"
+                )
+        elif (
+            not isinstance(capital_adjustment_hash, str)
+            or not capital_adjustment_hash
+            or capital_adjustment_hash != capital_adjustment_hash.strip()
+            or len(capital_adjustment_hash.encode("utf-8")) > 128
+        ):
+            raise ValueError(
+                "authority capital adjustment hash must be canonical text"
+            )
+        budget = cls._require_decimal(
+            "authority_frozen_allocated_budget",
+            frozen_allocated_budget,
+        )
+        if budget < 0:
+            raise ValueError("authority frozen allocated budget must be nonnegative")
+        return (
+            epoch_id,
+            allocation_version,
+            allocation_config_hash,
+            capital_adjustment_version,
+            capital_adjustment_hash,
+            budget,
+        )
+
+    @classmethod
+    def _validate_sizing_authority_response(
+        cls,
+        decision: dict[str, Any],
+        authority: tuple[str, int, str, int, Optional[str], Decimal],
+    ) -> None:
+        fields = (
+            "authority_epoch_id",
+            "authority_allocation_version",
+            "authority_allocation_config_hash",
+            "authority_capital_adjustment_version",
+            "authority_capital_adjustment_hash",
+            "authority_frozen_allocated_budget",
+        )
+        missing = [field_name for field_name in fields if field_name not in decision]
+        if missing:
+            raise RuntimeError(
+                "reservation decision omitted sizing authority fields: "
+                + ", ".join(missing)
+            )
+        if decision.get("epoch_id") != authority[0]:
+            raise RuntimeError("reservation decision returned cross-authority epoch")
+        response = cls._sizing_authority_identity(
+            epoch_id=decision[fields[0]],
+            allocation_version=decision[fields[1]],
+            allocation_config_hash=decision[fields[2]],
+            capital_adjustment_version=decision[fields[3]],
+            capital_adjustment_hash=decision[fields[4]],
+            frozen_allocated_budget=decision[fields[5]],
+            required=True,
+        )
+        if response != authority:
+            raise RuntimeError("reservation decision returned cross-authority evidence")
+
+    @classmethod
+    def _reservation_identity(
+        cls,
+        *,
+        pool: str,
+        strategy_id: str,
+        request_id: str,
+        instrument_id: str,
+        position_side: str,
+        order_class: str,
+        side: str,
+    ) -> tuple[str, str, str, str, str, str, str]:
+        return (
+            str(pool).strip(),
+            str(strategy_id).strip(),
+            str(request_id).strip(),
+            str(instrument_id).strip(),
+            str(position_side).strip().upper(),
+            str(order_class).strip().upper(),
+            cls._normalize_native_side(side),
+        )
+
+    @classmethod
+    def _validate_reservation_observation(
+        cls,
+        decision: dict[str, Any],
+        expected_native_side: str,
+    ) -> None:
+        comparison_fields = (
+            "eligible",
+            "block_reason",
+            "approved_order_quantity",
+            "approved_reservation_requirement",
+            "native_side",
+            "capital_policy_hash",
+            "epoch_id",
+        )
+        missing = [field_name for field_name in comparison_fields if field_name not in decision]
+        if missing:
+            raise RuntimeError(
+                "reservation evaluation omitted comparison fields: " + ", ".join(missing)
+            )
+        eligible = decision["eligible"]
+        if not isinstance(eligible, bool):
+            raise RuntimeError("reservation evaluation omitted exact eligibility")
+        block_reason = decision["block_reason"]
+        if eligible:
+            if block_reason is not None:
+                raise RuntimeError("eligible reservation evaluation contains a block reason")
+        elif not isinstance(block_reason, str) or not block_reason.strip():
+            raise RuntimeError("ineligible reservation evaluation omitted its block reason")
+        native_side = decision["native_side"]
+        if native_side is None:
+            if block_reason == "active epoch missing":
+                authority_fields = (
+                    "approved_order_quantity",
+                    "approved_reservation_requirement",
+                    "capital_policy_hash",
+                    "epoch_id",
+                )
+                if eligible or any(decision[field] is not None for field in authority_fields):
+                    raise RuntimeError(
+                        "active-epoch denial returned partial reservation authority"
+                    )
+            elif (
+                block_reason
+                == "immutable ENTRY_INTENT identity is missing or contradictory"
+            ):
+                authority_fields = (
+                    "approved_order_quantity",
+                    "approved_reservation_requirement",
+                    "capital_policy_hash",
+                )
+                if (
+                    eligible
+                    or any(decision[field] is not None for field in authority_fields)
+                    or decision["epoch_id"] is None
+                ):
+                    raise RuntimeError(
+                        "immutable-intent denial returned partial reservation authority"
+                    )
+            else:
+                raise RuntimeError(
+                    "reservation evaluation omitted authoritative native side"
+                )
+        elif (
+            not isinstance(native_side, str)
+            or native_side not in {"BUY", "SELL"}
+            or native_side != expected_native_side
+        ):
+            raise RuntimeError(
+                "reservation evaluation returned cross-identity native side"
+            )
+        for field_name in (
+            "approved_order_quantity",
+            "approved_reservation_requirement",
+        ):
+            value = decision[field_name]
+            if value is None:
+                if eligible:
+                    raise RuntimeError(
+                        f"eligible reservation evaluation omitted exact {field_name}"
+                    )
+                continue
+            try:
+                cls._require_decimal(field_name, value, positive=True)
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError(str(exc)) from exc
+        for field_name in ("capital_policy_hash", "epoch_id"):
+            value = decision[field_name]
+            if value is None:
+                if eligible:
+                    raise RuntimeError(
+                        f"eligible reservation evaluation omitted exact {field_name}"
+                    )
+                continue
+            cls._require_response_identity(decision, field_name)
+
+    @classmethod
+    def _validate_reservation_authorization(
+        cls,
+        decision: dict[str, Any],
+        desired_quantity: Decimal,
+        expected_native_side: str,
+    ) -> None:
+        if decision.get("eligible") is not True:
+            reason = decision.get("block_reason") or "capital reservation was denied"
+            raise CapitalReservationDenied(str(reason))
+        if decision.get("block_reason") is not None:
+            raise CapitalReservationDenied("eligible reservation contains a block reason")
+        native_side = decision.get("native_side")
+        if (
+            not isinstance(native_side, str)
+            or native_side not in {"BUY", "SELL"}
+            or native_side != expected_native_side
+        ):
+            raise CapitalReservationDenied(
+                "eligible reservation returned cross-identity native side"
+            )
+        approved_quantity = decision.get("approved_order_quantity")
+        approved_requirement = decision.get("approved_reservation_requirement")
+        try:
+            approved_quantity = cls._require_decimal(
+                "approved_order_quantity",
+                approved_quantity,
+                positive=True,
+            )
+            approved_requirement = cls._require_decimal(
+                "approved_reservation_requirement",
+                approved_requirement,
+                positive=True,
+            )
+        except (TypeError, ValueError) as exc:
+            raise CapitalReservationDenied(str(exc)) from exc
+        if approved_quantity != desired_quantity:
+            raise CapitalReservationDenied(
+                "approved order quantity differs from immutable requested quantity"
+            )
+        for key in (
+            "reservation_id",
+            "claim_id",
+            "epoch_id",
+            "capital_policy_hash",
+        ):
+            try:
+                cls._require_response_identity(decision, key)
+            except RuntimeError as exc:
+                raise CapitalReservationDenied(str(exc)) from exc
+        if decision.get("state") != "HELD":
+            raise CapitalReservationDenied("eligible reservation is not durably HELD")
+        decision["approved_order_quantity"] = approved_quantity
+        decision["approved_reservation_requirement"] = approved_requirement
+
+    def evaluate_strategy_capital_reservation(
+        self,
+        *,
+        pool: str,
+        request_id: str,
+        instrument_id: str,
+        position_side: str,
+        order_class: str,
+        side: str,
+        desired_quantity: Decimal,
+        authority_epoch_id: str,
+        authority_allocation_version: int,
+        authority_allocation_config_hash: str,
+        authority_capital_adjustment_version: int,
+        authority_capital_adjustment_hash: Optional[str],
+        authority_frozen_allocated_budget: Decimal,
+    ) -> Optional[dict[str, Any]]:
+        """Evaluate the exact revision-016 decision without durable state."""
+        mode = self._capital_reservation_mode()
+        if mode == "off":
+            return None
+        try:
+            normalized_quantity = self._require_decimal(
+                "desired_quantity",
+                desired_quantity,
+                positive=True,
+            )
+            authority = self._sizing_authority_identity(
+                epoch_id=authority_epoch_id,
+                allocation_version=authority_allocation_version,
+                allocation_config_hash=authority_allocation_config_hash,
+                capital_adjustment_version=authority_capital_adjustment_version,
+                capital_adjustment_hash=authority_capital_adjustment_hash,
+                frozen_allocated_budget=authority_frozen_allocated_budget,
+                required=True,
+            )
+            params = self._reservation_identity(
+                pool=pool,
+                strategy_id=self.strategy_id,
+                request_id=request_id,
+                instrument_id=instrument_id,
+                position_side=position_side,
+                order_class=order_class,
+                side=side,
+            )
+            expected_native_side = params[-1]
+
+            def validate(decision: dict[str, Any]) -> None:
+                self._validate_reservation_observation(decision, expected_native_side)
+                if decision["eligible"] is True:
+                    self._validate_sizing_authority_response(decision, authority)
+                if (
+                    decision["eligible"] is True
+                    and decision["approved_order_quantity"] != normalized_quantity
+                ):
+                    raise RuntimeError(
+                        "eligible reservation evaluation returned cross-quantity evidence"
+                    )
+
+            return self._call_reservation_jsonb_function(
+                "evaluate_strategy_capital_reservation",
+                params,
+                commit=False,
+                validate=validate,
+            )
+        except Exception as exc:
+            if mode != "observe":
+                raise
+            _log.warning(
+                "[ACCOUNTING] observe reservation evaluation unavailable for %s/%s: %s; "
+                "the original quantity remains unchanged",
+                self.strategy_id,
+                request_id,
+                exc,
+            )
+            return None
+
+    def reserve_strategy_capital(
+        self,
+        *,
+        pool: str,
+        request_id: str,
+        instrument_id: str,
+        position_side: str,
+        order_class: str,
+        side: str,
+        desired_quantity: Decimal,
+        expires_at: datetime,
+        authority_epoch_id: str,
+        authority_allocation_version: int,
+        authority_allocation_config_hash: str,
+        authority_capital_adjustment_version: int,
+        authority_capital_adjustment_hash: Optional[str],
+        authority_frozen_allocated_budget: Decimal,
+    ) -> Optional[dict[str, Any]]:
+        """Acquire one exact enforce-mode hold and provisional claim."""
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        normalized_quantity = self._require_decimal(
+            "desired_quantity",
+            desired_quantity,
+            positive=True,
+        )
+        expiry = self._require_aware_datetime("expires_at", expires_at)
+        try:
+            authority = self._sizing_authority_identity(
+                epoch_id=authority_epoch_id,
+                allocation_version=authority_allocation_version,
+                allocation_config_hash=authority_allocation_config_hash,
+                capital_adjustment_version=authority_capital_adjustment_version,
+                capital_adjustment_hash=authority_capital_adjustment_hash,
+                frozen_allocated_budget=authority_frozen_allocated_budget,
+                required=True,
+            )
+            params = self._reservation_identity(
+                pool=pool,
+                strategy_id=self.strategy_id,
+                request_id=request_id,
+                instrument_id=instrument_id,
+                position_side=position_side,
+                order_class=order_class,
+                side=side,
+            ) + (expiry,)
+        except (TypeError, ValueError) as exc:
+            raise CapitalReservationDenied(str(exc)) from exc
+        expected_native_side = params[-2]
+
+        def validate(decision: dict[str, Any]) -> None:
+            self._validate_reservation_authorization(
+                decision,
+                normalized_quantity,
+                expected_native_side,
+            )
+            self._validate_sizing_authority_response(decision, authority)
+
+        try:
+            return self._call_reservation_jsonb_function(
+                "reserve_strategy_capital",
+                params,
+                commit=True,
+                validate=validate,
+            )
+        except CapitalReservationDenied:
+            raise
+        except (TypeError, ValueError) as exc:
+            raise CapitalReservationDenied(str(exc)) from exc
+
+    def prepare_strategy_capital_reservation(
+        self,
+        *,
+        pool: str,
+        request_id: str,
+        instrument_id: str,
+        position_side: str,
+        order_class: str,
+        side: str,
+        desired_quantity: Decimal,
+        expires_at: datetime,
+        authority_epoch_id: str,
+        authority_allocation_version: int,
+        authority_allocation_config_hash: str,
+        authority_capital_adjustment_version: int,
+        authority_capital_adjustment_hash: Optional[str],
+        authority_frozen_allocated_budget: Decimal,
+    ) -> CapitalReservationPreparation:
+        """Apply the immutable Phase-4 mode without changing observe quantity."""
+        mode = self._capital_reservation_mode()
+        if mode == "off":
+            return CapitalReservationPreparation(
+                mode="off",
+                submitted_quantity=desired_quantity,
+            )
+        if mode == "observe":
+            observation = self.evaluate_strategy_capital_reservation(
+                pool=pool,
+                request_id=request_id,
+                instrument_id=instrument_id,
+                position_side=position_side,
+                order_class=order_class,
+                side=side,
+                desired_quantity=desired_quantity,
+                authority_epoch_id=authority_epoch_id,
+                authority_allocation_version=authority_allocation_version,
+                authority_allocation_config_hash=authority_allocation_config_hash,
+                authority_capital_adjustment_version=authority_capital_adjustment_version,
+                authority_capital_adjustment_hash=authority_capital_adjustment_hash,
+                authority_frozen_allocated_budget=authority_frozen_allocated_budget,
+            )
+            if observation is not None:
+                observation = {
+                    key: value
+                    for key, value in observation.items()
+                    if key
+                    not in {
+                        "reservation_id",
+                        "claim_id",
+                        "state",
+                        "lease_id",
+                        "lease_fencing_generation",
+                    }
+                }
+            return CapitalReservationPreparation(
+                mode="observe",
+                submitted_quantity=desired_quantity,
+                observation=observation,
+                native_side=(
+                    observation.get("native_side") if observation is not None else None
+                ),
+            )
+        authorization = self.reserve_strategy_capital(
+            pool=pool,
+            request_id=request_id,
+            instrument_id=instrument_id,
+            position_side=position_side,
+            order_class=order_class,
+            side=side,
+            desired_quantity=desired_quantity,
+            expires_at=expires_at,
+            authority_epoch_id=authority_epoch_id,
+            authority_allocation_version=authority_allocation_version,
+            authority_allocation_config_hash=authority_allocation_config_hash,
+            authority_capital_adjustment_version=authority_capital_adjustment_version,
+            authority_capital_adjustment_hash=authority_capital_adjustment_hash,
+            authority_frozen_allocated_budget=authority_frozen_allocated_budget,
+        )
+        if authorization is None:
+            raise CapitalReservationDenied("enforce reservation returned no authorization")
+        return CapitalReservationPreparation(
+            mode="enforce",
+            submitted_quantity=authorization["approved_order_quantity"],
+            authorization=authorization,
+            approved_reservation_requirement=authorization[
+                "approved_reservation_requirement"
+            ],
+            reservation_id=authorization["reservation_id"],
+            claim_id=authorization["claim_id"],
+            native_side=authorization["native_side"],
+        )
+
+    def _enforce_lifecycle_call(
+        self,
+        function_name: str,
+        params: tuple[Any, ...],
+        validate: Callable[[dict[str, Any]], None],
+    ) -> Optional[dict[str, Any]]:
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        return self._call_reservation_jsonb_function(
+            function_name,
+            params,
+            commit=True,
+            validate=validate,
+        )
+
+    def activate_strategy_instrument_claim(
+        self,
+        reservation_id: str,
+        client_order_id: str,
+    ) -> Optional[dict[str, Any]]:
+        """Atomically activate the claim and durably mark SUBMITTING."""
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        expected_reservation_id = self._normalize_identity(
+            "reservation_id",
+            reservation_id,
+        )
+        normalized_client_order_id = self._normalize_identity(
+            "client_order_id",
+            client_order_id,
+        )
+
+        def validate(result: dict[str, Any]) -> None:
+            self._require_response_identity(
+                result,
+                "reservation_id",
+                expected=expected_reservation_id,
+            )
+            self._require_response_identity(result, "claim_id")
+            self._require_replayed(result)
+            if result.get("state") != "SUBMITTING" or result.get("claim_state") != "ACTIVE":
+                raise RuntimeError(
+                    "claim activation did not produce exact SUBMITTING evidence"
+                )
+
+        return self._enforce_lifecycle_call(
+            "activate_strategy_instrument_claim",
+            (expected_reservation_id, normalized_client_order_id),
+            validate,
+        )
+
+    def mark_strategy_reservation_submitting(
+        self,
+        reservation_id: str,
+        client_order_id: str,
+    ) -> Optional[dict[str, Any]]:
+        """Durably mark SUBMITTING before any venue route attempt."""
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        expected_reservation_id = self._normalize_identity(
+            "reservation_id",
+            reservation_id,
+        )
+        normalized_client_order_id = self._normalize_identity(
+            "client_order_id",
+            client_order_id,
+        )
+
+        def validate(result: dict[str, Any]) -> None:
+            self._require_response_identity(
+                result,
+                "reservation_id",
+                expected=expected_reservation_id,
+            )
+            self._require_response_identity(result, "claim_id")
+            self._require_replayed(result)
+            if result.get("state") != "SUBMITTING" or result.get("claim_state") != "ACTIVE":
+                raise RuntimeError(
+                    "reservation did not produce exact SUBMITTING evidence"
+                )
+
+        return self._enforce_lifecycle_call(
+            "mark_strategy_reservation_submitting",
+            (expected_reservation_id, normalized_client_order_id),
+            validate,
+        )
+
+    def mark_strategy_reservation_submitted(
+        self,
+        reservation_id: str,
+        client_order_id: str,
+        venue_order_id: str,
+    ) -> Optional[dict[str, Any]]:
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        expected_reservation_id = self._normalize_identity(
+            "reservation_id",
+            reservation_id,
+        )
+        normalized_client_order_id = self._normalize_identity(
+            "client_order_id",
+            client_order_id,
+        )
+        normalized_venue_order_id = self._normalize_identity(
+            "venue_order_id",
+            venue_order_id,
+        )
+
+        def validate(result: dict[str, Any]) -> None:
+            self._require_response_identity(
+                result,
+                "reservation_id",
+                expected=expected_reservation_id,
+            )
+            self._require_replayed(result)
+            if result.get("state") != "SUBMITTED":
+                raise RuntimeError("reservation did not produce exact SUBMITTED evidence")
+
+        return self._enforce_lifecycle_call(
+            "mark_strategy_reservation_submitted",
+            (
+                expected_reservation_id,
+                normalized_client_order_id,
+                normalized_venue_order_id,
+            ),
+            validate,
+        )
+
+    def consume_strategy_reservation(
+        self,
+        reservation_id: str,
+        venue_order_id: str,
+        venue_fill_id: str,
+        filled_requirement: Decimal,
+        binance_reflected_at: datetime,
+    ) -> Optional[dict[str, Any]]:
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        expected_reservation_id = self._normalize_identity(
+            "reservation_id",
+            reservation_id,
+        )
+        normalized_venue_order_id = self._normalize_identity(
+            "venue_order_id",
+            venue_order_id,
+        )
+        normalized_venue_fill_id = self._normalize_identity(
+            "venue_fill_id",
+            venue_fill_id,
+        )
+        requirement = self._require_decimal(
+            "filled_requirement",
+            filled_requirement,
+            positive=True,
+        )
+        reflected_at = self._require_aware_datetime(
+            "binance_reflected_at",
+            binance_reflected_at,
+        )
+
+        def validate(result: dict[str, Any]) -> None:
+            self._require_response_identity(
+                result,
+                "reservation_id",
+                expected=expected_reservation_id,
+            )
+            self._require_replayed(result)
+            held = result.get("held_quantity")
+            committed = result.get("committed_quantity")
+            if (
+                result.get("state") not in {"PARTIALLY_FILLED", "FILLED"}
+                or not isinstance(held, Decimal)
+                or held < 0
+                or not isinstance(committed, Decimal)
+                or committed < 0
+            ):
+                raise RuntimeError("reservation fill result is incomplete")
+
+        return self._call_reservation_jsonb_function(
+            "consume_strategy_reservation",
+            (
+                expected_reservation_id,
+                normalized_venue_order_id,
+                normalized_venue_fill_id,
+                requirement,
+                reflected_at,
+            ),
+            commit=True,
+            validate=validate,
+        )
+
+    def amend_strategy_reservation(
+        self,
+        reservation_id: str,
+        expected_held: Decimal,
+        new_held: Decimal,
+        terminal_venue_proof_at: datetime,
+    ) -> Optional[dict[str, Any]]:
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        expected_reservation_id = self._normalize_identity(
+            "reservation_id",
+            reservation_id,
+        )
+        expected = self._require_decimal("expected_held", expected_held)
+        replacement = self._require_decimal("new_held", new_held)
+        proof_at = self._require_aware_datetime(
+            "terminal_venue_proof_at",
+            terminal_venue_proof_at,
+        )
+
+        def validate(result: dict[str, Any]) -> None:
+            self._require_response_identity(
+                result,
+                "reservation_id",
+                expected=expected_reservation_id,
+            )
+            self._require_replayed(result, optional=True)
+            held = result.get("held_quantity")
+            committed = result.get("committed_quantity")
+            if (
+                result.get("state") not in {"SUBMITTED", "PARTIALLY_FILLED"}
+                or not isinstance(held, Decimal)
+                or held < 0
+                or not isinstance(committed, Decimal)
+                or committed < 0
+            ):
+                raise RuntimeError("reservation amend result is incomplete")
+
+        return self._call_reservation_jsonb_function(
+            "amend_strategy_reservation",
+            (expected_reservation_id, expected, replacement, proof_at),
+            commit=True,
+            validate=validate,
+        )
+
+    def read_strategy_reservation_bootstrap(
+        self,
+        *,
+        pool: str,
+    ) -> tuple[dict[str, Any], ...]:
+        """Read all non-terminal durable claim/reservation bootstrap rows."""
+        if self._capital_reservation_mode() != "enforce":
+            return ()
+        expected_pool = self._normalize_identity("pool", pool)
+        expected_strategy = self._normalize_identity("strategy_id", self.strategy_id)
+        keys = (
+            "claim_id",
+            "reservation_id",
+            "pool_id",
+            "pool_key",
+            "epoch_id",
+            "strategy_id",
+            "instrument_id",
+            "position_side",
+            "venue_position_id",
+            "request_id",
+            "claim_lifecycle_state",
+            "reservation_state",
+            "client_order_id",
+            "venue_order_id",
+            "held_quantity",
+            "committed_quantity",
+            "lease_id",
+            "lease_fencing_generation",
+            "lease_state",
+            "lease_expires_at",
+        )
+
+        def normalize_row(row: Any) -> dict[str, Any]:
+            if hasattr(row, "keys"):
+                actual_keys = set(row.keys())
+                if actual_keys != set(keys):
+                    raise RuntimeError("bootstrap row columns differ from revision-016 contract")
+                payload = {key: row[key] for key in keys}
+            else:
+                if not isinstance(row, (list, tuple)) or len(row) != len(keys):
+                    raise RuntimeError("bootstrap row arity differs from revision-016 contract")
+                payload = dict(zip(keys, row))
+            result = self._normalize_reservation_result(payload)
+
+            pool_key = result.get("pool_key")
+            if (
+                not isinstance(pool_key, str)
+                or pool_key != pool_key.strip()
+                or pool_key.lower() != expected_pool.lower()
+            ):
+                raise RuntimeError("bootstrap row returned cross-identity pool")
+            if result.get("strategy_id") != expected_strategy:
+                raise RuntimeError("bootstrap row returned cross-identity strategy")
+
+            for identity_key in ("claim_id", "reservation_id", "pool_id", "epoch_id"):
+                self._require_response_identity(
+                    result,
+                    identity_key,
+                    allow_uuid=True,
+                )
+            for text_key in ("instrument_id", "request_id"):
+                text_value = result.get(text_key)
+                if (
+                    not isinstance(text_value, str)
+                    or not text_value
+                    or text_value != text_value.strip()
+                ):
+                    raise RuntimeError(f"bootstrap row omitted exact {text_key}")
+            for optional_text_key in (
+                "venue_position_id",
+                "client_order_id",
+                "venue_order_id",
+            ):
+                text_value = result.get(optional_text_key)
+                if text_value is not None and (
+                    not isinstance(text_value, str)
+                    or not text_value
+                    or text_value != text_value.strip()
+                ):
+                    raise RuntimeError(
+                        f"bootstrap row returned invalid {optional_text_key}"
+                    )
+            if result.get("position_side") not in {"LONG", "SHORT", "BOTH"}:
+                raise RuntimeError("bootstrap row returned invalid position side")
+            if result.get("claim_lifecycle_state") not in {
+                "PROVISIONAL",
+                "ACTIVE",
+                "RELEASING",
+                "RECOVERY_REQUIRED",
+            }:
+                raise RuntimeError("bootstrap row returned invalid claim lifecycle")
+            if result.get("reservation_state") not in {
+                "HELD",
+                "SUBMITTING",
+                "SUBMITTED",
+                "PARTIALLY_FILLED",
+                "FILLED",
+                "RELEASE_PENDING",
+                "EXPIRED_BLOCKED",
+            }:
+                raise RuntimeError("bootstrap row returned invalid reservation state")
+            for quantity_key in ("held_quantity", "committed_quantity"):
+                quantity = result.get(quantity_key)
+                if not isinstance(quantity, Decimal) or quantity < 0:
+                    raise RuntimeError(
+                        f"bootstrap row returned invalid {quantity_key}"
+                    )
+
+            lease_id = result.get("lease_id")
+            generation = result.get("lease_fencing_generation")
+            lease_state = result.get("lease_state")
+            lease_expires_at = result.get("lease_expires_at")
+            if lease_id is None:
+                if any(
+                    value is not None
+                    for value in (generation, lease_state, lease_expires_at)
+                ):
+                    raise RuntimeError("bootstrap row returned partial lease identity")
+            else:
+                self._require_response_identity(
+                    result,
+                    "lease_id",
+                    allow_uuid=True,
+                )
+                if (
+                    isinstance(generation, bool)
+                    or not isinstance(generation, int)
+                    or generation <= 0
+                ):
+                    raise RuntimeError("bootstrap row returned invalid lease generation")
+                if lease_state not in {
+                    "HELD",
+                    "MUTATING",
+                    "RECOVERY_REQUIRED",
+                    "RELEASED",
+                }:
+                    raise RuntimeError("bootstrap row returned invalid lease state")
+                try:
+                    self._require_aware_datetime("lease_expires_at", lease_expires_at)
+                except (TypeError, ValueError) as exc:
+                    raise RuntimeError(str(exc)) from exc
+            return result
+
+        connection = None
+        try:
+            with self._lock:
+                connection = self._conn()
+                rows = connection.execute(
+                    "SELECT * FROM public.read_strategy_reservation_bootstrap(?,?)",
+                    (expected_pool, expected_strategy),
+                ).fetchall()
+                result = tuple(normalize_row(row) for row in rows)
+                connection.rollback()
+                return result
+        except Exception:
+            if connection is not None:
+                try:
+                    connection.rollback()
+                except Exception:
+                    pass
+            raise
+
+    def begin_strategy_instrument_claim_release(
+        self,
+        reservation_id: str,
+    ) -> Optional[dict[str, Any]]:
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        expected_reservation_id = self._normalize_identity(
+            "reservation_id",
+            reservation_id,
+        )
+
+        def validate(result: dict[str, Any]) -> None:
+            self._require_response_identity(result, "claim_id")
+            self._require_replayed(result)
+            if result.get("claim_state") != "RELEASING":
+                raise RuntimeError("claim did not enter exact RELEASING state")
+
+        return self._enforce_lifecycle_call(
+            "begin_strategy_instrument_claim_release",
+            (expected_reservation_id,),
+            validate,
+        )
+
+    def release_proven_unsubmitted_strategy_reservation(
+        self,
+        reservation_id: str,
+    ) -> Optional[dict[str, Any]]:
+        """Release one locally denied entry only through durable no-route proof."""
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        expected_reservation_id = self._normalize_identity(
+            "reservation_id",
+            reservation_id,
+        )
+
+        def validate(result: dict[str, Any]) -> None:
+            self._require_response_identity(
+                result,
+                "reservation_id",
+                expected=expected_reservation_id,
+            )
+            self._require_response_identity(result, "claim_id")
+            self._require_replayed(result)
+            proof_event_id = result.get("proof_order_event_id")
+            if (
+                result.get("state") != "RELEASED"
+                or result.get("claim_state") not in {"ACTIVE", "RELEASED"}
+                or isinstance(proof_event_id, bool)
+                or not isinstance(proof_event_id, int)
+                or proof_event_id <= 0
+            ):
+                raise RuntimeError(
+                    "proven local denial release returned incomplete evidence"
+                )
+
+        return self._enforce_lifecycle_call(
+            "release_proven_unsubmitted_strategy_reservation",
+            (expected_reservation_id,),
+            validate,
+        )
+
+    def authorize_symbol_risk_configuration(
+        self,
+        *,
+        reservation_id: str,
+        pool: str,
+        instrument_id: str,
+        owner_instance_id: str,
+        expires_at: datetime,
+    ) -> Optional[dict[str, Any]]:
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        expected_reservation_id = self._normalize_identity(
+            "reservation_id",
+            reservation_id,
+        )
+        normalized_pool = self._normalize_identity("pool", pool)
+        normalized_instrument_id = self._normalize_identity(
+            "instrument_id",
+            instrument_id,
+        )
+        normalized_owner_instance_id = self._normalize_identity(
+            "owner_instance_id",
+            owner_instance_id,
+        )
+        expiry = self._require_aware_datetime("expires_at", expires_at)
+
+        def validate(result: dict[str, Any]) -> None:
+            generation = result.get("fencing_generation")
+            self._require_response_identity(
+                result,
+                "reservation_id",
+                expected=expected_reservation_id,
+            )
+            self._require_response_identity(result, "lease_id")
+            self._require_replayed(result)
+            if (
+                result.get("state") != "HELD"
+                or isinstance(generation, bool)
+                or not isinstance(generation, int)
+                or generation <= 0
+            ):
+                raise RuntimeError("symbol lease authorization is incomplete")
+
+        return self._call_reservation_jsonb_function(
+            "authorize_symbol_risk_configuration",
+            (
+                expected_reservation_id,
+                normalized_pool,
+                normalized_instrument_id,
+                self.strategy_id,
+                normalized_owner_instance_id,
+                expiry,
+            ),
+            commit=True,
+            validate=validate,
+        )
+
+    def validate_symbol_risk_configuration_mutation(
+        self,
+        *,
+        lease_id: str,
+        lease_generation: int,
+        owner_instance_id: str,
+        instrument_id: str,
+        mutation_plan: dict[str, Any],
+        step_index: int,
+    ) -> Optional[dict[str, Any]]:
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        if isinstance(lease_generation, bool) or not isinstance(lease_generation, int):
+            raise TypeError("lease_generation must be int")
+        if lease_generation <= 0:
+            raise ValueError("lease_generation must be positive")
+        if isinstance(step_index, bool) or not isinstance(step_index, int):
+            raise TypeError("step_index must be int")
+        expected_lease_id = self._normalize_identity("lease_id", lease_id)
+        normalized_owner_instance_id = self._normalize_identity(
+            "owner_instance_id",
+            owner_instance_id,
+        )
+        normalized_instrument_id = self._normalize_identity(
+            "instrument_id",
+            instrument_id,
+        )
+        serialized_plan, expected_mutation_kind = self._serialize_symbol_mutation_plan(
+            mutation_plan,
+            step_index,
+        )
+
+        def validate(result: dict[str, Any]) -> None:
+            if not isinstance(result.get("authorized"), bool):
+                raise RuntimeError("symbol mutation validation omitted authorization")
+            self._require_response_identity(
+                result,
+                "lease_id",
+                expected=expected_lease_id,
+            )
+            generation = result.get("fencing_generation")
+            if (
+                isinstance(generation, bool)
+                or not isinstance(generation, int)
+                or generation != lease_generation
+            ):
+                raise RuntimeError("symbol mutation validation returned a stale fence")
+            state = result.get("state")
+            if not isinstance(state, str) or not state.strip():
+                raise RuntimeError("symbol mutation validation omitted exact state")
+            if result["authorized"] is True:
+                validated_step = result.get("last_validated_step")
+                if (
+                    state != "MUTATING"
+                    or isinstance(validated_step, bool)
+                    or not isinstance(validated_step, int)
+                    or validated_step != step_index
+                ):
+                    raise RuntimeError(
+                        "authorized symbol mutation returned stale step evidence"
+                    )
+                self._require_replayed(result)
+                mutation_kind = result.get("mutation_kind")
+                if result["replayed"] is False:
+                    if mutation_kind != expected_mutation_kind:
+                        raise RuntimeError(
+                            "authorized symbol mutation returned the wrong mutation kind"
+                        )
+                elif mutation_kind is not None and mutation_kind != expected_mutation_kind:
+                    raise RuntimeError(
+                        "replayed symbol mutation returned the wrong mutation kind"
+                    )
+            else:
+                self._require_replayed(result, optional=True)
+                block_reason = result.get("block_reason")
+                if not isinstance(block_reason, str) or not block_reason.strip():
+                    raise RuntimeError("denied symbol mutation omitted its block reason")
+
+        return self._call_reservation_jsonb_function(
+            "validate_symbol_risk_configuration_mutation",
+            (
+                expected_lease_id,
+                lease_generation,
+                self.strategy_id,
+                normalized_owner_instance_id,
+                normalized_instrument_id,
+                serialized_plan,
+                step_index,
+            ),
+            commit=True,
+            validate=validate,
+        )
+
+    def complete_symbol_risk_configuration(
+        self,
+        *,
+        lease_id: str,
+        lease_generation: int,
+        owner_instance_id: str,
+        instrument_id: str,
+        observed_leverage: Decimal,
+        observed_margin_mode: str,
+        signed_readback_at: datetime,
+    ) -> Optional[dict[str, Any]]:
+        """Release one owned Futures lease from exact foreground signed evidence."""
+        if self._capital_reservation_mode() != "enforce":
+            return None
+        if isinstance(lease_generation, bool) or not isinstance(lease_generation, int):
+            raise TypeError("lease_generation must be int")
+        if lease_generation <= 0:
+            raise ValueError("lease_generation must be positive")
+        expected_lease_id = self._normalize_identity("lease_id", lease_id)
+        owner_instance = self._normalize_identity(
+            "owner_instance_id", owner_instance_id,
+        )
+        instrument = self._normalize_identity("instrument_id", instrument_id)
+        leverage = self._require_decimal(
+            "observed_leverage", observed_leverage, positive=True,
+        )
+        if leverage != leverage.to_integral_value() or leverage > 125:
+            raise ValueError("observed_leverage must be an integer in [1, 125]")
+        if not isinstance(observed_margin_mode, str):
+            raise TypeError("observed_margin_mode must be str")
+        margin_mode = observed_margin_mode.strip()
+        if margin_mode != observed_margin_mode or margin_mode not in {
+            "ISOLATED", "CROSSED",
+        }:
+            raise ValueError("observed_margin_mode must be ISOLATED or CROSSED")
+        readback_at = self._require_aware_datetime(
+            "signed_readback_at", signed_readback_at,
+        )
+
+        def validate(result: dict[str, Any]) -> None:
+            self._require_response_identity(
+                result, "lease_id", expected=expected_lease_id,
+            )
+            self._require_response_identity(result, "reservation_id")
+            generation = result.get("fencing_generation")
+            if (
+                isinstance(generation, bool)
+                or not isinstance(generation, int)
+                or generation != lease_generation
+            ):
+                raise RuntimeError("symbol completion returned a stale fence")
+            self._require_replayed(result)
+            state = result.get("state")
+            if state == "RELEASED":
+                confirmed = result.get("confirmed_at")
+                if not isinstance(confirmed, str):
+                    raise RuntimeError("symbol completion omitted signed confirmation")
+                try:
+                    confirmed_at = datetime.fromisoformat(
+                        confirmed.replace("Z", "+00:00")
+                    )
+                except ValueError as exc:
+                    raise RuntimeError(
+                        "symbol completion returned invalid signed confirmation"
+                    ) from exc
+                if confirmed_at != readback_at:
+                    raise RuntimeError(
+                        "symbol completion returned conflicting signed confirmation"
+                    )
+            elif state == "RECOVERY_REQUIRED":
+                reason = result.get("block_reason")
+                if not isinstance(reason, str) or not reason.strip():
+                    raise RuntimeError("recovery-required completion omitted reason")
+            else:
+                raise RuntimeError("symbol completion did not reach a terminal fence")
+
+        return self._call_reservation_jsonb_function(
+            "complete_symbol_risk_configuration",
+            (
+                expected_lease_id,
+                lease_generation,
+                self.strategy_id,
+                owner_instance,
+                instrument,
+                leverage,
+                margin_mode,
+                readback_at,
+            ),
+            commit=True,
+            validate=validate,
+        )
 
     def _default_entry_time(self) -> str:
         return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
@@ -517,44 +2238,53 @@ class NautilusUIClient:
         self._init_pg_writer()
 
         # Item 45: snapshot pre-session realized PnL so report_equity can
-        # compound across restarts. NT cache loses closed positions on
-        # restart, so cache.realized_pnl alone returns 0 for trades that
-        # closed in earlier sessions. PG live_trades is the durable source.
-        try:
+        # compound across restarts only in the explicit legacy/off mode.
+        # Every non-off accounting mode uses epoch journal comparisons and
+        # must not reintroduce all-history live_trades PnL.
+        if self._strategy_accounting_mode() == "off":
             try:
-                from .pnl_carryover import load_pre_session_realized_pnl
-            except ImportError:
                 try:
-                    from nui.sdk.pnl_carryover import load_pre_session_realized_pnl
+                    from .pnl_carryover import load_pre_session_realized_pnl
                 except ImportError:
-                    from pnl_carryover import load_pre_session_realized_pnl
-            with self._lock:
-                conn = self._conn()
-                carryover = load_pre_session_realized_pnl(conn, self.strategy_id)
-            self._pre_session_realized_pnl = carryover.pnl
-            try:
-                self.set_metadata("accounting_carryover_source", carryover.source)
-                self.set_metadata("accounting_carryover_rows_counted", carryover.rows_counted)
-                self.set_metadata("accounting_carryover_rows_skipped", carryover.rows_skipped)
-                self.set_metadata("accounting_carryover_schema_mode", carryover.schema_mode)
-            except Exception as meta_exc:  # noqa: BLE001 - audit metadata is advisory
-                _log.warning(
-                    "[SDK] pre-session realized PnL metadata write failed for %s: %s",
-                    self.strategy_id,
-                    meta_exc,
-                )
-            if self._pre_session_realized_pnl != 0.0:
-                self.log(
-                    "INFO",
-                    f"[EQUITY] Pre-session realized PnL carryover: "
-                    f"${self._pre_session_realized_pnl:+,.2f} "
-                    f"(source={carryover.source}, counted={carryover.rows_counted}, "
-                    f"skipped={carryover.rows_skipped}, schema={carryover.schema_mode}; "
-                    f"banked across previous sessions, will compound into reported equity)"
-                )
-        except Exception as exc:
-            _log.warning(f"[SDK] pre-session realized PnL snapshot failed for {self.strategy_id}: {exc}")
+                    try:
+                        from nui.sdk.pnl_carryover import load_pre_session_realized_pnl
+                    except ImportError:
+                        from pnl_carryover import load_pre_session_realized_pnl
+                with self._lock:
+                    conn = self._conn()
+                    carryover = load_pre_session_realized_pnl(conn, self.strategy_id)
+                self._pre_session_realized_pnl = carryover.pnl
+                try:
+                    self.set_metadata("accounting_carryover_source", carryover.source)
+                    self.set_metadata("accounting_carryover_rows_counted", carryover.rows_counted)
+                    self.set_metadata("accounting_carryover_rows_skipped", carryover.rows_skipped)
+                    self.set_metadata("accounting_carryover_schema_mode", carryover.schema_mode)
+                except Exception as meta_exc:  # noqa: BLE001 - audit metadata is advisory
+                    _log.warning(
+                        "[SDK] pre-session realized PnL metadata write failed for %s: %s",
+                        self.strategy_id,
+                        meta_exc,
+                    )
+                if self._pre_session_realized_pnl != 0.0:
+                    self.log(
+                        "INFO",
+                        f"[EQUITY] Pre-session realized PnL carryover: "
+                        f"${self._pre_session_realized_pnl:+,.2f} "
+                        f"(source={carryover.source}, counted={carryover.rows_counted}, "
+                        f"skipped={carryover.rows_skipped}, schema={carryover.schema_mode}; "
+                        f"banked across previous sessions, will compound into reported equity)"
+                    )
+            except Exception as exc:
+                _log.warning(f"[SDK] pre-session realized PnL snapshot failed for {self.strategy_id}: {exc}")
+                self._pre_session_realized_pnl = 0.0
+        else:
             self._pre_session_realized_pnl = 0.0
+            self.log(
+                "INFO",
+                "[EQUITY] all-history pnl_carryover disabled for STRATEGY_ACCOUNTING_MODE="
+                f"{self._strategy_accounting_mode()}; "
+                "epoch journal values remain separate accounting authority",
+            )
 
         # Publish an initial exchange-truth account snapshot when the strategy
         # opts into account telemetry and before the first UI poll lands.
@@ -1007,6 +2737,11 @@ class NautilusUIClient:
         nt_position_id:  Optional[str]   = None,   # RR-W2-001: NT PositionId for cache correlation
         reason:          Optional[str]   = None,
         opening_order_id: Optional[str]  = None,
+        account_id:      Optional[str]   = None,
+        declared_position_mode: Optional[str] = None,
+        position_mode_source: Optional[str] = None,
+        instrument_id:   Optional[str]   = None,
+        nt_strategy_id:  Optional[str]   = None,
     ) -> int:
         """
         W2-004: Insert an open trade row into PG live_trades via PgTradeWriter.
@@ -1039,6 +2774,11 @@ class NautilusUIClient:
                     stake_amount=stake_amount,
                     reason=reason,
                     opening_order_id=opening_order_id,
+                    account_id=account_id,
+                    declared_position_mode=declared_position_mode,
+                    position_mode_source=position_mode_source,
+                    instrument_id=instrument_id,
+                    nt_strategy_id=nt_strategy_id,
                 )
                 if pg_id is not None:
                     trade_id = pg_id
@@ -1075,6 +2815,9 @@ class NautilusUIClient:
         pnl_abs:     Optional[float] = None,
         hold_hours:  Optional[float] = None,
         entry_tag:   Optional[str]  = None,
+        nt_position_id: Optional[str] = None,
+        instrument_id: Optional[str] = None,
+        opening_order_id: Optional[str] = None,
     ):
         """
         W2-004: Close an open trade in PG live_trades via PgTradeWriter.
@@ -1097,6 +2840,13 @@ class NautilusUIClient:
                     pnl_abs=pnl_abs,
                     hold_bars=hold_bars,
                     hold_hours=hold_hours,
+                    nt_position_id=nt_position_id,
+                    account_id=self.runtime_account_id,
+                    declared_position_mode=self.runtime_declared_position_mode,
+                    position_mode_source=self.runtime_position_mode_source,
+                    instrument_id=instrument_id,
+                    nt_strategy_id=self.runtime_nt_strategy_id,
+                    opening_order_id=opening_order_id,
                 )
             except Exception as exc:
                 _log.warning(f"[SDK] PG report_closed_trade({symbol}): {exc}")
@@ -1220,13 +2970,16 @@ class NautilusUIClient:
     ):
         """Call each poll cycle to build the equity curve and update peak.
 
-        Item 45: adds the pre-session realized PnL carryover so dashboard
-        equity reflects compounding across strategy restarts. The
-        carryover is queried once at register() and never updated, so
-        intra-session closes (which the strategy's _current_equity already
-        captures via NT cache.realized_pnl) are NOT double-counted.
+        Item 45: adds the pre-session realized PnL carryover only in explicit
+        legacy/off mode. Every non-off strategy-accounting mode excludes it so
+        pre-reset rows cannot reappear in compared or displayed wallet values.
         """
-        equity = float(equity) + self._pre_session_realized_pnl
+        carryover = (
+            self._pre_session_realized_pnl
+            if self._strategy_accounting_mode() == "off"
+            else 0.0
+        )
+        equity = float(equity) + carryover
         # T-P2-04: equity + open_pnl are NUMERIC(20,8) post-migration 004, which REJECTS
         # Infinity (and NaN is a meaningless equity/PnL). A non-finite value would raise
         # `cannot convert infinity to numeric` on INSERT and fail the whole txn (the UPDATE
@@ -1455,10 +3208,12 @@ class NautilusUIClient:
                 # claimer → no SDK-vs-bridge race, no silent no-op, and force_exit
                 # availability depends only on the node being alive.
                 #
-                # recon_adopt stays excluded — the bridge (with NT cache access)
-                # owns it. The remaining commands the SDK claims (pause/resume/
-                # set_risk_state/reload_config/…) are not order-submitting, so the
-                # daemon-thread executor is fine for them. The CAS (UPDATE …
+                # recon_adopt and rebind_position_identity stay excluded — the
+                # bridge proof orchestrator owns both because they require NT
+                # cache/readiness access. The remaining commands the SDK claims
+                # (pause/resume/set_risk_state/reload_config/…) are not
+                # order-submitting, so the daemon-thread executor is fine for
+                # them. The CAS (UPDATE …
                 # WHERE status='pending' … RETURNING) still guards reaper-requeue /
                 # restart-overlap double-claim within the SDK's own polling.
                 rows = conn.execute("""
@@ -1473,7 +3228,7 @@ class NautilusUIClient:
                        -- 'FORCE_EXIT'/'RECON_ADOPT' is still EXCLUDED here and the
                        -- bridge stays the sole force_exit claimer (else the SDK
                        -- grabs it and rejects with "no handler registered").
-                       AND lower(command) NOT IN ('recon_adopt', 'force_exit')
+                       AND lower(command) NOT IN ('recon_adopt', 'force_exit', 'rebind_position_identity')
                     RETURNING id, command, payload, lease_id, issued_at
                 """, (now, lease_expires, self.strategy_id)).fetchall()
                 conn.commit()
@@ -2653,7 +4408,11 @@ class NautilusUIClient:
             instrument_id, opposite_side, managed_position_id
         )
 
-        actor.submit_order(order, position_id=PositionId(managed_position_id))
+        actor.submit_order(
+            order,
+            position_id=PositionId(managed_position_id),
+            params={"accounting": {"classification": "EXIT_REDUCE"}},
+        )
         self.log(
             "INFO",
             f"[CMD] close: {pg_row['symbol']} {opposite_side} qty={qty} "
@@ -2761,7 +4520,10 @@ class NautilusUIClient:
                 order = actor.order_factory.market(**order_kwargs)
         else:
             order = actor.order_factory.market(**order_kwargs)
-        actor.submit_order(order)
+        actor.submit_order(
+            order,
+            params={"accounting": {"classification": "EXIT_REDUCE"}},
+        )
         self.log(
             "INFO",
             f"[CMD] reduce_position trade_id={raw_tid} qty={qty} side={opposite_side} (NT-cache fallback)",
@@ -2824,6 +4586,27 @@ class NautilusUIClient:
         if instrument is None:
             raise RuntimeError(f"resubmit_order: no instrument matching symbol={symbol}")
 
+        account_id = self.runtime_account_id
+        declared_position_mode = self.runtime_declared_position_mode
+        position_mode_source = self.runtime_position_mode_source
+        nt_strategy_id = self.runtime_nt_strategy_id
+        if (
+            type(account_id) is not str
+            or not account_id.strip()
+            or type(declared_position_mode) is not str
+            or declared_position_mode not in {"HEDGING", "NETTING"}
+            or type(position_mode_source) is not str
+            or position_mode_source != "runner_config"
+            or type(nt_strategy_id) is not str
+            or not nt_strategy_id.strip()
+            or nt_strategy_id != str(actor.id)
+        ):
+            raise RuntimeError(
+                "resubmit_order: complete runtime identity context is required; "
+                "refusing to infer account, position mode, or NT StrategyId"
+            )
+        instrument_id = str(instrument.id)
+
         # Floor to size_increment + min_quantity / min_notional gates.
         # Operator retries are entries; same LOT_SIZE-step contract as
         # strategy entry sites (commit 63c2d49 + 748248a).
@@ -2882,6 +4665,11 @@ class NautilusUIClient:
             nt_position_id=str(operator_position_id),
             reason="operator_retry",
             opening_order_id=str(order.client_order_id),
+            account_id=account_id,
+            declared_position_mode=declared_position_mode,
+            position_mode_source=position_mode_source,
+            instrument_id=instrument_id,
+            nt_strategy_id=nt_strategy_id,
         )
         if not managed_trade_id:
             raise RuntimeError(

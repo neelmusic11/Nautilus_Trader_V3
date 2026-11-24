@@ -1,0 +1,35 @@
+started_at_utc=2026-11-18T17:31:51Z
+command=docker run --pull=never --rm --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --entrypoint python nt-v3-accounting-task46-manager:0cc25df3c097 -c <offline manager import/app-construction probe>
+BEFORE_IMAGE
+sha256:040f5dbba86d8924a6bf0ec8efb43aae564b40461cc7a9ebfb4e766750d8685b|[nt-v3-accounting-task46-manager@sha256:040f5dbba86d8924a6bf0ec8efb43aae564b40461cc7a9ebfb4e766750d8685b]|revision=0cc25df3c09706ef8dc39ac6a21017c5a33afefb|source=accounting-phase4-task46|tree=f30ad77d15bd9abc3099a2e515731b035b941350ac2dcbc1f82e09643fb13c9f|component=manager
+before_refs=0
+2026-11-18 17:31:52,499 [alembic.runtime.plugins] INFO setup plugin alembic.autogenerate.schemas
+2026-11-18 17:31:52,499 [alembic.runtime.plugins] INFO setup plugin alembic.autogenerate.tables
+2026-11-18 17:31:52,499 [alembic.runtime.plugins] INFO setup plugin alembic.autogenerate.types
+2026-11-18 17:31:52,499 [alembic.runtime.plugins] INFO setup plugin alembic.autogenerate.constraints
+2026-11-18 17:31:52,499 [alembic.runtime.plugins] INFO setup plugin alembic.autogenerate.defaults
+2026-11-18 17:31:52,499 [alembic.runtime.plugins] INFO setup plugin alembic.autogenerate.comments
+2026-11-18 17:31:52,499 [alembic.runtime.plugins] INFO setup plugin alembic.ext.checkconstraint_byname
+ASSET /app/alembic/versions/016_fixed_capital_reservations.py 0a9f58a0ac90c008df7fc26b80ffcaddbffb0d381d3d426f8ac3a4bc591e80a7
+ASSET /app/nui/manager/accounting_admin.py ee1f2f98323b8756c52b685ab43b6c3d9917c52a4409c8a9b8dfcc34a8f8ef16
+ASSET /app/nui/manager/routers/accounting.py d52daffdca8dd96bcd1104ad788855eb2034dca916161877dbc2f1950544e828
+ASSET /app/nui/manager/routers/reports.py 692d13353e3e1382003d4b886838dfae75353a3eb2364dce334f5935f2bf129a
+ASSET /app/nui/sdk/settings.py cd100fcfd35e998474ba51e1d5a8dd3f385f7bc5da66da3d961f9f3f587f481c
+ASSET /app/nui/manager/static/v3/data/nt_data.js b6e561e91907b044396c5b6e07839e1b209bda91a43dc70dbf5e1536d048a10d
+ASSET /app/nui/manager/static/v3/components/v3_app.jsx d3e66f0a0a9a8b03dddf2a884a770304bc654350d4ce834dbf92e0457b34c1a0
+ASSET /app/nui/manager/static/v3/components/v3_ext.jsx 38607ef79b9538fbdbe87f779f6c754829a61390eca46c6dd05c4eb5b53516c8
+ASSET /app/nui/manager/static/v3/dist/v3_app.js ea78ec31ff53bc7e977cabff36dde47104171df97cf8bba881c32aa8b83f8e51
+ASSET /app/nui/manager/static/v3/dist/v3_ext.js 4dd54097debb119f877f1a5ae2c2bfdfea438c2398b41eecbac92da56674d11b
+IMPORT nui.sdk.settings /app/nui/sdk/settings.py
+IMPORT nui.manager.accounting_admin /app/nui/manager/accounting_admin.py
+IMPORT nui.manager.routers.accounting /app/nui/manager/routers/accounting.py
+IMPORT nui.manager.routers.reports /app/nui/manager/routers/reports.py
+IMPORT nui.manager.manager /app/nui/manager/manager.py
+ROUTES 137
+REVISION 016_fixed_capital_reservations 015_fix_nui_pnl_misattribution
+MANAGER_OFFLINE_SMOKE=PASS
+docker_exit=0
+AFTER_IMAGE
+sha256:040f5dbba86d8924a6bf0ec8efb43aae564b40461cc7a9ebfb4e766750d8685b|[nt-v3-accounting-task46-manager@sha256:040f5dbba86d8924a6bf0ec8efb43aae564b40461cc7a9ebfb4e766750d8685b]|revision=0cc25df3c09706ef8dc39ac6a21017c5a33afefb|source=accounting-phase4-task46|tree=f30ad77d15bd9abc3099a2e515731b035b941350ac2dcbc1f82e09643fb13c9f|component=manager
+after_refs=0
+completed_at_utc=2026-11-18T17:31:52Z

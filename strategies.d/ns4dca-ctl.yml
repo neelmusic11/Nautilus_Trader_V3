@@ -41,6 +41,8 @@ services:
       PYTHONUNBUFFERED:        "1"
       NAUTILUS_UI_STRATEGY_ID: ns4dca_ctl_binance_nt
       STRATEGY_MODE:           ${BINANCE_MODE:-demo}
+      STRATEGY_ACCOUNTING_MODE: ${STRATEGY_ACCOUNTING_MODE:-off}
+      CAPITAL_RESERVATION_MODE: ${CAPITAL_RESERVATION_MODE-off}
       # T-P1-05: connect as scoped strategy_user (both slots → pg_strategy_dsn).
       POSTGRES_DSN_FILE:       /run/secrets/pg_strategy_dsn
       TRADING_OPS_DSN_FILE:    /run/secrets/pg_strategy_dsn

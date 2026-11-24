@@ -53,6 +53,11 @@ from nautilus_trader.execution.messages import SubmitOrderList
 from nautilus_trader.execution.reports import ExecutionMassStatus
 from nautilus_trader.execution.reports import FillReport
 from nautilus_trader.execution.reports import OrderStatusReport
+from nautilus_trader.execution.reports import PositionReadinessEnvelope
+from nautilus_trader.execution.reports import PositionReadinessHealth
+from nautilus_trader.execution.reports import PositionReadinessOutcome
+from nautilus_trader.execution.reports import PositionReadinessRequest
+from nautilus_trader.execution.reports import PositionReportProvenance
 from nautilus_trader.execution.reports import PositionStatusReport
 from nautilus_trader.live.cancellation import cancel_tasks_with_timeout
 from nautilus_trader.model.enums import AccountType
@@ -440,6 +445,52 @@ class LiveExecutionClient(ExecutionClient):
         raise NotImplementedError(
             "method `generate_position_status_reports` must be implemented in the subclass",
         )  # pragma: no cover
+
+    async def generate_position_readiness(
+        self,
+        request: PositionReadinessRequest,
+    ) -> PositionReadinessEnvelope:
+        """Return raw reports without claiming an unverified position mode.
+
+        Adapters must override this method to return a freshly verified mode. The
+        generic path is intentionally non-actionable rather than guessing from
+        OMS configuration or report shape.
+        """
+        if request.client_id != self.id:
+            raise ValueError("Position readiness request client did not match this client")
+        if self.account_id is not None and request.account_id != self.account_id:
+            raise ValueError("Position readiness request account did not match this client")
+
+        reports = await self.generate_position_status_reports(
+            GeneratePositionStatusReports(
+                instrument_id=request.instrument_id,
+                start=None,
+                end=None,
+                command_id=UUID4(),
+                ts_init=self._clock.timestamp_ns(),
+            ),
+        )
+        if not reports:
+            return PositionReadinessEnvelope(
+                request=request,
+                outcome=PositionReadinessOutcome.COMPLETE_EMPTY,
+                health=PositionReadinessHealth.UNSUPPORTED_MODE,
+                position_mode="UNKNOWN",
+                mode_source_timestamp_ns=None,
+                mode_source_generation=None,
+                completed_at_ns=self._clock.timestamp_ns(),
+            )
+        return PositionReadinessEnvelope(
+            request=request,
+            outcome=PositionReadinessOutcome.COMPLETE,
+            health=PositionReadinessHealth.UNSUPPORTED_MODE,
+            position_mode="UNKNOWN",
+            mode_source_timestamp_ns=None,
+            mode_source_generation=None,
+            completed_at_ns=self._clock.timestamp_ns(),
+            raw_reports=tuple(reports),
+            report_provenance=(PositionReportProvenance.NATIVE,) * len(reports),
+        )
 
     async def generate_mass_status(
         self,

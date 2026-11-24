@@ -100,7 +100,10 @@ INIT_DIR = REPO_ROOT / "postgres" / "init"
 # legacy 55 ledger checksum via scripts/init-db.sh without manual prod SQL.
 # 2026-10-05 (restart drawdown): +1 → 56. Added
 # 57_restart_drawdown_baselines.sql for trusted post-restart baseline state.
-EXPECTED_COUNT = 56
+# 2026-10-09 (universal reconciliation identity repair): +1 → 57. Added
+# 58_reconciliation_identity_repair.sql after the current 56 terminal-latch
+# and 57 restart-drawdown migrations, preserving unambiguous lexical ordering.
+EXPECTED_COUNT = 57
 
 
 def test_init_file_count_matches_expected() -> None:

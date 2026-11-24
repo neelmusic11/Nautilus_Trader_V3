@@ -53,7 +53,7 @@ Expected:
 ./scripts/init-secrets.sh
 ```
 
-The script asks **13 questions** in this exact order. Press Enter to accept the
+The script asks **14 questions** in this exact order. Press Enter to accept the
 default for any prompt. Every value lands either in `./secrets/<name>.secret`
 (mode 0600) or `./.env`. The table below is the canonical reference for every
 input — what's required, what's optional, and where to get each value.
@@ -72,7 +72,8 @@ input — what's required, what's optional, and where to get each value.
 | 10 | CoinMarketCap API key | optional | blank | https://coinmarketcap.com/api/ → free Basic tier — only used by the data-updater for daily market-cap snapshots |
 | 11 | CoinGecko API key | optional | blank | https://www.coingecko.com/en/api → free demo tier — fallback for #10 |
 | 12 | (auto) `.env` created | — | copied from `.env.example` | edit later if you need to change ports, log level, or `BINANCE_MODE` |
-| 13 | `STRATEGIES_DIR` host path | **required for any strategy to start** | blank | absolute path to the directory holding YOUR strategy code (read-only mounted into every strategy container at `/app/strategies`) |
+| 13 | Risk calendar timezone | **required** | detected server IANA timezone | confirm or enter an IANA name such as `UTC` or `Asia/Dubai`; persisted as `RISK_TIMEZONE` in `.env` |
+| 14 | `STRATEGIES_DIR` host path | **required for any strategy to start** | blank | absolute path to the directory holding YOUR strategy code (read-only mounted into every strategy container at `/app/strategies`) |
 
 > **Multi-line PEM keys** (Ed25519): if your Binance API key is a multi-line
 > PEM file rather than a single-line HMAC string, press Enter at the prompt to
@@ -100,8 +101,27 @@ ls -lh secrets/nautilus_ui_password.secret \
        secrets/binance_demo_api_secret.secret
 
 # Required env:
-grep -E '^(STRATEGIES_DIR|BINANCE_MODE|NT_V3_MANAGER_PORT)=' .env
+grep -E '^(STRATEGIES_DIR|BINANCE_MODE|NT_V3_MANAGER_PORT|RISK_TIMEZONE)=' .env
 ```
+
+### Existing-install timezone migration
+
+`RISK_TIMEZONE` defines the deployment-local risk day. It must be an IANA name;
+an abbreviation such as `GST`, `EST`, or `PST` is invalid. Existing installs
+should re-run `./scripts/init-secrets.sh`, confirm the intended zone, then run
+`./scripts/preflight.sh`. Settings are immutable after process start, so loading
+the new environment requires a separately reviewed restart.
+
+The first accounting coordinator initialization protects the chosen zone in
+`accounting.risk_timezone`. If `.env` later differs from protected metadata,
+startup reports an **environment mismatch** and keeps the persisted calendar;
+it never changes a risk day implicitly. Migrating an already persisted calendar
+requires an authenticated recovery administrator to update the protected value
+through `PUT /api/v1/accounting/risk-timezone`. Existing epoch timezones remain
+immutable, so applying the new zone to accounting requires a new explicit reset
+with separate authorization while the pool is flat and orderless. Do not edit
+the metadata row or epoch directly. See the
+[accounting reset runbook](sys_docs/runbooks/accounting-reset.md).
 
 ### Mandatory minimum to start trading on demo
 

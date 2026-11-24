@@ -30,6 +30,14 @@ def test_relay_dir_self_contained():
         assert (RELAY_DIR / name).exists(), f"missing {name}"
 
 
+def test_root_dockerignore_allows_relay_build_context():
+    """Compose builds the relay from the repo root, so its subtree must survive."""
+    patterns = (REPO_ROOT / ".dockerignore").read_text().splitlines()
+    assert "!ops/" in patterns
+    assert "!ops/telegram-relay/" in patterns
+    assert "!ops/telegram-relay/**" in patterns
+
+
 # ─────────── Native PG (no SQLite) ───────────
 
 def test_no_sqlite_imports_anywhere():
@@ -211,4 +219,5 @@ def test_relay_image_buildable_from_repo_relative_context():
     re-asserted here for completeness)."""
     text = COMPOSE.read_text()
     relay_block = text.split("telegram-relay:\n", 1)[1].split("\n  health-monitor", 1)[0]
-    assert "context: ./ops/telegram-relay" in relay_block
+    assert "context: ." in relay_block
+    assert "dockerfile: ops/telegram-relay/Dockerfile" in relay_block

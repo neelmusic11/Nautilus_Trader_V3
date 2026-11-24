@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "captured_at_utc": "2026-11-19T10:31:17.171Z",
+  "environment": "demo",
+  "account_fingerprint": "04180adf684965f8f4d792362acf0890c508ded95d0653d0ab786efed2cde7c3",
+  "account_uid_sha256": "cb3596a0c372a1bcc63578174e2f67aeba9a59aa36f32e29b4f1f701aa4d6d53",
+  "combined_usdt_cash": "10000.00000000",
+  "futures": {
+    "asset": "USDT",
+    "wallet_balance": "5000.00000000",
+    "available_balance": "5000.00000000",
+    "total_margin_balance": "5000.00000000",
+    "total_unrealized_profit": "0E-8",
+    "account_mode": "single_asset",
+    "position_mode": "hedge",
+    "nonzero_positions": 0,
+    "open_orders": 0,
+    "source_event_time_ms": 1795072724719,
+    "fetched_at_ms": 1795084277171,
+    "raw_payload_sha256": "ea5ed0e3a193db66f1101f8cdf521d499ba1216fd70850b5d4e894a72c41f8a9"
+  },
+  "spot": {
+    "asset": "USDT",
+    "usdt_free": "5000.00000000",
+    "usdt_locked": "0E-8",
+    "open_orders": 0,
+    "source_event_time_ms": 1795072696133,
+    "fetched_at_ms": 1795084278302,
+    "raw_payload_sha256": "e6d6acaeb3d6d11dc11727e217ebd4d3c391492866249ff996a6d9fa12938800",
+    "nonzero_non_usdt_inventory": [
+      {
+        "asset": "USDC",
+        "free": "5000.00000000",
+        "locked": "0E-8",
+        "ownership": "HOUSE/UNALLOCATED_ASSETS",
+        "strategy_capital_effect": "excluded"
+      }
+    ]
+  },
+  "gates": {
+    "minimum_fixed_capital_2400": true,
+    "futures_flat": true,
+    "futures_orders_zero": true,
+    "spot_orders_zero": true,
+    "unselected_non_usdt_is_house": true
+  },
+  "secrets_in_output": false
+}

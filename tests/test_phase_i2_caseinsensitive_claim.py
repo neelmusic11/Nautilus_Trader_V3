@@ -19,10 +19,10 @@ def _src() -> str:
 
 def test_sdk_daemon_exclusion_is_case_insensitive():
     src = _src()
-    assert "lower(command) NOT IN ('recon_adopt', 'force_exit')" in src, \
+    assert "lower(command) NOT IN ('recon_adopt', 'force_exit', 'rebind_position_identity')" in src, \
         "SDK daemon claim must exclude force_exit/recon_adopt case-insensitively (I-2)"
     # Pre-fix case-sensitive form must be gone.
-    assert "AND command NOT IN ('recon_adopt', 'force_exit')" not in src
+    assert "AND command NOT IN ('recon_adopt', 'force_exit', 'rebind_position_identity')" not in src
 
 
 def test_inflight_dedup_is_case_insensitive():

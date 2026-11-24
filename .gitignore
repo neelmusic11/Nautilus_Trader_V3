@@ -114,3 +114,4 @@ data/
 # Per docs/DISTRIBUTION_MODEL.md: wheels are NEVER committed; they are
 # downloaded on demand from GitHub Releases or rebuilt locally.
 runner/wheelhouse/*/*.whl
+runner/wheelhouse/*/ntcore-build-materials.txt

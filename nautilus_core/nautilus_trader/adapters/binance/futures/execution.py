@@ -15,6 +15,8 @@
 
 import asyncio
 from asyncio import TaskGroup
+from datetime import UTC
+from datetime import datetime
 from decimal import Decimal
 
 import msgspec
@@ -25,8 +27,10 @@ from nautilus_trader.adapters.binance.common.enums import BinanceAccountType
 from nautilus_trader.adapters.binance.common.enums import BinanceEnvironment
 from nautilus_trader.adapters.binance.common.enums import BinanceErrorCode
 from nautilus_trader.adapters.binance.common.enums import BinanceExecutionType
+from nautilus_trader.adapters.binance.common.enums import BinanceFuturesPositionSide
 from nautilus_trader.adapters.binance.common.symbol import BinanceSymbol
 from nautilus_trader.adapters.binance.config import BinanceExecClientConfig
+from nautilus_trader.adapters.binance.execution import _CAPITAL_PG_BIGINT_MAX
 from nautilus_trader.adapters.binance.execution import BinanceCommonExecutionClient
 from nautilus_trader.adapters.binance.execution import _mark_reconciliation_reports_failed
 from nautilus_trader.adapters.binance.execution import _merge_reconciliation_report_health
@@ -67,13 +71,78 @@ from nautilus_trader.execution.messages import GenerateOrderStatusReport
 from nautilus_trader.execution.messages import GenerateOrderStatusReports
 from nautilus_trader.execution.messages import SubmitOrder
 from nautilus_trader.execution.reports import OrderStatusReport
+from nautilus_trader.execution.reports import PositionReadinessEnvelope
+from nautilus_trader.execution.reports import PositionReadinessHealth
+from nautilus_trader.execution.reports import PositionReadinessOutcome
+from nautilus_trader.execution.reports import PositionReadinessRequest
+from nautilus_trader.execution.reports import PositionReportProvenance
 from nautilus_trader.execution.reports import PositionStatusReport
+from nautilus_trader.model.enums import OrderSide
 from nautilus_trader.model.enums import OrderType
+from nautilus_trader.model.enums import PositionSide
 from nautilus_trader.model.enums import order_type_to_str
 from nautilus_trader.model.enums import time_in_force_to_str
 from nautilus_trader.model.identifiers import ClientOrderId
 from nautilus_trader.model.identifiers import InstrumentId
 from nautilus_trader.model.orders import Order
+
+
+_CAPITAL_ENTRY_FIELDS = frozenset(
+    {
+        "classification",
+        "request_id",
+        "reservation_id",
+        "approved_order_quantity",
+        "approved_reservation_requirement",
+        "owner_strategy_id",
+        "owner_instance_id",
+        "symbol",
+        "position_side",
+        "native_side",
+        "claim_id",
+        "lease_id",
+        "lease_generation",
+        "desired_leverage",
+        "desired_margin_type",
+        "recovery_required",
+        "signed_config_readback",
+    },
+)
+_CAPITAL_IDENTITY_FIELDS = (
+    "request_id",
+    "reservation_id",
+    "owner_strategy_id",
+    "owner_instance_id",
+    "symbol",
+    "position_side",
+    "native_side",
+    "claim_id",
+    "lease_id",
+)
+_SYMBOL_CONFIG_MAX_AGE_NS = 30_000_000_000
+_SIGNED_CONFIG_FUTURE_TOLERANCE_NS = 1_000_000_000
+_UTC_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_SIGNED_CONFIG_READBACK_FIELDS = frozenset(
+    {
+        "signed_readback_at",
+        "request_id",
+        "reservation_id",
+        "lease_id",
+        "lease_generation",
+        "owner_instance_id",
+        "symbol",
+        "desired_leverage",
+        "desired_margin_type",
+    },
+)
+
+
+def _datetime_to_epoch_ns(value: datetime) -> int:
+    delta = value - _UTC_EPOCH
+    return (
+        (delta.days * 86_400 + delta.seconds) * 1_000_000
+        + delta.microseconds
+    ) * 1_000
 
 
 class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
@@ -182,6 +251,8 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         # repeated REST calls on the hot submit path). Populated at connect and on
         # first-touch. Values are the enum `.value` string (e.g. "ISOLATED"/"CROSSED").
         self._symbol_margin_types: dict[str, str] = {}
+        self._symbol_leverages: dict[str, int] = {}
+        self._symbol_config_cached_at_ns: int | None = None
         # Symbols that could NOT be switched (open position/order → -4048, or a venue
         # rejection). Never retried on the submit path; they stay on their current type
         # until truly flat+orderless (operator-gated migration, G0-C).
@@ -222,7 +293,7 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
 
         await self._await_account_registered(log_registered=False)
 
-        if self._leverages:
+        if self._capital_reservation_mode != "enforce" and self._leverages:
             async with TaskGroup() as tg:
                 leverage_tasks = [
                     tg.create_task(self._futures_http_account.set_leverage(symbol, leverage))
@@ -237,15 +308,23 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         # loop or account-state update (the previous unguarded TaskGroup re-raised an
         # ExceptionGroup on the first -4048, freezing connect). These take precedence
         # over `futures_default_margin_type`.
-        if self._margin_types:
+        if self._capital_reservation_mode != "enforce" and self._margin_types:
             for symbol, type_ in self._margin_types.items():
                 await self._try_switch_margin_type(symbol, type_)
 
         # Initialize leverage for all symbols using symbolConfig endpoint
         # This ensures leverage is set correctly even for symbols without active positions
         account: MarginAccount = self.get_account()
+        if self._capital_reservation_mode == "enforce":
+            self._invalidate_symbol_config_cache()
         symbol_configs = await self._futures_http_account.query_futures_symbol_config()
+        self._cache_signed_symbol_configs(symbol_configs)
         for config in symbol_configs:
+            if config.leverage < 1:
+                # A freshly reset Binance demo account reports zero for symbols
+                # which do not yet have venue leverage configured. Zero is not a
+                # valid MarginAccount leverage; retain Nautilus's 1x default.
+                continue
             try:
                 instrument_id: InstrumentId = self._get_cached_instrument_id(config.symbol)
                 leverage = Decimal(config.leverage)
@@ -262,10 +341,31 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         # on their current type until flat (operator-gated migration, G0-C).
         await self._enforce_default_margin_type(symbol_configs)
 
+    def _cache_signed_symbol_configs(
+        self,
+        symbol_configs: list[BinanceFuturesSymbolConfig],
+    ) -> None:
+        if self._capital_reservation_mode == "enforce":
+            refreshed_margin_types = {
+                config.symbol: config.marginType.upper() for config in symbol_configs
+            }
+            refreshed_leverages = {config.symbol: config.leverage for config in symbol_configs}
+            self._symbol_margin_types, self._symbol_leverages = (
+                refreshed_margin_types,
+                refreshed_leverages,
+            )
+        else:
+            for config in symbol_configs:
+                self._symbol_margin_types[config.symbol] = config.marginType.upper()
+                self._symbol_leverages[config.symbol] = config.leverage
+        self._symbol_config_cached_at_ns = self._clock.timestamp_ns()
+
     async def _enforce_default_margin_type(
         self,
         symbol_configs: list[BinanceFuturesSymbolConfig],
     ) -> None:
+        if self._capital_reservation_mode == "enforce":
+            return
         desired = self._default_margin_type
         if desired is None:
             return
@@ -329,6 +429,12 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         H2), and left retryable otherwise (connect path — a transient blip should not
         permanently disable a symbol for the process).
         """
+        if self._capital_reservation_mode == "enforce":
+            self._log.warning(
+                f"Refusing core margin-type mutation for {symbol} in capital enforce mode",
+            )
+            return
+
         try:
             await asyncio.wait_for(
                 self._futures_http_account.set_margin_type(symbol, desired),
@@ -372,6 +478,8 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         await super()._submit_order(command)
 
     async def _ensure_default_margin_type_before_submit(self, order: Order) -> None:
+        if self._capital_reservation_mode == "enforce":
+            return
         desired = self._default_margin_type
         if desired is None:
             return
@@ -397,6 +505,259 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         # First-touch entry on an unknown/wrong symbol: one bounded, fully-guarded REST call
         # (cached so it never repeats). `_try_switch_margin_type` never raises here.
         await self._try_switch_margin_type(symbol, desired, cache_unable_on_error=True)
+
+    def _is_venue_enforced_capital_reduction(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+    ) -> bool:
+        return (
+            not self._is_dual_side_position
+            and position_side == BinanceFuturesPositionSide.BOTH
+            and self._use_reduce_only
+            and self._determine_reduce_only_str(order) == "True"
+        )
+
+    def _capital_reduction_group(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+        params: dict[str, object] | None,
+    ) -> tuple[tuple[str, str, PositionSide], Decimal] | None:
+        if position_side not in (
+            BinanceFuturesPositionSide.LONG,
+            BinanceFuturesPositionSide.SHORT,
+        ):
+            return None
+
+        accounting = params.get("accounting") if isinstance(params, dict) else None
+        classified_exit = (
+            isinstance(accounting, dict)
+            and accounting.get("classification") == "EXIT_REDUCE"
+        )
+        safety_exit = isinstance(order.tags, list) and "safety" in order.tags
+        if not classified_exit and not safety_exit:
+            return None
+
+        if position_side == BinanceFuturesPositionSide.LONG:
+            native_side = PositionSide.LONG
+            reducing_order_side = OrderSide.SELL
+        else:
+            native_side = PositionSide.SHORT
+            reducing_order_side = OrderSide.BUY
+        if order.side != reducing_order_side:
+            return None
+
+        positions = self._cache.positions_open(
+            instrument_id=order.instrument_id,
+            strategy_id=order.strategy_id,
+            side=native_side,
+        )
+        open_quantity = sum((Decimal(str(position.quantity)) for position in positions), Decimal(0))
+        outstanding = self._capital_reduction_outstanding(order, native_side)
+        if outstanding is None:
+            return None
+        key = (str(order.strategy_id), str(order.instrument_id), native_side)
+        return key, max(open_quantity - outstanding, Decimal(0))
+
+    def _capital_reduction_lock_key(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+        params: dict[str, object] | None,
+    ) -> tuple[str, str, PositionSide] | None:
+        if self._is_venue_enforced_capital_reduction(order, position_side):
+            return None
+        accounting = params.get("accounting") if isinstance(params, dict) else None
+        classified_exit = (
+            isinstance(accounting, dict)
+            and accounting.get("classification") == "EXIT_REDUCE"
+        )
+        safety_exit = isinstance(order.tags, list) and "safety" in order.tags
+        if not classified_exit and not safety_exit:
+            return None
+        if position_side == BinanceFuturesPositionSide.LONG and order.side == OrderSide.SELL:
+            native_side = PositionSide.LONG
+        elif position_side == BinanceFuturesPositionSide.SHORT and order.side == OrderSide.BUY:
+            native_side = PositionSide.SHORT
+        else:
+            return None
+        return str(order.strategy_id), str(order.instrument_id), native_side
+
+    def _cached_order_native_side(self, order: Order) -> PositionSide | None:
+        position_id = self._cache.position_id(order.client_order_id)
+        if position_id is None:
+            return None
+        try:
+            position_side = self._enum_parser.parse_position_id_to_binance_futures_position_side(
+                position_id,
+            )
+        except (TypeError, ValueError):
+            return None
+        if position_side == BinanceFuturesPositionSide.LONG:
+            return PositionSide.LONG
+        if position_side == BinanceFuturesPositionSide.SHORT:
+            return PositionSide.SHORT
+        return None
+
+    def _validate_capital_entry_identity(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+        accounting: dict[str, object],
+    ) -> tuple[str | None, str]:
+        identity_error = self._validate_capital_identity_fields(
+            accounting,
+            _CAPITAL_IDENTITY_FIELDS,
+        )
+        if identity_error:
+            return identity_error, ""
+        if accounting["recovery_required"] is not False:
+            return "CAPITAL_RESERVATION_RECOVERY_REQUIRED", ""
+        if accounting["owner_strategy_id"] != str(order.strategy_id):
+            return "CAPITAL_RESERVATION_OWNER_STRATEGY_MISMATCH", ""
+
+        symbol = str(BinanceSymbol(order.instrument_id.symbol.value))
+        if accounting["symbol"] != symbol:
+            return "CAPITAL_RESERVATION_SYMBOL_MISMATCH", ""
+        if accounting["position_side"] != getattr(position_side, "value", None):
+            return "CAPITAL_RESERVATION_POSITION_SIDE_MISMATCH", ""
+        expected_native_side = "BUY" if order.side == OrderSide.BUY else "SELL"
+        if accounting["native_side"] != expected_native_side:
+            return "CAPITAL_RESERVATION_NATIVE_SIDE_MISMATCH", ""
+        if (
+            position_side == BinanceFuturesPositionSide.LONG
+            and order.side != OrderSide.BUY
+        ) or (
+            position_side == BinanceFuturesPositionSide.SHORT
+            and order.side != OrderSide.SELL
+        ):
+            return "CAPITAL_RESERVATION_NATIVE_SIDE_MISMATCH", ""
+        return None, symbol
+
+    def _validate_capital_entry_amounts(
+        self,
+        order: Order,
+        accounting: dict[str, object],
+    ) -> str | None:
+        approved_quantity = self._capital_decimal(accounting["approved_order_quantity"])
+        if approved_quantity is None or approved_quantity != Decimal(str(order.quantity)):
+            return "CAPITAL_RESERVATION_ORDER_QUANTITY_MISMATCH"
+        if self._capital_decimal(accounting["approved_reservation_requirement"]) is None:
+            return "CAPITAL_RESERVATION_INVALID_RESERVATION_REQUIREMENT"
+
+        generation = accounting["lease_generation"]
+        if (
+            isinstance(generation, bool)
+            or not isinstance(generation, int)
+            or not 1 <= generation <= _CAPITAL_PG_BIGINT_MAX
+        ):
+            return "CAPITAL_RESERVATION_INVALID_LEASE_GENERATION"
+        desired_leverage = accounting["desired_leverage"]
+        if (
+            isinstance(desired_leverage, bool)
+            or not isinstance(desired_leverage, int)
+            or desired_leverage < 1
+        ):
+            return "CAPITAL_RESERVATION_INVALID_LEVERAGE"
+        if accounting["desired_margin_type"] not in ("CROSSED", "ISOLATED"):
+            return "CAPITAL_RESERVATION_INVALID_MARGIN_TYPE"
+        return None
+
+    def _validate_capital_entry_config(
+        self,
+        symbol: str,
+        accounting: dict[str, object],
+    ) -> str | None:
+        readback = accounting["signed_config_readback"]
+        if not isinstance(readback, dict) or set(readback) != _SIGNED_CONFIG_READBACK_FIELDS:
+            return "CAPITAL_RESERVATION_SIGNED_READBACK_STRUCTURE"
+        for field in (
+            "request_id",
+            "reservation_id",
+            "lease_id",
+            "lease_generation",
+            "owner_instance_id",
+            "symbol",
+            "desired_leverage",
+            "desired_margin_type",
+        ):
+            if readback[field] != accounting[field]:
+                return "CAPITAL_RESERVATION_READBACK_BINDING_MISMATCH"
+
+        raw_readback_at = readback["signed_readback_at"]
+        if not isinstance(raw_readback_at, str):
+            return "CAPITAL_RESERVATION_INVALID_SIGNED_READBACK"
+        try:
+            readback_at = datetime.strptime(
+                raw_readback_at,
+                "%Y-%m-%dT%H:%M:%S.%fZ",
+            ).replace(tzinfo=UTC)
+        except ValueError:
+            return "CAPITAL_RESERVATION_INVALID_SIGNED_READBACK"
+        if (
+            readback_at.isoformat(timespec="microseconds").replace("+00:00", "Z")
+            != raw_readback_at
+        ):
+            return "CAPITAL_RESERVATION_INVALID_SIGNED_READBACK"
+
+        now_ns = self._clock.timestamp_ns()
+        readback_at_ns = _datetime_to_epoch_ns(readback_at)
+        readback_age_ns = now_ns - readback_at_ns
+        if readback_age_ns > _SYMBOL_CONFIG_MAX_AGE_NS:
+            return "CAPITAL_RESERVATION_SIGNED_READBACK_STALE"
+        if readback_age_ns < -_SIGNED_CONFIG_FUTURE_TOLERANCE_NS:
+            return "CAPITAL_RESERVATION_SIGNED_READBACK_FUTURE"
+
+        cached_leverage = self._symbol_leverages.get(symbol)
+        cached_margin_type = self._symbol_margin_types.get(symbol)
+        cached_at_ns = self._symbol_config_cached_at_ns
+        if (
+            cached_at_ns is not None
+            and -1_000_000_000
+            <= now_ns - cached_at_ns
+            <= _SYMBOL_CONFIG_MAX_AGE_NS
+            and cached_at_ns >= readback_at_ns
+            and (
+                cached_leverage != accounting["desired_leverage"]
+                or cached_margin_type != accounting["desired_margin_type"]
+            )
+        ):
+            return "CAPITAL_RESERVATION_NEWER_CONFIG_MISMATCH"
+        return None
+
+    def _validate_capital_reservation_order(
+        self,
+        order: Order,
+        position_side: BinanceFuturesPositionSide | None,
+        params: dict[str, object] | None,
+    ) -> str | None:
+        if self._is_proven_capital_reduction(order, position_side, params):
+            return None
+
+        accounting = params.get("accounting") if isinstance(params, dict) else None
+        if not isinstance(accounting, dict):
+            return "CAPITAL_RESERVATION_UNCLASSIFIED_ORDER"
+        if accounting.get("classification") != "ENTRY_INCREASE":
+            return "CAPITAL_RESERVATION_UNCLASSIFIED_ORDER"
+
+        missing = _CAPITAL_ENTRY_FIELDS.difference(accounting)
+        if missing:
+            return f"CAPITAL_RESERVATION_MISSING_{sorted(missing)[0].upper()}"
+        unexpected = set(accounting).difference(_CAPITAL_ENTRY_FIELDS)
+        if unexpected:
+            return "CAPITAL_RESERVATION_ENVELOPE_STRUCTURE"
+        identity_error, symbol = self._validate_capital_entry_identity(
+            order,
+            position_side,
+            accounting,
+        )
+        if identity_error:
+            return identity_error
+        amounts_error = self._validate_capital_entry_amounts(order, accounting)
+        if amounts_error:
+            return amounts_error
+        return self._validate_capital_entry_config(symbol, accounting)
 
     async def _init_dual_side_position(self) -> None:
         binance_futures_dual_side_position: BinanceFuturesDualSidePosition = (
@@ -432,6 +793,55 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
             self._log.debug(f"Received {report}")
             reports.append(report)
         return reports
+
+    async def generate_position_readiness(
+        self,
+        request: PositionReadinessRequest,
+    ) -> PositionReadinessEnvelope:
+        """Return only native Futures reports with a freshly verified position mode."""
+        if request.client_id != self.id:
+            raise ValueError("Position readiness request client did not match this client")
+        if request.account_id != self.account_id:
+            raise ValueError("Position readiness request account did not match this client")
+
+        try:
+            mode_response = await self._futures_http_account.query_futures_hedge_mode()
+            mode_timestamp_ns = self._clock.timestamp_ns()
+            symbol = request.instrument_id.symbol.value
+            reports = await self._get_binance_position_status_reports(symbol)
+        except Exception as exc:
+            self._log.exception("Position readiness adapter request failed", exc)
+            return PositionReadinessEnvelope(
+                request=request,
+                outcome=PositionReadinessOutcome.FAILED,
+                health=PositionReadinessHealth.DEGRADED,
+                position_mode="UNKNOWN",
+                mode_source_timestamp_ns=None,
+                mode_source_generation=None,
+                completed_at_ns=self._clock.timestamp_ns(),
+                detail="position_readiness_adapter_failed",
+            )
+
+        position_mode = "HEDGING" if mode_response.dualSidePosition else "ONE_WAY"
+        common = {
+            "request": request,
+            "health": PositionReadinessHealth.HEALTHY,
+            "position_mode": position_mode,
+            "mode_source_timestamp_ns": mode_timestamp_ns,
+            "mode_source_generation": request.generation,
+            "completed_at_ns": self._clock.timestamp_ns(),
+        }
+        if not reports:
+            return PositionReadinessEnvelope(
+                outcome=PositionReadinessOutcome.COMPLETE_EMPTY,
+                **common,
+            )
+        return PositionReadinessEnvelope(
+            outcome=PositionReadinessOutcome.COMPLETE,
+            raw_reports=tuple(reports),
+            report_provenance=(PositionReportProvenance.NATIVE,) * len(reports),
+            **common,
+        )
 
     async def _get_binance_active_position_symbols(
         self,
@@ -858,7 +1268,13 @@ class BinanceFuturesExecutionClient(BinanceCommonExecutionClient):
         self._log.warning("MARGIN CALL received")  # Implement
 
     def _handle_account_config_update(self, raw: bytes) -> None:
+        if self._capital_reservation_mode == "enforce":
+            self._invalidate_symbol_config_cache()
         self._log.info("Account config updated", LogColor.BLUE)  # Implement
+
+    def _invalidate_symbol_config_cache(self) -> None:
+        self._symbol_margin_types, self._symbol_leverages = {}, {}
+        self._symbol_config_cached_at_ns = None
 
     def _handle_listen_key_expired(self, raw: bytes) -> None:
         self._log.warning("Listen key expired")

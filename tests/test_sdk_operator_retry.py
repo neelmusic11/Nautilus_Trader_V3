@@ -60,6 +60,10 @@ def test_default_resubmit_order_records_operator_retry_as_managed_trade(monkeypa
         display_name="S11 ns4dca",
         version="3.1.2",
         venue="BINANCE",
+        runtime_account_id="BINANCE-SPOT-master",
+        runtime_declared_position_mode="NETTING",
+        runtime_position_mode_source="runner_config",
+        runtime_nt_strategy_id="S11",
     )
     actor = _Actor()
     client._actor = actor
@@ -97,12 +101,61 @@ def test_default_resubmit_order_records_operator_retry_as_managed_trade(monkeypa
         "nt_position_id": str(submit_kwargs["position_id"]),
         "reason": "operator_retry",
         "opening_order_id": "CID-OP-1",
+        "account_id": "BINANCE-SPOT-master",
+        "declared_position_mode": "NETTING",
+        "position_mode_source": "runner_config",
+        "instrument_id": "LDOUSDT.BINANCE",
+        "nt_strategy_id": "S11",
     }]
     assert actor.events == ["report_open_trade", "submit_order"]
 
 
+def test_report_open_trade_forwards_complete_identity_tuple(monkeypatch):
+    client = NautilusUIClient(
+        strategy_id="s8_elliotv5ho_5m_binance_nt",
+        display_name="S8",
+        version="1",
+        venue="BINANCE",
+    )
+    captured = []
+    client._pg_writer = SimpleNamespace(
+        connected=True,
+        log_trade_open=lambda **kwargs: captured.append(kwargs) or 42,
+    )
+    monkeypatch.setattr(client, "log", lambda *args, **kwargs: None)
+    monkeypatch.setattr(client, "_queue_notification", lambda *args, **kwargs: None)
+
+    trade_id = client.report_open_trade(
+        symbol="ETHUSDT-PERP",
+        direction="long",
+        entry_price=2500.0,
+        amount=1.25,
+        nt_position_id="ElliotV5HO_NT-S8-ETH-LONG",
+        opening_order_id="O-20261012-120000-NT-S8-1",
+        account_id="BINANCE-001",
+        declared_position_mode="HEDGING",
+        position_mode_source="runner_config",
+        instrument_id="ETHUSDT-PERP.BINANCE",
+        nt_strategy_id="ElliotV5HO_NT-S8",
+    )
+
+    assert trade_id == 42
+    assert captured[0]["account_id"] == "BINANCE-001"
+    assert captured[0]["declared_position_mode"] == "HEDGING"
+    assert captured[0]["position_mode_source"] == "runner_config"
+    assert captured[0]["instrument_id"] == "ETHUSDT-PERP.BINANCE"
+    assert captured[0]["nt_strategy_id"] == "ElliotV5HO_NT-S8"
+
+
 def test_default_resubmit_order_refuses_unmanaged_retry_when_pg_write_fails(monkeypatch):
-    client = NautilusUIClient(strategy_id="S11", display_name="S11 ns4dca")
+    client = NautilusUIClient(
+        strategy_id="S11",
+        display_name="S11 ns4dca",
+        runtime_account_id="BINANCE-SPOT-master",
+        runtime_declared_position_mode="NETTING",
+        runtime_position_mode_source="runner_config",
+        runtime_nt_strategy_id="S11",
+    )
     actor = _Actor()
     client._actor = actor
     monkeypatch.setattr(client, "log", lambda *args, **kwargs: None)
@@ -116,6 +169,61 @@ def test_default_resubmit_order_refuses_unmanaged_retry_when_pg_write_fails(monk
             "order_type": "market",
         })
 
+    assert actor.submitted == []
+
+
+def test_default_resubmit_order_refuses_missing_runtime_identity_context(monkeypatch):
+    client = NautilusUIClient(strategy_id="S11", display_name="S11 ns4dca")
+    actor = _Actor()
+    client._actor = actor
+    monkeypatch.setattr(client, "log", lambda *args, **kwargs: None)
+    recorded = []
+    monkeypatch.setattr(
+        client,
+        "report_open_trade",
+        lambda **kwargs: recorded.append(kwargs) or 42,
+    )
+
+    with pytest.raises(RuntimeError, match="complete runtime identity context"):
+        client._default_resubmit_order({
+            "symbol": "LDOUSDT",
+            "side": "buy",
+            "qty": 1500,
+            "order_type": "market",
+        })
+
+    assert recorded == []
+    assert actor.submitted == []
+
+
+def test_default_resubmit_order_refuses_noncanonical_mode_source(monkeypatch):
+    client = NautilusUIClient(
+        strategy_id="S11",
+        display_name="S11 ns4dca",
+        runtime_account_id="BINANCE-SPOT-master",
+        runtime_declared_position_mode="NETTING",
+        runtime_position_mode_source="verified",
+        runtime_nt_strategy_id="S11",
+    )
+    actor = _Actor()
+    client._actor = actor
+    monkeypatch.setattr(client, "log", lambda *args, **kwargs: None)
+    recorded = []
+    monkeypatch.setattr(
+        client,
+        "report_open_trade",
+        lambda **kwargs: recorded.append(kwargs) or 42,
+    )
+
+    with pytest.raises(RuntimeError, match="complete runtime identity context"):
+        client._default_resubmit_order({
+            "symbol": "LDOUSDT",
+            "side": "buy",
+            "qty": 1500,
+            "order_type": "market",
+        })
+
+    assert recorded == []
     assert actor.submitted == []
 
 

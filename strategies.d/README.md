@@ -132,6 +132,25 @@ No Dockerfile, no extra secrets, no env vars. See
 for the full pattern (3 kinds, troubleshooting links, legacy `read_pg_dsn()`
 wrapper notes).
 
+### Identity-repair executor capability
+
+The executor credential is an explicit opt-in for audited Binance Futures overlays only.
+Do not mount it into Spot, multi-client, other-broker, or readiness-disabled strategies. For an
+admitted Futures overlay, add both:
+
+```yaml
+environment:
+  IDENTITY_REPAIR_EXECUTOR_DSN_FILE: /run/secrets/pg_identity_repair_executor_dsn
+secrets:
+  - pg_identity_repair_executor_dsn
+```
+
+The top-level secret must already be provisioned by
+`scripts/provision-db-credentials.sh --apply`. The bridge must fail closed when the secret or
+the exact Core readiness capability is unavailable; never substitute `trading_ops_dsn` or the
+manager intent credential. Mounting the secret grants capability only—it does not enable
+automatic enqueue, which remains database-controlled and default-off.
+
 ### Adding a new ops container (not a strategy)
 
 Strategy overlays only need this README. If you're adding a **new ops

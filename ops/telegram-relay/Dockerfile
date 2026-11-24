@@ -3,11 +3,12 @@ FROM python:3.12-slim-bookworm@sha256:76d4b7b6305788c6b4c6a19d6a22a3921bf802e9af
 WORKDIR /app
 
 # Install dependencies in a separate layer for caching
-COPY requirements.txt .
+COPY ops/telegram-relay/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy relay source
-COPY *.py ./
+COPY ops/telegram-relay/*.py ./
+COPY nui /app/nui
 
 # Run as non-root. Docker API access is via DOCKER_HOST=tcp://docker-socket-proxy:2375
 # (Strict mode read-only proxy — no socket mount in this container).
