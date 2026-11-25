@@ -2759,6 +2759,7 @@ function HealthPage({onAction}){
   const recoveryOp = recoveryStore.activeOp;
   const recoveryBusy = recoveryOp && (recoveryOp.status === "queued" || recoveryOp.status === "running");
   const recoveryStatusCls = (st) => st === "completed" ? "pos" : st === "partial_failed" ? "warn" : st === "failed" ? "neg" : "info";
+  const rateRows = (re && re.rateUtilization) || [];
   const recoveryRun = (opts) => onAction(Object.assign({}, opts, {
     effects: opts.effects || ["Backend validates the fixed action id", "Mutating actions take a Redis lease", "Status and sanitized logs stay visible below"],
   }));
@@ -2897,6 +2898,37 @@ function HealthPage({onAction}){
         )}
       </div>
     )}
+
+    <div className="sect">Risk engine · rate utilization</div>
+    <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto"}}>
+      <table className="row-tbl">
+        <thead><tr>
+          <th>Strategy</th><th>Limiter</th><th className="r">Submit queue</th><th className="r">Modify queue</th><th>Safety backlog</th><th>Safety lane</th>
+        </tr></thead>
+        <tbody>
+          {rateRows.map((row,i)=>{
+            const submit = row.submit || {};
+            const modify = row.modify || {};
+            const safety = row.safety_backlog || {};
+            const limiting = !!(submit.is_limiting || modify.is_limiting);
+            const backlogTxt = safety.max_threshold != null
+              ? ((safety.warning_threshold ?? "—")+" / "+(safety.critical_threshold ?? "—")+" / "+safety.max_threshold)
+              : "—";
+            return (
+              <tr key={row.strategy_id || i}>
+                <td className="mono" style={{fontWeight:500}}>{row.strat || row.strategy_id}</td>
+                <td><span className={"chip "+(limiting?"warn":"pos")} style={{fontSize:10}}>{limiting ? "LIMITING" : "READY"}</span></td>
+                <td className="r mono">{submit.qsize ?? "—"}<span className="dim" style={{fontSize:11}}> / {submit.limit ?? "—"}</span></td>
+                <td className="r mono">{modify.qsize ?? "—"}<span className="dim" style={{fontSize:11}}> / {modify.limit ?? "—"}</span></td>
+                <td className="mono dim" style={{fontSize:11}}>{backlogTxt}</td>
+                <td className="mono dim" style={{fontSize:11}}>{row.max_order_submit_safety_rate || "—"}</td>
+              </tr>
+            );
+          })}
+          {rateRows.length===0 && <tr><td colSpan="6" style={{padding:22,textAlign:"center",color:"var(--text-3)"}}>No RiskEngine rate utilization telemetry has been published yet.</td></tr>}
+        </tbody>
+      </table>
+    </div>
 
     <div className="sect">Risk engine · per-strategy limits</div>
     <div style={{border:"1px solid var(--line)",background:"var(--bg-2)",overflow:"auto"}}>
