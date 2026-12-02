@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 import os
 import subprocess
 from pathlib import Path
@@ -85,6 +86,15 @@ def _render_compose() -> dict:
     rendered = yaml.safe_load(result.stdout)
     assert isinstance(rendered, dict)
     return rendered
+
+
+def _rendered_capability_surface(rendered: dict) -> str:
+    portable = deepcopy(rendered)
+    for service in portable.get("services", {}).values():
+        for mount in service.get("volumes", []):
+            if mount.get("type") == "bind":
+                mount["source"] = "<repository-bind-source>"
+    return yaml.safe_dump(portable).lower()
 
 
 def _m2a_route_step() -> dict:
@@ -289,7 +299,7 @@ def test_resolved_compose_is_project_scoped_and_has_no_execution_capability():
         "name": f"{PROJECT_NAME}_schema-data"
     }
 
-    serialized = yaml.safe_dump(rendered).lower()
+    serialized = _rendered_capability_surface(rendered)
     for forbidden in (
         "binance",
         "credential",
@@ -302,6 +312,27 @@ def test_resolved_compose_is_project_scoped_and_has_no_execution_capability():
         "alembic/versions",
     ):
         assert forbidden not in serialized
+
+
+def test_capability_scan_ignores_only_environment_specific_bind_sources():
+    rendered = {
+        "services": {
+            "v3-schema-validation": {
+                "profiles": ["validation"],
+                "volumes": [
+                    {
+                        "type": "bind",
+                        "source": "/home/runner/work/project/postgres/init",
+                        "target": "/docker-entrypoint-initdb.d",
+                    }
+                ],
+            }
+        }
+    }
+
+    assert "runner" not in _rendered_capability_surface(rendered)
+    rendered["services"]["v3-schema-validation"]["profiles"] = ["runner"]
+    assert "runner" in _rendered_capability_surface(rendered)
 
 
 def test_ci_does_not_route_later_v4_wildcard_branch_as_m2a():

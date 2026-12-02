@@ -269,7 +269,7 @@ sources:
       - path: tests/test_build_provenance.py
         sha256: 5817242a9916f01e8c9fd06dc28d161acdbe9dba994bdeeae39461609b53d48d
       - path: tests/v4/test_compose_safety.py
-        sha256: 88ad5b710c460109d8ff1105fa4a311fb866d0d3f6f781ccdbbdc5e418ca9b3a
+        sha256: 4ad55dbd1108e1d6eb77ea87252e833deaf33fe0fde738e08bf356d985c9a04c
       - path: tests/v4/test_nautilus_patch_audit.py
         sha256: 162fb6abc9ba4962782fcb3655609fb785229a91ab8302336de26632f7edb357
       - path: tests/v4/test_source_lock.py
