@@ -247,11 +247,11 @@ sources:
       - path: AGENT_MEMORY.md
         sha256: 693f1ff8a2dba34ef391611438ac8a683445cb71e0945aaffa43866abc332d14
       - path: CHANGELOG.md
-        sha256: 6369ab8cb4e80a0a02e18f2bcd9c5ddf6dd694cb00291a5fd60998ebb32ab070
+        sha256: 831885a13a96d8b43cd2b2e6d8a358a35366e523f73f093c5418f0e68ec0aded
       - path: README.md
         sha256: c3564ff7610a4e08871f197dcc3281e805de07bff8ff8dbdcaf5509ded393505
       - path: SESSION_MEMORY.md
-        sha256: 64c4cf7fce914da8a8a3dff0f4e8a99dc01152ae906d0f2d59941d8cb6a2c052
+        sha256: 8ba5f171a0cfc23f0839e26e5a79f604eb5c1939b0766a34333de11c60c72480
       - path: deploy/v4/compose.dev.yml
         sha256: efb8d9ea7190d7548b0bb4d38c1966e4fd1442bd704902849fbcc973fcece8fd
       - path: deploy/v4/env/validation.env

@@ -26,7 +26,7 @@ or repository-setting actions.
   gaps, disk gates, protected-checkout fingerprints, and the next approval
   boundary without modifying the planning workspace or existing runtimes.
 
-### Implemented locally within M2A
+### Implemented within M2A
 
 - Added a canonical, development-only fleet lock and fail-closed verifier. The
   lock binds the exact platform development overlay, S1 V1C strategy identity,
@@ -46,13 +46,19 @@ or repository-setting actions.
 - Added CI-portable validation of the checked-in canonical fleet lock and exact
   patch-register binding. The prompt-exact independent re-review reported no
   findings and `READY` after reproducing the 115-test combined gate.
+- Fixed the only exact-SHA CI defect: Compose-generated host bind paths under
+  `/home/runner` no longer create a false execution-capability match, while
+  every service, profile, image, command, environment, target, and structural
+  safety check remains enforced. The code-bearing 116-test gate and all four
+  required GitHub Actions jobs then passed at `d598b9dc...`.
 
 ### Verification remaining before M2A completion
 
-- Scoped commits, explicit branch push, and successful exact-SHA GitHub Actions
-  verification remain required. No PR, merge, release, deployment, image
-  build/publication, or repository-setting change is authorized by this
-  milestone.
+- The code-bearing commits, explicit branch push, and exact-SHA GitHub Actions
+  verification are complete. The evidence-only handoff commit, explicit
+  fast-forward push, and required jobs on its exact SHA remain. No PR, merge,
+  release, deployment, image build/publication, or repository-setting change
+  is authorized by this milestone.
 
 ## [Unreleased] — Live PnL Display Hotfix (2026-07-22)
 
