@@ -1,0 +1,354 @@
+# NT V4 — Implementation and Operations Guide
+
+**Status:** proposed workflow; discovery/design only  
+**Canonical design:** `NT_V4_V3_MODERNISATION_PLAN.md` in this planning workspace  
+**Implementation authority:** none until the user approves an exact task range
+
+This guide consolidates the intended user/developer/operator workflow. It contains no live credentials and does not authorize service, database, account or exchange actions. Commands marked **proposed** do not exist until their implementation task is approved and completed.
+
+## 1. Operating principles
+
+These are the proposed V4 operating contract. Account exclusivity, S11 Spot, user-only treasury, REDUCING/HALTED gating and quiescent cutover are previously approved design inputs; the exact launch fleet/host and all implementation remain subject to the plan's section 18 decisions.
+
+1. NautilusTrader is the sole execution engine and internal order/position authority.
+2. One strategy/LiveNode has one exclusive account/subaccount and credential set.
+3. The manager owns desired lifecycle and durable commands; it does not trade directly.
+4. The signed observer and journal own financial evidence/calculation; the UI is projection only.
+5. Missing/incomplete external evidence is unknown, never flat/zero/absent.
+6. Reconciliation readiness does not resume a strategy. Only persisted desired state plus all risk/authority gates can do so.
+7. V3 and V4 never have concurrent execution authority for the same account scope.
+
+## 2. Session start and handoff
+
+At every new session:
+
+1. read repository `AGENTS.md` plus `AGENT_MEMORY.md` and `SESSION_MEMORY.md` **if approved M2A has created them**; until then use the approved planning-workspace record and do not create repository memory files implicitly;
+2. run read-only `git status --short --branch`, `git log -5 --oneline --decorate`, remote-ref verification and `git worktree list`;
+3. compare recorded platform/strategy/fleet-lock commits to current refs;
+4. recover the exact approved task range and exclusions;
+5. revalidate findings only in affected files changed since the recorded baseline;
+6. stop if the worktree is not the approved isolated V4 worktree or unrelated changes overlap.
+
+Update session memory at meaningful milestones with exact files, commands/results, blockers, branch/commit and next approval. Agent memory contains durable constraints/decisions and links, not the full report.
+
+## 3. Environment classes
+
+| Environment | Data/credentials | Permitted purpose | Trading authority |
+|---|---|---|---|
+| unit/source | mocks, temporary files/SQLite | fast contracts, calculations, static provenance | none; network denied |
+| disposable integration | unique temporary Postgres/Redis/catalog | migrations, replay, crash/restart, API integration | none; no exchange credentials |
+| simulation/backtest | historical/synthetic data | strategy signal/sizing/risk/accounting parity | none |
+| Binance demo/paper | dedicated non-production account and keys | adapter/reconciliation/rate/operational qualification | separate explicit non-live task approval |
+| production | unique live account/subaccount keys | approved release only | explicit per-account cutover authorization |
+
+Never reuse production volumes, DSNs, secret files, account keys or host paths in the first three classes.
+
+## 4. Source and build provenance
+
+The fleet lock (**proposed** `config/v4/fleet.lock.yaml`) binds:
+
+- platform remote/commit/tree;
+- strategy remote/commit/tree;
+- Nautilus upstream tag/commit and exact project patchset hash;
+- Python/Rust/frontend lock hashes;
+- migration head/schema compatibility range;
+- image name/digest/SBOM/attestation;
+- configuration/deployment revision hashes;
+- strategy/account binding IDs without secrets.
+
+The verifier must fail on a dirty/unexpected source, missing patch, mutable tag, untracked runtime code, config drift or migration mismatch. Build metadata is exposed read-only through the manager and included in release evidence.
+
+Trust contract:
+
+- parse YAML with duplicate-key/alias rejection and hash/sign RFC 8785 canonical JSON;
+- verify normalized remote URL, commit and tree object, exact executable/config hashes and patchset—not merely a local branch/tag name;
+- deny tracked/untracked dirt under runtime paths; an explicit development allow-list makes the manifest release-ineligible;
+- verify OCI `sha256:` digest, SBOM predicate/digest and allow-listed attestation signer in release mode; `not_built` is development-only;
+- lock updates require the designated deployer plus repository-required reviewer. Until protected-branch/signature/attestation identities are configured and proven, a lock is development evidence only;
+- stable exits are `0` pass, `2` schema/canonicalization, `3` source/remote/dirt, `4` core patch, `5` config/migration, `6` image/SBOM/attestation, and `7` unavailable evidence/I/O; no secret values appear in output.
+
+Distribution boundary:
+
+- Git contains source, Docker/Compose, schema/migration, dependency locks, tests, installer code and non-secret examples—not wheels, image archives, databases, runtime data, caches, logs or secrets;
+- GitHub Releases contain the exact compiled wheels, signed `release-manifest.json`, checksums, SPDX SBOMs, online bundle and optional split offline bundle;
+- GHCR contains `nt-v4-*` runtime images; release/deployment uses `image@sha256:<digest>` only;
+- the runner image bakes the exact patched wheel, platform SDK and locked strategy tree/configs. Production has no `${STRATEGIES_DIR}`, SDK or other product-source bind mount;
+- one release manifest binds platform commit/tree, strategy commit/tree/files/variant, upstream+patchset, wheel, images, Compose/config/schema, installer, CI evidence and rollback predecessor.
+
+Cross-repository build context is assembled only in the release job. Proposed `scripts/v4/assemble-release-context.py` verifies both full commits/trees, runs `git archive` against explicit reviewed runtime allow-lists, rejects dirt/untracked files/symlink escapes/path collisions/unexpected files, produces a sorted SHA-256 inventory, and stages only the declared strategy, `nui/sdk`, required `ops/instrument_provider` client and release Docker/deployment inputs below `$RUNNER_TEMP/ntv4-release-context/<source-hash>`. That context hash is recorded in the manifest and image labels. No working-tree copy, submodule, floating branch, host source mount or generated context is committed.
+
+The proposed compiled-wheel identity is `1.224.0+ntv4.p<12-hex-patchset>` with the full patchset SHA-256 in the manifest. The V4 product uses SemVer tags `v4.0.0-alpha.N`, `v4.0.0-rc.N` and `v4.0.0`; Nautilus package version and NT V4 product version are intentionally separate.
+
+## 5. Development workflow
+
+For each approved task:
+
+1. focused discovery against the current baseline and relevant candidate branches;
+2. minimal implementation through existing seams;
+3. focused tests, including negative/adversarial cases;
+4. independent code/reuse/financial review;
+5. verification in the target non-production environment;
+6. docs, memory, changelog and handoff;
+7. scoped commit/push only under the approved Git workflow.
+
+Do not broaden test or refactor scope without a concrete regression risk. A pre-existing failure is recorded; a failure introduced by the task is fixed before dependent work. Placeholder code, syntax checks or an unconnected UI cannot complete a task.
+
+For M2A Compose validation, the approved implementation must use a checked-in non-secret validation env file, fixed isolated project namespace, internal no-egress network and validation-only services/volumes. The resolved config and tests must reject runners/observers, exchange/key/secret mounts or values, production host paths, Docker socket, external/persistent volumes and any non-internal network. M2A may exercise existing V3 migrations only in isolated disposable storage; it creates no V4 DDL/Alembic revision.
+
+Git branch lifecycle after the exact task is authorized:
+
+1. fetch and verify remote `main` without switching any existing checkout;
+2. create one isolated `/home/neelesh/Workspace/nt-v4-development/<task>` worktree on `codex/nt-v4-<task>` from the full verified base SHA;
+3. record platform base/tree, strategy source/tree, branch owner, plan hash and disk state in `SESSION_MEMORY.md`;
+4. agents work only in disjoint assigned files; the coordinator is the only Git writer;
+5. stage exact paths, inspect cached diff/secrets, run focused checks and make signed/scoped commits with `V4-Task`, `Platform-Base`, `Strategy-Source`, and `Plan-SHA256` trailers;
+6. before push, fetch/review remote-main drift and merge it without rebasing or rewriting; rerun affected tests/review;
+7. push the explicit task ref, then accept only CI whose `headSha` equals the pushed full SHA;
+8. create a draft PR only under separately approved PR authority; require current checks, independent review and resolved conversations; use a merge commit for the controlled migration line;
+9. verify remote `main` after an approved merge; update the fleet lock/change ledger; delete only the merged task branch after the remote/main evidence is recorded.
+
+When a change spans both repositories, synchronization is deliberately one-way and serial:
+
+1. implement and merge the strategy change first through its own protected task branch/PR;
+2. record the resulting strategy full commit, tree and selected runtime file hashes;
+3. open a separate platform task branch that changes the fleet/release lock to exactly those values;
+4. platform CI fetches that immutable strategy commit with a short-lived read-only GitHub App token, verifies its tree/file hashes, and never follows strategy `main`;
+5. merge the platform PR only after the exact cross-repository contract passes; a later strategy `main` advance has no effect until another explicit lock-update PR;
+6. release only from the protected platform commit containing that lock. A platform rollback selects a previously supported manifest/lock; it never rewrites either repository or silently floats the strategy revision.
+
+If the platform-side contract must land before strategy implementation, use a disabled schema/fixture contract with no runtime selection, then follow the same strategy-first lock update. Do not create mutually dependent unmerged branches. V3 fixes land on `maintenance/v3` first when V3 is the operational owner, followed by a separately reviewed V4 port with `V3-Source-Commit: <full-sha>`; they are never copied through an untracked directory.
+
+Never use `git add .`, `git add -A`, direct `main` pushes, broad `git push --tags`, amend/rebase/reset/filter on shared history, tag movement or any force push. `maintenance/v3` receives V3-only fixes after V4 reaches `main`; every applicable fix gets a separate traceable V4 forward-port PR.
+
+For a new developer workstation, clone the platform repository, verify its fleet lock, then clone `Nautilus_Strategies` at the lock's full commit into a sibling read-only source directory and verify the recorded tree/file hashes. Do not use a floating strategy `main`, copy strategy files into the platform repo, or deploy from these checkouts. Production installs consume Release/GHCR artifacts only.
+
+## 6. Strategy onboarding
+
+The strategy package supplies a versioned declaration for exact executable class/path and config path/hash, strategy ID/variant, product/OMS, instrument or selector, subscriptions, warm-up, data health, helper dependencies, risk limits, native execution client, message-bus/Actor/lifecycle-command transport, state/cache persistence topology and permitted runtime changes.
+
+Onboarding gate:
+
+- schema/config validation;
+- account/product/mode and immutable binding validation;
+- instrument precision/limits/mapping validation;
+- historical coverage/gap/integrity validation;
+- native registration and subscription validation;
+- golden signal/sizing/exit/protection tests;
+- simulation and, later, separately approved demo/paper evidence;
+- restart/reconciliation/operator-pause preservation;
+- accounting event-to-metric tie and export parity.
+
+S1 V1C was selected on 2026-12-02. S1 implementation remains blocked until the fleet lock binds its exact executable/config and it uses the modern durable command lifecycle without changing V1C's signals, sizing, leverage or exits.
+
+## 7. Exchange onboarding
+
+An exchange is added through a supported Nautilus adapter plus the common binding/evidence/accounting/recovery contracts. Qualification records credentials permissions, environment/account identity, products/instruments, OMS/position/margin modes, precision/order constraints, market/execution data, reconciliation/report coverage, pagination/history limits, rate limits and health semantics.
+
+Custom integration is permitted only for a demonstrated native gap and must not bypass RiskEngine/ExecutionEngine or create a parallel position book. The approved launch design is Binance USDT-M Futures (`HEDGING`) for S1 V1C/S3/S4/S5/S6/S8 and dedicated S11 Binance Spot (`NETTING`), initially on one Compose host. Actual deployed equivalence still requires read-only attestation. Dynamic Futures margin/leverage must be proven through the native adapter or a narrowly scoped LiveNode-owned configuration client with signed readback; that client may never submit/modify/cancel orders.
+
+Credentials:
+
+- one unique runner trade/read key per account;
+- separate read-only observer key where Binance/account limits permit;
+- IP allow-list where supported;
+- transfer/withdraw disabled;
+- secret version reference stored, never secret material;
+- rotation requires signed account/permission re-attestation.
+
+## 8. Database and accounting operations
+
+Alembic is the proposed forward migration authority for V4. Before applying a migration in any non-disposable environment:
+
+1. record database identity, current revision, backup/checksum and application/source lock;
+2. run preflight queries for constraints, unknown values, free space, locks and affected row counts;
+3. rehearse on a restored copy;
+4. validate permissions, fresh install and upgrade paths;
+5. define downgrade refusal/compatibility and recovery;
+6. apply only under the approved task/deployment window;
+7. run journal/reconciliation/invariant checks and record evidence.
+
+Never edit journal/source facts. Corrections are append-only compensating/reclassification events with source lineage, requester, reason and methodology version. A reset closes/creates an epoch under a reviewed workflow; it does not delete history.
+
+Daily checks include observer single-writer lock, signed identity/modes, source coverage/pagination, ingestion watermark progress, journal conflicts, wallet/equity reconciliation, unknown/suspense events, valuation freshness and backup status. The on-duty operator owns a signed daily evidence record retained with operational audit data; a risk/accounting owner reviews exceptions. Proposed—not yet accepted—targets are one record per 24 hours, critical delivery within 5 minutes and acknowledgement within 15 minutes. Until owners, delivery path and SLOs are approved/tested, production readiness remains blocked.
+
+Readiness-failure actions are explicit: duplicate authority, identity/mode drift, missing protection or ambiguous exchange outcome denies entries and pages risk/operations (missing protection may require an authorized REDUCING plan); incomplete source/journal/transfer/valuation keeps settlement `UNSETTLED` and denies entries; backup/restore failure blocks deployment/cutover; alert-delivery failure blocks new activation. None of these automatically clears an operator pause or sends an exchange command.
+
+## 9. Lifecycle and operator commands
+
+All commands return a durable command ID and lifecycle state. Queued/HTTP success is not trading success.
+
+- Pause blocks entries and persists across restart; it does not flatten.
+- Resume requests a new authority evaluation and cannot clear disabled/risk/kill state.
+- Stop/restart does not flatten or change desired state.
+- Reduce/flatten is a separate explicit command in REDUCING.
+- Risk-stop reset and resume are separate actions.
+- Protective orders remain managed until flat or replaced by verified venue-native protection.
+
+The UI and logs show requester, reason, target, identity, state transitions, dispatch/ack/uncertainty, final verification and actionable failure.
+
+## 10. Reconciliation and recovery workflow
+
+1. detect and persist discrepancy;
+2. restrict exposure-increasing activity for the affected binding/instrument/account;
+3. collect one complete, bracketed venue evidence generation;
+4. distinguish observation, internal-record repair and exchange-changing proposal;
+5. validate ownership, lifecycle, policy, risk, order constraints and protection;
+6. persist authorized recovery intent before dispatch;
+7. dispatch only through the owning LiveNode/native client;
+8. record acknowledgement or uncertainty without assuming exchange/DB atomicity;
+9. verify with a fresh complete generation and native cache/portfolio tie;
+10. evaluate desired lifecycle without automatically resuming.
+
+On timeout/crash, query the same client order/command identity before retry. Missing pages/history remain unknown. Never create/reverse/close exposure to match stale intent.
+
+Every recovery transition is an expected-version CAS with actor, scoped owner lease, evidence generation and reason. Lease expiry permits reviewed handoff but never proves “not sent.” `Rejected`, `Failed`, `Expired`, `Escalated` and `Completed` are terminal; `NoOpVerified` requires a fresh complete generation proving the postcondition already holds. Settlement episodes independently move through `UNSETTLED` → `VERIFYING` → `SETTLED` or `BLOCKED`; time may escalate but never creates completeness. Entry requires current exact-generation `SETTLED` plus all lifecycle/risk/authority gates.
+
+## 11. Observability and incident response
+
+Minimum signals:
+
+- process liveness, dependency readiness and trading readiness separately;
+- current source/image/config/schema/binding revisions;
+- exchange connectivity, account identity/modes and rate utilization;
+- data subscription/warm-up/gap/freshness;
+- native execution queues/cache/reconciliation completeness;
+- desired/effective lifecycle and latches;
+- observer lock/source coverage/journal/reconciliation/valuation freshness;
+- command/recovery state and uncertain outcomes;
+- database/Redis/storage/backup/restore and alert-delivery health.
+
+Incident response preserves evidence first, fails closed, scopes impact and avoids broad restarts. A restart never clears desired state or ambiguity. Operator actions use command IDs and are audited.
+
+## 12. Backup, restore and disaster recovery
+
+Backups include PostgreSQL plus fleet/config/migration/source manifests and any native cache state required for correct restart. Restoration is tested in isolation:
+
+- verify checksums and migration revision;
+- rebuild financial projections from immutable facts;
+- detect commands/orders that were uncertain at backup time;
+- obtain fresh venue evidence before any retry;
+- prove no stale process/credential can submit;
+- preserve paused/disabled/risk/kill state;
+- measure RPO/RTO against approved targets.
+
+Restoring an old database does not undo venue executions. Reconcile and ingest all post-backup venue facts before readiness.
+
+## 13. Deployment, cutover and rollback
+
+Release evidence includes source/fleet lock, image digests/attestations, migration and restore evidence, focused test results, strategy parity, simulation/paper evidence, rate/load/recovery results, open-state inventory and approval identities.
+
+### 13.1 RC build and stable promotion
+
+1. Merge reviewed code to protected `main`; no release occurs from a task branch.
+2. Create an annotated, signed prerelease tag `v4.X.Y.Z-rc.N` on the exact accepted commit. The V3 workflow must not match this tag.
+3. The candidate workflow checks out both private repositories at the manifest full SHAs, verifies trees/file hashes, assembles the deny-by-default `git archive` release context, builds the three patched-core wheels on native architectures, validates clean offline installation, emits checksums/SBOMs/build-material records/a candidate manifest, builds every required `nt-v4-*` image from the same wheel bytes, and assembles an authenticated draft prerelease. Windows uses a CPython 3.12 platform-specific `--require-hashes` build lock and records hosted-runner/Python/Rust/MSVC inputs; a two-build comparison reports byte and normalized-content equality. Unless byte equality is actually proven, promotion relies on the same verified wheel bytes and does not claim a reproducible build.
+4. Download those exact draft asset IDs/hashes into clean Ubuntu 24.04 x86_64 and arm64 environments with no source checkout/compiler. Prove fresh non-trading install, restart/reboot, backup/restore, supported upgrade and compatible rollback; emit final qualification evidence/manifest.
+5. Reverify the complete draft, then publish the RC once as an immutable prerelease. Intermediate Actions artifacts retain for one day; the immutable prerelease assets and GHCR digests are the durable bytes.
+6. After explicit release approval, create signed stable tag `v4.X.Y.Z` on the same commit. Stable promotion copies and re-verifies the exact compiled wheel/runtime payload bytes and OCI digests; it creates only a new stable manifest/metadata wrapper, whose expected hash change is declared. It never recompiles.
+7. Publish stable once with GitHub release immutability enabled. A defect requires a new commit/tag/RC/patch release, never asset or tag replacement.
+
+Proposed tag commands after all corresponding approvals/gates exist (example version only; never run from an unverified/dirty checkout):
+
+```bash
+git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+ntv4_release_sha="$(git rev-parse refs/remotes/origin/main)"
+test -z "$(git status --porcelain=v1)"
+git merge-base --is-ancestor "$ntv4_release_sha" refs/remotes/origin/main
+git tag -s v4.0.0-rc.1 "$ntv4_release_sha" -m 'NT V4 4.0.0 release candidate 1'
+git push origin refs/tags/v4.0.0-rc.1:refs/tags/v4.0.0-rc.1
+
+# Only after that exact RC is qualified and stable release is explicitly approved:
+git tag -s v4.0.0 "$ntv4_release_sha" -m 'NT V4 4.0.0'
+git push origin refs/tags/v4.0.0:refs/tags/v4.0.0
+```
+
+Before each push, independently prove the remote tag is absent and `ntv4_release_sha` is the reviewed protected-main commit. Never use `git push --tags`, move/reuse a tag, or create a stable tag on a different commit from its source RC.
+
+### 13.2 Fresh-machine installation layout
+
+Primary proposed target is Ubuntu 24.04 LTS x86_64 with Docker Engine/Compose; arm64 is supported only after its clean-host gate. The target downloads one exact online Release bundle (or receives the optional offline bundle). It needs neither source repo nor Git/Python/Node/Rust/Cargo.
+
+Proposed paths:
+
+- `/opt/nt-v4/releases/<tag>` immutable release files and `/opt/nt-v4/current` selected symlink;
+- `/etc/nt-v4/config` non-secret validated configuration;
+- `/etc/nt-v4/secrets` mode `0700`, secret files mode `0600`;
+- `/var/lib/nt-v4` persistent DB/cache/catalog/install receipts;
+- `/var/log/nt-v4` durable rotated logs;
+- `/var/backups/nt-v4` local restore set plus encrypted off-host copy.
+
+The installer verifies signature/checksum/schema/OS/arch/free space before mutation, authenticates read-only to the private Release/GHCR, pulls/imports only manifest digests, creates exact permissions, initializes/migrates a fresh DB, hashes resolved Compose, starts non-trading services, and writes a receipt. The manifest verification key/fingerprint must already be provisioned through an independent trusted channel; a key downloaded beside the bundle is not trusted. Download/package credentials are ephemeral and never written to release/config/log files. The installer never creates exchange credentials and leaves all strategies disabled. A successful install proves packaging, not trading readiness.
+
+Cutover is per account after one global shared-account quiescence. Stop entries, reconcile/classify open state, disable V3 restart, revoke/rotate V3 credential, bind V4 credential, start V4 fail-closed, attest/reconcile, then explicitly authorize RUNNING.
+
+Rollback captures and reconciles every post-cutover execution/financial event before transferring credentials back. V3 resumption is allowed only after a versioned compatible recovery/adoption path has passed rehearsal; otherwise remain controlled REDUCING/non-running for reviewed adoption. Never restore an old DB or old image alone. Exact triggers and per-account state are defined in the canonical plan.
+
+## 14. UI verification
+
+Any UI change/review uses the mandatory Playwright chain:
+
+- clicks: screenshot immediately before and after;
+- other actions: screenshot after;
+- `tmp/screenshots/<flow-class>/<flow-name>/NNN_<label>.png`;
+- pair after-shots with references and record drift;
+- capture `NNN_error_<reason>.png` before surfacing a failure.
+
+Required flows cover login/session expiry/roles, lifecycle controls, partial/uncertain failures, stale/unknown accounting, reconciliation/recovery evidence, exports and responsive/accessibility states.
+
+## 15. Documentation and Git
+
+Canonical navigation:
+
+- README: entry point and current status;
+- `docs/NT_V4_V3_MODERNISATION_PLAN.md`: audit, decisions, architecture, phases, evidence and migration;
+- `docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md`: this workflow/runbook;
+- `AGENT_MEMORY.md`: concise durable constraints/decisions/links;
+- `SESSION_MEMORY.md`: current approved range, exact work/evidence/blockers/next steps;
+- `CHANGELOG.md`: verified milestone changes.
+
+Archive or redirect contradictory CDC/release/accounting documents after preserving forensic history. Do not maintain competing “current” architectures.
+
+Use isolated worktrees/branches after approval, preserve unrelated changes, and follow repository branch conventions. Commits are scoped to verified milestones; no force-push or unrelated/secrets commit. A push failure is reported, not disguised as completion.
+
+Exact Git actions are always bounded by the approved task. The operator records the full base before creating the branch, fetches explicit refs rather than all tags, stages named paths, reviews `git diff --cached --check` and `git diff --cached`, commits with the required task/base/strategy/plan trailers, pushes `HEAD` to the same explicit branch name, and verifies the remote SHA. If `origin/main` advanced, the task branch merges the new verified remote commit (no rebase/history rewrite), reruns impacted checks and pushes the new SHA. The PR merge commit is then verified on remote `main`; task-branch deletion occurs only after that evidence is recorded. Rollback is a reviewed revert/fix PR and, for released code, a new version—never reset, force push, tag movement or asset replacement.
+
+Production-eligible GitHub state requires, for both private repositories:
+
+- private-branch/tag protection available under the account plan;
+- PR-only protected `main`; protected `maintenance/v3`, `release/v4.*` and `v[34].*` refs as applicable;
+- one named independent reviewer, stale-review dismissal, resolved conversations, current required checks, no force push/deletion, administrators included;
+- default Actions token read-only, per-job permission elevation, allowlisted/locked full-SHA Actions, no untrusted publish path;
+- strategy CI and CODEOWNERS before any V4 strategy edit;
+- immutable Releases enabled and verified;
+- a short-lived read-only GitHub App token for the platform release job to fetch the exact private strategy commit; no personal broad token or persisted checkout credential.
+
+The release manifest, not a repository name or tag alone, is the integration boundary. A deployment is invalid if platform source, strategy source/variant, patched core, wheel, image, configuration, migration, installer or qualification evidence differs from the manifest.
+
+## 16. Troubleshooting decision table
+
+| Symptom | Safe first action | Do not do |
+|---|---|---|
+| Venue query incomplete/stale | restrict entries, collect complete evidence with overlap/pagination | infer missing order/position or auto-correct |
+| Submission/cancel timeout | mark uncertain; query same stable identity | submit/cancel again with a new ID |
+| Position mismatch | preserve protection, restrict affected scope, compare complete native/venue evidence | flatten to match stale strategy intent |
+| Journal/wallet mismatch | keep `UNSETTLED`, retry source overlap, inspect unknown/corrections | manufacture settlement from elapsed time |
+| DB unavailable | fail closed; preserve in-memory/native safety and command identity | bypass persistence for a new entry/recovery write |
+| Restart after crash | restore desired state first, reconcile ambiguity, then evaluate authority | default to ACTIVE/RUNNING |
+| UI metric unknown | inspect source/method/freshness/coverage | substitute a legacy estimate as authority |
+| Duplicate process | revoke/stop stale authority, validate credential and DB fence | trust container name/health alone |
+
+## 17. Storage and artifact retention
+
+Current point-in-time facts observed on 2026-12-02: platform and strategy remotes are about 28.3 MiB and 7.1 MiB; the published `v0.A` three-wheel set is about 279.4 MB; repository-visible retained Actions artifacts total only 605,442 bytes in the platform repository and zero in the strategy repository; account-wide Actions/Packages usage was not visible with the available token; the development filesystem had 31,258,816,512 free bytes at the final read-only recheck and remained 91% used. That is enough for M2A under its gates, not for a safe local full Rust/multi-architecture release build.
+
+Rules:
+
+- native release compilation runs on clean native-architecture hosted runners; no QEMU Rust release build;
+- intermediate wheel artifacts retain one day and only one unpromoted candidate exists at a time on the current Free quota;
+- stable Release assets and every digest referenced by a supported fleet/rollback manifest are retained;
+- GitHub Release files remain below 2 GiB; offline OCI payloads split at 1.9 billion bytes and use an indexed checksum manifest;
+- candidate deletion requires a generated reference report and explicit retention authority; broad registry/Git/Docker/cache cleanup is forbidden;
+- a separately approved local full-core build uses `/home/neelesh/Workspace/nt-v4-build-cache/<task-id>`, starts only with at least 60,000,000,000 free bytes and stops before 25,000,000,000;
+- a fresh host proposes a 50,000,000,000-byte free-space install gate, warning at 30,000,000,000 and nonessential-write stop at 20,000,000,000, subject to measured database/catalog retention qualification.
+
+The observed source sizes and current wheel assets fit GitHub's documented repository/Release-asset model, but account-wide Actions/Packages headroom is unknown and must be checked before each candidate build. The current Free plan is therefore adequate for source plus durable Release assets under this design, not proof of unlimited CI/package capacity. More importantly, the observed private repositories cannot enforce the required branch/tag protection, and private native artifact attestation is unavailable at this tier. For the current personal repositories, GitHub Pro is the minimum recommended protection tier; Team applies if moved to an organization, while native private artifact attestations currently require Enterprise Cloud. Capacity and governance are separate: production release remains blocked until protection and a verified manifest signer exist.

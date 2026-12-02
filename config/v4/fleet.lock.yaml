@@ -1,0 +1,309 @@
+eligibility:
+  blocking_reasons:
+  - lock_authorities_not_configured
+  - oci_images_not_built
+  - oci_sbom_attestation_roots_not_configured
+  - protected_refs_not_verified
+  - release_manifest_signer_not_configured
+  declared: development_only
+images:
+- attestation:
+    predicate_type: not_configured
+    signer_identity: not_configured
+    state: not_built
+  digest: not_built
+  name: nt-v4-runner
+  repository: ghcr.io/neelmusic11/nt-v4-runner
+  sbom:
+    sha256: not_built
+    state: not_built
+materials:
+  configurations:
+  - path: deploy/v4/compose.dev.yml
+    sha256: efb8d9ea7190d7548b0bb4d38c1966e4fd1442bd704902849fbcc973fcece8fd
+  - path: deploy/v4/env/validation.env
+    sha256: 8aa5ba918a27e50e7bd20bf466c7ef21b6258593466ef4573722a14c614f54fd
+  lockfiles:
+  - path: nautilus_core/.supply-chain/imports.lock
+    sha256: 6101edda28ed7772a4e8ccf320972caeff967a04e593ef951e2102189cb5b5bd
+  - path: nautilus_core/Cargo.lock
+    sha256: 4045a9310ffbe2bc3af56b1b4818a79916b31ef35230a05ea447b35ab6af4aeb
+  - path: nautilus_core/python/uv.lock
+    sha256: 775f03111ddfdc18accdafe624c59844d609fc8234e914c643607811244a53db
+  - path: nautilus_core/uv.lock
+    sha256: 1d968418b8646e07bb15850c7286188fa907e47b7d2e25f5b2577de3e047d665
+  - path: nui/manager/static/v3/package-lock.json
+    sha256: 8af32064ab363e5538fa9daf2451c66e70ef11f5f223a646a32b7f841d4b7377
+  - path: runner/requirements-ntcore-build.lock
+    sha256: 7665be65696c360377b97df8299cd50102ee749ecefb573a054436c84f4877ab
+  - path: runner/requirements-runtime.lock
+    sha256: 751f20946565aadb3d7e5d309b26545f2a7f9c54cb6704b78ccd11d7c4c0790f
+  migrations:
+    compatibility:
+      baseline_revision: 001_baseline
+      compose_project: ntv4-m2a-validation
+      postgres_init_file_count: 57
+      scope: disposable_validation_only
+      target_revision: 018_epoch_owned_progress
+      validated_path: existing_v3_fresh_init
+    files:
+    - path: alembic/alembic.ini
+      sha256: 702d1d354e7a1cd8d8a39d63259062e08a8039e7e89ac0b7de0c1d3a3da02276
+    - path: alembic/env.py
+      sha256: ca2b53dcffd38f5dd97c70ced52edaff698d1bc0276f46ffab5646075a59418e
+    - path: alembic/versions/001_baseline.py
+      sha256: e3366086233432f351f24626ea4e8797ab882de116a6371c2508fd9f99a1107f
+    - path: alembic/versions/002_drop_dead_tables.py
+      sha256: 06dda825579acb918cc799e31994db8a43a1ca5c6017485d04dcf1bbff17d52e
+    - path: alembic/versions/003_live_trades_numeric.py
+      sha256: 522286c045040ab9e65da425a1015f5cf565e5adc15bff71f6e278e63c3fb5ae
+    - path: alembic/versions/004_operational_money_numeric.py
+      sha256: c24ca983bb719699e3c9baebd942f13a1f20575f527c9e3bdbacbee34bc1056c
+    - path: alembic/versions/005_timestamp_convention.py
+      sha256: 6554806fc4b00166899b1aaec465b62d57b85ccf2effdeda711823f22321f5cd
+    - path: alembic/versions/006_drop_queue_fill_alerts.py
+      sha256: 2c368d48ca06d50bf4f6ef8b6d2c11770b376af95ed753bf6acc67d27b41eaa2
+    - path: alembic/versions/007_drop_order_book_snapshots.py
+      sha256: 57de1fd6d2ef43be8d6e3206f76b2cb5dc680bfe061f8c920fc0e3da79e3dd38
+    - path: alembic/versions/008_drop_command_log.py
+      sha256: a4f51575a18d784c14f22b752bcc1d00a210c19de47a2c9dddc87dd15e8f283d
+    - path: alembic/versions/009_drop_commands.py
+      sha256: d1486072b507b739eb315fc7b52a4514ee838c45f3ff3ace40d0ed97cfc9a2db
+    - path: alembic/versions/010_drop_order_attempts_cluster.py
+      sha256: d8c81907a8dcb93b0d0237df4a2b6e9ff14b179e8430bf0ca0f06273d39528ba
+    - path: alembic/versions/011_accounting_observation.py
+      sha256: d9f8e8a573b7e65bf72c205e6c6e3d6682e010aa912b3e01f8135ff8a8a086f6
+    - path: alembic/versions/012_accounting_journal.py
+      sha256: a22d4d7f9876ac42ceedf60dcbbd64abf046a116d196981defc7bb659d8a9b7e
+    - path: alembic/versions/013_accounting_transfer_event_type.py
+      sha256: ab2eea807019f58932b201e825c86bf12d007993a96ee2e7d0b2373485d3ef2a
+    - path: alembic/versions/014_extend_strategy_accounting.py
+      sha256: 17ff8bd3145c6ac1465c5c02d72ad18d2f5b3e9f25c2ca74aaffc701a1c79312
+    - path: alembic/versions/015_fix_nui_pnl_misattribution.py
+      sha256: f0cbf7368ad78c803c0a116eeb28e142f42464aa92e309285d51f0a6485c3685
+    - path: alembic/versions/016_fixed_capital_reservations.py
+      sha256: 2d6d98a5fe7017d90e91c278682d0a0f01ca15bd884e8a47a0e1c89456e8e330
+    - path: alembic/versions/017_epoch_scoped_accounting_ingestion.py
+      sha256: 2300d5217a9042dbfe457478d2fa05fad86f3d2ad7c8554e1fe4165e21e85145
+    - path: alembic/versions/018_epoch_owned_accounting_progress.py
+      sha256: 536fe83f71cc5e8b7e96b0435e6688e9f873a63e30dfccc8f0a5d329e6641c2e
+    head: 018_epoch_owned_progress
+    root: alembic
+  postgres_init:
+    files:
+    - path: postgres/init/00_cluster_config.sql
+      sha256: 7ddef3c6e4995d0f7200944bbd17136c5852f7637dea279cffe34e8fe01de403
+    - path: postgres/init/00a_schema_migrations.sql
+      sha256: 067c911ae623c110131867499c7fc6874d54401baeaeaf52d5c5ee0fe29d0b3f
+    - path: postgres/init/01_schema.sql
+      sha256: f66643aae32ecedcdb6bc641cae9c1ec280abded8c576b72770da46ef996c42f
+    - path: postgres/init/02_permissions.sql
+      sha256: 8202a4699e963c497fc6964de41967e89f9cab7b6738ccd556a0c89d6b9ecbca
+    - path: postgres/init/02a_pgbackrest_role.sql
+      sha256: 6b3b109dc30e6de55aca0786e4cc75f777f7e639122a6087427ca1e6651075f3
+    - path: postgres/init/02b_schema_migrations_grants.sql
+      sha256: da4c06730fb81d397c2e0231ddd8073e4675394ad9375c1180f5b70e89c3b985
+    - path: postgres/init/02c_alembic_baseline_stamp.sql
+      sha256: f244cc72dd63a12a196fd7a9bdb1b051e757ae889bc28b84022d0ccfc3249904
+    - path: postgres/init/06_ml_tables.sql
+      sha256: 58dc55daa97393461c396c46cce99d64c888dab32d50bc2f8c845d7d4eae0b2a
+    - path: postgres/init/10_marketdata_schema.sql
+      sha256: adb5654798fe8c4884071ad76a38acad247ff0648f889c52071ff9d0ff2dbb44
+    - path: postgres/init/11_trading_ops_schema.sql
+      sha256: dbc9499fb67175ba14caf120ad7b2734d58c777caafd4746de4b59caaee6a6e0
+    - path: postgres/init/12_migration_log.sql
+      sha256: 0a98aea78006bf6b4b25446dad17674c840c4724295fe11dfc6dd5dec2f20d84
+    - path: postgres/init/13_nui_consolidation.sql
+      sha256: 7c43bb8d0cb161f9aa709845c9de84c8a033e3cdbafce44af790bca21c884bb0
+    - path: postgres/init/14_event_system.sql
+      sha256: d9bb11a700075053dc6cde0bf7972bd7fd9b2768c49993636d5a204ea79c3c1d
+    - path: postgres/init/15_event_triggers.sql
+      sha256: ecf6d4db0bc718882ae5a73ade4ef2bb3a3ca4fb0c56eb7ac43818aa42eb976f
+    - path: postgres/init/16_venue_order_ids.sql
+      sha256: 9cde5bd69bcdc17f5eb7256abc0b888d841af9ca28fb127b259835d61cc1e5d5
+    - path: postgres/init/17_order_events.sql
+      sha256: 057fc7ecb1dc55de4a2b9c659db61b696f35f888393a29da13185f85b1a9f1ff
+    - path: postgres/init/18_funding_adjustments.sql
+      sha256: 6b4e666e3000b1904f6291a76243e9f15439318fac5ab470e4cd3714fdb7d023
+    - path: postgres/init/19_precision_and_position_fields.sql
+      sha256: f2a8c365f020abc939b949902b343a02d48ca00ce98cb0f527204a3b26857e81
+    - path: postgres/init/20_sprint6_component_state_and_quotes.sql
+      sha256: d1d6c7fff829c2fb4a80fedba09c77daf2c827383e949b003fb80a281766ff48
+    - path: postgres/init/21_sprint7_schema.sql
+      sha256: c43f0f689f1f27d9f8e8ae59a800fcdbee6306f5d21c8585a68a69e8b154fef2
+    - path: postgres/init/22_reconciliation_log.sql
+      sha256: c9871b8b50cae461c1baf3fe253363eb2fe9cdc6b735d639f441d9f6b6467861
+    - path: postgres/init/23_strategy_events_permissions.sql
+      sha256: baf71f58c6c11848409b03abba03a92759cc1601866868b3028790dc4ea0d188
+    - path: postgres/init/24_funding_rates_sym_ts_index.sql
+      sha256: 4781a2f398488808e52a25a445779b01d0f0da6ed50bd0332c80841af23f5ea1
+    - path: postgres/init/25_opening_closing_order_ids.sql
+      sha256: fea4a2f97ec04961575ea79923176af85f3932e4e0e3a79770a423066dbee343
+    - path: postgres/init/26_entry_exit_ts_ns.sql
+      sha256: 3e048cdca93265f9371ad5a11f52a083a8c38d28adb21225bf1a39383629c9e7
+    - path: postgres/init/27_manager_tables.sql
+      sha256: b4da14e49f8b42ea03ab9719fdf3621c5b80250b6e611024a7404c7a5673475a
+    - path: postgres/init/28_telegram_relay_tables.sql
+      sha256: 926453235ab19b9b31636064dc135ace7f4f9a3a4a4484e5133a28e0b1d4c8fa
+    - path: postgres/init/29_nui_audit_log_notify.sql
+      sha256: 12b6bdbfbc63f1d955a564c62d8f1d6b59a2b7dc54bc8e0b28e7404cff84e87b
+    - path: postgres/init/30_order_events_dismissal.sql
+      sha256: 53eae4a438ad5ca4a858eae0505c754cf2f445db552c96c215f2dcd482ad1e69
+    - path: postgres/init/31_cold_archive_log.sql
+      sha256: df7d49dd7fab5abcfd43c99aeb3ebff5a55d9b73735c55f5a86baa1259660782
+    - path: postgres/init/32_retention_policy.sql
+      sha256: 6b639342f0544bc175eaedbf8791d563e7e4c15bfaf1efb43716577386e90661
+    - path: postgres/init/34_initial_backfill_log.sql
+      sha256: cad79ed953b94d9a5f4549fcea31e314db53e13db6a8ad1f5b176dde0240c1d8
+    - path: postgres/init/35_audit_log_immutability.sql
+      sha256: d5685553c7f72aad28d5805157cf1a013784c7c31c50d288c325ad0a86e9f7df
+    - path: postgres/init/36_nui_commands_status_check.sql
+      sha256: d7ecd15842cb604162a43c178e445c0e16da8b048f70f61b7fb21f8bd9d1a118
+    - path: postgres/init/38_live_trades_unique_open.sql
+      sha256: fc4628d08401ff85bf3c7cc4609e6198fd0e515b92f98adda08988010943e798
+    - path: postgres/init/39_aud009_backfill_strategy_config_metadata.sql
+      sha256: 6f5bf9ea4caac0dfd74d8b66ccfb1fb34ec0b58907e5d9912aa71404d8e86cb0
+    - path: postgres/init/40_portfolio_stats_covering_indexes.sql
+      sha256: 44661debf5bb009b421e26890b25bcb6c35e5826b7f5eb8176a864173d8c717f
+    - path: postgres/init/41_f005_query_indexes.sql
+      sha256: fa6ee0edd72a6d526c169c7a06846f1fab5a13d7919649047c83c7e2e55f9353
+    - path: postgres/init/42_operational_log_retention.sql
+      sha256: c618ff7fd22a6e164d4eec6f4d243ad7328bfa2f5ca91eb4c24d6e501b143c78
+    - path: postgres/init/43_events_unified.sql
+      sha256: dcd21f8ffca7967008e208959c5052199abf305d1b2ce77481abaa5469bcd888
+    - path: postgres/init/44_funding_adjustments_unique.sql
+      sha256: 415a282d9b971ddc223fae393bff25e8181afc9cc22a4cb3012ab95923e41ba9
+    - path: postgres/init/45_live_trades_status_check.sql
+      sha256: b37d178361cef8d0af02e27eae1ea68c07b398a596f537d09b02953e4f911e2b
+    - path: postgres/init/46_strategy_id_foreign_keys.sql
+      sha256: d3d86f74386d5c65d7f73fdaec8fbd099688527f9b814527d5f462217b4bc8e7
+    - path: postgres/init/47_audit_hash_includes_id.sql
+      sha256: 3801473a11555cd43824215ee2060a72526b398f9a6fd7504d6a8cf1aaf014f9
+    - path: postgres/init/48_nui_commands_lifecycle.sql
+      sha256: a5a8d4ffc09400a0d1d84286dbd7d7498d8e03c9f7b3573dfc73bde51a467f0f
+    - path: postgres/init/49_nui_commands_target_positions.sql
+      sha256: d4d21a67a369c60fc411c1e98c48fb7347a7e901b80c863ddff128d652e02822
+    - path: postgres/init/50_nui_commands_command_lowercase_check.sql
+      sha256: 0d5d92e2718d422311ed6b7c530410db6aa123326cac2734e9303ea63e07658c
+    - path: postgres/init/50_strategy_instrument_claims.sql
+      sha256: e725ca23906c9f70517825472ae7f900144e43c795da36b044bd4e75544ef511
+    - path: postgres/init/51_order_events_tags.sql
+      sha256: 1aacd7979ac6f33f9cddbeafcdc713ee7ead640e63709c3665bba8fb975241fb
+    - path: postgres/init/52_drop_trade_notify_triggers.sql
+      sha256: 469f574d0e0ed9e52c1d7e3abf2406bff6d90e99670e699685fbe50e940aad64
+    - path: postgres/init/53_nt_core_portfolio_projection.sql
+      sha256: 9262c211eeef457e8581d3373dedf3c9f895bd60af8eff76a90f47802e19c875
+    - path: postgres/init/54_verified_realized_pnl_function.sql
+      sha256: 56b689aff927e3d4191f861856a5bc5431485d91553d2d9d621068974aea4da9
+    - path: postgres/init/55_strategy_capital_pnl_summary.sql
+      sha256: 3bbed4b45e9c41bf0b77653a2303194fcfeca49001a3cfe620f0a3c648fa79e2
+    - path: postgres/init/55a_strategy_capital_pnl_summary_checksum_repair.sql
+      sha256: ff878f85a1188829a2932a45cdd4ed9bee0cb4478b1e4cd49c3d2a6c039cf918
+    - path: postgres/init/56_terminal_kill_latch.sql
+      sha256: 7286131c8f8d7c78761f9a521588f4dfb1a0f455c4545d8ff11f20e42b6caee8
+    - path: postgres/init/57_restart_drawdown_baselines.sql
+      sha256: 241ff67a290eed7c1e02c73f36805841e07b87eca97ff71dc3782c868995fcaa
+    - path: postgres/init/58_reconciliation_identity_repair.sql
+      sha256: 256a24b439970b2eabf568fba15b8adfde8f13e69f1e8b1b5f76d0bbcf7104e6
+    root: postgres/init
+metadata:
+  methodology: rfc8785-canonical-json+deterministic-yaml-v1
+  plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
+  task: V4-2A.3+V4-2A.4
+nautilus_core:
+  audit_script:
+    path: scripts/audit-nautilus-patches.py
+    sha256: 4a3407f46dfd7b2ce1a743d2a08b1e5c1d48b41a581e8e654790080bec428bcb
+  patch_register:
+    delta_sha256: 636d709426c5ac4ea13ff05e58ab046f22f297c290f5add0b5760469516890e1
+    path: nautilus_core/PATCH_REGISTER.md
+    sha256: 00655e0756ee39eeddd716daab5991a719e5ef75d707c6deea2277075f45001e
+  upstream:
+    commit: 076fe374f769ab65654aa5d472f8970ae47607eb
+    remote: https://github.com/nautechsystems/nautilus_trader
+    tag: v1.224.0
+    tree: 1f7e1a83399beb74206eaede1d1baaf1d7874e98
+schema_version: nt-v4-fleet-lock/v1
+selected_strategy:
+  config:
+    class: VisionDonchianV1C_NTConfig
+    declared_config_path: VisionDonchianV1C_NT:VisionDonchianV1C_NTConfig
+    declared_strategy_path: VisionDonchianV1C_NT:VisionDonchianV1C_NTStrategy
+    path: strategies/S1/S1_VisionDonchian_Binance/s1_vd_nt_config.yaml
+    sha256: 5cf19ec0a2aa257e516322df342ebe92129fd5b09f045f66ca7fc2ef087677cf
+  executable:
+    class: VisionDonchianV1C_NTStrategy
+    path: strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py
+    sha256: 639790370eb5c2ab04384661f05335be8a50367cfd62fe72fe85c106a137dbb7
+  strategy_id: S1
+  variant: V1C
+sources:
+  platform:
+    commit: b73eb8a54ec4bf3be64b240f77292366b5d72886
+    development_overlay:
+      files:
+      - path: .github/workflows/ci.yml
+        sha256: 71b02fea20469eb87736d9d37a67efb6a3c778646f57eb17b418980de6016ff3
+      - path: AGENT_MEMORY.md
+        sha256: 693f1ff8a2dba34ef391611438ac8a683445cb71e0945aaffa43866abc332d14
+      - path: CHANGELOG.md
+        sha256: 831885a13a96d8b43cd2b2e6d8a358a35366e523f73f093c5418f0e68ec0aded
+      - path: README.md
+        sha256: c3564ff7610a4e08871f197dcc3281e805de07bff8ff8dbdcaf5509ded393505
+      - path: SESSION_MEMORY.md
+        sha256: 8ba5f171a0cfc23f0839e26e5a79f604eb5c1939b0766a34333de11c60c72480
+      - path: deploy/v4/compose.dev.yml
+        sha256: efb8d9ea7190d7548b0bb4d38c1966e4fd1442bd704902849fbcc973fcece8fd
+      - path: deploy/v4/env/validation.env
+        sha256: 8aa5ba918a27e50e7bd20bf466c7ef21b6258593466ef4573722a14c614f54fd
+      - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+        sha256: f2373c7c7d504b8578332ffeaf02781b7b220816ac87473c8a741bdbc60ccf59
+      - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
+        sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
+      - path: nautilus_core/PATCH_REGISTER.md
+        sha256: 00655e0756ee39eeddd716daab5991a719e5ef75d707c6deea2277075f45001e
+      - path: scripts/audit-nautilus-patches.py
+        sha256: 4a3407f46dfd7b2ce1a743d2a08b1e5c1d48b41a581e8e654790080bec428bcb
+      - path: scripts/verify-v4-source-lock.py
+        sha256: 675d255c871afac2bd1b5d1b652ea0ff4f7af6a1c693231028a6cb5c6a08847c
+      - path: tests/test_build_provenance.py
+        sha256: 5817242a9916f01e8c9fd06dc28d161acdbe9dba994bdeeae39461609b53d48d
+      - path: tests/v4/test_compose_safety.py
+        sha256: 4ad55dbd1108e1d6eb77ea87252e833deaf33fe0fde738e08bf356d985c9a04c
+      - path: tests/v4/test_nautilus_patch_audit.py
+        sha256: 162fb6abc9ba4962782fcb3655609fb785229a91ab8302336de26632f7edb357
+      - path: tests/v4/test_source_lock.py
+        sha256: b8ac4d393a757dbeeca4b35ea26250e307cf43b283dd8824679f6abe5f66ea5e
+      self_lock_path: config/v4/fleet.lock.yaml
+    remote: https://github.com/neelmusic11/Nautilus_Trader_V3
+    runtime_paths:
+    - alembic
+    - nautilus_core
+    - nui
+    - ops
+    - postgres/init
+    - runner
+    tree: e3fba877c83ca3158aafb6c7f1339ca89b372816
+  strategy:
+    commit: dabda68f268b997dcb3030ca798c12eb4735370b
+    remote: https://github.com/neelmusic11/Nautilus_Strategies
+    runtime_paths:
+    - strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py
+    - strategies/S1/S1_VisionDonchian_Binance/s1_vd_nt_config.yaml
+    - strategies/run.py
+    - strategies/shared
+    tree: 9ca210fad5f876f314a84600bb3aed5dab64a85e
+trust:
+  lock_authorities:
+    designated_deployer: not_configured
+    required_reviewer: not_configured
+    state: not_configured
+  manifest_signer:
+    identity: not_configured
+    state: not_configured
+  oci_attestation_roots:
+    state: not_configured
+    trusted_identities: []
+  protected_refs:
+    ruleset_evidence: unavailable
+    state: unverified

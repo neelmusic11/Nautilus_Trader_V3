@@ -2,7 +2,7 @@ name: CI — lint + migration test suite
 
 on:
   push:
-    branches: [main, "codex/binance-accounting-phase*"]
+    branches: [main, "codex/binance-accounting-phase*", "codex/nt-v4-*"]
   pull_request:
     branches: [main]
 
@@ -15,6 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       static_route: ${{ steps.classify.outputs.static_route }}
+      m2a_route: ${{ steps.m2a-route.outputs.m2a_route }}
     steps:
       - name: Baseline v2 storage preflight
         shell: bash
@@ -49,6 +50,29 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Classify M2A validation route
+        id: m2a-route
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_REF: ${{ github.ref }}
+          EVENT_REPOSITORY: ${{ github.repository }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -euo pipefail
+          m2a_route=false
+          repository=neelmusic11/Nautilus_Trader_V3
+          case "$EVENT_NAME" in
+            push)
+              [[ "$EVENT_REPOSITORY" == "$repository" && "$EVENT_REF" == "refs/heads/codex/nt-v4-foundation" ]] && m2a_route=true
+              ;;
+            pull_request)
+              [[ "$EVENT_REPOSITORY" == "$repository" && "$PR_HEAD_REPOSITORY" == "$repository" && "$PR_HEAD_REF" == "codex/nt-v4-foundation" ]] && m2a_route=true
+              ;;
+          esac
+          printf 'm2a_route=%s\n' "$m2a_route" >> "$GITHUB_OUTPUT"
+
       - name: Classify baseline v2 CI route
         id: classify
         shell: bash
@@ -64,6 +88,7 @@ jobs:
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          M2A_ROUTE: ${{ steps.m2a-route.outputs.m2a_route }}
         run: |
           set -euo pipefail
           outcome="$(python3 - <<'PY'
@@ -117,6 +142,7 @@ jobs:
           event_ref = os.environ.get("EVENT_REF", "")
           head_ref = os.environ.get("PR_HEAD_REF", "")
           head_repository = os.environ.get("PR_HEAD_REPOSITORY", "")
+          m2a_route = os.environ.get("M2A_ROUTE") == "true"
           if event_name not in {"pull_request", "push"}:
               raise SystemExit("blocked: unsupported event")
           if event_name == "pull_request":
@@ -137,6 +163,11 @@ jobs:
                   or not event_ref.startswith("refs/heads/")
               ):
                   raise SystemExit("blocked: malformed push routing metadata")
+          if m2a_route:
+              if not nonzero_sha(after) or not object_exists(f"{after}^{{commit}}"):
+                  raise SystemExit("blocked: incomplete M2A head")
+              print("ordinary")
+              raise SystemExit(0)
           if not nonzero_sha(before) or not nonzero_sha(after):
               raise SystemExit("blocked: missing or zero endpoint")
           if not object_exists(f"{before}^{{commit}}") or not object_exists(f"{after}^{{commit}}"):
@@ -415,6 +446,7 @@ jobs:
     if: ${{ always() }}
     env:
       NTV3_BASELINE_STATIC_ROUTE: ${{ needs.baseline-route.outputs.static_route }}
+      NTV4_M2A_ROUTE: ${{ needs.baseline-route.outputs.m2a_route }}
     steps:
       - name: Validate baseline route dependency
         env:
@@ -422,6 +454,7 @@ jobs:
         run: |
           [[ "$BASELINE_ROUTE_RESULT" == "success" ]] || { echo "baseline-route failed"; exit 1; }
           [[ "$NTV3_BASELINE_STATIC_ROUTE" == "true" || "$NTV3_BASELINE_STATIC_ROUTE" == "false" ]] || { echo "static route output missing"; exit 1; }
+          [[ "$NTV4_M2A_ROUTE" == "true" || "$NTV4_M2A_ROUTE" == "false" ]] || { echo "M2A route output missing"; exit 1; }
 
       - name: Validate baseline v2 static storage headroom
         if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
@@ -441,6 +474,11 @@ jobs:
 
       - uses: actions/checkout@v4
         if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
+
+      - name: Validate M2A Compose safety
+        if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route == 'true' }}
+        run: |
+          docker compose --project-name ntv4-m2a-validation --env-file deploy/v4/env/validation.env -f deploy/v4/compose.dev.yml --profile validation config --quiet
 
       - name: bash -n every shell script (baseline v2 static)
         if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
@@ -464,7 +502,7 @@ jobs:
           echo "✅ compose syntax valid"
 
       - name: bash -n every shell script
-        if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
+        if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         run: |
           set -e
           fail=0
@@ -478,14 +516,14 @@ jobs:
           echo "✅ all scripts pass bash -n"
 
       - name: docker compose config validation
-        if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
+        if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         run: |
           docker compose config --quiet
           docker compose -f docker-compose.yml -f docker-compose.dev.yml config --quiet
           echo "✅ compose syntax valid"
 
       - name: shellcheck (advisory)
-        if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
+        if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         continue-on-error: true   # warnings only — never blocks
         run: |
           sudo apt-get update
@@ -499,6 +537,7 @@ jobs:
     if: ${{ always() }}
     env:
       NTV3_BASELINE_STATIC_ROUTE: ${{ needs.baseline-route.outputs.static_route }}
+      NTV4_M2A_ROUTE: ${{ needs.baseline-route.outputs.m2a_route }}
     steps:
       - name: Validate baseline route dependency
         env:
@@ -508,6 +547,7 @@ jobs:
           [[ "$BASELINE_ROUTE_RESULT" == "success" ]] || { echo "baseline-route failed"; exit 1; }
           [[ "$LINT_RESULT" == "success" ]] || { echo "lint failed"; exit 1; }
           [[ "$NTV3_BASELINE_STATIC_ROUTE" == "true" || "$NTV3_BASELINE_STATIC_ROUTE" == "false" ]] || { echo "static route output missing"; exit 1; }
+          [[ "$NTV4_M2A_ROUTE" == "true" || "$NTV4_M2A_ROUTE" == "false" ]] || { echo "M2A route output missing"; exit 1; }
 
       - name: Validate baseline v2 static storage headroom
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
@@ -588,7 +628,7 @@ jobs:
             tests/test_nt004_no_v1_imports.py::test_nt004_has_teeth
 
       - name: Run static-only migration tests
-        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         # Tests that don't need a running stack — schema/path/syntax checks.
         run: |
           pytest -v \
@@ -606,6 +646,15 @@ jobs:
             tests/test_i_installer_and_docs.py \
             tests/test_nt004_no_v1_imports.py
 
+      - name: Run M2A foundation tests
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route == 'true' }}
+        run: |
+          python -m pytest -q \
+            tests/v4/test_source_lock.py \
+            tests/v4/test_nautilus_patch_audit.py \
+            tests/v4/test_compose_safety.py \
+            tests/test_build_provenance.py
+
   accounting-contract:
     name: Accounting release contract
     runs-on: ubuntu-latest
@@ -613,6 +662,7 @@ jobs:
     if: ${{ always() }}
     env:
       NTV3_BASELINE_STATIC_ROUTE: ${{ needs.baseline-route.outputs.static_route }}
+      NTV4_M2A_ROUTE: ${{ needs.baseline-route.outputs.m2a_route }}
     timeout-minutes: 90
     steps:
       - name: Validate baseline route dependency
@@ -623,6 +673,11 @@ jobs:
           [[ "$BASELINE_ROUTE_RESULT" == "success" ]] || { echo "baseline-route failed"; exit 1; }
           [[ "$LINT_RESULT" == "success" ]] || { echo "lint failed"; exit 1; }
           [[ "$NTV3_BASELINE_STATIC_ROUTE" == "true" || "$NTV3_BASELINE_STATIC_ROUTE" == "false" ]] || { echo "static route output missing"; exit 1; }
+          [[ "$NTV4_M2A_ROUTE" == "true" || "$NTV4_M2A_ROUTE" == "false" ]] || { echo "M2A route output missing"; exit 1; }
+
+      - name: Confirm M2A validation-only accounting route
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.m2a_route == 'true' }}
+        run: echo "M2A is validation-only; accounting release actions are intentionally not run."
 
       - name: Validate baseline v2 static storage headroom
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
@@ -652,7 +707,7 @@ jobs:
           python-version: "3.12"
 
       - name: Set up Python
-        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -665,7 +720,7 @@ jobs:
           python3 -m pip check
 
       - name: Install Python test dependencies
-        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         run: |
           python -m pip install --upgrade pip
           pip install pytest pytest-timeout pyyaml -r nui/manager/requirements.txt
@@ -730,27 +785,27 @@ jobs:
             tests/test_nt004_no_v1_imports.py::test_nt004_no_new_v1_imports_in_ns_strategies
 
       - name: Install Playwright test dependencies
-        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         run: |
           npm install --no-save @playwright/test
           npx playwright install --with-deps chrome
 
       - name: Assert accounting source and schema reuse boundaries
-        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         run: |
           python -m pytest -q tests/accounting/test_release_lane.py \
             -k 'hard_do_not_create_registry or designated_reuse_seams_remain_canonical'
 
       - name: Run the accounting release lane
-        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         run: ./scripts/test-accounting-release.sh phase1
 
       - name: Run the Phase 2 accounting release lane
-        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         run: ./scripts/test-accounting-release.sh phase2
 
       - name: Retain revision-labelled accounting evidence
-        if: ${{ always() && needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
+        if: ${{ always() && needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: accounting-release-evidence-${{ github.sha }}

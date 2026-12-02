@@ -7,6 +7,59 @@ Dates: UTC
 
 ---
 
+## [Unreleased] — NT V4 M2A non-live foundation (2026-12-02)
+
+**Status:** implementation is limited to approved tasks `V4-2A.1` through
+`V4-2A.6`. This milestone does not change trading behavior or authorize V4
+schema, production, credential, exchange, release, deployment, PR, merge, tag,
+or repository-setting actions.
+
+### Foundation
+
+- Created isolated branch `codex/nt-v4-foundation` and worktree
+  `/home/neelesh/Workspace/nt-v4-development/nt-v4-foundation` from verified
+  platform `main@b73eb8a54ec4bf3be64b240f77292366b5d72886`.
+- Added canonical NT V4 plan and operations-guide copies, durable agent/session
+  memory, and README navigation with explicit implemented/design/future-work
+  boundaries.
+- Recorded unchanged platform and strategy source identities, GitHub trust
+  gaps, disk gates, protected-checkout fingerprints, and the next approval
+  boundary without modifying the planning workspace or existing runtimes.
+
+### Implemented within M2A
+
+- Added a canonical, development-only fleet lock and fail-closed verifier. The
+  lock binds the exact platform development overlay, S1 V1C strategy identity,
+  57-file V3 initialization set, Alembic compatibility path, dependency locks,
+  validation configuration, Nautilus patchset, and hypothetical eligible-image
+  evidence without making the checked lock release-eligible.
+- Added the exact pristine-versus-fork Nautilus patch register and audit gate:
+  34 modified, 6 fork-only, and 93 deliberately pruned files.
+- Added a validation-only Compose profile for disposable existing-V3 fresh
+  initialization and upgrade, corrected the stale runtime-lock provenance test,
+  and added an exact-branch M2A CI route. The profile exposes no port, secret,
+  Docker socket, external network, runner, observer, or exchange capability.
+- Closed preliminary adversarial-review findings covering unbound PostgreSQL
+  inputs, open/path-only overlays, ignored runtime artifacts, eligible-manifest
+  validation, migration compatibility, stable exit classes, and over-broad CI
+  suppression.
+- Added CI-portable validation of the checked-in canonical fleet lock and exact
+  patch-register binding. The prompt-exact independent re-review reported no
+  findings and `READY` after reproducing the 115-test combined gate.
+- Fixed the only exact-SHA CI defect: Compose-generated host bind paths under
+  `/home/runner` no longer create a false execution-capability match, while
+  every service, profile, image, command, environment, target, and structural
+  safety check remains enforced. The code-bearing 116-test gate and all four
+  required GitHub Actions jobs then passed at `d598b9dc...`.
+
+### Verification remaining before M2A completion
+
+- The code-bearing commits, explicit branch push, and exact-SHA GitHub Actions
+  verification are complete. The evidence-only handoff commit, explicit
+  fast-forward push, and required jobs on its exact SHA remain. No PR, merge,
+  release, deployment, image build/publication, or repository-setting change
+  is authorized by this milestone.
+
 ## [Unreleased] — Live PnL Display Hotfix (2026-07-22)
 
 ### Fixed
