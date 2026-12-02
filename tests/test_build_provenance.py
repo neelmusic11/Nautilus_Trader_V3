@@ -1,9 +1,11 @@
+import re
 from pathlib import Path
 
 
 REPO = Path(__file__).resolve().parents[1]
 MANAGER_DOCKERFILE = REPO / "nui" / "manager" / "Dockerfile"
 RUNNER_DOCKERFILE = REPO / "runner" / "Dockerfile"
+RUNNER_RUNTIME_LOCK = REPO / "runner" / "requirements-runtime.lock"
 COMPOSE = REPO / "docker-compose.yml"
 DOCKERIGNORE = REPO / ".dockerignore"
 START_SH = REPO / "scripts" / "start.sh"
@@ -60,10 +62,17 @@ def test_runner_build_context_excludes_branch_local_compiled_artifacts():
 
 
 def test_runner_numpy_and_pyarrow_runtime_are_compatibly_pinned():
-    src = RUNNER_DOCKERFILE.read_text(encoding="utf-8")
+    lines = RUNNER_RUNTIME_LOCK.read_text(encoding="utf-8").splitlines()
 
-    assert "numpy==1.26.4" in src
-    assert '"pyarrow==22.0.0"' in src
+    for pin in ("numpy==1.26.4", "pyarrow==22.0.0"):
+        entries = [line.split() for line in lines if line.startswith(f"{pin} ")]
+        assert len(entries) == 1, f"expected one exact {pin} lock entry"
+        assert entries[0][0] == pin
+        assert entries[0][1:]
+        assert all(
+            re.fullmatch(r"--hash=sha256:[0-9a-f]{64}", item)
+            for item in entries[0][1:]
+        ), f"{pin} must be fully hash-pinned"
 
 
 def test_admin_build_info_route_is_registered():
