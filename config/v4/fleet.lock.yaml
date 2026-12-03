@@ -1,10 +1,8 @@
 eligibility:
   blocking_reasons:
   - annotated_tag_signature_not_verified
-  - lock_authorities_not_configured
   - oci_images_not_built
   - oci_sbom_attestation_roots_not_configured
-  - protected_refs_not_verified
   - release_manifest_signer_not_configured
   declared: development_only
 images:
@@ -249,12 +247,14 @@ sources:
         sha256: cec528b1b453699ab047cf4724cf72070142024f16f55f90fee322b07de6028b
       - path: .github/governance/branch-ruleset.json
         sha256: 8dde1e34e835ae5d60279b749cd6a49482b59be4684016fa63eca55634bbf9a6
+      - path: .github/governance/evidence/github-governance-after.json
+        sha256: d12113c79cb93c416f847297bab613b8b8a2f8ff470036b8410afe5f4595f2f3
       - path: .github/governance/governance-bootstrap.json
-        sha256: 424c7c38c782018bcd5740c3cf4f8fe88795d05b640176525b5960756d1164d3
+        sha256: f6361a1f394fe9c2f6da34c473a5a88088c946e10983b2f672278bb8b5ec0fdb
       - path: .github/governance/platform-policy.json
-        sha256: a9490dc1d48c8b32e01ed289b927979d1fae8b01328426ac405766eb8887f6d6
+        sha256: 14bf9332ad087d0d16ccf7b6d51c37ac6d718a5126e5b89ad321874d949392b0
       - path: .github/governance/tag-creation-ruleset.json
-        sha256: 478647c93cc94ee73fa4121624da00db09516416c0fffe7d1e3344b2b61a5363
+        sha256: d6517f9a119e5b0c7add87881a03f519735b35fa9fa272da7eb4d93e79bc137e
       - path: .github/governance/tag-immutability-ruleset.json
         sha256: d64998e7357613c1dfaef6c32ccf4332243168ef288c2dadbba61081e0c28b25
       - path: .github/workflow-dependencies.json
@@ -264,13 +264,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: ee03d8a513c753f0186dc76ef000de6f7cba13c883978cfa2abe859f6a08f1ab
       - path: AGENT_MEMORY.md
-        sha256: 2b0cf7c71cca2f663577701cc370e5eb1f02d24573a286437cfb2d17bcc73a86
+        sha256: 97f51fb801e22f8642c8aab42029f252c5f5377817ceed8a51c5d2d2aa5c13bd
       - path: CHANGELOG.md
-        sha256: 490b70867e55e617503a397d9169020d5e75c0384ff831cb9aed5a9834a3b5f9
+        sha256: 75c2eba112f868a6cc17e3124464af85292bf23eb6b0161fb3e2af029481edfd
       - path: README.md
         sha256: c3564ff7610a4e08871f197dcc3281e805de07bff8ff8dbdcaf5509ded393505
       - path: SESSION_MEMORY.md
-        sha256: f9ba20b12847b629db82896996e988dfad349657787853212dd195d5b6d26760
+        sha256: 80ff5e98bdb3dfe3891d166c6f4a168bd691b7532b54a0f879829b4310bda123
       - path: deploy/v4/compose.dev.yml
         sha256: efb8d9ea7190d7548b0bb4d38c1966e4fd1442bd704902849fbcc973fcece8fd
       - path: deploy/v4/env/validation.env
@@ -283,6 +283,10 @@ sources:
         sha256: 9b1eb0e3b2c05600343aa33ffa479da8ec1e14283764050bf2754fb1d1059934
       - path: docs/sys_docs/_evidence/2026-12-03-v4-2a7/github-governance-bootstrap-after.json
         sha256: 5c4673a3d1ec0699a71fc98d42b401be889560523dea71efc6a851aa1f8f97c6
+      - path: docs/sys_docs/_evidence/2026-12-03-v4-2a7/github-governance-final-after.json
+        sha256: 814c146630117f2d311520f9f2f956a0a58719cf74d61b8bcf0b45dd7740fe42
+      - path: docs/sys_docs/_evidence/2026-12-03-v4-2a7/strategy-github-governance-after.json
+        sha256: fddfea026d2ecc02be0f9010cdc5f798e7375121b50321a36e2178cb5de1d53a
       - path: nautilus_core/PATCH_REGISTER.md
         sha256: 00655e0756ee39eeddd716daab5991a719e5ef75d707c6deea2277075f45001e
       - path: nui/manager/static/v3/components/v3_app.jsx
@@ -300,7 +304,7 @@ sources:
       - path: scripts/test-accounting-release.sh
         sha256: fcd2aea525c54128cde4ff13264a50e44face006924d5f2124fd34b1ce2bbc60
       - path: scripts/verify-v4-source-lock.py
-        sha256: bb0caa47454ab1afc6fe9a7da3dd8b27a8d7f1f3970c890de287689875dd419b
+        sha256: bea2753de4de87f34e58d66ab8e60d7568c1ef0ff8c8f10514d1d608146359e5
       - path: tests/accounting/test_release_lane.py
         sha256: fe1baf6fb835f1f10104a16014e71c6dd3c0e86bdeb053912263782c675097be
       - path: tests/test_build_provenance.py
@@ -318,11 +322,11 @@ sources:
       - path: tests/v4/test_compose_safety.py
         sha256: 257e465586030b69b97ddecc12e73b3e2da6ac5179043dbff0f5afa5527862f2
       - path: tests/v4/test_github_governance.py
-        sha256: e8c2d52e2bc3c6e45e2e343ab169e1281eb13fc9271f8ed81bf75bc53f9e7091
+        sha256: 69df4e04205ac26255b63281e4eb2e7aea98c9d4e64dc041bcf28ab90da62ce5
       - path: tests/v4/test_nautilus_patch_audit.py
         sha256: 162fb6abc9ba4962782fcb3655609fb785229a91ab8302336de26632f7edb357
       - path: tests/v4/test_source_lock.py
-        sha256: 388556d4d260f368f2fde33bbe9be17944868448163d41bc312a142d626749eb
+        sha256: e67ce117968c19adeee2fb3d52c1dd0f9a81fc6902d414ad0d38ab00fdb97e05
       self_lock_path: config/v4/fleet.lock.yaml
     remote: https://github.com/neelmusic11/Nautilus_Trader_V3
     runtime_paths:
@@ -345,12 +349,12 @@ sources:
 trust:
   lock_authorities:
     designated_deployer:
-      database_id: null
-      login: not_configured
+      database_id: 212898828
+      login: neelmusic11
     required_reviewer:
-      database_id: null
-      login: not_configured
-    state: not_configured
+      database_id: 360517431
+      login: msaineelesh
+    state: configured
   manifest_signer:
     identity: not_configured
     state: not_configured
@@ -359,7 +363,7 @@ trust:
     trusted_identities: []
   protected_refs:
     after_evidence:
-      path: unavailable
-      sha256: unavailable
-    repository_id: unavailable
-    state: unverified
+      path: .github/governance/evidence/github-governance-after.json
+      sha256: d12113c79cb93c416f847297bab613b8b8a2f8ff470036b8410afe5f4595f2f3
+    repository_id: 1220550993
+    state: verified

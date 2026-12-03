@@ -1834,6 +1834,7 @@ def _verify_github_governance_evidence(
         _fail(6, "github_governance_evidence_invalid")
 
     expected_environment = {
+        "can_admins_bypass": False,
         "deployment_branch_policies": [{"name": "v3.*", "type": "tag"}],
         "deployment_branch_policy": {
             "custom_branch_policies": True,

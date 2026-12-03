@@ -167,6 +167,7 @@
     "delete_branch_on_merge": true
   },
   "release_environment": {
+    "can_admins_bypass": false,
     "deployment_branch_policy": {
       "custom_branch_policies": true,
       "protected_branches": false

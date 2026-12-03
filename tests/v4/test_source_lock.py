@@ -617,6 +617,7 @@ def _record_verified_github_governance(
         "immutable_releases": True,
         "merge_methods": copy.deepcopy(APPROVED_MERGE_SETTINGS),
         "release_environment": {
+            "can_admins_bypass": False,
             "deployment_branch_policies": [{"name": "v3.*", "type": "tag"}],
             "deployment_branch_policy": {
                 "custom_branch_policies": True,
@@ -759,6 +760,7 @@ def _record_verified_github_governance(
             },
         },
         "release_environment": {
+            "can_admins_bypass": False,
             "deployment_branch_policies": [{"name": "v3.*", "type": "tag"}],
             "deployment_branch_policy": {
                 "custom_branch_policies": True,
@@ -900,32 +902,35 @@ def test_checked_repository_artifact_contract_is_ci_portable() -> None:
     assert summary.patch_total == 133
 
 
-def test_real_lock_keeps_github_governance_unconfigured_without_after_evidence() -> None:
+def test_real_lock_binds_verified_github_governance_after_evidence() -> None:
     lock = yaml.safe_load(REAL_LOCK.read_text(encoding="utf-8"))
 
-    assert "annotated_tag_signature_not_verified" in lock["eligibility"][
-        "blocking_reasons"
+    assert lock["eligibility"]["blocking_reasons"] == [
+        "annotated_tag_signature_not_verified",
+        "oci_images_not_built",
+        "oci_sbom_attestation_roots_not_configured",
+        "release_manifest_signer_not_configured",
     ]
     assert lock["trust"]["lock_authorities"] == {
         "designated_deployer": {
-            "database_id": None,
-            "login": "not_configured",
+            "database_id": 212898828,
+            "login": "neelmusic11",
         },
         "required_reviewer": {
-            "database_id": None,
-            "login": "not_configured",
+            "database_id": 360517431,
+            "login": "msaineelesh",
         },
-        "state": "not_configured",
+        "state": "configured",
     }
     assert lock["trust"]["protected_refs"] == {
         "after_evidence": {
-            "path": "unavailable",
-            "sha256": "unavailable",
+            "path": GOVERNANCE_EVIDENCE_PATH,
+            "sha256": _sha256(REPO / GOVERNANCE_EVIDENCE_PATH),
         },
-        "repository_id": "unavailable",
-        "state": "unverified",
+        "repository_id": 1220550993,
+        "state": "verified",
     }
-    assert not (REPO / GOVERNANCE_EVIDENCE_PATH).exists()
+    assert (REPO / GOVERNANCE_EVIDENCE_PATH).exists()
 
 
 def test_hermetic_development_check_passes_and_reports_release_ineligible(
@@ -1070,6 +1075,30 @@ def test_github_governance_rejects_policy_and_evidence_weakened_together(
     policy = json.loads((fleet_fixture.platform / policy_path).read_text())
     _set_nested(policy[section], path, value)
     evidence["settings"][section] = copy.deepcopy(policy[section])
+    _canonical_json_write(fleet_fixture.platform / policy_path, policy)
+    _repin_governance_artifact(
+        fleet_fixture,
+        data,
+        evidence,
+        policy_path,
+    )
+
+    result = _run_check(fleet_fixture, _write_mutated_lock(tmp_path, data))
+
+    assert result.returncode == 6
+    assert "reason=github_governance_evidence_invalid" in result.stdout
+
+
+def test_github_governance_rejects_admin_release_bypass_even_when_resealed(
+    tmp_path: Path,
+    fleet_fixture: FleetFixture,
+) -> None:
+    data = copy.deepcopy(fleet_fixture.data)
+    evidence = _record_verified_github_governance(fleet_fixture, data)
+    policy_path = evidence["settings"]["policy_path"]
+    policy = json.loads((fleet_fixture.platform / policy_path).read_text())
+    policy["release_environment"]["can_admins_bypass"] = True
+    evidence["release_environment"]["can_admins_bypass"] = True
     _canonical_json_write(fleet_fixture.platform / policy_path, policy)
     _repin_governance_artifact(
         fleet_fixture,

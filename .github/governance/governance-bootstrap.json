@@ -53,7 +53,14 @@
     "resolve_exact_user_ids",
     "record_preexisting_maintenance_v3_source",
     "apply_bootstrap_branch_ruleset",
-    "verify_maintenance_v3_source_commit_after_protection"
+    "verify_maintenance_v3_source_commit_after_protection",
+    "backport_source_and_governance",
+    "verify_required_checks_on_final_backport",
+    "update_bootstrap_ruleset_in_place_to_final",
+    "materialize_release_environment",
+    "create_release_tag_deployment_policy",
+    "activate_exact_user_tag_creation_ruleset",
+    "run_non_release_governance_drill"
   ],
   "designated_deployer": {
     "actor_id": 212898828,
@@ -69,10 +76,12 @@
       "state": "pinned"
     },
     {
-      "commit": "REQUIRED_MAINTENANCE_V3_GOVERNANCE_BACKPORT_COMMIT",
+      "commit": "d68654aa328a0f9445b8b2926b1f37630a091e4a",
+      "feature_commit": "bf7460a6d1f9adc00cde29478a1a86d526e3bdb7",
       "kind": "source_and_governance_backport",
       "order": 2,
-      "state": "unresolved"
+      "pull_request": 154,
+      "state": "merged"
     },
     {
       "check_contexts": [
@@ -81,16 +90,84 @@
         "Lint scripts + compose",
         "Migration test suite"
       ],
+      "commit": "d68654aa328a0f9445b8b2926b1f37630a091e4a",
       "commit_source": "/final_checked_applicable_commit_sequence/1/commit",
+      "conclusion": "success",
       "integration_id": 15368,
       "kind": "required_checks_on_final_backport",
       "order": 3,
-      "state": "pending"
+      "run_id": 47110195929,
+      "state": "verified"
     }
   ],
+  "final_application": {
+    "branch_ruleset": {
+      "database_id": 28648676,
+      "path": ".github/governance/branch-ruleset.json",
+      "sha256": "8dde1e34e835ae5d60279b749cd6a49482b59be4684016fa63eca55634bbf9a6",
+      "state": "applied_and_verified"
+    },
+    "dated_after_evidence": {
+      "path": "docs/sys_docs/_evidence/2026-12-03-v4-2a7/github-governance-final-after.json",
+      "sha256": "814c146630117f2d311520f9f2f956a0a58719cf74d61b8bcf0b45dd7740fe42"
+    },
+    "release_environment": {
+      "can_admins_bypass": false,
+      "database_id": 29436650470,
+      "deployment_policy_id": 69355297,
+      "name": "release",
+      "state": "applied_and_verified"
+    },
+    "strict_after_evidence": {
+      "path": ".github/governance/evidence/github-governance-after.json",
+      "sha256": "d12113c79cb93c416f847297bab613b8b8a2f8ff470036b8410afe5f4595f2f3"
+    },
+    "tag_creation_ruleset": {
+      "database_id": 28659982,
+      "path": ".github/governance/tag-creation-ruleset.json",
+      "sha256": "d6517f9a119e5b0c7add87881a03f519735b35fa9fa272da7eb4d93e79bc137e",
+      "state": "applied_and_verified"
+    },
+    "tag_immutability_ruleset": {
+      "database_id": 28659991,
+      "path": ".github/governance/tag-immutability-ruleset.json",
+      "sha256": "d64998e7357613c1dfaef6c32ccf4332243168ef288c2dadbba61081e0c28b25",
+      "state": "applied_and_verified"
+    }
+  },
   "governance_drill": {
+    "cleanup": {
+      "no_workflow_runs_observed_after": "2026-12-03T14:18:00Z",
+      "ref_absence_http_status": 404,
+      "ref_delete_http_status": 204,
+      "ruleset_absence_http_status": 404,
+      "ruleset_delete_http_status": 204,
+      "verified_at": "2026-12-03T14:22:27Z"
+    },
+    "designated_owner_creation": {
+      "actor_database_id": 212898828,
+      "actor_login": "neelmusic11",
+      "http_status": 201,
+      "request_id": "E2EA:1D6EE4:CFC2A2:1385A1E:6B117B04",
+      "target_commit": "d68654aa328a0f9445b8b2926b1f37630a091e4a",
+      "timestamp": "2026-12-03T14:21:57Z"
+    },
     "policy_path": ".github/governance/platform-policy.json",
-    "state": "not_started"
+    "ref": "refs/tags/governance-drill/20261203T132439Z",
+    "release_workflow_triggered": false,
+    "reviewer_denial": {
+      "actor_database_id": 360517431,
+      "actor_identity_evidence": "operator_authenticated_request",
+      "actor_login": "msaineelesh",
+      "attempted_target_commit": "bf7460a6d1f9adc00cde29478a1a86d526e3bdb7",
+      "http_status": 422,
+      "message": "Reference update failed",
+      "request_id": "9A80:FFBFF:CC8E36:13461AE:6B117A33",
+      "response_does_not_embed_actor_identity": true,
+      "timestamp": "2026-12-03T14:18:28Z"
+    },
+    "state": "completed_and_cleaned",
+    "temporary_ruleset_id": 28660045
   },
   "independent_reviewer": {
     "actor_id": 360517431,
@@ -114,6 +191,7 @@
       },
       "method": "PUT",
       "request_template": {
+        "can_admins_bypass": false,
         "deployment_branch_policy": {
           "custom_branch_policies": true,
           "protected_branches": false
@@ -204,39 +282,39 @@
     {
       "action": "backport_source_and_governance",
       "order": 5,
-      "state": "pending"
+      "state": "completed"
     },
     {
       "action": "verify_required_checks_on_final_backport",
       "order": 6,
-      "state": "pending"
+      "state": "completed"
     },
     {
       "action": "update_bootstrap_ruleset_in_place_to_final",
       "order": 7,
-      "state": "pending"
+      "state": "completed"
     },
     {
       "action": "materialize_release_environment",
       "order": 8,
-      "state": "pending"
+      "state": "completed"
     },
     {
       "action": "create_release_tag_deployment_policy",
       "order": 9,
-      "state": "pending"
+      "state": "completed"
     },
     {
       "action": "activate_exact_user_tag_creation_ruleset",
       "order": 10,
-      "state": "pending"
+      "state": "completed"
     },
     {
       "action": "run_non_release_governance_drill",
       "order": 11,
-      "state": "pending"
+      "state": "completed"
     }
   ],
   "schema_version": "nt-v4-github-governance-bootstrap/v1",
-  "state": "bootstrap_protection_verified_pending_backport"
+  "state": "governance_applied_drill_verified_release_ineligible"
 }
