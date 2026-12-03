@@ -288,11 +288,11 @@ PHASE4_TASK45_NT_SOURCE_SHA256=(
   "nui/manager/accounting_admin.py=e2de8b6f5efd0cbc14939b445be38317221ae24ac42a94e47b7f35df1fbeaeaa"
   "nui/manager/routers/accounting.py=f13c3a4061e1bb92581ede281664d5c883bf85053ffc2721dd226375ef8fe3eb"
   "nui/manager/routers/reports.py=692d13353e3e1382003d4b886838dfae75353a3eb2364dce334f5935f2bf129a"
-  "nui/manager/static/v3/data/nt_data.js=b6e561e91907b044396c5b6e07839e1b209bda91a43dc70dbf5e1536d048a10d"
-  "nui/manager/static/v3/components/v3_app.jsx=d3e66f0a0a9a8b03dddf2a884a770304bc654350d4ce834dbf92e0457b34c1a0"
-  "nui/manager/static/v3/components/v3_ext.jsx=38607ef79b9538fbdbe87f779f6c754829a61390eca46c6dd05c4eb5b53516c8"
-  "nui/manager/static/v3/dist/v3_app.js=ea78ec31ff53bc7e977cabff36dde47104171df97cf8bba881c32aa8b83f8e51"
-  "nui/manager/static/v3/dist/v3_ext.js=4dd54097debb119f877f1a5ae2c2bfdfea438c2398b41eecbac92da56674d11b"
+  "nui/manager/static/v3/data/nt_data.js=d438d0abffb7df7f679713e3fe349c4d2eb247b77aaa1651ccfe09f74ed40a3d"
+  "nui/manager/static/v3/components/v3_app.jsx=92c7b8925b0c610aa0ea53bee8a066ccddd765ecd2a84044413fed24d68d4287"
+  "nui/manager/static/v3/components/v3_ext.jsx=72243280d0a493473251505a79f2b378b2c8ad5ec9446a6653ecb9501ef6e80b"
+  "nui/manager/static/v3/dist/v3_app.js=abd27cceb21cb27ca644181090b6e4b8b8f80b47d805c4aad4a961033264e576"
+  "nui/manager/static/v3/dist/v3_ext.js=ae751e3758f82c8a63a08809ce34234338b59f45c541acb3edfd023191121855"
   "ops/telegram-relay/queries.py=021f0fe813867df61c92b34beca907004f6b5d882ab1effdb88b4d01a411e736"
   "ops/telegram-relay/bot_handler.py=79cabdc9a3ebb91d9a33c219fb4d958aadcf473d6cfe4b57421a44ffb29c8296"
   "tests/accounting/test_016_fixed_capital_reservations.py=5c6a5887399c64b86326d54a24a4c38c5f8db56cf0a45bbfb62ab865eb4ac768"
@@ -301,11 +301,12 @@ PHASE4_TASK45_NT_SOURCE_SHA256=(
   "tests/accounting/test_reservation_concurrency_pg.py=10d39bf62a7045edd5d42126bd52281bac8dedd963c627bf1a3194edf685bb5c"
   "tests/accounting/test_strategy_wallet_api.py=473671a6b97e9b0213cd66f3b4ee5f7e862c0ef220e86d6244459bb607f4744c"
   "tests/test_capital_summary_core_projection.py=ad8e1bf4f29f0ca7f96db9af3a9ea6741d88e163ba2331841a615b2a958ca34b"
-  "tests/test_frontend_build.py=ee9d9f8ec65f0c26b58c94647fe227b2ddc0e137805875b057e2b9aca62fe898"
+  "tests/test_frontend_build.py=916fa70b78994d35e11bbd5bee4ed33475b0d1e0d8d1f039610bf4007d72f1fa"
   "tests/test_p1_05_role_separation_grants.py=610ddf29d010568f75d69b4754b719b93d154425c3af6faaa2215f8c0a1a8a13"
   "tests/test_sdk_settings.py=685bf59a4e06fd288adbc413af2988ae369f90c345c3d4ce247ad1c51e6fd71c"
   "tests/ui/accounting_strategy_wallets_manager.spec.js=47624297b5978a0323b074194a026e81010e95b626416366cb46ba0eb8413abb"
-  "tests/ui/manager_db_fixture_server.py=179951d949eea3cb5db716a1ac1d80fbb9b815779d8b4a5afa09cf199d564a15"
+  "tests/ui/accounting_reset_manager.spec.js=cfc09649071e54c56c4be7238336c385ac6c94856008141e1baf400c00d1f843"
+  "tests/ui/manager_db_fixture_server.py=038a6812d3e542a7610ad12ea985d188d816802632f92ccae87503cdec3708b6"
 )
 
 PHASE4_TASK46_NT_BUILD_INPUT_SHA256=(
@@ -459,6 +460,8 @@ list_phase1() {
     -f runner/Dockerfile .
   print_command python -m pytest -q --import-mode=importlib "${CORE_TESTS[@]}"
   echo "selected-ui"
+  print_command docker build -t nt-v3-accounting-manager-test \
+    -f nui/manager/Dockerfile .
   print_command docker build -t nt-v3-accounting-postgres-test -f postgres/Dockerfile .
   print_command npx playwright test --config tests/ui/playwright.config.js "${UI_TESTS[@]}"
 }
@@ -479,6 +482,8 @@ list_phase2() {
     "hard_do_not_create_registry or designated_reuse_seams_remain_canonical"
   echo "phase2-ui-screenshot-chain"
   echo "  patterns: tests/ui/accounting_*.spec.js tests/ui/identity_repair*_manager.spec.js"
+  print_command docker build -t nt-v3-accounting-manager-test \
+    -f nui/manager/Dockerfile .
   print_command docker build -t nt-v3-accounting-postgres-test -f postgres/Dockerfile .
   print_command npx playwright test --config tests/ui/playwright.config.js "${UI_TESTS[@]}"
 }
@@ -1002,6 +1007,8 @@ RELEASE_CONTEXT=""
 CORE_RELEASE_RESULT="not-participating"
 MANAGER_IMAGE="not-participating"
 MANAGER_IMAGE_ID="not-participating"
+MANAGER_IMAGE_REVISION="not-participating"
+MANAGER_PROVENANCE_CHECK_PENDING=false
 RELAY_IMAGE="not-participating"
 RELAY_IMAGE_ID="not-participating"
 MANAGER_RUNTIME_SMOKE_IMAGE_ID="not-participating"
@@ -1088,6 +1095,14 @@ finish_evidence() {
       tee_status=0
     else
       tee_status=$?
+    fi
+  fi
+  if [[ "$status" -eq 0 && "$tee_status" -eq 0 \
+      && "$MANAGER_PROVENANCE_CHECK_PENDING" == "true" ]]; then
+    if [[ ! "$MANAGER_IMAGE_ID" =~ ^sha256:[a-f0-9]{64}$ \
+        || "$MANAGER_IMAGE_REVISION" != "$NT_COMMIT" ]]; then
+      echo "Manager test image provenance mismatch: id=$MANAGER_IMAGE_ID revision=$MANAGER_IMAGE_REVISION expected=$NT_COMMIT" >&2
+      status=6
     fi
   fi
   if [[ "$status" -eq 0 && "$tee_status" -ne 0 ]]; then
@@ -2125,6 +2140,19 @@ if [[ "$PHASE" == "phase2" ]]; then
     python3 -m pytest -q tests/accounting/test_release_lane.py -k \
       "hard_do_not_create_registry or designated_reuse_seams_remain_canonical"
 
+  MANAGER_IMAGE="nt-v3-accounting-manager-test:$SHORT_COMMIT"
+  run_child selected-ui-manager-build \
+    docker build \
+    --build-arg NTV3_BUILD_COMMIT="$NT_COMMIT" \
+    --build-arg NTV3_BUILD_DATE="$RUN_UTC" \
+    --build-arg NTV3_BUILD_SOURCE=accounting-release-phase2 \
+    --tag "$MANAGER_IMAGE" \
+    --file nui/manager/Dockerfile \
+    .
+  MANAGER_IMAGE_ID="$(docker image inspect --format '{{.Id}}' "$MANAGER_IMAGE")"
+  MANAGER_IMAGE_REVISION="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$MANAGER_IMAGE")"
+  MANAGER_PROVENANCE_CHECK_PENDING=true
+
   PG_IMAGE="nt-v3-accounting-postgres-test:$SHORT_COMMIT"
   run_child phase2-ui-postgres-build \
     docker build \
@@ -2132,10 +2160,10 @@ if [[ "$PHASE" == "phase2" ]]; then
     --file postgres/Dockerfile \
     .
   PG_IMAGE_REVISION="$(docker image inspect --format '{{.Id}}' "$PG_IMAGE")"
-  IMAGE_REVISION="postgres=$PG_IMAGE_REVISION"
+  IMAGE_REVISION="manager=$MANAGER_IMAGE_ID; postgres=$PG_IMAGE_REVISION"
 
   run_child phase2-ui-screenshot-chain \
-    env NT_V3_PG_IMAGE="$PG_IMAGE" \
+    env NT_V3_PG_IMAGE="$PG_IMAGE" NT_V3_MANAGER_IMAGE="$MANAGER_IMAGE" \
     npx playwright test --config tests/ui/playwright.config.js "${UI_TESTS[@]}"
 
   exit 0
@@ -2259,6 +2287,19 @@ run_child vendored-core-tests \
   -c 'python -m pip install --quiet "pytest>=7.4.4,<8.0.0" pytest-asyncio==0.23.8 pytest-timeout && exec python -m pytest -q --import-mode=importlib "$@"' \
   accounting-core-tests "${CORE_TEST_PATHS[@]}"
 
+MANAGER_IMAGE="nt-v3-accounting-manager-test:$SHORT_COMMIT"
+run_child selected-ui-manager-build \
+  docker build \
+  --build-arg NTV3_BUILD_COMMIT="$NT_COMMIT" \
+  --build-arg NTV3_BUILD_DATE="$RUN_UTC" \
+  --build-arg NTV3_BUILD_SOURCE=accounting-release-phase1 \
+  --tag "$MANAGER_IMAGE" \
+  --file nui/manager/Dockerfile \
+  .
+MANAGER_IMAGE_ID="$(docker image inspect --format '{{.Id}}' "$MANAGER_IMAGE")"
+MANAGER_IMAGE_REVISION="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$MANAGER_IMAGE")"
+MANAGER_PROVENANCE_CHECK_PENDING=true
+
 PG_IMAGE="nt-v3-accounting-postgres-test:$SHORT_COMMIT"
 run_child selected-ui-postgres-build \
   docker build \
@@ -2266,8 +2307,8 @@ run_child selected-ui-postgres-build \
   --file postgres/Dockerfile \
   .
 PG_IMAGE_REVISION="$(docker image inspect --format '{{.Id}}' "$PG_IMAGE")"
-IMAGE_REVISION="runner=$IMAGE_REVISION; postgres=$PG_IMAGE_REVISION"
+IMAGE_REVISION="runner=$IMAGE_REVISION; manager=$MANAGER_IMAGE_ID; postgres=$PG_IMAGE_REVISION"
 
 run_child selected-ui \
-  env NT_V3_PG_IMAGE="$PG_IMAGE" \
+  env NT_V3_PG_IMAGE="$PG_IMAGE" NT_V3_MANAGER_IMAGE="$MANAGER_IMAGE" \
   npx playwright test --config tests/ui/playwright.config.js "${UI_TESTS[@]}"

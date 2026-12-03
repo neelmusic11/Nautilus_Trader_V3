@@ -6,6 +6,20 @@
 
 ---
 
+## NT V4 migration status
+
+NT V4 is an approved incremental migration design. The current M2A work is a
+non-live provenance and development foundation only; it does not attest
+trading readiness, change strategy behavior, add V4 schema, or authorize any
+production, credential, exchange, release, or deployment action.
+
+- [NT V4 V3 modernisation plan](docs/NT_V4_V3_MODERNISATION_PLAN.md) — canonical
+  audit, architecture, task boundaries, and migration gates.
+- [NT V4 implementation and operations guide](docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md)
+  — controlled development, verification, and operational workflow.
+- [AGENT_MEMORY.md](AGENT_MEMORY.md) and [SESSION_MEMORY.md](SESSION_MEMORY.md) —
+  durable constraints and current evidence-backed implementation state.
+
 ## What is this?
 
 NT-V3 is a **plug-in trading platform**: you supply your strategies, the

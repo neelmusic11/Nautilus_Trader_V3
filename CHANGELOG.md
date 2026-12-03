@@ -7,6 +7,107 @@ Dates: UTC
 
 ---
 
+## [Unreleased] — NT V4 GitHub governance (2026-12-03)
+
+**Status:** separately authorized task `V4-2A.7` is in progress. Source and
+bootstrap protection are verified; final repository settings, permanent tag
+controls, the governance drill, and final after-evidence are not yet complete.
+Release eligibility remains false.
+
+### Governance foundation
+
+- Added exact-SHA-pinned Actions workflows, dependency locks, CODEOWNERS,
+  API-ready branch/tag ruleset payloads, release-environment materialization,
+  and fail-closed governance/source-lock tests for platform and strategy
+  repositories.
+- Bound the accepted strategy governance source at
+  `69db9b679cea0276ddbf13fb6698cf4cd9ca93fa` and kept the legacy accounting
+  companion source as a separately named CI authority.
+- Corrected the only exact-SHA platform CI failures without weakening the
+  accounting lane: the manager image is made available to its bound tests, and
+  seven self-contained failure fixtures remain isolated from the real
+  companion checkout.
+- Fixed accounting-reset UI authority so a successful reset revokes the old
+  capital summary, refreshes the new target vector, and requires reservation
+  health and reconciliation to name the same epoch before another reset can be
+  prepared. The DB-backed browser regression proves an immediate second
+  preview uses the changed target rather than the stale value.
+
+### Live bootstrap evidence
+
+- Exact-SHA run `47083355794` succeeded at platform feature HEAD
+  `405f931279a473e9825f0f5ef5ec36e533857e68` with all four required jobs
+  green.
+- Applied active bootstrap branch ruleset `28648676` with no bypass actors to
+  `main`, `maintenance/v3`, `release/v3.*`, and `release/v4.*`. It requires one
+  independent code-owner approval, current required checks from GitHub Actions
+  app `15368`, resolved review threads, stale-review dismissal, last-push
+  approval, and rejects deletion/non-fast-forward updates.
+- Readback proves `main@31176d2b5eba2296f90227227a68d0dce847a92f` and frozen
+  `maintenance/v3@b73eb8a54ec4bf3be64b240f77292366b5d72886` are protected.
+  The exact server response is recorded in the dated bootstrap-after evidence
+  and hash-bound by the bootstrap contract and fleet lock before any backport.
+
+### Explicit boundary
+
+- No real release tag, GitHub Release, wheel, image, package, deployment,
+  exchange/credential access, production service, or production data action
+  was performed. `V4-2B`, every `V4-2C` task, and later phases remain outside
+  this authorization.
+
+## [Unreleased] — NT V4 M2A non-live foundation (2026-12-02)
+
+**Status:** implementation is limited to approved tasks `V4-2A.1` through
+`V4-2A.6`. This milestone does not change trading behavior or authorize V4
+schema, production, credential, exchange, release, deployment, PR, merge, tag,
+or repository-setting actions.
+
+### Foundation
+
+- Created isolated branch `codex/nt-v4-foundation` and worktree
+  `/home/neelesh/Workspace/nt-v4-development/nt-v4-foundation` from verified
+  platform `main@b73eb8a54ec4bf3be64b240f77292366b5d72886`.
+- Added canonical NT V4 plan and operations-guide copies, durable agent/session
+  memory, and README navigation with explicit implemented/design/future-work
+  boundaries.
+- Recorded unchanged platform and strategy source identities, GitHub trust
+  gaps, disk gates, protected-checkout fingerprints, and the next approval
+  boundary without modifying the planning workspace or existing runtimes.
+
+### Implemented within M2A
+
+- Added a canonical, development-only fleet lock and fail-closed verifier. The
+  lock binds the exact platform development overlay, S1 V1C strategy identity,
+  57-file V3 initialization set, Alembic compatibility path, dependency locks,
+  validation configuration, Nautilus patchset, and hypothetical eligible-image
+  evidence without making the checked lock release-eligible.
+- Added the exact pristine-versus-fork Nautilus patch register and audit gate:
+  34 modified, 6 fork-only, and 93 deliberately pruned files.
+- Added a validation-only Compose profile for disposable existing-V3 fresh
+  initialization and upgrade, corrected the stale runtime-lock provenance test,
+  and added an exact-branch M2A CI route. The profile exposes no port, secret,
+  Docker socket, external network, runner, observer, or exchange capability.
+- Closed preliminary adversarial-review findings covering unbound PostgreSQL
+  inputs, open/path-only overlays, ignored runtime artifacts, eligible-manifest
+  validation, migration compatibility, stable exit classes, and over-broad CI
+  suppression.
+- Added CI-portable validation of the checked-in canonical fleet lock and exact
+  patch-register binding. The prompt-exact independent re-review reported no
+  findings and `READY` after reproducing the 115-test combined gate.
+- Fixed the only exact-SHA CI defect: Compose-generated host bind paths under
+  `/home/runner` no longer create a false execution-capability match, while
+  every service, profile, image, command, environment, target, and structural
+  safety check remains enforced. The code-bearing 116-test gate and all four
+  required GitHub Actions jobs then passed at `d598b9dc...`.
+
+### Verification remaining before M2A completion
+
+- The code-bearing commits, explicit branch push, and exact-SHA GitHub Actions
+  verification are complete. The evidence-only handoff commit, explicit
+  fast-forward push, and required jobs on its exact SHA remain. No PR, merge,
+  release, deployment, image build/publication, or repository-setting change
+  is authorized by this milestone.
+
 ## [Unreleased] — Live PnL Display Hotfix (2026-07-22)
 
 ### Fixed

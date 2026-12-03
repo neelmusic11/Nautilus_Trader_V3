@@ -1,0 +1,67 @@
+name: ntv4-m2a-validation
+
+services:
+  v3-schema-validation:
+    profiles: [validation]
+    image: ${NTV4_VALIDATION_POSTGRES_IMAGE:?set in deploy/v4/env/validation.env}
+    pull_policy: never
+    restart: "no"
+    environment:
+      POSTGRES_DB: ${NTV4_VALIDATION_DB:?set in deploy/v4/env/validation.env}
+      POSTGRES_USER: ${NTV4_VALIDATION_USER:?set in deploy/v4/env/validation.env}
+      POSTGRES_HOST_AUTH_METHOD: trust
+      PGDATA: /var/lib/postgresql/data/pgdata
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          test "$$(psql -v ON_ERROR_STOP=1 -U "$${POSTGRES_USER}"
+          -d "$${POSTGRES_DB}" -Atqc
+          'SELECT count(*) FROM schema_migrations')" = "57"
+      interval: 2s
+      timeout: 5s
+      retries: 60
+      start_period: 5s
+    volumes:
+      - type: volume
+        source: schema-data
+        target: /var/lib/postgresql/data
+      - type: bind
+        source: ../../postgres/init
+        target: /docker-entrypoint-initdb.d
+        read_only: true
+    networks:
+      - validation-internal
+
+  v3-schema-upgrade:
+    profiles: [validation]
+    image: ${NTV4_VALIDATION_MANAGER_IMAGE:?set in deploy/v4/env/validation.env}
+    pull_policy: never
+    restart: "no"
+    depends_on:
+      v3-schema-validation:
+        condition: service_healthy
+    environment:
+      TRADING_OPS_DSN: "postgresql://${NTV4_VALIDATION_USER}@v3-schema-validation:5432/${NTV4_VALIDATION_DB}"
+      TRADING_OPS_DSN_FILE: ""
+      POSTGRES_DSN_FILE: ""
+    entrypoint: [alembic]
+    command: [-c, /app/alembic/alembic.ini, upgrade, head]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - type: bind
+        source: ../../alembic
+        target: /app/alembic
+        read_only: true
+    networks:
+      - validation-internal
+
+networks:
+  validation-internal:
+    driver: bridge
+    internal: true
+
+volumes:
+  schema-data: {}

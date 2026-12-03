@@ -17,15 +17,95 @@ def test_l1_workflow_file_exists():
     assert wf.exists(), "Release workflow missing"
 
 
-def test_l1_workflow_triggers_on_v_tags():
+def test_l1_workflow_triggers_only_on_protected_v3_tags():
     wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
     assert "tags:" in wf
-    assert "'v*'" in wf or '"v*"' in wf or "v*" in wf
+    assert '"v3.*"' in wf
+    assert '"v4.*"' not in wf
+    assert '"v*"' not in wf
 
 
 def test_l1_workflow_supports_workflow_dispatch():
     wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
     assert "workflow_dispatch:" in wf
+
+
+def test_l1_manual_dispatch_is_v3_only_and_uses_requested_tag_for_concurrency():
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        pytest.skip("PyYAML not installed in test runner")
+
+    parsed = yaml.load(
+        (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+    assert parsed["on"]["push"]["tags"] == ["v3.*"]
+    assert parsed["concurrency"] == {
+        "group": (
+            "release-${{ github.event_name == 'workflow_dispatch' "
+            "&& inputs.tag || github.ref_name }}"
+        ),
+        "cancel-in-progress": "false",
+    }
+    resolver = next(
+        step
+        for step in parsed["jobs"]["prepare"]["steps"]
+        if step.get("id") == "meta"
+    )
+    assert "^v3\\." in resolver["run"]
+    assert "^v(3|4)\\." not in resolver["run"]
+    assert "v4" in resolver["run"]
+    assert 'expected_ref="refs/tags/$VERSION"' in resolver["run"]
+    assert '[[ "$GITHUB_REF" != "$expected_ref" ]]' in resolver["run"]
+
+
+def test_l1_prepare_peels_tag_and_requires_maintenance_v3_ancestry():
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        pytest.skip("PyYAML not installed in test runner")
+
+    parsed = yaml.load(
+        (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+    steps = parsed["jobs"]["prepare"]["steps"]
+    checkout = next(
+        step for step in steps if step.get("name") == "Checkout protected maintenance/v3"
+    )
+    assert checkout["with"]["ref"] == "maintenance/v3"
+    assert checkout["with"]["fetch-depth"] == "0"
+    assert checkout["with"]["persist-credentials"] == "false"
+    ancestry = next(
+        step
+        for step in steps
+        if step.get("name") == "Verify peeled tag commit is on protected maintenance/v3"
+    )
+    script = ancestry["run"]
+    assert 'refs/tags/${VERSION}^{commit}' in script
+    assert "git merge-base --is-ancestor" in script
+    assert "maintenance/v3" in script
+
+
+def test_l1_uploaded_release_artifacts_expire_after_one_day():
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        pytest.skip("PyYAML not installed in test runner")
+
+    parsed = yaml.load(
+        (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+    uploads = [
+        step
+        for job in parsed["jobs"].values()
+        for step in job.get("steps", [])
+        if step.get("uses", "").startswith("actions/upload-artifact@")
+    ]
+    assert uploads
+    assert all(step["with"].get("retention-days") == "1" for step in uploads)
 
 
 def test_l1_workflow_builds_all_release_images():
@@ -76,7 +156,7 @@ def test_l1_workflow_builds_and_publishes_nt_core_wheels():
         step for step in publish_steps
         if step.get("uses", "").startswith("softprops/action-gh-release")
     ]
-    assert release_steps[0]["with"].get("overwrite_files") is True
+    assert "overwrite_files" not in release_steps[0]["with"]
 
 
 def test_l1_workflow_builds_windows_nt_core_wheel():

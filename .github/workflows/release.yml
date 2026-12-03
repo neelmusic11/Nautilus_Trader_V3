@@ -3,18 +3,19 @@ name: Release — build canonical NT core artifacts + push images
 on:
   push:
     tags:
-      - "v*"
+      - "v3.*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Version tag (e.g. v3.1.0). Must already exist on this commit."
+        description: "Existing v3 release tag (for example v3.1.0)."
         required: true
 
 permissions:
-  contents: write
-  packages: write
-  attestations: write
-  id-token: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 env:
   REGISTRY: ghcr.io
@@ -30,11 +31,29 @@ jobs:
     steps:
       - name: Resolve tag inputs
         id: meta
+        env:
+          DISPATCH_TAG: ${{ inputs.tag }}
         run: |
+          set -euo pipefail
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            VERSION="${{ inputs.tag }}"
+            VERSION="$DISPATCH_TAG"
           else
             VERSION="${GITHUB_REF#refs/tags/}"
+          fi
+          if [[ "$VERSION" =~ ^v4\. ]]; then
+            echo "::error::v4 tags are explicitly outside this V3 release workflow." >&2
+            exit 1
+          fi
+          if [[ ! "$VERSION" =~ ^v3\.[0-9A-Za-z][0-9A-Za-z._-]*$ ]]; then
+            echo "::error::Release tag must be in the protected v3.* namespace." >&2
+            exit 1
+          fi
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            expected_ref="refs/tags/$VERSION"
+            if [[ "$GITHUB_REF" != "$expected_ref" ]]; then
+              echo "::error::Manual release runs must execute from ${expected_ref}; got ${GITHUB_REF}." >&2
+              exit 1
+            fi
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "version_ref=refs/tags/$VERSION" >> "$GITHUB_OUTPUT"
@@ -44,18 +63,26 @@ jobs:
             echo "channel=stable" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Validate tag exists on remote (workflow_dispatch only)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Checkout protected maintenance/v3
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: maintenance/v3
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify peeled tag commit is on protected maintenance/v3
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
-          VERSION="${{ steps.meta.outputs.version }}"
-          if ! gh api "repos/${{ github.repository }}/git/refs/tags/${VERSION}" >/dev/null 2>&1; then
-            echo "::error::Tag ${VERSION} does not exist in ${{ github.repository }}. Create the tag first." >&2
+          git fetch --force --no-tags origin "refs/tags/${VERSION}:refs/tags/${VERSION}"
+          tag_commit="$(git rev-parse "refs/tags/${VERSION}^{commit}")"
+          maintenance_commit="$(git rev-parse "refs/remotes/origin/maintenance/v3^{commit}")"
+          if ! git merge-base --is-ancestor "$tag_commit" "$maintenance_commit"; then
+            echo "::error::Peeled tag commit ${tag_commit} is not reachable from protected maintenance/v3." >&2
             exit 1
           fi
-          echo "Confirmed tag ${VERSION} exists on remote."
+          echo "Verified ${VERSION} peels to ${tag_commit} on protected maintenance/v3."
 
   build-nt-core-wheels:
     name: nt-core Linux wheel (${{ matrix.arch }})
@@ -80,15 +107,16 @@ jobs:
             runs_on: ubuntu-24.04-arm
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ needs.prepare.outputs.version_ref }}
+          persist-credentials: false
 
       - name: Set up QEMU (multi-arch)
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
 
       - name: Resolve per-arch RUSTUP_INIT_SHA256
         # rustup-init binaries differ per architecture, so the SHA pin must
@@ -113,7 +141,7 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Build canonical nt-core wheel
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
         with:
           context: .
           file: ./runner/Dockerfile.ntcore-wheel
@@ -125,11 +153,12 @@ jobs:
           cache-to: type=gha,mode=max,scope=ntcore-wheel-${{ matrix.arch }}
 
       - name: Upload wheel artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ntcore-wheel-${{ matrix.arch }}
           path: /tmp/ntcore-wheel/${{ matrix.arch }}/nautilus_trader-*.whl
           if-no-files-found: error
+          retention-days: 1
 
   build-nt-core-windows-wheel:
     name: nt-core Windows wheel (amd64)
@@ -137,12 +166,13 @@ jobs:
     needs: prepare
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ needs.prepare.outputs.version_ref }}
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: "3.12"
           architecture: "x64"
@@ -172,19 +202,23 @@ jobs:
           }
 
       - name: Upload wheel artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ntcore-wheel-windows-amd64
           path: ${{ runner.temp }}\ntcore-wheel\windows-amd64\nautilus_trader-*.whl
           if-no-files-found: error
+          retention-days: 1
 
   publish-nt-core-wheels:
     name: Publish nt-core wheels
     runs-on: ubuntu-latest
     needs: [prepare, build-nt-core-wheels, build-nt-core-windows-wheel]
+    environment: release
+    permissions:
+      contents: write
     steps:
       - name: Download wheel artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: ntcore-wheel-*
           path: /tmp/ntcore-wheels
@@ -196,10 +230,9 @@ jobs:
           sha256sum nautilus_trader-*.whl > SHA256SUMS.txt
 
       - name: Publish wheel assets to GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
         with:
           tag_name: ${{ needs.prepare.outputs.version }}
-          overwrite_files: true
           files: |
             /tmp/ntcore-wheels/nautilus_trader-*.whl
             /tmp/ntcore-wheels/SHA256SUMS.txt
@@ -208,6 +241,12 @@ jobs:
     name: ${{ matrix.image.name }}
     runs-on: ubuntu-latest
     needs: [prepare, publish-nt-core-wheels]
+    environment: release
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -246,32 +285,33 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ needs.prepare.outputs.version_ref }}
+          persist-credentials: false
 
       - name: Set up QEMU (multi-arch)
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
 
       - name: Download amd64 nt-core wheel
         if: matrix.image.needs_wheels
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: ntcore-wheel-amd64
           path: runner/wheelhouse/amd64
 
       - name: Download arm64 nt-core wheel
         if: matrix.image.needs_wheels
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: ntcore-wheel-arm64
           path: runner/wheelhouse/arm64
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -279,7 +319,7 @@ jobs:
 
       - name: Compute Docker tags
         id: docker_tags
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051
         with:
           images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image.name }}
           tags: |
@@ -290,7 +330,7 @@ jobs:
 
       - name: Build & push (multi-arch)
         id: push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
         with:
           context: ${{ matrix.image.context }}
           file: ${{ matrix.image.dockerfile }}
@@ -304,23 +344,8 @@ jobs:
 
       - name: Generate provenance attestation
         id: attest
-        # GitHub's attest-build-provenance is unavailable on user-owned
-        # private repositories — the API returns "Feature not available".
-        # We attempt it anyway so attestations start landing automatically
-        # if the repo's visibility ever changes; until then the failure is
-        # informational and must not fail the release.
-        continue-on-error: true
-        uses: actions/attest-build-provenance@v1
+        uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018
         with:
           subject-name: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image.name }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
-
-      - name: Surface skipped attestation
-        # Without this, a silent attestation failure produces a green CI run
-        # that merely lacks SLSA provenance — consumers using `gh attestation
-        # verify` would only discover the gap when they tried to verify.
-        # GitHub Actions surfaces this as an annotation on the workflow run.
-        if: steps.attest.outcome == 'failure'
-        run: |
-          echo "::warning::Provenance attestation failed or was skipped for ${{ matrix.image.name }}@${{ steps.push.outputs.digest }} — this release has no SLSA provenance for that image. Expected on private repos; on public repos investigate the previous step's logs."

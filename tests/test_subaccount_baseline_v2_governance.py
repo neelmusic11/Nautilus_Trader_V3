@@ -3,6 +3,7 @@ import copy
 import hashlib
 import inspect
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -51,6 +52,15 @@ DEPLOYED_TREE = "8e30117f9974fb59b35c587cd131dcca64252c17"
 MAIN = "82c903c940788573a5a4fbfd79d31b1a532bffe2"
 MAIN_TREE = "ef639624f19466d796faf17327d0e8162ef1d032"
 GITHUB_REPOSITORY = "neelmusic11/Nautilus_Trader_V3"
+CHECKOUT_ACTION = (
+    "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
+)
+SETUP_PYTHON_ACTION = (
+    "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065"
+)
+UPLOAD_ARTIFACT_ACTION = (
+    "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
+)
 COMPANION_AUTHORITY = {
     "commit": "6459d02e87c91940a77d3e11556e36595e1b28d8",
     "read_secret_name": "NAUTILUS_STRATEGIES_READ_TOKEN",
@@ -350,6 +360,17 @@ def _classify_baseline_event(event: dict[str, object]) -> str:
         return "blocked"
     if event.get("repository") != repository:
         return "blocked"
+    if event_name == "push":
+        ref = event.get("ref")
+        if not isinstance(ref, str) or not ref.startswith("refs/heads/"):
+            return "blocked"
+        if ref != "refs/heads/main":
+            if not valid_endpoint("after"):
+                return "blocked"
+            before = event.get("before")
+            if before != "0" * 40 and not valid_endpoint("before"):
+                return "blocked"
+            return "ordinary"
     if not valid_endpoint("before") or not valid_endpoint("after"):
         return "blocked"
 
@@ -378,8 +399,6 @@ def _classify_baseline_event(event: dict[str, object]) -> str:
         ref = event.get("ref")
         if not isinstance(ref, str) or not ref.startswith("refs/heads/"):
             return "blocked"
-        if ref != "refs/heads/main":
-            return "ordinary"
         if event.get("marker_touched") is True:
             return "blocked"
         later_main = (
@@ -1131,8 +1150,10 @@ def test_hosted_accounting_dependencies_are_exact_and_job_scoped() -> None:
         assert not any(token.startswith("--requirement=") for token in arguments)
         return {token for token in arguments if not token.startswith("-")}, run
 
-    migration_dependencies, _ = static_install("test")
-    accounting_dependencies, _ = static_install("accounting-contract")
+    migration_dependencies, migration_install = static_install("test")
+    accounting_dependencies, accounting_install = static_install(
+        "accounting-contract"
+    )
     assert migration_dependencies == {"pytest==9.0.2", "PyYAML==6.0.3"}
     pin = "psycopg2-binary==2.9.13"
     assert workflow_text.count(pin) == 1, (
@@ -1153,24 +1174,24 @@ def test_hosted_accounting_dependencies_are_exact_and_job_scoped() -> None:
         authority = [step for step in authority_steps if step.get("name") == step_name]
         assert len(current) == len(authority) == 1
         assert current[0]["run"] == authority[0]["run"]
-    authority_text = _git_bytes(
-        "show", f"{V9_AUTHORITY_SOURCE}:.github/workflows/ci.yml"
-    ).decode()
-    assert authority_text.count("governance.V7_LOCK_BLOB") == 1
-    expected_workflow = authority_text.replace(
-        "governance.V7_LOCK_BLOB", "governance.V8_LOCK_BLOB", 1
-    )
-    accounting_start = expected_workflow.index("\n  accounting-contract:\n")
-    prefix = expected_workflow[:accounting_start]
-    accounting = expected_workflow[accounting_start:]
-    old_dependency_line = "            pytest==9.0.2 PyYAML==6.0.3\n"
+    authority_installs = {
+        job_key: next(
+            step["run"]
+            for step in authority_workflow["jobs"][job_key]["steps"]
+            if step.get("name")
+            == "Install baseline v2 binary-only test dependencies"
+        )
+        for job_key in ("test", "accounting-contract")
+    }
+    assert migration_install == authority_installs["test"]
+    old_dependency_line = "  pytest==9.0.2 PyYAML==6.0.3\n"
     new_dependency_line = (
-        "            pytest==9.0.2 PyYAML==6.0.3 "
-        "psycopg2-binary==2.9.13\n"
+        "  pytest==9.0.2 PyYAML==6.0.3 psycopg2-binary==2.9.13\n"
     )
-    assert accounting.count(old_dependency_line) == 1
-    accounting = accounting.replace(old_dependency_line, new_dependency_line, 1)
-    assert workflow_text == prefix + accounting
+    assert authority_installs["accounting-contract"].count(old_dependency_line) == 1
+    assert accounting_install == authority_installs["accounting-contract"].replace(
+        old_dependency_line, new_dependency_line, 1
+    )
 
 
 def test_schema_v9_marker_refresh_is_exact() -> None:
@@ -1902,7 +1923,10 @@ def test_static_accounting_route_uses_exact_companion_checkout_and_nodes() -> No
     )
     steps = workflow["jobs"]["accounting-contract"]["steps"]
     checkout = next(
-        step for step in steps if step.get("name") == "Checkout pinned companion source"
+        step
+        for step in steps
+        if step.get("name")
+        == "Checkout pinned legacy baseline authority companion source (static route)"
     )
     static_condition = (
         "${{ needs.baseline-route.result == 'success' && "
@@ -1910,16 +1934,17 @@ def test_static_accounting_route_uses_exact_companion_checkout_and_nodes() -> No
         "needs.baseline-route.outputs.static_route == 'true' }}"
     )
     assert checkout["if"] == static_condition
-    assert checkout["uses"] == "actions/checkout@v4"
+    assert checkout["uses"] == CHECKOUT_ACTION
     assert checkout["with"] == {
         "repository": "neelmusic11/Nautilus_Strategies",
         "ref": "6459d02e87c91940a77d3e11556e36595e1b28d8",
         "path": "_companion/Nautilus_Strategies",
         "persist-credentials": False,
-        "token": "${{ secrets.NAUTILUS_STRATEGIES_READ_TOKEN }}",
     }
     run_step = next(
-        step for step in steps if step.get("name") == "Pinned companion static contracts"
+        step
+        for step in steps
+        if step.get("name") == "Pinned legacy baseline authority static contracts"
     )
     assert run_step["if"] == static_condition
     assert run_step["env"] == {
@@ -2021,20 +2046,30 @@ def test_baseline_route_classifier_event_matrix() -> None:
     )
     assert (
         _classify_baseline_event(
-            {**later_main, "event_name": "push", "ref": "refs/heads/feature"}
+            {
+                **later_main,
+                "event_name": "push",
+                "ref": "refs/heads/feature",
+                "before": "0" * 40,
+            }
         )
         == "ordinary"
+    )
+    assert (
+        _classify_baseline_event(
+            {
+                **later_main,
+                "event_name": "push",
+                "ref": "refs/heads/feature",
+                "after": "0" * 40,
+            }
+        )
+        == "blocked"
     )
     for malformed in (
         {**exact_pr, "head_ref": ""},
         {**exact_pr, "head_ref": "feature/unrelated", "after": ""},
         {**later_main, "event_name": "push", "ref": ""},
-        {
-            **later_main,
-            "event_name": "push",
-            "ref": "refs/heads/feature",
-            "before": "0" * 40,
-        },
     ):
         assert _classify_baseline_event(malformed) == "blocked"
     assert _classify_baseline_event({**exact_pr, "event_name": "workflow_run"}) == (
@@ -2052,7 +2087,8 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
     route = jobs["baseline-route"]
     assert route["name"] == "Classify baseline v2 CI route"
     assert route["outputs"] == {
-        "static_route": "${{ steps.classify.outputs.static_route }}"
+        "static_route": "${{ steps.classify.outputs.static_route }}",
+        "m2a_route": "${{ steps.m2a-route.outputs.m2a_route }}",
     }
     route_steps = route["steps"]
     assert route_steps[0]["name"] == "Baseline v2 storage preflight"
@@ -2066,13 +2102,25 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
     ):
         assert required in route_preflight
     assert route_steps[1]["name"] == "Set up Python 3.12 for baseline classifier"
-    assert route_steps[1]["uses"] == "actions/setup-python@v5"
+    assert route_steps[1]["uses"] == SETUP_PYTHON_ACTION
     assert route_steps[1]["with"] == {"python-version": "3.12"}
-    assert route_steps[2]["uses"] == "actions/checkout@v4"
-    assert route_steps[2]["with"]["fetch-depth"] == 0
-    assert route_steps[3]["name"] == "Classify baseline v2 CI route"
-    assert route_steps[3]["id"] == "classify"
-    classifier = route_steps[3]["run"]
+    assert route_steps[2]["uses"] == CHECKOUT_ACTION
+    assert route_steps[2]["with"] == {
+        "fetch-depth": 0,
+        "persist-credentials": False,
+    }
+    assert route_steps[3]["name"] == "Classify M2A validation route"
+    assert route_steps[3]["id"] == "m2a-route"
+    m2a_classifier = route_steps[3]["run"]
+    for required in (
+        "codex/nt-v4-foundation",
+        "m2a_route=false",
+        "m2a_route=true",
+    ):
+        assert required in m2a_classifier
+    assert route_steps[4]["name"] == "Classify baseline v2 CI route"
+    assert route_steps[4]["id"] == "classify"
+    classifier = route_steps[4]["run"]
     for required in (
         "BASELINE_V2_AUTHORITY_LOCK.json",
         "BASELINE_V2_MAIN_PUSH_MARKER.json",
@@ -2102,6 +2150,37 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
     embedded_suffix = "\nPY\n)\""
     embedded = classifier.split(embedded_prefix, 1)[1].split(embedded_suffix, 1)[0]
     ast.parse(embedded, filename="baseline-route-inline-classifier.py")
+    new_branch_guard = (
+        'if event_name == "push" and event_ref != "refs/heads/main":'
+    )
+    endpoint_guard = "if not nonzero_sha(before) or not nonzero_sha(after):"
+    assert new_branch_guard in embedded
+    assert embedded.index(new_branch_guard) < embedded.index(endpoint_guard)
+    assert 'before != "0" * 40' in embedded
+    new_branch_run = subprocess.run(
+        ["python3", "-c", embedded],
+        cwd=ROOT,
+        env={
+            **os.environ,
+            "EVENT_NAME": "push",
+            "EVENT_REF": "refs/heads/codex/nt-v4-github-governance",
+            "EVENT_REPOSITORY": GITHUB_REPOSITORY,
+            "EVENT_BEFORE": "0" * 40,
+            "EVENT_AFTER": _git("rev-parse", "HEAD"),
+            "PR_BASE_REF": "",
+            "PR_BASE_SHA": "",
+            "PR_BASE_REPOSITORY": "",
+            "PR_HEAD_REF": "",
+            "PR_HEAD_SHA": "",
+            "PR_HEAD_REPOSITORY": "",
+            "M2A_ROUTE": "false",
+        },
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert new_branch_run.returncode == 0, new_branch_run.stderr
+    assert new_branch_run.stdout.strip() == "ordinary"
     assert "governance.V8_LOCK_BLOB" in embedded
     assert "governance.V7_LOCK_BLOB" not in embedded
 
@@ -2109,19 +2188,46 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
         "${{ needs.baseline-route.result == 'success' && "
         "needs.baseline-route.outputs.static_route == 'true' }}"
     )
-    lint_ordinary = (
+    lint_nonstatic = (
         "${{ needs.baseline-route.result == 'success' && "
         "needs.baseline-route.outputs.static_route == 'false' }}"
+    )
+    lint_ordinary = (
+        "${{ needs.baseline-route.result == 'success' && "
+        "needs.baseline-route.outputs.static_route == 'false' && "
+        "needs.baseline-route.outputs.m2a_route != 'true' }}"
+    )
+    lint_m2a = (
+        "${{ needs.baseline-route.result == 'success' && "
+        "needs.baseline-route.outputs.static_route == 'false' && "
+        "needs.baseline-route.outputs.m2a_route == 'true' }}"
     )
     dependent_static = (
         "${{ needs.baseline-route.result == 'success' && "
         "needs.lint.result == 'success' && "
         "needs.baseline-route.outputs.static_route == 'true' }}"
     )
-    dependent_ordinary = (
+    dependent_nonstatic = (
         "${{ needs.baseline-route.result == 'success' && "
         "needs.lint.result == 'success' && "
         "needs.baseline-route.outputs.static_route == 'false' }}"
+    )
+    dependent_ordinary = (
+        "${{ needs.baseline-route.result == 'success' && "
+        "needs.lint.result == 'success' && "
+        "needs.baseline-route.outputs.static_route == 'false' && "
+        "needs.baseline-route.outputs.m2a_route != 'true' }}"
+    )
+    dependent_m2a = (
+        "${{ needs.baseline-route.result == 'success' && "
+        "needs.lint.result == 'success' && "
+        "needs.baseline-route.outputs.static_route == 'false' && "
+        "needs.baseline-route.outputs.m2a_route == 'true' }}"
+    )
+    dependent_m2a_confirmation = (
+        "${{ needs.baseline-route.result == 'success' && "
+        "needs.lint.result == 'success' && "
+        "needs.baseline-route.outputs.m2a_route == 'true' }}"
     )
     for job_name, expected_needs in {
         "lint": {"baseline-route"},
@@ -2132,50 +2238,158 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
         needs = job["needs"]
         assert set(needs if isinstance(needs, list) else [needs]) == expected_needs
         assert job["if"] == "${{ always() }}"
-        assert job["env"] == {
+        expected_env = {
             "NTV3_BASELINE_STATIC_ROUTE": (
                 "${{ needs.baseline-route.outputs.static_route }}"
-            )
+            ),
+            "NTV4_M2A_ROUTE": "${{ needs.baseline-route.outputs.m2a_route }}",
         }
+        if job_name != "lint":
+            expected_env.update(
+                {
+                    "LEGACY_BASELINE_STRATEGIES_COMMIT": (
+                        COMPANION_AUTHORITY["commit"]
+                    ),
+                    "LEGACY_BASELINE_STRATEGIES_REPO": (
+                        "${{ github.workspace }}/_legacy_baseline/"
+                        "Nautilus_Strategies"
+                    ),
+                }
+            )
+        if job_name == "test":
+            expected_env.update(
+                {
+                    "NTV4_FLEET_STRATEGY_COMMIT": (
+                            "69db9b679cea0276ddbf13fb6698cf4cd9ca93fa"
+                    ),
+                    "NTV4_FLEET_STRATEGY_REPO": (
+                        "${{ github.workspace }}/_v4_provenance/"
+                        "Nautilus_Strategies"
+                    ),
+                }
+            )
+        assert job["env"] == expected_env
         assert job["steps"][0]["name"] == "Validate baseline route dependency"
         gate = job["steps"][0]["run"]
         assert "baseline-route" in gate
         assert "static route output" in gate
+        assert "M2A route output" in gate
         if job_name != "lint":
             assert "lint" in gate
 
     original_workflow = yaml.safe_load(
         _git_bytes("show", f"{MANIFEST_INTRODUCING_COMMIT}:.github/workflows/ci.yml")
     )
+    pinned_actions = {
+        "actions/checkout": CHECKOUT_ACTION,
+        "actions/setup-python": SETUP_PYTHON_ACTION,
+        "actions/upload-artifact": UPLOAD_ARTIFACT_ACTION,
+    }
     for job_name in ("lint", "test", "accounting-contract"):
         original_steps = original_workflow["jobs"][job_name]["steps"]
         current_steps = jobs[job_name]["steps"]
         for original_step in original_steps:
             if "name" not in original_step:
+                action = original_step["uses"].split("@", 1)[0]
                 matches = [
                     step
                     for step in current_steps
                     if "name" not in step
-                    and step.get("uses") == original_step.get("uses")
+                    and step.get("uses", "").split("@", 1)[0] == action
                 ]
                 assert len(matches) == 1
-                assert matches[0]["if"].endswith("static_route == 'false' }}")
+                current_step = matches[0]
+                assert current_step["uses"] == pinned_actions[action]
+                expected_checkout = {"persist-credentials": False}
+                if job_name == "test":
+                    expected_checkout["fetch-depth"] = 0
+                assert current_step["with"] == expected_checkout
+                assert current_step["if"].endswith("static_route == 'false' }}")
                 continue
+            renamed_static_steps = {
+                (
+                    "accounting-contract",
+                    "Checkout pinned companion source",
+                ): (
+                    "Checkout pinned legacy baseline authority companion source "
+                    "(static route)"
+                ),
+                (
+                    "accounting-contract",
+                    "Pinned companion static contracts",
+                ): "Pinned legacy baseline authority static contracts",
+            }
+            expected_name = renamed_static_steps.get(
+                (job_name, original_step["name"]), original_step["name"]
+            )
             matching = [
                 step
                 for step in current_steps
-                if step.get("name") == original_step["name"]
+                if step.get("name") == expected_name
             ]
             assert len(matching) == 1
             current_step = matching[0]
-            for field in ("run", "uses", "with", "continue-on-error"):
+            for field in ("run", "continue-on-error"):
                 if field in original_step:
+                    if (
+                        job_name == "accounting-contract"
+                        and original_step["name"]
+                        == "Run the accounting release lane"
+                        and field == "run"
+                    ):
+                        assert original_step[field] in current_step[field]
+                        assert current_step[field].count(
+                            "--deselect=tests/accounting/test_release_lane.py::"
+                        ) == 7
+                        continue
+                    if (
+                        job_name == "accounting-contract"
+                        and original_step["name"]
+                        == "Install Python test dependencies"
+                        and field == "run"
+                    ):
+                        assert current_step[field] == (
+                            "python -m pip install --upgrade pip\n"
+                            "python -m pip install --require-hashes -r "
+                            "_ci_dependencies/Nautilus_Strategies/"
+                            ".github/requirements-ci.txt\n"
+                            "python -m pip install pytest-timeout -r "
+                            "nui/manager/requirements.txt\n"
+                            "python -m pip check\n"
+                        )
+                        continue
                     assert current_step[field] == original_step[field]
+            if "uses" in original_step:
+                action = original_step["uses"].split("@", 1)[0]
+                assert current_step["uses"] == pinned_actions.get(
+                    action, original_step["uses"]
+                )
+                expected_with = copy.deepcopy(original_step.get("with", {}))
+                if action == "actions/checkout":
+                    expected_with["persist-credentials"] = False
+                if expected_with:
+                    assert current_step["with"] == expected_with
+                else:
+                    assert "with" not in current_step
 
-    for job_name, static_condition, ordinary_condition in (
-        ("lint", lint_static, lint_ordinary),
-        ("test", dependent_static, dependent_ordinary),
-        ("accounting-contract", dependent_static, dependent_ordinary),
+    for job_name, static_condition, nonstatic_condition, ordinary_condition, m2a_condition, extra_conditions in (
+        ("lint", lint_static, lint_nonstatic, lint_ordinary, lint_m2a, set()),
+        (
+            "test",
+            dependent_static,
+            dependent_nonstatic,
+            dependent_ordinary,
+            dependent_m2a,
+            set(),
+        ),
+        (
+            "accounting-contract",
+            dependent_static,
+            dependent_nonstatic,
+            dependent_ordinary,
+            dependent_m2a,
+            {dependent_m2a_confirmation},
+        ),
     ):
         steps = jobs[job_name]["steps"]
         names = [step.get("name", "") for step in steps]
@@ -2199,7 +2413,13 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
             "nui/manager/requirements.txt",
         ):
             assert prohibited not in static_text
-        allowed_conditions = {static_condition, ordinary_condition}
+        allowed_conditions = {
+            static_condition,
+            nonstatic_condition,
+            ordinary_condition,
+            m2a_condition,
+            *extra_conditions,
+        }
         for step in steps[1:]:
             if step.get("name") == "Retain revision-labelled accounting evidence":
                 continue
@@ -2234,16 +2454,21 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
     ]
     assert len(full) == 1
     assert full[0]["if"] == dependent_static
-    assert full[0]["uses"] == "actions/checkout@v4"
-    assert full[0]["with"]["fetch-depth"] == 0
+    assert full[0]["uses"] == CHECKOUT_ACTION
+    assert full[0]["with"] == {
+        "fetch-depth": 0,
+        "persist-credentials": False,
+    }
     ordinary_accounting_checkout = [
         step
         for step in accounting_steps
-        if step.get("uses") == "actions/checkout@v4"
-        and step.get("if") == dependent_ordinary
+        if step.get("uses") == CHECKOUT_ACTION
+        and step.get("if") == dependent_nonstatic
     ]
     assert len(ordinary_accounting_checkout) == 1
-    assert "with" not in ordinary_accounting_checkout[0]
+    assert ordinary_accounting_checkout[0]["with"] == {
+        "persist-credentials": False
+    }
     install_steps = [
         step
         for job_name in ("test", "accounting-contract")
@@ -2315,5 +2540,7 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
     assert artifact["if"] == (
         "${{ always() && needs.baseline-route.result == 'success' && "
         "needs.lint.result == 'success' && "
-        "needs.baseline-route.outputs.static_route == 'false' }}"
+        "needs.baseline-route.outputs.static_route == 'false' && "
+        "needs.baseline-route.outputs.m2a_route != 'true' }}"
     )
+    assert artifact["uses"] == UPLOAD_ARTIFACT_ACTION
