@@ -9,10 +9,11 @@ Dates: UTC
 
 ## [Unreleased] — NT V4 GitHub governance (2026-12-03)
 
-**Status:** separately authorized task `V4-2A.7` is in progress. Source and
-bootstrap protection are verified; final repository settings, permanent tag
-controls, the governance drill, and final after-evidence are not yet complete.
-Release eligibility remains false.
+**Status:** separately authorized task `V4-2A.7` implementation, protected
+source merges, live governance controls, and the bounded non-release drill are
+complete. The evidence-finalization candidate still requires its own
+exact-SHA CI, independent protected-PR approval, and normal merge. Release
+eligibility remains false.
 
 ### Governance foundation
 
@@ -48,12 +49,44 @@ Release eligibility remains false.
   The exact server response is recorded in the dated bootstrap-after evidence
   and hash-bound by the bootstrap contract and fleet lock before any backport.
 
+### Protected merges and final controls
+
+- Strategy PR `#98` and platform PR `#154` received real exact-head approvals
+  from `msaineelesh` and merged normally without bypass. Strategy maintenance
+  is `f3a6429f727a638028903244aacf3c619032609c`; platform maintenance is
+  `d68654aa328a0f9445b8b2926b1f37630a091e4a`.
+- Exact platform merge run `47110195929` passed all four required jobs. The
+  strategy candidate and merge passed `source-config-security` from GitHub
+  Actions app `15368` in runs `47030714086` and `47110143304`.
+- Finalized branch ruleset `28648676` in place with no bypass and strict
+  protected-PR/check requirements. Added active, exact-User tag-creation
+  ruleset `28659982` and no-bypass tag-integrity ruleset `28659991`, each
+  scoped only to `v3.*` and `v4.*`.
+- Applied and read back repository merge policy, exact-SHA Actions allow-list,
+  workflow permissions, secret scanning and push protection, immutable
+  Releases, and release environment `29436650470` with independent reviewer
+  `msaineelesh`, administrator bypass disabled, plus tag deployment policy
+  `69355297` for `v3.*`. Fail-closed tests reject a resealed policy/evidence
+  pair if `can_admins_bypass` is re-enabled.
+- Executed the temporary `governance-drill/*` contract: the non-bypass reviewer
+  request was denied with HTTP `422`; the exact designated owner created the
+  ref at a verified merge commit with HTTP `201`; then the exact ref and
+  temporary ruleset `28660045` were deleted. Both return `404`, permanent
+  rulesets are unchanged, and no release workflow ran.
+- Added strict canonical platform governance evidence, a dated platform drill
+  and live-control handoff, and a dated strategy external handoff. Fleet lock
+  authorities/protected refs now bind exact identities and evidence hashes
+  while retaining all release blockers.
+
 ### Explicit boundary
 
 - No real release tag, GitHub Release, wheel, image, package, deployment,
   exchange/credential access, production service, or production data action
   was performed. `V4-2B`, every `V4-2C` task, and later phases remain outside
   this authorization.
+- Governance does not prove annotated-tag-object signatures, build OCI images,
+  configure OCI SBOM/attestation trust roots, or configure a release-manifest
+  signer; release eligibility therefore remains explicitly false.
 
 ## [Unreleased] — NT V4 M2A non-live foundation (2026-12-02)
 

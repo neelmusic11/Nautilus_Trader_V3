@@ -1,0 +1,173 @@
+{
+  "api_version": "2026-03-10",
+  "captured_at": "2026-12-03T18:47:59+04:00",
+  "governance_drill": {
+    "cleanup": {
+      "ref_absent_http_status": 404,
+      "ref_delete_http_status": 204,
+      "ruleset_absent_http_status": 404,
+      "ruleset_delete_http_status": 204,
+      "temporary_resources_absent": true
+    },
+    "no_workflow_runs_observed_after": "2026-12-03T14:18:00Z",
+    "owner_creation": {
+      "actor_database_id": 212898828,
+      "actor_login": "neelmusic11",
+      "commit_verification": {
+        "reason": "valid",
+        "verified": true,
+        "verified_at": "2026-12-03T12:54:07Z"
+      },
+      "http_status": 201,
+      "request_id": "E2EA:1D6EE4:CFC2A2:1385A1E:6B117B04",
+      "target_commit": "d68654aa328a0f9445b8b2926b1f37630a091e4a",
+      "timestamp": "2026-12-03T14:21:57Z"
+    },
+    "ref": "refs/tags/governance-drill/20261203T132439Z",
+    "release_workflow_triggered": false,
+    "reviewer_denial": {
+      "actor_database_id": 360517431,
+      "actor_identity_evidence": "operator_authenticated_request",
+      "actor_login": "msaineelesh",
+      "attempted_target_commit": "bf7460a6d1f9adc00cde29478a1a86d526e3bdb7",
+      "http_status": 422,
+      "message": "Reference update failed",
+      "request_id": "9A80:FFBFF:CC8E36:13461AE:6B117A33",
+      "response_does_not_embed_actor_identity": true,
+      "target_commit_verification": {
+        "reason": "unsigned",
+        "verified": false
+      },
+      "timestamp": "2026-12-03T14:18:28Z"
+    },
+    "temporary_ruleset": {
+      "bypass_actor": {
+        "actor_database_id": 212898828,
+        "actor_login": "neelmusic11",
+        "actor_type": "User",
+        "bypass_mode": "always"
+      },
+      "database_id": 28660045,
+      "name": "Temporary governance drill tag controls",
+      "scope": "refs/tags/governance-drill/*"
+    }
+  },
+  "live_controls": {
+    "actions": {
+      "allowed_actions": "selected",
+      "default_workflow_permissions": "read",
+      "github_owned_allowed": false,
+      "sha_pinning_required": true,
+      "verified_allowed": false,
+      "workflows_can_approve_pull_requests": false
+    },
+    "immutable_releases": {
+      "enabled": true,
+      "enforced_by_owner": false
+    },
+    "merge_methods": {
+      "allow_merge_commit": true,
+      "allow_rebase_merge": false,
+      "allow_squash_merge": false,
+      "delete_branch_on_merge": true
+    },
+    "protected_refs": {
+      "main": {
+        "protected": true,
+        "sha": "31176d2b5eba2296f90227227a68d0dce847a92f"
+      },
+      "maintenance/v3": {
+        "protected": true,
+        "sha": "d68654aa328a0f9445b8b2926b1f37630a091e4a"
+      }
+    },
+    "release_environment": {
+      "can_admins_bypass": false,
+      "database_id": 29436650470,
+      "deployment_policy": {
+        "database_id": 69355297,
+        "name": "v3.*",
+        "type": "tag"
+      },
+      "name": "release",
+      "prevent_self_review": true,
+      "reviewer": {
+        "database_id": 360517431,
+        "login": "msaineelesh"
+      },
+      "updated_at": "2026-12-03T14:45:39Z"
+    },
+    "rulesets": {
+      "branch": {
+        "database_id": 28648676,
+        "enforcement": "active",
+        "name": "Protected development and release branches",
+        "path": ".github/governance/branch-ruleset.json",
+        "sha256": "8dde1e34e835ae5d60279b749cd6a49482b59be4684016fa63eca55634bbf9a6"
+      },
+      "tag_creation": {
+        "database_id": 28659982,
+        "enforcement": "active",
+        "name": "Release tag creation authority",
+        "path": ".github/governance/tag-creation-ruleset.json",
+        "sha256": "d6517f9a119e5b0c7add87881a03f519735b35fa9fa272da7eb4d93e79bc137e"
+      },
+      "tag_immutability": {
+        "database_id": 28659991,
+        "enforcement": "active",
+        "name": "Immutable release refs with verified target commits",
+        "path": ".github/governance/tag-immutability-ruleset.json",
+        "sha256": "d64998e7357613c1dfaef6c32ccf4332243168ef288c2dadbba61081e0c28b25"
+      }
+    },
+    "security_and_analysis": {
+      "secret_scanning": "enabled",
+      "secret_scanning_push_protection": "enabled"
+    }
+  },
+  "platform_protected_merge": {
+    "approval": {
+      "commit_sha": "bf7460a6d1f9adc00cde29478a1a86d526e3bdb7",
+      "reviewer_login": "msaineelesh",
+      "state": "APPROVED",
+      "submitted_at": "2026-12-03T12:53:00Z"
+    },
+    "base_sha": "b73eb8a54ec4bf3be64b240f77292366b5d72886",
+    "feature_sha": "bf7460a6d1f9adc00cde29478a1a86d526e3bdb7",
+    "merge_sha": "d68654aa328a0f9445b8b2926b1f37630a091e4a",
+    "pull_request": 154
+  },
+  "release_blockers": [
+    "annotated_tag_signature_not_verified",
+    "oci_images_not_built",
+    "oci_sbom_attestation_roots_not_configured",
+    "release_manifest_signer_not_configured"
+  ],
+  "release_eligible": false,
+  "repository": {
+    "database_id": 1220550993,
+    "default_branch": "main",
+    "full_name": "neelmusic11/Nautilus_Trader_V3",
+    "visibility": "public"
+  },
+  "required_check_run": {
+    "app_id": 15368,
+    "conclusion": "success",
+    "head_sha": "d68654aa328a0f9445b8b2926b1f37630a091e4a",
+    "jobs": [
+      "Accounting release contract",
+      "Classify baseline v2 CI route",
+      "Lint scripts + compose",
+      "Migration test suite"
+    ],
+    "run_id": 47110195929
+  },
+  "schema_version": "nt-v4-github-governance-final-after-evidence/v1",
+  "scope_boundary": {
+    "exchange_credentials_accessed": false,
+    "production_services_or_data_operated": false,
+    "real_release_tags_created": false,
+    "releases_images_packages_or_wheels_created": false,
+    "v4_2b_or_v4_2c_executed": false
+  }
+}

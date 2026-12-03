@@ -1,5 +1,11 @@
 {
-  "bypass_actors": [],
+  "bypass_actors": [
+    {
+      "actor_id": 212898828,
+      "actor_type": "User",
+      "bypass_mode": "always"
+    }
+  ],
   "conditions": {
     "ref_name": {
       "exclude": [],
@@ -9,8 +15,8 @@
       ]
     }
   },
-  "enforcement": "disabled",
-  "name": "Release tag creation authority (bootstrap disabled)",
+  "enforcement": "active",
+  "name": "Release tag creation authority",
   "rules": [
     {
       "type": "creation"

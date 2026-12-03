@@ -28,6 +28,19 @@ BOOTSTRAP_AFTER_EVIDENCE = (
     / "docs/sys_docs/_evidence/2026-12-03-v4-2a7/"
     / "github-governance-bootstrap-after.json"
 )
+FINAL_AFTER_EVIDENCE = (
+    REPO / ".github/governance/evidence/github-governance-after.json"
+)
+STRATEGY_AFTER_EVIDENCE = (
+    REPO
+    / "docs/sys_docs/_evidence/2026-12-03-v4-2a7/"
+    / "strategy-github-governance-after.json"
+)
+FINAL_DATED_AFTER_EVIDENCE = (
+    REPO
+    / "docs/sys_docs/_evidence/2026-12-03-v4-2a7/"
+    / "github-governance-final-after.json"
+)
 FLEET_LOCK = REPO / "config/v4/fleet.lock.yaml"
 
 LEGACY_BASELINE_COMMIT = "6459d02e87c91940a77d3e11556e36595e1b28d8"
@@ -264,6 +277,7 @@ def test_checked_platform_policy_binds_verified_distinct_github_identities() -> 
         "target": "tag",
     }
     assert policy["release_environment"] == {
+        "can_admins_bypass": False,
         "deployment_branch_policies": [{"name": "v3.*", "type": "tag"}],
         "deployment_branch_policy": {
             "custom_branch_policies": True,
@@ -359,9 +373,16 @@ def test_rulesets_protect_development_release_and_tag_refs_without_broad_bypass(
 
     creation = _json(TAG_CREATION_RULESET)
     assert creation["target"] == "tag"
-    assert creation["enforcement"] == "disabled"
+    assert creation["enforcement"] == "active"
+    assert creation["name"] == "Release tag creation authority"
     assert creation["rules"] == [{"type": "creation"}]
-    assert creation["bypass_actors"] == []
+    assert creation["bypass_actors"] == [
+        {
+            "actor_id": DEPLOYER_ID,
+            "actor_type": "User",
+            "bypass_mode": "always",
+        }
+    ]
     assert set(creation["conditions"]["ref_name"]["include"]) == PERMANENT_TAG_REFS
     assert DRILL_REF_NAMESPACE not in {
         pattern
@@ -370,17 +391,25 @@ def test_rulesets_protect_development_release_and_tag_refs_without_broad_bypass(
     }
 
 
-def test_bootstrap_plan_records_verified_protection_before_backport() -> None:
+def test_bootstrap_plan_records_completed_governance_transition() -> None:
     bootstrap = _json(GOVERNANCE_BOOTSTRAP)
 
     assert bootstrap["schema_version"] == "nt-v4-github-governance-bootstrap/v1"
-    assert bootstrap["state"] == "bootstrap_protection_verified_pending_backport"
-    assert bootstrap["completed_steps"] == [
+    assert bootstrap["state"] == "governance_applied_drill_verified_release_ineligible"
+    expected_actions = [
         "resolve_exact_user_ids",
         "record_preexisting_maintenance_v3_source",
         "apply_bootstrap_branch_ruleset",
         "verify_maintenance_v3_source_commit_after_protection",
+        "backport_source_and_governance",
+        "verify_required_checks_on_final_backport",
+        "update_bootstrap_ruleset_in_place_to_final",
+        "materialize_release_environment",
+        "create_release_tag_deployment_policy",
+        "activate_exact_user_tag_creation_ruleset",
+        "run_non_release_governance_drill",
     ]
+    assert bootstrap["completed_steps"] == expected_actions
     assert bootstrap["designated_deployer"] == {
         "actor_id": DEPLOYER_ID,
         "actor_type": "User",
@@ -519,46 +548,179 @@ def test_bootstrap_plan_records_verified_protection_before_backport() -> None:
             "state": "pinned",
         },
         {
-            "commit": "REQUIRED_MAINTENANCE_V3_GOVERNANCE_BACKPORT_COMMIT",
+            "commit": "d68654aa328a0f9445b8b2926b1f37630a091e4a",
+            "feature_commit": "bf7460a6d1f9adc00cde29478a1a86d526e3bdb7",
             "kind": "source_and_governance_backport",
             "order": 2,
-            "state": "unresolved",
+            "pull_request": 154,
+            "state": "merged",
         },
         {
             "check_contexts": sorted(REQUIRED_CONTEXTS),
+            "commit": "d68654aa328a0f9445b8b2926b1f37630a091e4a",
             "commit_source": "/final_checked_applicable_commit_sequence/1/commit",
+            "conclusion": "success",
             "integration_id": 15368,
             "kind": "required_checks_on_final_backport",
             "order": 3,
-            "state": "pending",
+            "run_id": 47110195929,
+            "state": "verified",
         },
     ]
-    assert bootstrap["governance_drill"] == {
-        "policy_path": ".github/governance/platform-policy.json",
-        "state": "not_started",
+    drill = bootstrap["governance_drill"]
+    assert drill["state"] == "completed_and_cleaned"
+    assert drill["temporary_ruleset_id"] == 28660045
+    assert drill["ref"] == "refs/tags/governance-drill/20261203T132439Z"
+    assert drill["reviewer_denial"] == {
+        "actor_database_id": REVIEWER_ID,
+        "actor_identity_evidence": "operator_authenticated_request",
+        "actor_login": REVIEWER_LOGIN,
+        "attempted_target_commit": "bf7460a6d1f9adc00cde29478a1a86d526e3bdb7",
+        "http_status": 422,
+        "message": "Reference update failed",
+        "request_id": "9A80:FFBFF:CC8E36:13461AE:6B117A33",
+        "response_does_not_embed_actor_identity": True,
+        "timestamp": "2026-12-03T14:18:28Z",
+    }
+    assert drill["designated_owner_creation"]["http_status"] == 201
+    assert drill["designated_owner_creation"]["target_commit"] == (
+        "d68654aa328a0f9445b8b2926b1f37630a091e4a"
+    )
+    assert drill["cleanup"] == {
+        "no_workflow_runs_observed_after": "2026-12-03T14:18:00Z",
+        "ref_absence_http_status": 404,
+        "ref_delete_http_status": 204,
+        "ruleset_absence_http_status": 404,
+        "ruleset_delete_http_status": 204,
+        "verified_at": "2026-12-03T14:22:27Z",
+    }
+    final_application = bootstrap["final_application"]
+    assert final_application["branch_ruleset"] == {
+        "database_id": 28648676,
+        "path": ".github/governance/branch-ruleset.json",
+        "sha256": hashlib.sha256(BRANCH_RULESET.read_bytes()).hexdigest(),
+        "state": "applied_and_verified",
+    }
+    assert final_application["tag_creation_ruleset"]["database_id"] == 28659982
+    assert final_application["tag_immutability_ruleset"]["database_id"] == 28659991
+    assert final_application["release_environment"] == {
+        "can_admins_bypass": False,
+        "database_id": 29436650470,
+        "deployment_policy_id": 69355297,
+        "name": "release",
+        "state": "applied_and_verified",
+    }
+    assert final_application["strict_after_evidence"] == {
+        "path": ".github/governance/evidence/github-governance-after.json",
+        "sha256": hashlib.sha256(FINAL_AFTER_EVIDENCE.read_bytes()).hexdigest(),
+    }
+    assert final_application["dated_after_evidence"] == {
+        "path": (
+            "docs/sys_docs/_evidence/2026-12-03-v4-2a7/"
+            "github-governance-final-after.json"
+        ),
+        "sha256": hashlib.sha256(FINAL_DATED_AFTER_EVIDENCE.read_bytes()).hexdigest(),
     }
     assert [step["order"] for step in bootstrap["required_steps"]] == list(
         range(1, 12)
     )
     assert [step["state"] for step in bootstrap["required_steps"]] == [
-        "completed",
-        "completed",
-        "completed",
-        "completed",
-        *(["pending"] * 7),
+        "completed"
+    ] * 11
+    assert [step["action"] for step in bootstrap["required_steps"]] == expected_actions
+
+
+def test_final_governance_evidence_and_tag_creation_payload_are_materialized() -> None:
+    evidence = _json(FINAL_AFTER_EVIDENCE)
+    creation = _json(TAG_CREATION_RULESET)
+
+    assert evidence["schema_version"] == "nt-v4-github-governance-evidence/v1"
+    assert evidence["repository"] == {
+        "database_id": 1220550993,
+        "default_branch": "main",
+        "full_name": "neelmusic11/Nautilus_Trader_V3",
+        "visibility": "public",
+    }
+    assert evidence["release_environment"]["can_admins_bypass"] is False
+    assert creation["enforcement"] == "active"
+    assert creation["name"] == "Release tag creation authority"
+    assert creation["bypass_actors"] == [
+        {
+            "actor_id": DEPLOYER_ID,
+            "actor_type": "User",
+            "bypass_mode": "always",
+        }
     ]
-    assert [step["action"] for step in bootstrap["required_steps"]] == [
-        "resolve_exact_user_ids",
-        "record_preexisting_maintenance_v3_source",
-        "apply_bootstrap_branch_ruleset",
-        "verify_maintenance_v3_source_commit_after_protection",
-        "backport_source_and_governance",
-        "verify_required_checks_on_final_backport",
-        "update_bootstrap_ruleset_in_place_to_final",
-        "materialize_release_environment",
-        "create_release_tag_deployment_policy",
-        "activate_exact_user_tag_creation_ruleset",
-        "run_non_release_governance_drill",
+
+    dated = _json(FINAL_DATED_AFTER_EVIDENCE)
+    assert dated["schema_version"] == (
+        "nt-v4-github-governance-final-after-evidence/v1"
+    )
+    assert dated["platform_protected_merge"] == {
+        "approval": {
+            "commit_sha": "bf7460a6d1f9adc00cde29478a1a86d526e3bdb7",
+            "reviewer_login": REVIEWER_LOGIN,
+            "state": "APPROVED",
+            "submitted_at": "2026-12-03T12:53:00Z",
+        },
+        "base_sha": MAINTENANCE_V3_SOURCE_COMMIT,
+        "feature_sha": "bf7460a6d1f9adc00cde29478a1a86d526e3bdb7",
+        "merge_sha": "d68654aa328a0f9445b8b2926b1f37630a091e4a",
+        "pull_request": 154,
+    }
+    assert dated["governance_drill"]["reviewer_denial"]["http_status"] == 422
+    assert dated["governance_drill"]["owner_creation"]["http_status"] == 201
+    assert dated["governance_drill"]["cleanup"] == {
+        "ref_absent_http_status": 404,
+        "ref_delete_http_status": 204,
+        "ruleset_absent_http_status": 404,
+        "ruleset_delete_http_status": 204,
+        "temporary_resources_absent": True,
+    }
+    assert (
+        dated["live_controls"]["release_environment"]["can_admins_bypass"]
+        is False
+    )
+    assert dated["release_eligible"] is False
+    assert dated["release_blockers"] == [
+        "annotated_tag_signature_not_verified",
+        "oci_images_not_built",
+        "oci_sbom_attestation_roots_not_configured",
+        "release_manifest_signer_not_configured",
+    ]
+
+
+def test_strategy_external_handoff_records_live_controls_and_evidence_limits() -> None:
+    evidence = _json(STRATEGY_AFTER_EVIDENCE)
+
+    assert evidence["schema_version"] == (
+        "nt-v4-strategy-github-governance-after-evidence/v1"
+    )
+    assert evidence["repository"] == {
+        "database_id": 1207710335,
+        "default_branch": "main",
+        "full_name": "neelmusic11/Nautilus_Strategies",
+        "visibility": "public",
+    }
+    assert evidence["protected_merge"]["candidate_sha"] == (
+        "9e7f8ecedf8c0ff3ff19082021095aa1457c59d2"
+    )
+    assert evidence["protected_merge"]["merge_sha"] == (
+        "f3a6429f727a638028903244aacf3c619032609c"
+    )
+    assert evidence["protected_merge"]["tree_sha"] == (
+        "0ebbf73b986cea75a1b0ce65f458b1af63641dc8"
+    )
+    assert evidence["ruleset_ids"] == {
+        "branch": 28623568,
+        "tag_creation": 28623569,
+        "tag_immutability": 28623570,
+    }
+    assert evidence["release_eligible"] is False
+    assert evidence["evidence_limits"] == [
+        "historical_post_protection_get_response_not_retained",
+        "immutable_releases_live_extra_control_not_declared_by_checked_policy",
+        "strategy_governance_drill_not_executed",
     ]
 
 
@@ -670,6 +832,7 @@ def test_bootstrap_materialization_contracts_match_endpoint_specific_api_bodies(
         },
         "method": "PUT",
         "request_template": {
+            "can_admins_bypass": False,
             "deployment_branch_policy": {
                 "custom_branch_policies": True,
                 "protected_branches": False,
@@ -759,6 +922,7 @@ def test_checked_payloads_match_supported_github_rest_shapes() -> None:
                 }
 
     environment = _json(GOVERNANCE)["release_environment"]
+    assert environment["can_admins_bypass"] is False
     assert environment["deployment_branch_policy"] == {
         "custom_branch_policies": True,
         "protected_branches": False,
