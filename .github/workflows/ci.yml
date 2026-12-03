@@ -686,9 +686,11 @@ jobs:
           install -d -m 0700 "$secure_root"
           [[ "$secure_root" = /* && -d "$secure_root" && ! -L "$secure_root" ]]
           [[ "$(stat -c '%u:%a' "$secure_root")" = "$(id -u):700" ]]
-          tmp_root="${secure_root}/tmp"
-          install -d -m 0700 "$tmp_root"
+          [[ "$RUNNER_TEMP" = /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" ]]
+          tmp_root="$(mktemp -d -p "$RUNNER_TEMP" 'v4t.XXXXXXXX')"
+          [[ "$tmp_root" = "$RUNNER_TEMP"/* && -d "$tmp_root" && ! -L "$tmp_root" ]]
           [[ "$(stat -c '%u:%a' "$tmp_root")" = "$(id -u):700" ]]
+          (( ${#tmp_root} <= 60 )) || { echo "TMPDIR exceeds Chrome socket-path budget"; exit 1; }
           pytest_child="$(mktemp -d -p "$secure_root" 'pytest.XXXXXXXX')"
           [[ "$pytest_child" = "$secure_root"/* && -d "$pytest_child" && ! -L "$pytest_child" ]]
           [[ "$(stat -c '%u:%a' "$pytest_child")" = "$(id -u):700" ]]
@@ -882,9 +884,11 @@ jobs:
           install -d -m 0700 "$secure_root"
           [[ "$secure_root" = /* && -d "$secure_root" && ! -L "$secure_root" ]]
           [[ "$(stat -c '%u:%a' "$secure_root")" = "$(id -u):700" ]]
-          tmp_root="${secure_root}/tmp"
-          install -d -m 0700 "$tmp_root"
+          [[ "$RUNNER_TEMP" = /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" ]]
+          tmp_root="$(mktemp -d -p "$RUNNER_TEMP" 'v4t.XXXXXXXX')"
+          [[ "$tmp_root" = "$RUNNER_TEMP"/* && -d "$tmp_root" && ! -L "$tmp_root" ]]
           [[ "$(stat -c '%u:%a' "$tmp_root")" = "$(id -u):700" ]]
+          (( ${#tmp_root} <= 60 )) || { echo "TMPDIR exceeds Chrome socket-path budget"; exit 1; }
           pytest_child="$(mktemp -d -p "$secure_root" 'pytest.XXXXXXXX')"
           [[ "$pytest_child" = "$secure_root"/* && -d "$pytest_child" && ! -L "$pytest_child" ]]
           [[ "$(stat -c '%u:%a' "$pytest_child")" = "$(id -u):700" ]]

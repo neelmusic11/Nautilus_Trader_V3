@@ -774,6 +774,11 @@ def test_ci_protected_routes_separate_legacy_baseline_and_v4_fleet_provenance() 
         assert "-p no:cacheprovider" in script
         assert "--basetemp" in script
         assert "TMPDIR=" in script
+        assert 'mktemp -d -p "$RUNNER_TEMP" \'v4t.XXXXXXXX\'' in script
+        assert '[[ "$tmp_root" = "$RUNNER_TEMP"/*' in script
+        assert "${#tmp_root} <= 60" in script
+        assert 'stat -c \'%u:%a\' "$tmp_root"' in script
+        assert '${secure_root}/tmp' not in script
 
     migration = workflow["jobs"]["test"]
     assert migration["env"]["NTV4_FLEET_STRATEGY_COMMIT"] == fleet_strategy["commit"]
