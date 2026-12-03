@@ -55,6 +55,207 @@ EXPECTED_CONFIGURATION_PATHS = {
 POSTGRES_INIT_ROOT = "postgres/init"
 CHECKED_LOCK_PATH = "config/v4/fleet.lock.yaml"
 CHECKED_PLAN_PATH = "docs/NT_V4_V3_MODERNISATION_PLAN.md"
+GOVERNANCE_EVIDENCE_SCHEMA = "nt-v4-github-governance-evidence/v1"
+GOVERNANCE_POLICY_SCHEMA = "nt-v4-github-governance/v1"
+GOVERNANCE_POLICY_PATH = ".github/governance/platform-policy.json"
+GOVERNANCE_RULESET_PATHS = {
+    ".github/governance/branch-ruleset.json",
+    ".github/governance/tag-creation-ruleset.json",
+    ".github/governance/tag-immutability-ruleset.json",
+}
+GOVERNANCE_CODEOWNERS_PATH = ".github/CODEOWNERS"
+APPROVED_ACTION_PATTERNS = [
+    "actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018",
+    "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+    "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+    "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
+    "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+    "docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8",
+    "docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9",
+    "docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051",
+    "docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f",
+    "docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130",
+    "softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65",
+]
+APPROVED_ACTION_SETTINGS = {
+    "allowed_actions": "selected",
+    "default_workflow_permissions": "read",
+    "github_owned_allowed": False,
+    "patterns_allowed": APPROVED_ACTION_PATTERNS,
+    "sha_pinning_required": True,
+    "verified_allowed": False,
+    "workflows_can_approve_pull_requests": False,
+}
+APPROVED_MERGE_SETTINGS = {
+    "allow_merge_commit": True,
+    "allow_rebase_merge": False,
+    "allow_squash_merge": False,
+    "delete_branch_on_merge": True,
+}
+APPROVED_SECURITY_SETTINGS = {
+    "secret_scanning": "enabled",
+    "secret_scanning_push_protection": "enabled",
+}
+REQUIRED_BRANCH_REFS = {
+    "refs/heads/main",
+    "refs/heads/maintenance/v3",
+    "refs/heads/release/v3.*",
+    "refs/heads/release/v4.*",
+}
+REQUIRED_STATUS_CHECKS = {
+    ("Accounting release contract", 15368),
+    ("Classify baseline v2 CI route", 15368),
+    ("Lint scripts + compose", 15368),
+    ("Migration test suite", 15368),
+}
+REQUIRED_PULL_REQUEST_PARAMETERS = {
+    "allowed_merge_methods": ["merge"],
+    "dismiss_stale_reviews_on_push": True,
+    "require_code_owner_review": True,
+    "require_last_push_approval": True,
+    "required_approving_review_count": 1,
+    "required_review_thread_resolution": True,
+}
+REQUIRED_CODEOWNER_PATHS = {
+    "/.github/",
+    "/MIGRATION/",
+    "/alembic/",
+    "/config/",
+    "/deploy/",
+    "/docker-compose*.yml",
+    "/installer/",
+    "/nautilus_core/",
+    "/ntv3/",
+    "/nui/db/",
+    "/nui/manager/",
+    "/nui/manager/routers/",
+    "/nui/manager/static/",
+    "/nui/sdk/",
+    "/ops/",
+    "/postgres/",
+    "/runner/",
+    "/scripts/",
+    "/strategies.d/",
+    "/tests/",
+    "/tests/accounting/",
+    "/tests/ui/",
+    "/tests/v4/",
+}
+APPROVED_GOVERNANCE_DRILL = {
+    "claims": [
+        "unauthorized_unverified_target_commit_creation_denied",
+        "resolved_designated_user_created_ref_to_verified_target_commit",
+        "recorded_temporary_ruleset_and_ref_removed",
+    ],
+    "modifies_permanent_rulesets": False,
+    "ordered_steps": [
+        {
+            "action": "resolve_designated_user",
+            "actor_id_source": "tag_creation_authority.actor_id",
+            "order": 1,
+        },
+        {
+            "action": "resolve_non_bypass_write_actor",
+            "actor_id_source": "independent_reviewer.actor_id",
+            "minimum_repository_permission": "write",
+            "must_differ_from_actor_id_source": "tag_creation_authority.actor_id",
+            "order": 2,
+        },
+        {
+            "action": "record_exact_drill_ref",
+            "namespace": "refs/tags/governance-drill/*",
+            "order": 3,
+        },
+        {
+            "action": "materialize_temporary_ruleset_request",
+            "materialization_source": "temporary_ruleset_materialization",
+            "order": 4,
+        },
+        {
+            "action": "create_temporary_ruleset",
+            "order": 5,
+            "record_returned_ruleset_id": True,
+            "request_source": "materialized_temporary_ruleset_request",
+        },
+        {
+            "action": "attempt_unauthorized_unverified_target_commit_creation",
+            "actor_id_source": "independent_reviewer.actor_id",
+            "expected": "denied",
+            "must_not_be_in_temporary_ruleset_bypass_actors": True,
+            "order": 6,
+            "required_repository_permission": "write",
+        },
+        {
+            "action": "create_authorized_ref_to_verified_target_commit",
+            "actor_id_source": "tag_creation_authority.actor_id",
+            "expected": "created",
+            "order": 7,
+        },
+        {
+            "action": "delete_recorded_ref_with_designated_user_bypass",
+            "actor_id_source": "tag_creation_authority.actor_id",
+            "must_match_sole_temporary_bypass_actor": True,
+            "order": 8,
+            "ref_source": "recorded_exact_drill_ref",
+        },
+        {
+            "action": "delete_recorded_ruleset_only",
+            "order": 9,
+            "ruleset_id_source": "recorded_temporary_ruleset_id",
+        },
+        {
+            "action": "verify_cleanup",
+            "expected_ref_absent": True,
+            "expected_ruleset_absent": True,
+            "order": 10,
+        },
+    ],
+    "ref_namespace": "refs/tags/governance-drill/*",
+    "release_eligible": False,
+    "release_tag_namespaces_excluded": ["refs/tags/v3.*", "refs/tags/v4.*"],
+    "release_workflow_triggered": False,
+    "temporary_ruleset_materialization": {
+        "forbid_unresolved_actor_id_in_output": True,
+        "operation": "replace",
+        "output": "materialized_temporary_ruleset_request",
+        "source": "tag_creation_authority.actor_id",
+        "source_requirements": {
+            "minimum": 1,
+            "resolved_flag_source": "tag_creation_authority.state",
+            "resolved_value": "configured",
+            "type": "integer",
+        },
+        "target_json_pointer": "/bypass_actors/0/actor_id",
+        "template": "temporary_ruleset_template",
+    },
+    "temporary_ruleset_template": {
+        "bypass_actors": [
+            {
+                "actor_id": None,
+                "actor_type": "User",
+                "bypass_mode": "always",
+            }
+        ],
+        "conditions": {
+            "ref_name": {
+                "exclude": [],
+                "include": ["refs/tags/governance-drill/*"],
+            }
+        },
+        "enforcement": "active",
+        "name": "Temporary governance drill tag controls",
+        "rules": [
+            {"type": "creation"},
+            {
+                "parameters": {"update_allows_fetch_and_merge": False},
+                "type": "update",
+            },
+            {"type": "deletion"},
+            {"type": "required_signatures"},
+        ],
+        "target": "tag",
+    },
+}
 UPSTREAM_TAG = "v1.224.0"
 UPSTREAM_REMOTE = "https://github.com/nautechsystems/nautilus_trader"
 UPSTREAM_COMMIT = "076fe374f769ab65654aa5d472f8970ae47607eb"
@@ -337,7 +538,7 @@ def validate_schema(lock: dict[str, Any]) -> None:
     )
     if metadata["methodology"] != "rfc8785-canonical-json+deterministic-yaml-v1":
         _fail(2, "schema_methodology")
-    if metadata["task"] != "V4-2A.3+V4-2A.4":
+    if metadata["task"] != "V4-2A.3+V4-2A.4+V4-2A.7":
         _fail(2, "schema_task")
     if _expect_sha64(metadata["plan_sha256"]) != PLAN_SHA256:
         _fail(2, "plan_authority")
@@ -487,15 +688,34 @@ def validate_schema(lock: dict[str, Any]) -> None:
     )
     signer = _expect_mapping(trust["manifest_signer"], {"identity", "state"})
     roots = _expect_mapping(trust["oci_attestation_roots"], {"state", "trusted_identities"})
-    refs = _expect_mapping(trust["protected_refs"], {"ruleset_evidence", "state"})
-    for value in authorities.values():
-        _expect_string(value)
+    refs = _expect_mapping(
+        trust["protected_refs"],
+        {"after_evidence", "repository_id", "state"},
+    )
+    for identity_name in ("designated_deployer", "required_reviewer"):
+        identity = _expect_mapping(
+            authorities[identity_name],
+            {"database_id", "login"},
+        )
+        database_id = identity["database_id"]
+        if database_id is not None:
+            _expect_positive_int(database_id)
+        _expect_string(identity["login"])
+    _expect_string(authorities["state"])
     for value in signer.values():
         _expect_string(value)
     _expect_string(roots["state"])
     _expect_sorted_unique_strings(roots["trusted_identities"])
-    for value in refs.values():
+    after_evidence = _expect_mapping(
+        refs["after_evidence"],
+        {"path", "sha256"},
+    )
+    for value in after_evidence.values():
         _expect_string(value)
+    repository_id = refs["repository_id"]
+    if not isinstance(repository_id, str):
+        _expect_positive_int(repository_id)
+    _expect_string(refs["state"])
 
 
 def _run(command: list[str], *, cwd: Path | None = None, timeout: int = 60) -> bytes:
@@ -1222,27 +1442,476 @@ def _verify_materials(platform_root: Path, materials: dict[str, Any]) -> None:
         _verify_file_hash(platform_root, record, exit_code=5)
 
 
-def _is_configured_identity(value: str) -> bool:
+def _is_configured_identity_text(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    upper_value = value.upper()
     return (
         value not in {"not_configured", "unavailable"}
+        and "PLACEHOLDER" not in upper_value
+        and "REQUIRED_INDEPENDENT_REVIEWER_LOGIN" not in upper_value
+        and "REQUIRED_DESIGNATED_DEPLOYER_LOGIN" not in upper_value
         and value == value.strip()
         and 3 <= len(value) <= 512
         and all(character.isprintable() and not character.isspace() for character in value)
     )
 
 
-def _verify_image_and_trust(lock: dict[str, Any]) -> tuple[bool, str]:
+def _is_configured_github_identity(value: Any) -> bool:
+    return (
+        isinstance(value, dict)
+        and set(value) == {"database_id", "login"}
+        and isinstance(value["database_id"], int)
+        and not isinstance(value["database_id"], bool)
+        and value["database_id"] > 0
+        and _is_configured_identity_text(value["login"])
+    )
+
+
+def _governance_json_file(
+    platform_root: Path,
+    record: dict[str, Any],
+    *,
+    canonical: bool,
+) -> dict[str, Any]:
+    if set(record) != {"path", "sha256"}:
+        _fail(6, "github_governance_evidence_invalid")
+    path_value = record["path"]
+    digest_value = record["sha256"]
+    if not isinstance(path_value, str) or not isinstance(digest_value, str):
+        _fail(6, "github_governance_evidence_invalid")
+    parsed_path = PurePosixPath(path_value)
+    if (
+        parsed_path.is_absolute()
+        or path_value != parsed_path.as_posix()
+        or any(part in {"", ".", ".."} for part in parsed_path.parts)
+        or "\\" in path_value
+        or SHA64.fullmatch(digest_value) is None
+    ):
+        _fail(6, "github_governance_evidence_invalid")
+    try:
+        root = platform_root.resolve(strict=True)
+        path = platform_root.joinpath(*parsed_path.parts)
+        resolved = path.resolve(strict=True)
+        raw = path.read_bytes()
+    except OSError:
+        _fail(6, "github_governance_evidence_invalid")
+    if (
+        path.is_symlink()
+        or not resolved.is_relative_to(root)
+        or not resolved.is_file()
+        or len(raw) > 1024 * 1024
+        or raw.startswith(b"\xef\xbb\xbf")
+        or hashlib.sha256(raw).hexdigest() != digest_value
+    ):
+        _fail(6, "github_governance_evidence_invalid")
+
+    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        value: dict[str, Any] = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError("duplicate JSON key")
+            value[key] = item
+        return value
+
+    try:
+        decoded = raw.decode("utf-8")
+        value = json.loads(decoded, object_pairs_hook=unique_object)
+        if not isinstance(value, dict):
+            raise ValueError("mapping required")
+        _validate_json_subset(value)
+        if canonical and raw != rfc8785_canonical_json(value):
+            raise ValueError("noncanonical JSON")
+    except (CheckFailure, UnicodeDecodeError, ValueError, json.JSONDecodeError):
+        _fail(6, "github_governance_evidence_invalid")
+    return value
+
+
+def _platform_repository_name(platform_remote: str) -> str:
+    try:
+        parsed = urlsplit(platform_remote)
+    except ValueError:
+        _fail(6, "github_governance_evidence_invalid")
+    repository = parsed.path.strip("/")
+    if repository.endswith(".git"):
+        repository = repository[:-4]
+    if repository.count("/") != 1:
+        _fail(6, "github_governance_evidence_invalid")
+    return repository
+
+
+def _validate_ruleset_payload(
+    path: str,
+    payload: dict[str, Any],
+    deployer: dict[str, Any],
+) -> None:
+    if set(payload) != {
+        "bypass_actors",
+        "conditions",
+        "enforcement",
+        "name",
+        "rules",
+        "target",
+    }:
+        _fail(6, "github_governance_evidence_invalid")
+    conditions = payload.get("conditions")
+    if not isinstance(conditions, dict) or set(conditions) != {"ref_name"}:
+        _fail(6, "github_governance_evidence_invalid")
+    ref_name = conditions["ref_name"]
+    if (
+        not isinstance(ref_name, dict)
+        or set(ref_name) != {"exclude", "include"}
+        or ref_name["exclude"] != []
+        or not isinstance(ref_name["include"], list)
+        or not all(isinstance(value, str) for value in ref_name["include"])
+    ):
+        _fail(6, "github_governance_evidence_invalid")
+    rules = payload.get("rules")
+    if not isinstance(rules, list) or not all(isinstance(rule, dict) for rule in rules):
+        _fail(6, "github_governance_evidence_invalid")
+
+    if path.endswith("branch-ruleset.json"):
+        if (
+            payload["target"] != "branch"
+            or payload["enforcement"] != "active"
+            or payload["bypass_actors"] != []
+            or set(ref_name["include"]) != REQUIRED_BRANCH_REFS
+        ):
+            _fail(6, "github_governance_evidence_invalid")
+        rules_by_type = {
+            rule.get("type"): rule.get("parameters") for rule in rules
+        }
+        if set(rules_by_type) != {
+            "deletion",
+            "non_fast_forward",
+            "pull_request",
+            "required_status_checks",
+        } or len(rules) != len(rules_by_type):
+            _fail(6, "github_governance_evidence_invalid")
+        pull_request = rules_by_type["pull_request"]
+        if pull_request != REQUIRED_PULL_REQUEST_PARAMETERS:
+            _fail(6, "github_governance_evidence_invalid")
+        required_checks = rules_by_type["required_status_checks"]
+        if (
+            not isinstance(required_checks, dict)
+            or set(required_checks)
+            != {
+                "do_not_enforce_on_create",
+                "required_status_checks",
+                "strict_required_status_checks_policy",
+            }
+            or required_checks["do_not_enforce_on_create"] is not False
+            or required_checks["strict_required_status_checks_policy"] is not True
+            or not isinstance(required_checks.get("required_status_checks"), list)
+            or len(required_checks["required_status_checks"])
+            != len(REQUIRED_STATUS_CHECKS)
+            or any(
+                not isinstance(check, dict)
+                or set(check) != {"context", "integration_id"}
+                or not isinstance(check["context"], str)
+                for check in required_checks["required_status_checks"]
+            )
+            or {
+                (check["context"], check["integration_id"])
+                for check in required_checks["required_status_checks"]
+            }
+            != REQUIRED_STATUS_CHECKS
+        ):
+            _fail(6, "github_governance_evidence_invalid")
+        return
+
+    expected_tags = {"refs/tags/v3.*", "refs/tags/v4.*"}
+    if payload["target"] != "tag" or set(ref_name["include"]) != expected_tags:
+        _fail(6, "github_governance_evidence_invalid")
+    if path.endswith("tag-creation-ruleset.json"):
+        if (
+            payload["enforcement"] != "active"
+            or payload["rules"] != [{"type": "creation"}]
+            or payload["bypass_actors"]
+            != [
+                {
+                    "actor_id": deployer["database_id"],
+                    "actor_type": "User",
+                    "bypass_mode": "always",
+                }
+            ]
+        ):
+            _fail(6, "github_governance_evidence_invalid")
+        return
+    if path.endswith("tag-immutability-ruleset.json"):
+        if (
+            payload["enforcement"] != "active"
+            or payload["bypass_actors"] != []
+            or payload["rules"]
+            != [
+                {"type": "deletion"},
+                {
+                    "parameters": {"update_allows_fetch_and_merge": False},
+                    "type": "update",
+                },
+                {"type": "required_signatures"},
+            ]
+        ):
+            _fail(6, "github_governance_evidence_invalid")
+        return
+    _fail(6, "github_governance_evidence_invalid")
+
+
+def _verify_github_governance_evidence(
+    lock: dict[str, Any],
+    platform_root: Path,
+) -> None:
+    trust = lock["trust"]
+    authorities = trust["lock_authorities"]
+    deployer = authorities["designated_deployer"]
+    reviewer = authorities["required_reviewer"]
+    protected_refs = trust["protected_refs"]
+    after_evidence = protected_refs["after_evidence"]
+    evidence = _governance_json_file(
+        platform_root,
+        after_evidence,
+        canonical=True,
+    )
+    if set(evidence) != {
+        "codeowners",
+        "identities",
+        "release_environment",
+        "repository",
+        "rulesets",
+        "schema_version",
+        "settings",
+    } or evidence["schema_version"] != GOVERNANCE_EVIDENCE_SCHEMA:
+        _fail(6, "github_governance_evidence_invalid")
+
+    repository_name = _platform_repository_name(lock["sources"]["platform"]["remote"])
+    repository = evidence["repository"]
+    if (
+        not isinstance(repository, dict)
+        or set(repository)
+        != {"database_id", "default_branch", "full_name", "visibility"}
+        or repository["database_id"] != protected_refs["repository_id"]
+        or not isinstance(repository["database_id"], int)
+        or isinstance(repository["database_id"], bool)
+        or repository["database_id"] < 1
+        or repository["full_name"] != repository_name
+        or repository["default_branch"] != "main"
+        or repository["visibility"] != "public"
+    ):
+        _fail(6, "github_governance_evidence_invalid")
+    identities = evidence.get("identities")
+    if (
+        not isinstance(identities, dict)
+        or set(identities) != {"designated_deployer", "required_reviewer"}
+        or identities["designated_deployer"] != deployer
+        or not isinstance(identities["required_reviewer"], dict)
+        or set(identities["required_reviewer"])
+        != {"database_id", "effective_repository_permission", "login"}
+        or identities["required_reviewer"]["database_id"]
+        != reviewer["database_id"]
+        or identities["required_reviewer"]["login"] != reviewer["login"]
+        or identities["required_reviewer"]["effective_repository_permission"]
+        not in {"write", "admin"}
+    ):
+        _fail(6, "github_governance_evidence_invalid")
+
+    settings = evidence["settings"]
+    if not isinstance(settings, dict) or set(settings) != {
+        "actions",
+        "immutable_releases",
+        "merge_methods",
+        "policy_path",
+        "policy_sha256",
+        "security_and_analysis",
+    }:
+        _fail(6, "github_governance_evidence_invalid")
+    if settings["policy_path"] != GOVERNANCE_POLICY_PATH:
+        _fail(6, "github_governance_evidence_invalid")
+    policy = _governance_json_file(
+        platform_root,
+        {"path": settings["policy_path"], "sha256": settings["policy_sha256"]},
+        canonical=False,
+    )
+    expected_policy_keys = {
+        "actions",
+        "codeowners",
+        "default_branch",
+        "governance_drill",
+        "immutable_releases",
+        "independent_reviewer",
+        "merge_methods",
+        "release_environment",
+        "repository",
+        "schema_version",
+        "security_and_analysis",
+        "tag_creation_authority",
+        "tag_signature_semantics",
+        "unresolved_fields",
+        "visibility",
+    }
+    if (
+        set(policy) != expected_policy_keys
+        or policy["schema_version"] != GOVERNANCE_POLICY_SCHEMA
+        or policy["repository"] != repository_name
+        or policy["default_branch"] != repository["default_branch"]
+        or policy["visibility"] != repository["visibility"]
+        or policy["immutable_releases"] is not True
+        or policy["actions"] != APPROVED_ACTION_SETTINGS
+        or policy["merge_methods"] != APPROVED_MERGE_SETTINGS
+        or policy["security_and_analysis"] != APPROVED_SECURITY_SETTINGS
+        or policy["unresolved_fields"] != []
+        or policy["codeowners"]
+        != {"required_reviewer_login": reviewer["login"]}
+        or policy["tag_creation_authority"]
+        != {
+            "actor_id": deployer["database_id"],
+            "actor_type": "User",
+            "login": deployer["login"],
+            "state": "configured",
+        }
+        or policy["independent_reviewer"]
+        != {
+            "actor_id": reviewer["database_id"],
+            "actor_type": "User",
+            "login": reviewer["login"],
+            "minimum_repository_permission": "write",
+            "state": "configured",
+        }
+        or policy["tag_signature_semantics"]
+        != {
+            "annotated_tag_object_signature": "not_verified",
+            "governance_drill_proves": [
+                "controlled_creation",
+                "unsigned_target_commit_denial",
+            ],
+            "release_blocker": "annotated_tag_signature_not_verified",
+            "required_signatures_rule_scope": "target_commit",
+            "v3_prepare_ancestry_proof": "maintenance/v3",
+        }
+        or policy["governance_drill"] != APPROVED_GOVERNANCE_DRILL
+        or settings["actions"] != APPROVED_ACTION_SETTINGS
+        or settings["actions"] != policy["actions"]
+        or settings["immutable_releases"] != policy["immutable_releases"]
+        or settings["merge_methods"] != APPROVED_MERGE_SETTINGS
+        or settings["merge_methods"] != policy["merge_methods"]
+        or settings["security_and_analysis"] != APPROVED_SECURITY_SETTINGS
+        or settings["security_and_analysis"] != policy["security_and_analysis"]
+    ):
+        _fail(6, "github_governance_evidence_invalid")
+
+    codeowners = evidence["codeowners"]
+    if (
+        not isinstance(codeowners, dict)
+        or set(codeowners) != {"path", "required_reviewer_login", "sha256"}
+        or codeowners["path"] != GOVERNANCE_CODEOWNERS_PATH
+        or codeowners["required_reviewer_login"] != reviewer["login"]
+    ):
+        _fail(6, "github_governance_evidence_invalid")
+    try:
+        codeowners_path = _resolve_file(
+            platform_root,
+            codeowners["path"],
+            exit_code=6,
+        )
+        codeowners_bytes = codeowners_path.read_bytes()
+        codeowners_text = codeowners_bytes.decode("utf-8")
+    except (CheckFailure, OSError, UnicodeDecodeError):
+        _fail(6, "github_governance_evidence_invalid")
+    owner_rules = [
+        line.split()
+        for line in codeowners_text.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    owner_paths = [parts[0] for parts in owner_rules if parts]
+    if (
+        codeowners_path.is_symlink()
+        or SHA64.fullmatch(codeowners["sha256"]) is None
+        or hashlib.sha256(codeowners_bytes).hexdigest() != codeowners["sha256"]
+        or not owner_rules
+        or len(owner_paths) != len(REQUIRED_CODEOWNER_PATHS)
+        or set(owner_paths) != REQUIRED_CODEOWNER_PATHS
+        or any(parts[1:] != [f"@{reviewer['login']}"] for parts in owner_rules)
+    ):
+        _fail(6, "github_governance_evidence_invalid")
+
+    expected_environment = {
+        "deployment_branch_policies": [{"name": "v3.*", "type": "tag"}],
+        "deployment_branch_policy": {
+            "custom_branch_policies": True,
+            "protected_branches": False,
+        },
+        "name": "release",
+        "prevent_self_review": True,
+        "reviewer": reviewer,
+    }
+    policy_environment = {
+        **policy["release_environment"],
+        "name": "release",
+        "reviewer": reviewer,
+    }
+    policy_environment.pop("reviewer_login", None)
+    if (
+        evidence["release_environment"] != expected_environment
+        or policy_environment != expected_environment
+        or policy["release_environment"].get("reviewer_login") != reviewer["login"]
+    ):
+        _fail(6, "github_governance_evidence_invalid")
+
+    ruleset_records = evidence["rulesets"]
+    if not isinstance(ruleset_records, list) or len(ruleset_records) != 3:
+        _fail(6, "github_governance_evidence_invalid")
+    paths: set[str] = set()
+    database_ids: set[int] = set()
+    for record in ruleset_records:
+        if not isinstance(record, dict) or set(record) != {
+            "database_id",
+            "path",
+            "sha256",
+        }:
+            _fail(6, "github_governance_evidence_invalid")
+        database_id = record["database_id"]
+        if (
+            not isinstance(database_id, int)
+            or isinstance(database_id, bool)
+            or database_id < 1
+        ):
+            _fail(6, "github_governance_evidence_invalid")
+        paths.add(record["path"])
+        database_ids.add(database_id)
+        payload = _governance_json_file(
+            platform_root,
+            {"path": record["path"], "sha256": record["sha256"]},
+            canonical=False,
+        )
+        _validate_ruleset_payload(record["path"], payload, deployer)
+    if paths != GOVERNANCE_RULESET_PATHS or len(database_ids) != 3:
+        _fail(6, "github_governance_evidence_invalid")
+
+
+def _verify_image_and_trust(
+    lock: dict[str, Any],
+    platform_root: Path,
+) -> tuple[bool, str]:
     eligibility = lock["eligibility"]
-    expected_blockers = [
+    unconfigured_governance_blockers = [
+        "annotated_tag_signature_not_verified",
         "lock_authorities_not_configured",
         "oci_images_not_built",
         "oci_sbom_attestation_roots_not_configured",
         "protected_refs_not_verified",
         "release_manifest_signer_not_configured",
     ]
+    configured_governance_blockers = [
+        "annotated_tag_signature_not_verified",
+        "oci_images_not_built",
+        "oci_sbom_attestation_roots_not_configured",
+        "release_manifest_signer_not_configured",
+    ]
     trust = lock["trust"]
     if eligibility["declared"] == "development_only":
-        if eligibility["blocking_reasons"] != expected_blockers:
+        if tuple(eligibility["blocking_reasons"]) not in {
+            tuple(unconfigured_governance_blockers),
+            tuple(configured_governance_blockers),
+        }:
             _fail(6, "release_blockers_mismatch")
         for image in lock["images"]:
             if (
@@ -1256,12 +1925,6 @@ def _verify_image_and_trust(lock: dict[str, Any]) -> tuple[bool, str]:
                 }
             ):
                 _fail(6, "image_evidence_invalid")
-        if trust["lock_authorities"] != {
-            "designated_deployer": "not_configured",
-            "required_reviewer": "not_configured",
-            "state": "not_configured",
-        }:
-            _fail(6, "lock_authority_unverified")
         if trust["manifest_signer"] != {
             "identity": "not_configured",
             "state": "not_configured",
@@ -1272,13 +1935,54 @@ def _verify_image_and_trust(lock: dict[str, Any]) -> tuple[bool, str]:
             "trusted_identities": [],
         }:
             _fail(6, "attestation_roots_unverified")
-        if trust["protected_refs"] != {
-            "ruleset_evidence": "unavailable",
-            "state": "unverified",
-        }:
-            _fail(6, "protected_refs_unverified")
+        authorities = trust["lock_authorities"]
+        protected_refs = trust["protected_refs"]
+        if eligibility["blocking_reasons"] == unconfigured_governance_blockers:
+            if authorities != {
+                "designated_deployer": {
+                    "database_id": None,
+                    "login": "not_configured",
+                },
+                "required_reviewer": {
+                    "database_id": None,
+                    "login": "not_configured",
+                },
+                "state": "not_configured",
+            }:
+                _fail(6, "lock_authority_unverified")
+            if protected_refs != {
+                "after_evidence": {
+                    "path": "unavailable",
+                    "sha256": "unavailable",
+                },
+                "repository_id": "unavailable",
+                "state": "unverified",
+            }:
+                _fail(6, "protected_refs_unverified")
+        else:
+            deployer = authorities["designated_deployer"]
+            reviewer = authorities["required_reviewer"]
+            if (
+                authorities["state"] != "configured"
+                or not _is_configured_github_identity(deployer)
+                or not _is_configured_github_identity(reviewer)
+                or deployer["database_id"] == reviewer["database_id"]
+                or deployer["login"] == reviewer["login"]
+            ):
+                _fail(6, "lock_authority_unverified")
+            if (
+                protected_refs["state"] != "verified"
+                or not isinstance(protected_refs["repository_id"], int)
+                or isinstance(protected_refs["repository_id"], bool)
+                or protected_refs["repository_id"] < 1
+                or not isinstance(protected_refs["after_evidence"], dict)
+            ):
+                _fail(6, "protected_refs_unverified")
+            _verify_github_governance_evidence(lock, platform_root)
         return False, "not_built"
 
+    if eligibility["declared"] == "release_eligible":
+        _fail(6, "annotated_tag_signature_unverified")
     if eligibility["declared"] != "release_eligible":
         _fail(6, "release_eligibility_invalid")
     if eligibility["blocking_reasons"]:
@@ -1292,9 +1996,10 @@ def _verify_image_and_trust(lock: dict[str, Any]) -> tuple[bool, str]:
     reviewer = authorities["required_reviewer"]
     if (
         authorities["state"] != "configured"
-        or not _is_configured_identity(deployer)
-        or not _is_configured_identity(reviewer)
-        or deployer == reviewer
+        or not _is_configured_github_identity(deployer)
+        or not _is_configured_github_identity(reviewer)
+        or deployer["database_id"] == reviewer["database_id"]
+        or deployer["login"] == reviewer["login"]
     ):
         _fail(6, "lock_authority_unverified")
 
@@ -1302,7 +2007,7 @@ def _verify_image_and_trust(lock: dict[str, Any]) -> tuple[bool, str]:
     signer_identity = manifest_signer["identity"]
     if (
         manifest_signer["state"] != "configured"
-        or not _is_configured_identity(signer_identity)
+        or not _is_configured_identity_text(signer_identity)
     ):
         _fail(6, "manifest_signer_unverified")
 
@@ -1312,16 +2017,23 @@ def _verify_image_and_trust(lock: dict[str, Any]) -> tuple[bool, str]:
         roots["state"] != "configured"
         or not trusted_identities
         or signer_identity not in trusted_identities
-        or any(not _is_configured_identity(identity) for identity in trusted_identities)
+        or any(
+            not _is_configured_identity_text(identity)
+            for identity in trusted_identities
+        )
     ):
         _fail(6, "attestation_roots_unverified")
 
     protected_refs = trust["protected_refs"]
     if (
         protected_refs["state"] != "verified"
-        or IMMUTABLE_SHA256.fullmatch(protected_refs["ruleset_evidence"]) is None
+        or not isinstance(protected_refs["repository_id"], int)
+        or isinstance(protected_refs["repository_id"], bool)
+        or protected_refs["repository_id"] < 1
+        or not isinstance(protected_refs["after_evidence"], dict)
     ):
         _fail(6, "protected_refs_unverified")
+    _verify_github_governance_evidence(lock, platform_root)
 
     for image in lock["images"]:
         attestation = image["attestation"]
@@ -1389,7 +2101,7 @@ def verify_checked_repository_artifacts(
     _verify_file_hash(repository_root, core["audit_script"], exit_code=4)
     patch_summary = verify_checked_patch_register(repository_root, core)
     _verify_materials(repository_root, lock["materials"])
-    _verify_image_and_trust(lock)
+    _verify_image_and_trust(lock, repository_root)
     return CheckedArtifactSummary(
         canonical_sha256=canonical_digest,
         patch_delta_sha256=patch_summary.delta_sha256,
@@ -1418,7 +2130,7 @@ def verify(
     _verify_selected_strategy(strategy_root, lock["selected_strategy"])
     _verify_core(platform_root, pristine_root, lock["nautilus_core"])
     _verify_materials(platform_root, lock["materials"])
-    release_eligible, image_state = _verify_image_and_trust(lock)
+    release_eligible, image_state = _verify_image_and_trust(lock, platform_root)
     return canonical_digest, release_eligible, image_state
 
 

@@ -1,0 +1,228 @@
+{
+  "branch_creation": {
+    "bootstrap_ruleset_path": ".github/governance/branch-ruleset-bootstrap.json",
+    "final_ruleset_path": ".github/governance/branch-ruleset.json",
+    "finalization": {
+      "action": "update_bootstrap_ruleset_in_place",
+      "after": "source_and_governance_backport",
+      "recorded_ruleset_id_source": "recorded_bootstrap_branch_ruleset_id"
+    },
+    "maintenance_v3_source": {
+      "expected_commit": "b73eb8a54ec4bf3be64b240f77292366b5d72886",
+      "read_back": {
+        "endpoint": "/repos/neelmusic11/Nautilus_Trader_V3/git/ref/heads/maintenance/v3",
+        "json_pointer": "/object/sha",
+        "method": "GET",
+        "must_equal": "b73eb8a54ec4bf3be64b240f77292366b5d72886"
+      },
+      "ref": "refs/heads/maintenance/v3"
+    },
+    "protected_refs": [
+      "main",
+      "maintenance/v3",
+      "release/v3.*",
+      "release/v4.*"
+    ],
+    "pre_protection_creation": {
+      "actor": {
+        "database_id": 212898828,
+        "login": "neelmusic11"
+      },
+      "created_at": "2026-12-02T17:02:22Z",
+      "disposition": "protect_before_any_backport",
+      "observed_commit": "b73eb8a54ec4bf3be64b240f77292366b5d72886",
+      "ref": "refs/heads/maintenance/v3",
+      "risk": "unprotected_ref_created_before_bootstrap",
+      "rulesets_observed": []
+    },
+    "state": "existing_unprotected_exact_source_verified"
+  },
+  "completed_steps": [
+    "resolve_exact_user_ids",
+    "record_preexisting_maintenance_v3_source"
+  ],
+  "designated_deployer": {
+    "actor_id": 212898828,
+    "actor_type": "User",
+    "login": "neelmusic11",
+    "state": "configured"
+  },
+  "final_checked_applicable_commit_sequence": [
+    {
+      "commit": "b73eb8a54ec4bf3be64b240f77292366b5d72886",
+      "kind": "maintenance_v3_source",
+      "order": 1,
+      "state": "pinned"
+    },
+    {
+      "commit": "REQUIRED_MAINTENANCE_V3_GOVERNANCE_BACKPORT_COMMIT",
+      "kind": "source_and_governance_backport",
+      "order": 2,
+      "state": "unresolved"
+    },
+    {
+      "check_contexts": [
+        "Accounting release contract",
+        "Classify baseline v2 CI route",
+        "Lint scripts + compose",
+        "Migration test suite"
+      ],
+      "commit_source": "/final_checked_applicable_commit_sequence/1/commit",
+      "integration_id": 15368,
+      "kind": "required_checks_on_final_backport",
+      "order": 3,
+      "state": "pending"
+    }
+  ],
+  "governance_drill": {
+    "policy_path": ".github/governance/platform-policy.json",
+    "state": "not_started"
+  },
+  "independent_reviewer": {
+    "actor_id": 360517431,
+    "actor_type": "User",
+    "login": "msaineelesh",
+    "state": "configured"
+  },
+  "materialization_contracts": {
+    "release_environment_put": {
+      "endpoint": "/repos/neelmusic11/Nautilus_Trader_V3/environments/release",
+      "materialization": {
+        "forbid_unresolved_id_in_output": true,
+        "source": "independent_reviewer.actor_id",
+        "source_requirements": {
+          "minimum": 1,
+          "state_source": "independent_reviewer.state",
+          "state_value": "configured",
+          "type": "integer"
+        },
+        "target_json_pointer": "/reviewers/0/id"
+      },
+      "method": "PUT",
+      "request_template": {
+        "deployment_branch_policy": {
+          "custom_branch_policies": true,
+          "protected_branches": false
+        },
+        "prevent_self_review": true,
+        "reviewers": [
+          {
+            "id": null,
+            "type": "User"
+          }
+        ],
+        "wait_timer": 0
+      }
+    },
+    "release_tag_deployment_policy_post": {
+      "endpoint": "/repos/neelmusic11/Nautilus_Trader_V3/environments/release/deployment-branch-policies",
+      "method": "POST",
+      "request": {
+        "name": "v3.*",
+        "type": "tag"
+      }
+    },
+    "tag_creation_ruleset_activation_put": {
+      "actor_materialization": {
+        "forbid_unresolved_id_in_output": true,
+        "source": "designated_deployer.actor_id",
+        "source_requirements": {
+          "minimum": 1,
+          "state_source": "designated_deployer.state",
+          "state_value": "configured",
+          "type": "integer"
+        },
+        "target_json_pointer": "/bypass_actors/0/actor_id"
+      },
+      "endpoint_template": "/repos/neelmusic11/Nautilus_Trader_V3/rulesets/{ruleset_id}",
+      "forbid_unresolved_ruleset_id": true,
+      "method": "PUT",
+      "request_template": {
+        "bypass_actors": [
+          {
+            "actor_id": null,
+            "actor_type": "User",
+            "bypass_mode": "always"
+          }
+        ],
+        "conditions": {
+          "ref_name": {
+            "exclude": [],
+            "include": [
+              "refs/tags/v3.*",
+              "refs/tags/v4.*"
+            ]
+          }
+        },
+        "enforcement": "active",
+        "name": "Release tag creation authority",
+        "rules": [
+          {
+            "type": "creation"
+          }
+        ],
+        "target": "tag"
+      },
+      "ruleset_id_source": "recorded_tag_creation_ruleset_id"
+    }
+  },
+  "required_steps": [
+    {
+      "action": "resolve_exact_user_ids",
+      "order": 1,
+      "state": "completed"
+    },
+    {
+      "action": "record_preexisting_maintenance_v3_source",
+      "order": 2,
+      "state": "completed"
+    },
+    {
+      "action": "apply_bootstrap_branch_ruleset",
+      "order": 3,
+      "state": "pending"
+    },
+    {
+      "action": "verify_maintenance_v3_source_commit_after_protection",
+      "order": 4,
+      "state": "pending"
+    },
+    {
+      "action": "backport_source_and_governance",
+      "order": 5,
+      "state": "pending"
+    },
+    {
+      "action": "verify_required_checks_on_final_backport",
+      "order": 6,
+      "state": "pending"
+    },
+    {
+      "action": "update_bootstrap_ruleset_in_place_to_final",
+      "order": 7,
+      "state": "pending"
+    },
+    {
+      "action": "materialize_release_environment",
+      "order": 8,
+      "state": "pending"
+    },
+    {
+      "action": "create_release_tag_deployment_policy",
+      "order": 9,
+      "state": "pending"
+    },
+    {
+      "action": "activate_exact_user_tag_creation_ruleset",
+      "order": 10,
+      "state": "pending"
+    },
+    {
+      "action": "run_non_release_governance_drill",
+      "order": 11,
+      "state": "pending"
+    }
+  ],
+  "schema_version": "nt-v4-github-governance-bootstrap/v1",
+  "state": "preexisting_ref_verified_pending_protection"
+}
