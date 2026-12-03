@@ -305,7 +305,7 @@ PHASE4_TASK45_NT_SOURCE_SHA256=(
   "tests/test_p1_05_role_separation_grants.py=610ddf29d010568f75d69b4754b719b93d154425c3af6faaa2215f8c0a1a8a13"
   "tests/test_sdk_settings.py=685bf59a4e06fd288adbc413af2988ae369f90c345c3d4ce247ad1c51e6fd71c"
   "tests/ui/accounting_strategy_wallets_manager.spec.js=47624297b5978a0323b074194a026e81010e95b626416366cb46ba0eb8413abb"
-  "tests/ui/manager_db_fixture_server.py=179951d949eea3cb5db716a1ac1d80fbb9b815779d8b4a5afa09cf199d564a15"
+  "tests/ui/manager_db_fixture_server.py=9131fc8544fb037ba4ccd322300606ed4f2e83ff472a7da6c8df46d8f8dc0567"
 )
 
 PHASE4_TASK46_NT_BUILD_INPUT_SHA256=(
@@ -459,6 +459,8 @@ list_phase1() {
     -f runner/Dockerfile .
   print_command python -m pytest -q --import-mode=importlib "${CORE_TESTS[@]}"
   echo "selected-ui"
+  print_command docker build -t nt-v3-accounting-manager-test \
+    -f nui/manager/Dockerfile .
   print_command docker build -t nt-v3-accounting-postgres-test -f postgres/Dockerfile .
   print_command npx playwright test --config tests/ui/playwright.config.js "${UI_TESTS[@]}"
 }
@@ -479,6 +481,8 @@ list_phase2() {
     "hard_do_not_create_registry or designated_reuse_seams_remain_canonical"
   echo "phase2-ui-screenshot-chain"
   echo "  patterns: tests/ui/accounting_*.spec.js tests/ui/identity_repair*_manager.spec.js"
+  print_command docker build -t nt-v3-accounting-manager-test \
+    -f nui/manager/Dockerfile .
   print_command docker build -t nt-v3-accounting-postgres-test -f postgres/Dockerfile .
   print_command npx playwright test --config tests/ui/playwright.config.js "${UI_TESTS[@]}"
 }
@@ -1002,6 +1006,8 @@ RELEASE_CONTEXT=""
 CORE_RELEASE_RESULT="not-participating"
 MANAGER_IMAGE="not-participating"
 MANAGER_IMAGE_ID="not-participating"
+MANAGER_IMAGE_REVISION="not-participating"
+MANAGER_PROVENANCE_CHECK_PENDING=false
 RELAY_IMAGE="not-participating"
 RELAY_IMAGE_ID="not-participating"
 MANAGER_RUNTIME_SMOKE_IMAGE_ID="not-participating"
@@ -1088,6 +1094,14 @@ finish_evidence() {
       tee_status=0
     else
       tee_status=$?
+    fi
+  fi
+  if [[ "$status" -eq 0 && "$tee_status" -eq 0 \
+      && "$MANAGER_PROVENANCE_CHECK_PENDING" == "true" ]]; then
+    if [[ ! "$MANAGER_IMAGE_ID" =~ ^sha256:[a-f0-9]{64}$ \
+        || "$MANAGER_IMAGE_REVISION" != "$NT_COMMIT" ]]; then
+      echo "Manager test image provenance mismatch: id=$MANAGER_IMAGE_ID revision=$MANAGER_IMAGE_REVISION expected=$NT_COMMIT" >&2
+      status=6
     fi
   fi
   if [[ "$status" -eq 0 && "$tee_status" -ne 0 ]]; then
@@ -2125,6 +2139,19 @@ if [[ "$PHASE" == "phase2" ]]; then
     python3 -m pytest -q tests/accounting/test_release_lane.py -k \
       "hard_do_not_create_registry or designated_reuse_seams_remain_canonical"
 
+  MANAGER_IMAGE="nt-v3-accounting-manager-test:$SHORT_COMMIT"
+  run_child selected-ui-manager-build \
+    docker build \
+    --build-arg NTV3_BUILD_COMMIT="$NT_COMMIT" \
+    --build-arg NTV3_BUILD_DATE="$RUN_UTC" \
+    --build-arg NTV3_BUILD_SOURCE=accounting-release-phase2 \
+    --tag "$MANAGER_IMAGE" \
+    --file nui/manager/Dockerfile \
+    .
+  MANAGER_IMAGE_ID="$(docker image inspect --format '{{.Id}}' "$MANAGER_IMAGE")"
+  MANAGER_IMAGE_REVISION="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$MANAGER_IMAGE")"
+  MANAGER_PROVENANCE_CHECK_PENDING=true
+
   PG_IMAGE="nt-v3-accounting-postgres-test:$SHORT_COMMIT"
   run_child phase2-ui-postgres-build \
     docker build \
@@ -2132,10 +2159,10 @@ if [[ "$PHASE" == "phase2" ]]; then
     --file postgres/Dockerfile \
     .
   PG_IMAGE_REVISION="$(docker image inspect --format '{{.Id}}' "$PG_IMAGE")"
-  IMAGE_REVISION="postgres=$PG_IMAGE_REVISION"
+  IMAGE_REVISION="manager=$MANAGER_IMAGE_ID; postgres=$PG_IMAGE_REVISION"
 
   run_child phase2-ui-screenshot-chain \
-    env NT_V3_PG_IMAGE="$PG_IMAGE" \
+    env NT_V3_PG_IMAGE="$PG_IMAGE" NT_V3_MANAGER_IMAGE="$MANAGER_IMAGE" \
     npx playwright test --config tests/ui/playwright.config.js "${UI_TESTS[@]}"
 
   exit 0
@@ -2259,6 +2286,19 @@ run_child vendored-core-tests \
   -c 'python -m pip install --quiet "pytest>=7.4.4,<8.0.0" pytest-asyncio==0.23.8 pytest-timeout && exec python -m pytest -q --import-mode=importlib "$@"' \
   accounting-core-tests "${CORE_TEST_PATHS[@]}"
 
+MANAGER_IMAGE="nt-v3-accounting-manager-test:$SHORT_COMMIT"
+run_child selected-ui-manager-build \
+  docker build \
+  --build-arg NTV3_BUILD_COMMIT="$NT_COMMIT" \
+  --build-arg NTV3_BUILD_DATE="$RUN_UTC" \
+  --build-arg NTV3_BUILD_SOURCE=accounting-release-phase1 \
+  --tag "$MANAGER_IMAGE" \
+  --file nui/manager/Dockerfile \
+  .
+MANAGER_IMAGE_ID="$(docker image inspect --format '{{.Id}}' "$MANAGER_IMAGE")"
+MANAGER_IMAGE_REVISION="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$MANAGER_IMAGE")"
+MANAGER_PROVENANCE_CHECK_PENDING=true
+
 PG_IMAGE="nt-v3-accounting-postgres-test:$SHORT_COMMIT"
 run_child selected-ui-postgres-build \
   docker build \
@@ -2266,8 +2306,8 @@ run_child selected-ui-postgres-build \
   --file postgres/Dockerfile \
   .
 PG_IMAGE_REVISION="$(docker image inspect --format '{{.Id}}' "$PG_IMAGE")"
-IMAGE_REVISION="runner=$IMAGE_REVISION; postgres=$PG_IMAGE_REVISION"
+IMAGE_REVISION="runner=$IMAGE_REVISION; manager=$MANAGER_IMAGE_ID; postgres=$PG_IMAGE_REVISION"
 
 run_child selected-ui \
-  env NT_V3_PG_IMAGE="$PG_IMAGE" \
+  env NT_V3_PG_IMAGE="$PG_IMAGE" NT_V3_MANAGER_IMAGE="$MANAGER_IMAGE" \
   npx playwright test --config tests/ui/playwright.config.js "${UI_TESTS[@]}"

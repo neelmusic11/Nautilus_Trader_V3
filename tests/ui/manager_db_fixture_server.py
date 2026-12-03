@@ -29,6 +29,7 @@ ACCOUNTING_PASSWORD = "accounting-manager-role-gate"
 DB_NAME = "nt_trading"
 DB_USER = "nt_trading_ops"
 IMAGE = os.environ.get("NT_V3_PG_IMAGE", "nt-v3-postgres:16-pgbr")
+MANAGER_IMAGE = os.environ.get("NT_V3_MANAGER_IMAGE", "nt-v3-manager:latest")
 FIXTURE_TOKEN = os.environ.get(
     "MANAGER_UI_FIXTURE_TOKEN", os.environ.get("IR_UI_FIXTURE_TOKEN", "")
 )
@@ -120,7 +121,7 @@ def _upgrade_to_alembic_head(admin_dsn: str) -> None:
         "-e", "TRADING_OPS_DSN_FILE=",
         "-e", "POSTGRES_DSN_FILE=",
         "-v", f"{ROOT / 'alembic'}:/app/alembic:ro",
-        "--entrypoint", "sh", "nt-v3-manager:latest",
+        "--entrypoint", "sh", MANAGER_IMAGE,
         "-c", "alembic -c /app/alembic/alembic.ini upgrade head",
         timeout=180,
     )

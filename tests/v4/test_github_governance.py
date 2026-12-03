@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import copy
+import hashlib
 import json
 import os
 import re
 import subprocess
-import copy
 from pathlib import Path
 
 import pytest
@@ -919,6 +920,39 @@ def test_accounting_lane_isolates_synthetic_strategy_fixture_environment() -> No
     assert "STRATEGIES_COMMIT" not in isolated.get("env", {})
     assert "STRATEGIES_REPO" not in isolated.get("env", {})
     assert "./scripts/test-accounting-release.sh phase1" in phase1["run"]
+
+
+def test_accounting_lane_binds_an_exact_local_manager_migration_image() -> None:
+    lane = (REPO / "scripts/test-accounting-release.sh").read_text(
+        encoding="utf-8"
+    )
+    fixture_path = REPO / "tests/ui/manager_db_fixture_server.py"
+    fixture = fixture_path.read_text(encoding="utf-8")
+
+    image_assignment = (
+        'MANAGER_IMAGE="nt-v3-accounting-manager-test:$SHORT_COMMIT"'
+    )
+    assert lane.count(image_assignment) == 2
+    assert lane.count("selected-ui-manager-build") == 2
+    assert lane.count('NT_V3_MANAGER_IMAGE="$MANAGER_IMAGE"') == 2
+    assert lane.count("--file nui/manager/Dockerfile") >= 3
+    assert lane.count("MANAGER_PROVENANCE_CHECK_PENDING=true") == 2
+    assert '"$MANAGER_IMAGE_REVISION" != "$NT_COMMIT"' in lane
+    assert '[[ "$status" -eq 0 && "$tee_status" -ne 0 ]]' in lane
+    fixture_digest = hashlib.sha256(fixture_path.read_bytes()).hexdigest()
+    assert (
+        f'"tests/ui/manager_db_fixture_server.py={fixture_digest}"' in lane
+    )
+    assert (
+        'MANAGER_IMAGE = os.environ.get('
+        '"NT_V3_MANAGER_IMAGE", "nt-v3-manager:latest"'
+        ')' in fixture
+    )
+    migration = fixture.split("def _upgrade_to_alembic_head", 1)[1].split(
+        "def _adapt_identity_command_for_head_schema", 1
+    )[0]
+    assert '"--entrypoint", "sh", MANAGER_IMAGE,' in migration
+    assert '"--entrypoint", "sh", "nt-v3-manager:latest",' not in migration
 
 
 def test_release_workflow_is_least_privilege_gated_and_requires_provenance() -> None:

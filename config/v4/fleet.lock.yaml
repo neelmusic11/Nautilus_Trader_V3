@@ -285,6 +285,8 @@ sources:
         sha256: 00655e0756ee39eeddd716daab5991a719e5ef75d707c6deea2277075f45001e
       - path: scripts/audit-nautilus-patches.py
         sha256: 4a3407f46dfd7b2ce1a743d2a08b1e5c1d48b41a581e8e654790080bec428bcb
+      - path: scripts/test-accounting-release.sh
+        sha256: 5cce2c34d2252dda96c9f897d86ed82843d019f1a5147b835436ecb51e62c7ef
       - path: scripts/verify-v4-source-lock.py
         sha256: bb0caa47454ab1afc6fe9a7da3dd8b27a8d7f1f3970c890de287689875dd419b
       - path: tests/test_build_provenance.py
@@ -293,10 +295,12 @@ sources:
         sha256: 519488e1705ceee517cc4e5567945840a8022c713a3ec6dc0b6f02a3a9516263
       - path: tests/test_subaccount_baseline_v2_governance.py
         sha256: 87b9b407e4c7ac977192267823cbeb9d04ae4d625c7decbb534b223564a4a3c6
+      - path: tests/ui/manager_db_fixture_server.py
+        sha256: 9131fc8544fb037ba4ccd322300606ed4f2e83ff472a7da6c8df46d8f8dc0567
       - path: tests/v4/test_compose_safety.py
         sha256: 257e465586030b69b97ddecc12e73b3e2da6ac5179043dbff0f5afa5527862f2
       - path: tests/v4/test_github_governance.py
-        sha256: c3aaf90735fe223ce8330b8882e225dbd0b99c8f0d8465ae8dfec176e9dbbe49
+        sha256: 10538e4233aff5acb883a72755715081a189985f0d9a3e6e156b291e5bc01a36
       - path: tests/v4/test_nautilus_patch_audit.py
         sha256: 162fb6abc9ba4962782fcb3655609fb785229a91ab8302336de26632f7edb357
       - path: tests/v4/test_source_lock.py
