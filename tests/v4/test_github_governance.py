@@ -85,6 +85,15 @@ REQUIRED_CODEOWNER_PATHS = {
     "/tests/ui/",
     "/tests/v4/",
 }
+ISOLATED_ACCOUNTING_FIXTURES = (
+    "tests/accounting/test_release_lane.py::test_phase3_rejects_unverifiable_strategy_status_before_running",
+    "tests/accounting/test_release_lane.py::test_phase3_evidence_names_task31_through_task35_collected_scope",
+    "tests/accounting/test_release_lane.py::test_strategy_checkout_must_be_clean_immediately_before_tests",
+    "tests/accounting/test_release_lane.py::test_strategy_status_error_before_tests_is_unverified",
+    "tests/accounting/test_release_lane.py::test_strategy_head_change_before_tests_fails_binding",
+    "tests/accounting/test_release_lane.py::test_strategy_head_change_after_tests_fails_binding",
+    "tests/accounting/test_release_lane.py::test_strategy_failure_still_records_stable_tested_sha",
+)
 
 
 def _workflow(path: Path) -> dict:
@@ -771,6 +780,16 @@ def test_ci_protected_routes_separate_legacy_baseline_and_v4_fleet_provenance() 
     assert migration["env"]["NTV4_FLEET_STRATEGY_REPO"] == (
         "${{ github.workspace }}/_v4_provenance/Nautilus_Strategies"
     )
+    platform_checkout = next(
+        step
+        for step in migration["steps"]
+        if step.get("uses") == f"actions/checkout@{ACTION_PINS['actions/checkout']}"
+        and "name" not in step
+    )
+    assert platform_checkout["with"] == {
+        "fetch-depth": "0",
+        "persist-credentials": "false",
+    }
     fleet_checkout = next(
         step
         for step in migration["steps"]
@@ -836,6 +855,33 @@ def test_ci_protected_routes_separate_legacy_baseline_and_v4_fleet_provenance() 
     ]
     assert occurrences
     assert all("legacy baseline" in name.lower() for name in occurrences)
+
+
+def test_accounting_lane_isolates_synthetic_strategy_fixture_environment() -> None:
+    workflow = _workflow(CI)
+    accounting = workflow["jobs"]["accounting-contract"]
+    phase1 = next(
+        step
+        for step in accounting["steps"]
+        if step.get("name") == "Run the accounting release lane"
+    )
+    isolated = next(
+        step
+        for step in accounting["steps"]
+        if step.get("name") == "Run isolated accounting fixture regressions"
+    )
+
+    assert phase1["if"] == isolated["if"]
+    assert phase1["env"] == {
+        "STRATEGIES_COMMIT": "${{ env.LEGACY_BASELINE_STRATEGIES_COMMIT }}",
+        "STRATEGIES_REPO": "${{ env.LEGACY_BASELINE_STRATEGIES_REPO }}",
+    }
+    for nodeid in ISOLATED_ACCOUNTING_FIXTURES:
+        assert f"--deselect={nodeid}" in phase1["run"]
+        assert nodeid in isolated["run"]
+    assert "STRATEGIES_COMMIT" not in isolated.get("env", {})
+    assert "STRATEGIES_REPO" not in isolated.get("env", {})
+    assert "./scripts/test-accounting-release.sh phase1" in phase1["run"]
 
 
 def test_release_workflow_is_least_privilege_gated_and_requires_provenance() -> None:

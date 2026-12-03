@@ -260,7 +260,7 @@ sources:
       - path: .github/workflow-dependencies.json
         sha256: 5838a8b2b8150aa1563c26cf989e8f9db9914c43055b6375aa77eb3de6534333
       - path: .github/workflows/ci.yml
-        sha256: d40280309147112a9073492cd6cb58945cc4b8e5cae13859a85ebe8e72bfc330
+        sha256: 3655af549d95e4294bd0fd332d24af3212dd5e14952bd084fb6412b7c42ca825
       - path: .github/workflows/release.yml
         sha256: ee03d8a513c753f0186dc76ef000de6f7cba13c883978cfa2abe859f6a08f1ab
       - path: AGENT_MEMORY.md
@@ -292,11 +292,11 @@ sources:
       - path: tests/test_l_release_pipeline.py
         sha256: 519488e1705ceee517cc4e5567945840a8022c713a3ec6dc0b6f02a3a9516263
       - path: tests/test_subaccount_baseline_v2_governance.py
-        sha256: 05b299aa789982ba87942769e5043a0afaeaae02e88829480bacda18251b2343
+        sha256: 14e012badf6f5103a5980fbcebe9b0d01fe19fef2ed43e0980d2c9e6b853ed58
       - path: tests/v4/test_compose_safety.py
         sha256: 257e465586030b69b97ddecc12e73b3e2da6ac5179043dbff0f5afa5527862f2
       - path: tests/v4/test_github_governance.py
-        sha256: bd7942bb112c387ce2891c22f5ccdde474a484440b8c8d3fac8ce60581dc60ef
+        sha256: 592ea780d8478bac17148e4db22de54bfcd60cb46d43531727bb26b22ce6b681
       - path: tests/v4/test_nautilus_patch_audit.py
         sha256: 162fb6abc9ba4962782fcb3655609fb785229a91ab8302336de26632f7edb357
       - path: tests/v4/test_source_lock.py

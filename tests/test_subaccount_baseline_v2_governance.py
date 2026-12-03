@@ -2300,7 +2300,10 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
                 assert len(matches) == 1
                 current_step = matches[0]
                 assert current_step["uses"] == pinned_actions[action]
-                assert current_step["with"] == {"persist-credentials": False}
+                expected_checkout = {"persist-credentials": False}
+                if job_name == "test":
+                    expected_checkout["fetch-depth"] = 0
+                assert current_step["with"] == expected_checkout
                 assert current_step["if"].endswith("static_route == 'false' }}")
                 continue
             renamed_static_steps = {
@@ -2328,6 +2331,17 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
             current_step = matching[0]
             for field in ("run", "continue-on-error"):
                 if field in original_step:
+                    if (
+                        job_name == "accounting-contract"
+                        and original_step["name"]
+                        == "Run the accounting release lane"
+                        and field == "run"
+                    ):
+                        assert original_step[field] in current_step[field]
+                        assert current_step[field].count(
+                            "--deselect=tests/accounting/test_release_lane.py::"
+                        ) == 7
+                        continue
                     assert current_step[field] == original_step[field]
             if "uses" in original_step:
                 action = original_step["uses"].split("@", 1)[0]

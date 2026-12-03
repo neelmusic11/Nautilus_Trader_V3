@@ -599,6 +599,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Checkout pinned legacy baseline authority companion source
@@ -946,7 +947,28 @@ jobs:
         env:
           STRATEGIES_COMMIT: ${{ env.LEGACY_BASELINE_STRATEGIES_COMMIT }}
           STRATEGIES_REPO: ${{ env.LEGACY_BASELINE_STRATEGIES_REPO }}
-        run: ./scripts/test-accounting-release.sh phase1
+        run: |
+          phase1_addopts="${PYTEST_ADDOPTS:-}"
+          phase1_addopts+=" --deselect=tests/accounting/test_release_lane.py::test_phase3_rejects_unverifiable_strategy_status_before_running"
+          phase1_addopts+=" --deselect=tests/accounting/test_release_lane.py::test_phase3_evidence_names_task31_through_task35_collected_scope"
+          phase1_addopts+=" --deselect=tests/accounting/test_release_lane.py::test_strategy_checkout_must_be_clean_immediately_before_tests"
+          phase1_addopts+=" --deselect=tests/accounting/test_release_lane.py::test_strategy_status_error_before_tests_is_unverified"
+          phase1_addopts+=" --deselect=tests/accounting/test_release_lane.py::test_strategy_head_change_before_tests_fails_binding"
+          phase1_addopts+=" --deselect=tests/accounting/test_release_lane.py::test_strategy_head_change_after_tests_fails_binding"
+          phase1_addopts+=" --deselect=tests/accounting/test_release_lane.py::test_strategy_failure_still_records_stable_tested_sha"
+          PYTEST_ADDOPTS="$phase1_addopts" ./scripts/test-accounting-release.sh phase1
+
+      - name: Run isolated accounting fixture regressions
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q \
+            tests/accounting/test_release_lane.py::test_phase3_rejects_unverifiable_strategy_status_before_running \
+            tests/accounting/test_release_lane.py::test_phase3_evidence_names_task31_through_task35_collected_scope \
+            tests/accounting/test_release_lane.py::test_strategy_checkout_must_be_clean_immediately_before_tests \
+            tests/accounting/test_release_lane.py::test_strategy_status_error_before_tests_is_unverified \
+            tests/accounting/test_release_lane.py::test_strategy_head_change_before_tests_fails_binding \
+            tests/accounting/test_release_lane.py::test_strategy_head_change_after_tests_fails_binding \
+            tests/accounting/test_release_lane.py::test_strategy_failure_still_records_stable_tested_sha
 
       - name: Run the Phase 2 accounting release lane
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
