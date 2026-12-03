@@ -283,20 +283,36 @@ sources:
         sha256: 9b1eb0e3b2c05600343aa33ffa479da8ec1e14283764050bf2754fb1d1059934
       - path: nautilus_core/PATCH_REGISTER.md
         sha256: 00655e0756ee39eeddd716daab5991a719e5ef75d707c6deea2277075f45001e
+      - path: nui/manager/static/v3/components/v3_app.jsx
+        sha256: 92c7b8925b0c610aa0ea53bee8a066ccddd765ecd2a84044413fed24d68d4287
+      - path: nui/manager/static/v3/components/v3_ext.jsx
+        sha256: 72243280d0a493473251505a79f2b378b2c8ad5ec9446a6653ecb9501ef6e80b
+      - path: nui/manager/static/v3/data/nt_data.js
+        sha256: d438d0abffb7df7f679713e3fe349c4d2eb247b77aaa1651ccfe09f74ed40a3d
+      - path: nui/manager/static/v3/dist/v3_app.js
+        sha256: abd27cceb21cb27ca644181090b6e4b8b8f80b47d805c4aad4a961033264e576
+      - path: nui/manager/static/v3/dist/v3_ext.js
+        sha256: ae751e3758f82c8a63a08809ce34234338b59f45c541acb3edfd023191121855
       - path: scripts/audit-nautilus-patches.py
         sha256: 4a3407f46dfd7b2ce1a743d2a08b1e5c1d48b41a581e8e654790080bec428bcb
       - path: scripts/test-accounting-release.sh
-        sha256: 5cce2c34d2252dda96c9f897d86ed82843d019f1a5147b835436ecb51e62c7ef
+        sha256: fcd2aea525c54128cde4ff13264a50e44face006924d5f2124fd34b1ce2bbc60
       - path: scripts/verify-v4-source-lock.py
         sha256: bb0caa47454ab1afc6fe9a7da3dd8b27a8d7f1f3970c890de287689875dd419b
+      - path: tests/accounting/test_release_lane.py
+        sha256: fe1baf6fb835f1f10104a16014e71c6dd3c0e86bdeb053912263782c675097be
       - path: tests/test_build_provenance.py
         sha256: 5817242a9916f01e8c9fd06dc28d161acdbe9dba994bdeeae39461609b53d48d
+      - path: tests/test_frontend_build.py
+        sha256: 916fa70b78994d35e11bbd5bee4ed33475b0d1e0d8d1f039610bf4007d72f1fa
       - path: tests/test_l_release_pipeline.py
         sha256: 519488e1705ceee517cc4e5567945840a8022c713a3ec6dc0b6f02a3a9516263
       - path: tests/test_subaccount_baseline_v2_governance.py
         sha256: 87b9b407e4c7ac977192267823cbeb9d04ae4d625c7decbb534b223564a4a3c6
+      - path: tests/ui/accounting_reset_manager.spec.js
+        sha256: cfc09649071e54c56c4be7238336c385ac6c94856008141e1baf400c00d1f843
       - path: tests/ui/manager_db_fixture_server.py
-        sha256: 9131fc8544fb037ba4ccd322300606ed4f2e83ff472a7da6c8df46d8f8dc0567
+        sha256: 038a6812d3e542a7610ad12ea985d188d816802632f92ccae87503cdec3708b6
       - path: tests/v4/test_compose_safety.py
         sha256: 257e465586030b69b97ddecc12e73b3e2da6ac5179043dbff0f5afa5527862f2
       - path: tests/v4/test_github_governance.py

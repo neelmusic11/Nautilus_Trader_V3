@@ -7,6 +7,8 @@ accounting and identity-repair routes. It never connects to a deployed database.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -63,6 +65,7 @@ from fastapi.staticfiles import StaticFiles  # noqa: E402
 from nui.manager.accounting_admin import (  # noqa: E402
     AccountingAdminService,
     AccountingAdminTransport,
+    canonical_capital_target_vector,
 )
 from nui.manager.identity_repair import IdentityRepairManagerTransport  # noqa: E402
 from nui.manager import auth as auth_module  # noqa: E402
@@ -182,6 +185,162 @@ class _FixtureRevocationStore:
         self._revoked.add(key)
 
 
+def _seed_reset_capital_authority(
+    cursor, *, pool_id, epoch_id, pool_key: str,
+    baseline: Decimal, source_fresh_at: datetime,
+) -> None:
+    """Seed one real fixed-capital roster for the disposable reset UI flow."""
+    strategy_id = "RESET-COMPAT"
+    target_text = "100.000"
+    targets = [{
+        "strategy_id": strategy_id,
+        "target_realized_wallet": target_text,
+    }]
+    vector = canonical_capital_target_vector(
+        capital_version=1,
+        targets=targets,
+    )
+    policy = {
+        "allocation_pct": None,
+        "compounding": "realized_only",
+        "compounding_enabled": False,
+        "pool": pool_key,
+        "safety_buffer_pct": "0.00",
+        "sizing_basis": "realized_wallet",
+        "slicing": {
+            "fraction": None,
+            "mode": "equal_max_open_trade_fraction",
+        },
+    }
+    policy_hash = hashlib.sha256(
+        json.dumps(policy, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    metadata = (
+        ("config_capital_pool", pool_key),
+        ("config_capital_allocation_pct", ""),
+        ("config_capital_compounding", "realized_only"),
+        ("config_capital_compounding_enabled", "false"),
+        ("config_capital_safety_buffer_pct", "0.00"),
+        ("config_capital_sizing_basis", "realized_wallet"),
+        ("config_capital_slicing_mode", "equal_max_open_trade_fraction"),
+        ("config_capital_slicing_fraction", ""),
+        ("config_capital_policy_hash", policy_hash),
+    )
+    cursor.execute(
+        "INSERT INTO metadata(strategy_id,key,value,updated_at) VALUES "
+        + ",".join(["(%s,%s,%s,%s)"] * len(metadata))
+        + " ON CONFLICT(strategy_id,key) DO UPDATE SET "
+        "value=EXCLUDED.value,updated_at=EXCLUDED.updated_at",
+        tuple(
+            item
+            for key, value in metadata
+            for item in (strategy_id, key, value, source_fresh_at)
+        ),
+    )
+    house_reserve = baseline - Decimal(target_text)
+    cursor.execute(
+        "UPDATE accounting_epochs SET allocation_config_hash=%s,"
+        "capital_adjustment_version=0,capital_adjustment_hash=NULL,"
+        "tie_out_evidence=COALESCE(tie_out_evidence,'{}'::jsonb)||%s::jsonb "
+        "WHERE id=%s",
+        (
+            vector["capital_hash"],
+            json.dumps({
+                "allocation_basis": "FIXED_AMOUNT",
+                "capital_version": 1,
+                "allocation_config_hash": vector["capital_hash"],
+                "opening_total": target_text,
+                "capital_risk_policy": {
+                    "freshness_max_age_ms": 30000,
+                    "metadata_max_age_ms": 900000,
+                    "house_reserve_floor": format(house_reserve, "f"),
+                    "pool_safety_buffer": "0.000",
+                },
+            }, separators=(",", ":")),
+            epoch_id,
+        ),
+    )
+
+    def append_event(event_type: str, identity: str, postings: list[dict]) -> str:
+        cursor.execute(
+            "SELECT public.append_accounting_journal_event("
+            "%s,NULL,%s,'USDT','USDT',0,%s,NULL,%s,%s::jsonb)",
+            (
+                epoch_id,
+                event_type,
+                identity,
+                source_fresh_at,
+                json.dumps(postings, separators=(",", ":")),
+            ),
+        )
+        return str(cursor.fetchone()[0])
+
+    reserve_event = f"ui-reset-reserve-{uuid.uuid4()}"
+    append_event(
+        "CAPITAL_TRANSFER",
+        reserve_event,
+        [
+            {
+                "currency": "USDT", "asset": "USDT",
+                "account_scope": "HOUSE", "account_key": "HOUSE/UNATTRIBUTED",
+                "component": "CAPITAL_TRANSFER", "amount": format(-baseline, "f"),
+            },
+            {
+                "currency": "USDT", "asset": "USDT",
+                "account_scope": "HOUSE", "account_key": "HOUSE/RESERVE",
+                "component": "CAPITAL_TRANSFER", "amount": format(baseline, "f"),
+            },
+        ],
+    )
+    opening_event = append_event(
+        "OPENING_ALLOCATION",
+        f"ui-reset-opening-{uuid.uuid4()}",
+        [
+            {
+                "currency": "USDT", "asset": "USDT",
+                "account_scope": "STRATEGY", "account_key": strategy_id,
+                "component": "OPENING_ALLOCATION", "amount": target_text,
+            },
+            {
+                "currency": "USDT", "asset": "USDT",
+                "account_scope": "HOUSE", "account_key": "HOUSE/RESERVE",
+                "component": "OPENING_ALLOCATION", "amount": f"-{target_text}",
+            },
+        ],
+    )
+    cursor.execute(
+        "SELECT set_config('nt.accounting_reset_allocation_activation','on',false)"
+    )
+    try:
+        cursor.execute(
+            "INSERT INTO strategy_capital_allocations("
+            "pool_id,epoch_id,pool_key,strategy_id,allocation_pct,allocation_version,"
+            "allocation_config_hash,allocation_basis,activation_state,"
+            "activation_journal_event_id,opening_allocation,approved_capital_transfers,"
+            "frozen_safety_buffer_pct,capital_policy_hash,effective_at,activated_at,"
+            "actor,reason,audit_identity) VALUES("
+            "%s,%s,%s,%s,NULL,1,%s,'FIXED_AMOUNT','ACTIVE',%s,%s,0,0,%s,"
+            "%s,%s,'ui-fixture','fixed reset UI authority',%s)",
+            (
+                pool_id,
+                epoch_id,
+                pool_key,
+                strategy_id,
+                vector["capital_hash"],
+                opening_event,
+                Decimal(target_text),
+                policy_hash,
+                source_fresh_at,
+                source_fresh_at,
+                f"ui-reset-allocation-{uuid.uuid4()}",
+            ),
+        )
+    finally:
+        cursor.execute(
+            "SELECT set_config('nt.accounting_reset_allocation_activation','off',false)"
+        )
+
+
 def _insert_accounting_scenario(admin, scenario: str):
     global _mock_accounting_fingerprint, _mock_account_source_event_time_ms
     global _mock_account_uid
@@ -212,6 +371,7 @@ def _insert_accounting_scenario(admin, scenario: str):
         account_uid=_mock_account_uid,
     )
 
+    pool_key = f"ui-{scenario}-{token}"
     with admin.cursor() as cursor:
         cursor.execute(
             """
@@ -223,7 +383,7 @@ def _insert_accounting_scenario(admin, scenario: str):
             RETURNING id
             """,
             (
-                f"ui-{scenario}-{token}",
+                pool_key,
                 _mock_accounting_fingerprint,
                 account_mode,
                 eligibility,
@@ -291,6 +451,15 @@ def _insert_accounting_scenario(admin, scenario: str):
                         f"ui-fixture-{token}",
                     ),
                 )
+                if get_settings().strategy_accounting_mode == "display":
+                    _seed_reset_capital_authority(
+                        cursor,
+                        pool_id=pool_id,
+                        epoch_id=epoch_id,
+                        pool_key=pool_key,
+                        baseline=wallet,
+                        source_fresh_at=observed_at,
+                    )
         if scenario not in {"missing", "zero"}:
             for event_type, amount in (
                 ("REALIZED_PNL", Decimal("-10")),
