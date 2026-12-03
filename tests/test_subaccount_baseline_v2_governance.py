@@ -2342,6 +2342,22 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
                             "--deselect=tests/accounting/test_release_lane.py::"
                         ) == 7
                         continue
+                    if (
+                        job_name == "accounting-contract"
+                        and original_step["name"]
+                        == "Install Python test dependencies"
+                        and field == "run"
+                    ):
+                        assert current_step[field] == (
+                            "python -m pip install --upgrade pip\n"
+                            "python -m pip install --require-hashes -r "
+                            "_ci_dependencies/Nautilus_Strategies/"
+                            ".github/requirements-ci.txt\n"
+                            "python -m pip install pytest-timeout -r "
+                            "nui/manager/requirements.txt\n"
+                            "python -m pip check\n"
+                        )
+                        continue
                     assert current_step[field] == original_step[field]
             if "uses" in original_step:
                 action = original_step["uses"].split("@", 1)[0]

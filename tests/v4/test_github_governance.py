@@ -809,7 +809,7 @@ def test_ci_protected_routes_separate_legacy_baseline_and_v4_fleet_provenance() 
         if step.get("name") == "Checkout pinned pristine Nautilus V4 provenance"
     )
     assert pristine_checkout["with"] == {
-        "fetch-depth": "1",
+        "fetch-depth": "0",
         "fetch-tags": "true",
         "path": "_v4_provenance/nautilus_trader",
         "persist-credentials": "false",
@@ -846,6 +846,38 @@ def test_ci_protected_routes_separate_legacy_baseline_and_v4_fleet_provenance() 
     assert '--strategy-root "$NTV4_FLEET_STRATEGY_REPO"' in contracts["run"]
     assert '--pristine-root "$NTV4_PRISTINE_ROOT"' in contracts["run"]
     assert "env" not in contracts
+
+    accounting = workflow["jobs"]["accounting-contract"]
+    dependency_checkout = next(
+        step
+        for step in accounting["steps"]
+        if step.get("name") == "Checkout hash-locked strategy CI dependencies"
+    )
+    assert dependency_checkout["uses"] == (
+        f"actions/checkout@{ACTION_PINS['actions/checkout']}"
+    )
+    assert dependency_checkout["with"] == {
+        "path": "_ci_dependencies/Nautilus_Strategies",
+        "persist-credentials": "false",
+        "ref": fleet_strategy["commit"],
+        "repository": "neelmusic11/Nautilus_Strategies",
+        "sparse-checkout": ".github/requirements-ci.txt",
+        "sparse-checkout-cone-mode": "false",
+    }
+    dependency_install = next(
+        step
+        for step in accounting["steps"]
+        if step.get("name") == "Install Python test dependencies"
+    )
+    assert (
+        "python -m pip install --require-hashes -r "
+        "_ci_dependencies/Nautilus_Strategies/.github/requirements-ci.txt"
+        in dependency_install["run"]
+    )
+    assert "python -m pip check" in dependency_install["run"]
+    assert accounting["steps"].index(dependency_checkout) < accounting["steps"].index(
+        dependency_install
+    )
 
     occurrences = [
         step.get("name", "")

@@ -627,7 +627,7 @@ jobs:
           repository: nautechsystems/nautilus_trader
           ref: 076fe374f769ab65654aa5d472f8970ae47607eb
           path: _v4_provenance/nautilus_trader
-          fetch-depth: 1
+          fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
 
@@ -836,11 +836,24 @@ jobs:
             pytest==9.0.2 PyYAML==6.0.3 psycopg2-binary==2.9.13
           python3 -m pip check
 
+      - name: Checkout hash-locked strategy CI dependencies
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: neelmusic11/Nautilus_Strategies
+          ref: 69db9b679cea0276ddbf13fb6698cf4cd9ca93fa
+          path: _ci_dependencies/Nautilus_Strategies
+          sparse-checkout: .github/requirements-ci.txt
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Install Python test dependencies
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         run: |
           python -m pip install --upgrade pip
-          pip install pytest pytest-timeout pyyaml -r nui/manager/requirements.txt
+          python -m pip install --require-hashes -r _ci_dependencies/Nautilus_Strategies/.github/requirements-ci.txt
+          python -m pip install pytest-timeout -r nui/manager/requirements.txt
+          python -m pip check
 
       - name: Checkout pinned legacy baseline authority companion source (static route)
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
