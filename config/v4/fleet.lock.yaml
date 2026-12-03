@@ -260,7 +260,7 @@ sources:
       - path: .github/workflow-dependencies.json
         sha256: 5838a8b2b8150aa1563c26cf989e8f9db9914c43055b6375aa77eb3de6534333
       - path: .github/workflows/ci.yml
-        sha256: 9c412b5c147b9d9b01c77195bf39dbc09c653d333b079cf1a61882f5070203e2
+        sha256: d40280309147112a9073492cd6cb58945cc4b8e5cae13859a85ebe8e72bfc330
       - path: .github/workflows/release.yml
         sha256: ee03d8a513c753f0186dc76ef000de6f7cba13c883978cfa2abe859f6a08f1ab
       - path: AGENT_MEMORY.md
@@ -292,7 +292,7 @@ sources:
       - path: tests/test_l_release_pipeline.py
         sha256: 519488e1705ceee517cc4e5567945840a8022c713a3ec6dc0b6f02a3a9516263
       - path: tests/test_subaccount_baseline_v2_governance.py
-        sha256: e504f262577958c15f178e22950a3e11acd6dc140202f09b7673b2ef8ba05d44
+        sha256: 05b299aa789982ba87942769e5043a0afaeaae02e88829480bacda18251b2343
       - path: tests/v4/test_compose_safety.py
         sha256: 257e465586030b69b97ddecc12e73b3e2da6ac5179043dbff0f5afa5527862f2
       - path: tests/v4/test_github_governance.py

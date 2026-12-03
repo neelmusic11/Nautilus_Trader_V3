@@ -182,6 +182,15 @@ jobs:
                   raise SystemExit("blocked: incomplete M2A head")
               print("ordinary")
               raise SystemExit(0)
+          if event_name == "push" and event_ref != "refs/heads/main":
+              if not nonzero_sha(after) or not object_exists(f"{after}^{{commit}}"):
+                  raise SystemExit("blocked: incomplete ordinary branch head")
+              if before != "0" * 40 and (
+                  not nonzero_sha(before) or not object_exists(f"{before}^{{commit}}")
+              ):
+                  raise SystemExit("blocked: incomplete ordinary branch history")
+              print("ordinary")
+              raise SystemExit(0)
           if not nonzero_sha(before) or not nonzero_sha(after):
               raise SystemExit("blocked: missing or zero endpoint")
           if not object_exists(f"{before}^{{commit}}") or not object_exists(f"{after}^{{commit}}"):
@@ -192,10 +201,6 @@ jobs:
           ):
               print("ordinary")
               raise SystemExit(0)
-          if event_name == "push" and event_ref != "refs/heads/main":
-              print("ordinary")
-              raise SystemExit(0)
-
           marker_before_exists = object_exists(before, marker_relative)
           marker_after_exists = object_exists(after, marker_relative)
           marker_touched = git(

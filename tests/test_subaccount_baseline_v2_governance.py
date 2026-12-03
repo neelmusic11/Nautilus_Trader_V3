@@ -3,6 +3,7 @@ import copy
 import hashlib
 import inspect
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -359,6 +360,17 @@ def _classify_baseline_event(event: dict[str, object]) -> str:
         return "blocked"
     if event.get("repository") != repository:
         return "blocked"
+    if event_name == "push":
+        ref = event.get("ref")
+        if not isinstance(ref, str) or not ref.startswith("refs/heads/"):
+            return "blocked"
+        if ref != "refs/heads/main":
+            if not valid_endpoint("after"):
+                return "blocked"
+            before = event.get("before")
+            if before != "0" * 40 and not valid_endpoint("before"):
+                return "blocked"
+            return "ordinary"
     if not valid_endpoint("before") or not valid_endpoint("after"):
         return "blocked"
 
@@ -387,8 +399,6 @@ def _classify_baseline_event(event: dict[str, object]) -> str:
         ref = event.get("ref")
         if not isinstance(ref, str) or not ref.startswith("refs/heads/"):
             return "blocked"
-        if ref != "refs/heads/main":
-            return "ordinary"
         if event.get("marker_touched") is True:
             return "blocked"
         later_main = (
@@ -2036,20 +2046,30 @@ def test_baseline_route_classifier_event_matrix() -> None:
     )
     assert (
         _classify_baseline_event(
-            {**later_main, "event_name": "push", "ref": "refs/heads/feature"}
+            {
+                **later_main,
+                "event_name": "push",
+                "ref": "refs/heads/feature",
+                "before": "0" * 40,
+            }
         )
         == "ordinary"
+    )
+    assert (
+        _classify_baseline_event(
+            {
+                **later_main,
+                "event_name": "push",
+                "ref": "refs/heads/feature",
+                "after": "0" * 40,
+            }
+        )
+        == "blocked"
     )
     for malformed in (
         {**exact_pr, "head_ref": ""},
         {**exact_pr, "head_ref": "feature/unrelated", "after": ""},
         {**later_main, "event_name": "push", "ref": ""},
-        {
-            **later_main,
-            "event_name": "push",
-            "ref": "refs/heads/feature",
-            "before": "0" * 40,
-        },
     ):
         assert _classify_baseline_event(malformed) == "blocked"
     assert _classify_baseline_event({**exact_pr, "event_name": "workflow_run"}) == (
@@ -2130,6 +2150,37 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
     embedded_suffix = "\nPY\n)\""
     embedded = classifier.split(embedded_prefix, 1)[1].split(embedded_suffix, 1)[0]
     ast.parse(embedded, filename="baseline-route-inline-classifier.py")
+    new_branch_guard = (
+        'if event_name == "push" and event_ref != "refs/heads/main":'
+    )
+    endpoint_guard = "if not nonzero_sha(before) or not nonzero_sha(after):"
+    assert new_branch_guard in embedded
+    assert embedded.index(new_branch_guard) < embedded.index(endpoint_guard)
+    assert 'before != "0" * 40' in embedded
+    new_branch_run = subprocess.run(
+        ["python3", "-c", embedded],
+        cwd=ROOT,
+        env={
+            **os.environ,
+            "EVENT_NAME": "push",
+            "EVENT_REF": "refs/heads/codex/nt-v4-github-governance",
+            "EVENT_REPOSITORY": GITHUB_REPOSITORY,
+            "EVENT_BEFORE": "0" * 40,
+            "EVENT_AFTER": _git("rev-parse", "HEAD"),
+            "PR_BASE_REF": "",
+            "PR_BASE_SHA": "",
+            "PR_BASE_REPOSITORY": "",
+            "PR_HEAD_REF": "",
+            "PR_HEAD_SHA": "",
+            "PR_HEAD_REPOSITORY": "",
+            "M2A_ROUTE": "false",
+        },
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert new_branch_run.returncode == 0, new_branch_run.stderr
+    assert new_branch_run.stdout.strip() == "ordinary"
     assert "governance.V8_LOCK_BLOB" in embedded
     assert "governance.V7_LOCK_BLOB" not in embedded
 
