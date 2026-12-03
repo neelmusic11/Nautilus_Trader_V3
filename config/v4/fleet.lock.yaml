@@ -250,7 +250,7 @@ sources:
       - path: .github/governance/branch-ruleset.json
         sha256: 8dde1e34e835ae5d60279b749cd6a49482b59be4684016fa63eca55634bbf9a6
       - path: .github/governance/governance-bootstrap.json
-        sha256: 4c8238f7d6fa15ee676875df37b9cdd1edaa6806c3372c275856b89d39cd8232
+        sha256: 424c7c38c782018bcd5740c3cf4f8fe88795d05b640176525b5960756d1164d3
       - path: .github/governance/platform-policy.json
         sha256: a9490dc1d48c8b32e01ed289b927979d1fae8b01328426ac405766eb8887f6d6
       - path: .github/governance/tag-creation-ruleset.json
@@ -264,13 +264,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: ee03d8a513c753f0186dc76ef000de6f7cba13c883978cfa2abe859f6a08f1ab
       - path: AGENT_MEMORY.md
-        sha256: 693f1ff8a2dba34ef391611438ac8a683445cb71e0945aaffa43866abc332d14
+        sha256: 2b0cf7c71cca2f663577701cc370e5eb1f02d24573a286437cfb2d17bcc73a86
       - path: CHANGELOG.md
-        sha256: 831885a13a96d8b43cd2b2e6d8a358a35366e523f73f093c5418f0e68ec0aded
+        sha256: 490b70867e55e617503a397d9169020d5e75c0384ff831cb9aed5a9834a3b5f9
       - path: README.md
         sha256: c3564ff7610a4e08871f197dcc3281e805de07bff8ff8dbdcaf5509ded393505
       - path: SESSION_MEMORY.md
-        sha256: 8ba5f171a0cfc23f0839e26e5a79f604eb5c1939b0766a34333de11c60c72480
+        sha256: f9ba20b12847b629db82896996e988dfad349657787853212dd195d5b6d26760
       - path: deploy/v4/compose.dev.yml
         sha256: efb8d9ea7190d7548b0bb4d38c1966e4fd1442bd704902849fbcc973fcece8fd
       - path: deploy/v4/env/validation.env
@@ -281,6 +281,8 @@ sources:
         sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
       - path: docs/sys_docs/_evidence/2026-12-02-v4-2a7/github-governance-before.json
         sha256: 9b1eb0e3b2c05600343aa33ffa479da8ec1e14283764050bf2754fb1d1059934
+      - path: docs/sys_docs/_evidence/2026-12-03-v4-2a7/github-governance-bootstrap-after.json
+        sha256: 5c4673a3d1ec0699a71fc98d42b401be889560523dea71efc6a851aa1f8f97c6
       - path: nautilus_core/PATCH_REGISTER.md
         sha256: 00655e0756ee39eeddd716daab5991a719e5ef75d707c6deea2277075f45001e
       - path: nui/manager/static/v3/components/v3_app.jsx
@@ -316,7 +318,7 @@ sources:
       - path: tests/v4/test_compose_safety.py
         sha256: 257e465586030b69b97ddecc12e73b3e2da6ac5179043dbff0f5afa5527862f2
       - path: tests/v4/test_github_governance.py
-        sha256: 10538e4233aff5acb883a72755715081a189985f0d9a3e6e156b291e5bc01a36
+        sha256: e8c2d52e2bc3c6e45e2e343ab169e1281eb13fc9271f8ed81bf75bc53f9e7091
       - path: tests/v4/test_nautilus_patch_audit.py
         sha256: 162fb6abc9ba4962782fcb3655609fb785229a91ab8302336de26632f7edb357
       - path: tests/v4/test_source_lock.py

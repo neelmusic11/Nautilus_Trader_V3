@@ -1,0 +1,99 @@
+{
+  "api_version": "2026-03-10",
+  "captured_at": "2026-12-03T14:41:06+04:00",
+  "evidence_constraints": {
+    "credential_values_read": false,
+    "production_or_exchange_access": false,
+    "secret_names_exported": false
+  },
+  "phase": "bootstrap_after",
+  "repository": {
+    "bootstrap_ruleset": {
+      "bypass_actors": [],
+      "conditions": {
+        "ref_name": {
+          "exclude": [],
+          "include": [
+            "refs/heads/main",
+            "refs/heads/maintenance/v3",
+            "refs/heads/release/v3.*",
+            "refs/heads/release/v4.*"
+          ]
+        }
+      },
+      "created_at": "2026-12-03T14:37:57.283+04:00",
+      "current_user_can_bypass": "never",
+      "enforcement": "active",
+      "id": 28648676,
+      "name": "Bootstrap protected development and release branches",
+      "rules": [
+        {
+          "type": "deletion"
+        },
+        {
+          "type": "non_fast_forward"
+        },
+        {
+          "parameters": {
+            "allowed_merge_methods": [
+              "merge"
+            ],
+            "dismiss_stale_reviews_on_push": true,
+            "require_code_owner_review": true,
+            "require_extra_approval_for_unattributed_changes": true,
+            "require_last_push_approval": true,
+            "required_approving_review_count": 1,
+            "required_review_thread_resolution": true,
+            "required_reviewers": []
+          },
+          "type": "pull_request"
+        },
+        {
+          "parameters": {
+            "do_not_enforce_on_create": true,
+            "required_status_checks": [
+              {
+                "context": "Classify baseline v2 CI route",
+                "integration_id": 15368
+              },
+              {
+                "context": "Lint scripts + compose",
+                "integration_id": 15368
+              },
+              {
+                "context": "Migration test suite",
+                "integration_id": 15368
+              },
+              {
+                "context": "Accounting release contract",
+                "integration_id": 15368
+              }
+            ],
+            "strict_required_status_checks_policy": true
+          },
+          "type": "required_status_checks"
+        }
+      ],
+      "source": "neelmusic11/Nautilus_Trader_V3",
+      "source_type": "Repository",
+      "target": "branch",
+      "updated_at": "2026-12-03T14:37:57.431+04:00"
+    },
+    "default_branch": "main",
+    "full_name": "neelmusic11/Nautilus_Trader_V3",
+    "id": 1220550993,
+    "node_id": "R_kgDOSMAhUQ",
+    "protected_refs": {
+      "main": {
+        "protected": true,
+        "sha": "31176d2b5eba2296f90227227a68d0dce847a92f"
+      },
+      "maintenance/v3": {
+        "protected": true,
+        "sha": "b73eb8a54ec4bf3be64b240f77292366b5d72886"
+      }
+    },
+    "visibility": "public"
+  },
+  "schema_version": "nt-v4-github-governance-bootstrap-evidence/v1"
+}

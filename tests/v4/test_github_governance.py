@@ -23,6 +23,11 @@ BRANCH_BOOTSTRAP_RULESET = REPO / ".github/governance/branch-ruleset-bootstrap.j
 TAG_IMMUTABILITY_RULESET = REPO / ".github/governance/tag-immutability-ruleset.json"
 TAG_CREATION_RULESET = REPO / ".github/governance/tag-creation-ruleset.json"
 GOVERNANCE_BOOTSTRAP = REPO / ".github/governance/governance-bootstrap.json"
+BOOTSTRAP_AFTER_EVIDENCE = (
+    REPO
+    / "docs/sys_docs/_evidence/2026-12-03-v4-2a7/"
+    / "github-governance-bootstrap-after.json"
+)
 FLEET_LOCK = REPO / "config/v4/fleet.lock.yaml"
 
 LEGACY_BASELINE_COMMIT = "6459d02e87c91940a77d3e11556e36595e1b28d8"
@@ -365,14 +370,16 @@ def test_rulesets_protect_development_release_and_tag_refs_without_broad_bypass(
     }
 
 
-def test_bootstrap_plan_records_resolved_identities_before_application() -> None:
+def test_bootstrap_plan_records_verified_protection_before_backport() -> None:
     bootstrap = _json(GOVERNANCE_BOOTSTRAP)
 
     assert bootstrap["schema_version"] == "nt-v4-github-governance-bootstrap/v1"
-    assert bootstrap["state"] == "preexisting_ref_verified_pending_protection"
+    assert bootstrap["state"] == "bootstrap_protection_verified_pending_backport"
     assert bootstrap["completed_steps"] == [
         "resolve_exact_user_ids",
         "record_preexisting_maintenance_v3_source",
+        "apply_bootstrap_branch_ruleset",
+        "verify_maintenance_v3_source_commit_after_protection",
     ]
     assert bootstrap["designated_deployer"] == {
         "actor_id": DEPLOYER_ID,
@@ -422,7 +429,87 @@ def test_bootstrap_plan_records_resolved_identities_before_application() -> None
             "risk": "unprotected_ref_created_before_bootstrap",
             "rulesets_observed": [],
         },
-        "state": "existing_unprotected_exact_source_verified",
+        "state": "existing_protected_exact_source_verified",
+    }
+    evidence_bytes = BOOTSTRAP_AFTER_EVIDENCE.read_bytes()
+    assert bootstrap["bootstrap_application"] == {
+        "evidence": {
+            "path": (
+                "docs/sys_docs/_evidence/2026-12-03-v4-2a7/"
+                "github-governance-bootstrap-after.json"
+            ),
+            "sha256": hashlib.sha256(evidence_bytes).hexdigest(),
+        },
+        "payload": {
+            "path": ".github/governance/branch-ruleset-bootstrap.json",
+            "sha256": "cec528b1b453699ab047cf4724cf72070142024f16f55f90fee322b07de6028b",
+        },
+        "recorded_bootstrap_branch_ruleset_id": 28648676,
+        "state": "applied_and_verified",
+    }
+    evidence = json.loads(evidence_bytes)
+    assert evidence["schema_version"] == (
+        "nt-v4-github-governance-bootstrap-evidence/v1"
+    )
+    assert evidence["phase"] == "bootstrap_after"
+    assert evidence["repository"]["full_name"] == (
+        "neelmusic11/Nautilus_Trader_V3"
+    )
+    assert evidence["repository"]["id"] == 1220550993
+    assert evidence["repository"]["visibility"] == "public"
+    ruleset = evidence["repository"]["bootstrap_ruleset"]
+    assert ruleset["id"] == 28648676
+    assert ruleset["name"] == "Bootstrap protected development and release branches"
+    assert ruleset["target"] == "branch"
+    assert ruleset["enforcement"] == "active"
+    assert ruleset["bypass_actors"] == []
+    assert ruleset["current_user_can_bypass"] == "never"
+    assert set(ruleset["conditions"]["ref_name"]["include"]) == {
+        f"refs/heads/{branch}" for branch in REQUIRED_BRANCHES
+    }
+    assert ruleset["conditions"]["ref_name"]["exclude"] == []
+    assert ruleset["rules"] == [
+        {"type": "deletion"},
+        {"type": "non_fast_forward"},
+        {
+            "parameters": {
+                "allowed_merge_methods": ["merge"],
+                "dismiss_stale_reviews_on_push": True,
+                "require_code_owner_review": True,
+                "require_extra_approval_for_unattributed_changes": True,
+                "require_last_push_approval": True,
+                "required_approving_review_count": 1,
+                "required_review_thread_resolution": True,
+                "required_reviewers": [],
+            },
+            "type": "pull_request",
+        },
+        {
+            "parameters": {
+                "do_not_enforce_on_create": True,
+                "required_status_checks": [
+                    {"context": context, "integration_id": 15368}
+                    for context in [
+                        "Classify baseline v2 CI route",
+                        "Lint scripts + compose",
+                        "Migration test suite",
+                        "Accounting release contract",
+                    ]
+                ],
+                "strict_required_status_checks_policy": True,
+            },
+            "type": "required_status_checks",
+        },
+    ]
+    assert evidence["repository"]["protected_refs"] == {
+        "main": {
+            "protected": True,
+            "sha": "31176d2b5eba2296f90227227a68d0dce847a92f",
+        },
+        "maintenance/v3": {
+            "protected": True,
+            "sha": MAINTENANCE_V3_SOURCE_COMMIT,
+        },
     }
     assert bootstrap["final_checked_applicable_commit_sequence"] == [
         {
@@ -456,7 +543,9 @@ def test_bootstrap_plan_records_resolved_identities_before_application() -> None
     assert [step["state"] for step in bootstrap["required_steps"]] == [
         "completed",
         "completed",
-        *(["pending"] * 9),
+        "completed",
+        "completed",
+        *(["pending"] * 7),
     ]
     assert [step["action"] for step in bootstrap["required_steps"]] == [
         "resolve_exact_user_ids",

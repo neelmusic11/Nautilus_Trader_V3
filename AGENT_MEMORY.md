@@ -3,10 +3,11 @@
 ## Authority and safety
 
 - NT V4 is an incremental migration of the existing platform; NautilusTrader remains the sole execution engine and internal order/position authority.
-- Current authority is exactly `V4-2A.1` through `V4-2A.6`, M2A non-live foundation work.
-- `V4-2A.7`, all `V4-2B`/`V4-2C` tasks, later phases, PR/merge, repository settings, tags/releases/images, deployment, V4 DDL, exchange/account/credential access, and production service/data actions require separate approval.
+- `V4-2A.1` through `V4-2A.6` are complete. Current authority is the separately approved `V4-2A.7` GitHub-governance milestone: reviewed CI/CODEOWNERS/policy source, protected-branch/tag/release controls, exact evidence, a bounded governance drill, and their necessary PR/merge workflow.
+- `V4-2B`, every `V4-2C` task, later phases, product tags/releases/images/wheels, deployment, V4 DDL, exchange/account/credential access, and production service/data actions remain unauthorized.
+- Governance authority does not imply release eligibility. Keep it false until the checked trust contract is satisfied; never create a real `v3.*`/`v4.*` tag during governance validation.
 - Never modify or switch an existing checkout/worktree, operate the running `nt-v3` project, inspect secret contents, access an exchange, or delete/prune existing resources.
-- M2A may use only explicitly isolated, disposable validation resources under Compose project `ntv4-m2a-validation`; it must create no execution-capable service or external network.
+- Use only isolated worktrees and disposable, uniquely identified validation resources. No governance task may start execution-capable services or an external exchange network.
 
 ## Approved architecture and stable decisions
 
@@ -20,29 +21,31 @@
 
 ## Canonical paths and documents
 
-- M2A worktree: `/home/neelesh/Workspace/nt-v4-development/nt-v4-foundation`.
-- M2A branch: `codex/nt-v4-foundation`; the coordinating `/root` agent is the sole Git writer.
+- Current platform worktree: `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-github-governance`.
+- Current platform branch: `codex/nt-v4-github-governance`; coordinating `/root` is the sole Git writer.
+- Strategy governance source accepted on main is `69db9b679cea0276ddbf13fb6698cf4cd9ca93fa`; its separate maintenance PR still requires real independent review.
 - Planning evidence (immutable): `/home/neelesh/Workspace/nt-v4-planning/2026-12-02-a644a941`.
 - Canonical repository plan: `docs/NT_V4_V3_MODERNISATION_PLAN.md`.
 - Canonical repository operations guide: `docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md`.
 - Current operational handoff: `SESSION_MEMORY.md`; verified milestone ledger: `CHANGELOG.md`.
 - Protected checkouts: `/home/neelesh/NT-V3`, `/home/neelesh/Nautilus_Strategies`, and all pre-existing worktrees.
-- M2A-owned build cache, if required: `/home/neelesh/Workspace/nt-v4-build-cache/m2a` only.
+- Bootstrap governance evidence: `docs/sys_docs/_evidence/2026-12-03-v4-2a7/github-governance-bootstrap-after.json`.
 
 ## Durable Git and resource conventions
 
 - Start from freshly verified `origin/main`; a branch name is navigation, never provenance.
 - Do not rebase, amend, reset, rewrite, force-push, stage broadly, or configure `origin/main` as this branch's upstream.
-- Stage exact reviewed paths. Every M2A commit carries `V4-Task`, `Platform-Base`, `Strategy-Source`, and `Plan-SHA256` trailers.
+- Stage exact reviewed paths. Every governance commit carries `V4-Task`, `Platform-Base`, `Strategy-Source`, and `Plan-SHA256` trailers; CI-fix commits also carry the exact failed-run reference when applicable.
 - Before push, re-query/fetch current main and target refs, inspect drift, merge verified main without rebasing if safe, rerun affected checks/review, and push only the explicit task ref.
 - Accept CI evidence only when the workflow `headSha` equals the pushed full HEAD and every required job succeeds.
-- Never run broad Docker/Git/Cargo/cache cleanup. Only uniquely identified resources created by M2A may be removed after label/path verification.
+- Never run broad Docker/Git/Cargo/cache cleanup. Only uniquely identified task-created resources may be removed after label/path verification.
 - Stop disk-heavy actions below 20,000,000,000 free bytes and nonessential writes below 15,000,000,000; a full Rust/Nautilus build is prohibited.
 
 ## Long-lived hazards
 
-- Private `main` branches are currently unprotected; ruleset/protection APIs are unavailable under the observed GitHub plan.
-- Release eligibility remains blocked without protected refs, an independent reviewer, a verified manifest signer, and OCI/SBOM/attestation trust roots.
+- Both repositories are public. Platform bootstrap ruleset `28648676` protects `main`, `maintenance/v3`, `release/v3.*`, and `release/v4.*`; final settings and permanent tag controls are not yet applied. Never confuse bootstrap protection with completed governance.
+- Independent reviewer `msaineelesh` (`360517431`) has write access; designated deployer `neelmusic11` (`212898828`) has admin. A real GitHub approval is still required where policy says so and cannot be simulated by the coordinating agent.
+- Release eligibility remains blocked without final protected-ref evidence, a verified manifest signer, annotated-tag/ancestry/independent-tag-review proof, and OCI/SBOM/attestation trust roots.
 - The vendored fork contains materially more changes than its legacy provenance prose; the generated patch register is the required parity inventory.
-- Platform CI currently binds an unmerged strategy candidate while canonical strategy main remains distinct; locks must label these roles explicitly.
+- Platform CI's legacy accounting lane and V4 governance source have distinct pinned strategy identities; locks and CI must label and verify the role of each rather than treating them as interchangeable.
 - Exchange connectivity, account bindings, applied schema head, resolved production configuration, data fitness, and any separate live host remain unverified.

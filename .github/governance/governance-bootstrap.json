@@ -35,11 +35,25 @@
       "risk": "unprotected_ref_created_before_bootstrap",
       "rulesets_observed": []
     },
-    "state": "existing_unprotected_exact_source_verified"
+    "state": "existing_protected_exact_source_verified"
+  },
+  "bootstrap_application": {
+    "evidence": {
+      "path": "docs/sys_docs/_evidence/2026-12-03-v4-2a7/github-governance-bootstrap-after.json",
+      "sha256": "5c4673a3d1ec0699a71fc98d42b401be889560523dea71efc6a851aa1f8f97c6"
+    },
+    "payload": {
+      "path": ".github/governance/branch-ruleset-bootstrap.json",
+      "sha256": "cec528b1b453699ab047cf4724cf72070142024f16f55f90fee322b07de6028b"
+    },
+    "recorded_bootstrap_branch_ruleset_id": 28648676,
+    "state": "applied_and_verified"
   },
   "completed_steps": [
     "resolve_exact_user_ids",
-    "record_preexisting_maintenance_v3_source"
+    "record_preexisting_maintenance_v3_source",
+    "apply_bootstrap_branch_ruleset",
+    "verify_maintenance_v3_source_commit_after_protection"
   ],
   "designated_deployer": {
     "actor_id": 212898828,
@@ -180,12 +194,12 @@
     {
       "action": "apply_bootstrap_branch_ruleset",
       "order": 3,
-      "state": "pending"
+      "state": "completed"
     },
     {
       "action": "verify_maintenance_v3_source_commit_after_protection",
       "order": 4,
-      "state": "pending"
+      "state": "completed"
     },
     {
       "action": "backport_source_and_governance",
@@ -224,5 +238,5 @@
     }
   ],
   "schema_version": "nt-v4-github-governance-bootstrap/v1",
-  "state": "preexisting_ref_verified_pending_protection"
+  "state": "bootstrap_protection_verified_pending_backport"
 }

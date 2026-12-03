@@ -7,6 +7,54 @@ Dates: UTC
 
 ---
 
+## [Unreleased] — NT V4 GitHub governance (2026-12-03)
+
+**Status:** separately authorized task `V4-2A.7` is in progress. Source and
+bootstrap protection are verified; final repository settings, permanent tag
+controls, the governance drill, and final after-evidence are not yet complete.
+Release eligibility remains false.
+
+### Governance foundation
+
+- Added exact-SHA-pinned Actions workflows, dependency locks, CODEOWNERS,
+  API-ready branch/tag ruleset payloads, release-environment materialization,
+  and fail-closed governance/source-lock tests for platform and strategy
+  repositories.
+- Bound the accepted strategy governance source at
+  `69db9b679cea0276ddbf13fb6698cf4cd9ca93fa` and kept the legacy accounting
+  companion source as a separately named CI authority.
+- Corrected the only exact-SHA platform CI failures without weakening the
+  accounting lane: the manager image is made available to its bound tests, and
+  seven self-contained failure fixtures remain isolated from the real
+  companion checkout.
+- Fixed accounting-reset UI authority so a successful reset revokes the old
+  capital summary, refreshes the new target vector, and requires reservation
+  health and reconciliation to name the same epoch before another reset can be
+  prepared. The DB-backed browser regression proves an immediate second
+  preview uses the changed target rather than the stale value.
+
+### Live bootstrap evidence
+
+- Exact-SHA run `47083355794` succeeded at platform feature HEAD
+  `405f931279a473e9825f0f5ef5ec36e533857e68` with all four required jobs
+  green.
+- Applied active bootstrap branch ruleset `28648676` with no bypass actors to
+  `main`, `maintenance/v3`, `release/v3.*`, and `release/v4.*`. It requires one
+  independent code-owner approval, current required checks from GitHub Actions
+  app `15368`, resolved review threads, stale-review dismissal, last-push
+  approval, and rejects deletion/non-fast-forward updates.
+- Readback proves `main@31176d2b5eba2296f90227227a68d0dce847a92f` and frozen
+  `maintenance/v3@b73eb8a54ec4bf3be64b240f77292366b5d72886` are protected.
+  The exact server response is recorded in the dated bootstrap-after evidence
+  and hash-bound by the bootstrap contract and fleet lock before any backport.
+
+### Explicit boundary
+
+- No real release tag, GitHub Release, wheel, image, package, deployment,
+  exchange/credential access, production service, or production data action
+  was performed. `V4-2B`, every `V4-2C` task, and later phases remain outside
+  this authorization.
+
 ## [Unreleased] — NT V4 M2A non-live foundation (2026-12-02)
 
 **Status:** implementation is limited to approved tasks `V4-2A.1` through
