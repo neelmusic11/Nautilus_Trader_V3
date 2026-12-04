@@ -61,6 +61,54 @@ def normalize_binance_base(base: str) -> str:
     return raw
 
 
+def retry_backoff_seconds(
+    attempt: int,
+    *,
+    maximum_attempts: int,
+    initial_backoff_seconds: int,
+    multiplier: int,
+) -> int | None:
+    """Return the shared bounded retry delay, or ``None`` at the terminal try."""
+
+    for value, name in (
+        (attempt, "attempt"),
+        (maximum_attempts, "maximum_attempts"),
+        (initial_backoff_seconds, "initial_backoff_seconds"),
+        (multiplier, "multiplier"),
+    ):
+        if type(value) is not int:
+            raise TypeError(f"{name} must be an exact integer")
+    if attempt <= 0 or maximum_attempts <= 0 or attempt > maximum_attempts:
+        raise ValueError("retry attempt is outside the bounded policy")
+    if initial_backoff_seconds < 0 or multiplier <= 0:
+        raise ValueError("retry backoff policy is invalid")
+    if attempt >= maximum_attempts:
+        return None
+    return initial_backoff_seconds * (multiplier ** (attempt - 1))
+
+
+def advance_kline_cursor(
+    current_cursor_ms: int,
+    last_open_ms: int,
+    *,
+    step_ms: int,
+) -> int | None:
+    """Advance a fixed-duration kline cursor, with one shared progress guard."""
+
+    for value, name in (
+        (current_cursor_ms, "current_cursor_ms"),
+        (last_open_ms, "last_open_ms"),
+        (step_ms, "step_ms"),
+    ):
+        if type(value) is not int:
+            raise TypeError(f"{name} must be an exact integer")
+    if current_cursor_ms < 0 or last_open_ms < 0 or step_ms <= 0:
+        raise ValueError("kline cursor values must be nonnegative with positive step")
+    if last_open_ms < current_cursor_ms:
+        return None
+    return last_open_ms + step_ms
+
+
 def bar_is_final(
     ts_ms: int,
     tf_ms: int,
@@ -94,7 +142,6 @@ def get_json(
         )
         url = f"{url}?{query}"
 
-    delay = 3
     for attempt in range(1, retries + 1):
         try:
             request = urllib.request.Request(
@@ -110,7 +157,13 @@ def get_json(
             TimeoutError,
             OSError,
         ) as exc:
-            if attempt >= retries:
+            delay = retry_backoff_seconds(
+                attempt,
+                maximum_attempts=retries,
+                initial_backoff_seconds=3,
+                multiplier=3,
+            )
+            if delay is None:
                 raise
             active_logger = log if logger is None else logger
             if callable(active_logger):
@@ -125,11 +178,54 @@ def get_json(
             )
             sleeper = time.sleep if sleep is None else sleep
             sleeper(delay)
-            delay *= 3
     return None
 
 
 _DEFAULT_JSON_GETTER: JsonGetter = get_json
+
+
+def resolve_active_spot_pairs(
+    exchange_info: object,
+    *,
+    quote_asset: str,
+    normalize_base: Callable[[str], str],
+) -> list[tuple[str, str]]:
+    """Resolve active Spot entries without coupling callers to response layout."""
+
+    if type(exchange_info) is not dict:
+        raise TypeError("exchange_info must be an exact dictionary")
+    if type(quote_asset) is not str or not quote_asset:
+        raise ValueError("quote_asset must be a nonempty exact string")
+    if not callable(normalize_base):
+        raise TypeError("normalize_base must be callable")
+    symbols = exchange_info.get("symbols", [])
+    if type(symbols) is not list:
+        raise TypeError("exchange_info symbols must be an exact list")
+
+    results: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for entry in symbols:
+        if type(entry) is not dict:
+            continue
+        if (
+            entry.get("quoteAsset") != quote_asset
+            or entry.get("status") != "TRADING"
+            or not bool(entry.get("isSpotTradingAllowed", True))
+        ):
+            continue
+        base = str(entry.get("baseAsset") or "")
+        symbol = str(entry.get("symbol") or "")
+        if not base or not symbol:
+            continue
+        if not symbol.isascii() or not symbol.endswith(quote_asset):
+            continue
+        db_symbol = normalize_base(base)
+        if not db_symbol or not db_symbol.isascii():
+            continue
+        if db_symbol not in seen:
+            results.append((db_symbol, symbol))
+            seen.add(db_symbol)
+    return sorted(results, key=lambda pair: pair[0])
 
 
 def discover_binance_spot(
@@ -143,30 +239,11 @@ def discover_binance_spot(
     json_getter = _DEFAULT_JSON_GETTER if get_json is None else get_json
     normalizer = normalize_binance_base if normalize_base is None else normalize_base
     data = json_getter(info_url)
-    results: list[tuple[str, str]] = []
-    seen: set[str] = set()
-
-    for entry in data.get("symbols", []):
-        if (
-            entry.get("quoteAsset") != quote_asset
-            or entry.get("status") != "TRADING"
-            or not bool(entry.get("isSpotTradingAllowed", True))
-        ):
-            continue
-        base = str(entry.get("baseAsset") or "")
-        symbol = str(entry.get("symbol") or "")
-        if not base or not symbol:
-            continue
-        if not symbol.isascii() or not symbol.endswith(quote_asset):
-            continue
-        db_symbol = normalizer(base)
-        if not db_symbol or not db_symbol.isascii():
-            continue
-        if db_symbol not in seen:
-            results.append((db_symbol, symbol))
-            seen.add(db_symbol)
-
-    return sorted(results, key=lambda pair: pair[0])
+    return resolve_active_spot_pairs(
+        data,
+        quote_asset=quote_asset,
+        normalize_base=normalizer,
+    )
 
 
 def resolve_binance_symbol(
@@ -244,17 +321,20 @@ def fetch_binance_candles(
                 continue
             if volume < 0:
                 continue
-            all_candles.append(
-                (ts_ms, open_px, high_px, low_px, close_px, volume)
-            )
+            all_candles.append((ts_ms, open_px, high_px, low_px, close_px, volume))
 
         if len(data) < limit:
             break
 
         last_ts = int(data[-1][0])
-        if last_ts <= cursor:
+        next_cursor = advance_kline_cursor(
+            cursor,
+            last_ts,
+            step_ms=1,
+        )
+        if last_ts <= cursor or next_cursor is None:
             break
-        cursor = last_ts + 1
+        cursor = next_cursor
 
         sleeper(sleep_s)
 
@@ -269,9 +349,12 @@ __all__ = [
     "SETTLE_BUFFER_MS",
     "TIMEFRAME_MS",
     "bar_is_final",
+    "advance_kline_cursor",
     "discover_binance_spot",
     "fetch_binance_candles",
     "get_json",
     "normalize_binance_base",
+    "resolve_active_spot_pairs",
     "resolve_binance_symbol",
+    "retry_backoff_seconds",
 ]

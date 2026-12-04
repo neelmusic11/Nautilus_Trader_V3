@@ -35,9 +35,7 @@ class _ScriptedUrlOpen:
         *,
         timeout: int,
     ) -> _FakeResponse:
-        self.calls.append(
-            (request.full_url, request.get_header("User-agent"), timeout)
-        )
+        self.calls.append((request.full_url, request.get_header("User-agent"), timeout))
         step = self._steps.pop(0)
         if isinstance(step, BaseException):
             raise step
@@ -106,8 +104,7 @@ def test_get_json_retries_with_exact_backoff_query_and_headers() -> None:
     )
 
     expected_url = (
-        "https://public.example.test/data?"
-        "symbol=ALPHA%2FBETA&ids=x+y&ids=z&safe=-_.~"
+        "https://public.example.test/data?symbol=ALPHA%2FBETA&ids=x+y&ids=z&safe=-_.~"
     )
     assert result == {"ok": True}
     assert transport.calls == [
@@ -273,8 +270,7 @@ def test_candles_paginate_filter_final_bars_and_emit_exact_ohlcv() -> None:
     )
 
     assert _json_body(result) == (
-        b"[[900000,1.0,2.0,0.5,1.5,10.0],"
-        b"[1800000,2.0,3.0,1.0,2.5,20.0]]"
+        b"[[900000,1.0,2.0,0.5,1.5,10.0],[1800000,2.0,3.0,1.0,2.5,20.0]]"
     )
     assert transport.calls == [
         (
@@ -323,15 +319,18 @@ def test_candle_progress_guard_stops_a_nonadvancing_full_page() -> None:
 def test_candle_timeframe_mapping_is_configurable() -> None:
     transport = _ScriptedJsonTransport([])
 
-    assert binance_public.fetch_binance_candles(
-        "ALPHAEUR",
-        "2m",
-        0,
-        futures=False,
-        get_json=transport,
-        now_ms=lambda: 240_005,
-        timeframe_ms={"2m": 120_000},
-    ) == []
+    assert (
+        binance_public.fetch_binance_candles(
+            "ALPHAEUR",
+            "2m",
+            0,
+            futures=False,
+            get_json=transport,
+            now_ms=lambda: 240_005,
+            timeframe_ms={"2m": 120_000},
+        )
+        == []
+    )
     assert transport.calls[0][1]["interval"] == "2m"
 
 
@@ -359,8 +358,123 @@ def test_final_bar_filter_keeps_the_existing_settle_edges(
     now_ms: int,
     expected: bool,
 ) -> None:
-    assert binance_public.bar_is_final(
-        ts_ms,
+    assert (
+        binance_public.bar_is_final(
+            ts_ms,
+            900_000,
+            now_ms,
+        )
+        is expected
+    )
+
+
+def test_legacy_discovery_uses_shared_active_spot_resolution_primitive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[object, str]] = []
+    original = binance_public.resolve_active_spot_pairs
+
+    def recording(
+        exchange_info: object,
+        *,
+        quote_asset: str,
+        normalize_base: object,
+    ) -> list[tuple[str, str]]:
+        calls.append((exchange_info, quote_asset))
+        return original(
+            exchange_info,
+            quote_asset=quote_asset,
+            normalize_base=normalize_base,
+        )
+
+    monkeypatch.setattr(binance_public, "resolve_active_spot_pairs", recording)
+    exchange_info = {
+        "symbols": [
+            {
+                "symbol": "ALPHAUSDT",
+                "status": "TRADING",
+                "baseAsset": "ALPHA",
+                "quoteAsset": "USDT",
+                "isSpotTradingAllowed": True,
+            }
+        ]
+    }
+
+    assert binance_public.discover_binance_spot(
+        get_json=_ScriptedJsonTransport(exchange_info)
+    ) == [("ALPHA", "ALPHAUSDT")]
+    assert calls == [(exchange_info, "USDT")]
+
+
+def test_legacy_http_retry_uses_shared_backoff_primitive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[int, int, int, int]] = []
+    original = binance_public.retry_backoff_seconds
+
+    def recording(
+        attempt: int,
+        *,
+        maximum_attempts: int,
+        initial_backoff_seconds: int,
+        multiplier: int,
+    ) -> int | None:
+        calls.append(
+            (
+                attempt,
+                maximum_attempts,
+                initial_backoff_seconds,
+                multiplier,
+            )
+        )
+        return original(
+            attempt,
+            maximum_attempts=maximum_attempts,
+            initial_backoff_seconds=initial_backoff_seconds,
+            multiplier=multiplier,
+        )
+
+    monkeypatch.setattr(binance_public, "retry_backoff_seconds", recording)
+    transport = _ScriptedUrlOpen(urllib.error.URLError("retry"), b'{"ok":true}')
+
+    assert binance_public.get_json(
+        "https://public.example.test/data",
+        retries=2,
+        urlopen=transport,
+        sleep=lambda _seconds: None,
+    ) == {"ok": True}
+    assert calls == [(1, 2, 3, 3)]
+
+
+def test_legacy_pagination_uses_shared_cursor_progress_primitive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[int, int, int]] = []
+    original = binance_public.advance_kline_cursor
+
+    def recording(
+        current_cursor_ms: int,
+        last_open_ms: int,
+        *,
+        step_ms: int,
+    ) -> int | None:
+        calls.append((current_cursor_ms, last_open_ms, step_ms))
+        return original(current_cursor_ms, last_open_ms, step_ms=step_ms)
+
+    monkeypatch.setattr(binance_public, "advance_kline_cursor", recording)
+    transport = _ScriptedJsonTransport(
+        [_kline(900_000, "1", "2", "0.5", "1.5", "10")],
+        [],
+    )
+
+    assert binance_public.fetch_binance_candles(
+        "ALPHAUSDT",
+        "15m",
         900_000,
-        now_ms,
-    ) is expected
+        futures=False,
+        limit=1,
+        get_json=transport,
+        now_ms=lambda: 10_000_000,
+        sleep=lambda _seconds: None,
+    ) == [(900_000, 1.0, 2.0, 0.5, 1.5, 10.0)]
+    assert calls == [(900_000, 900_000, 1)]
