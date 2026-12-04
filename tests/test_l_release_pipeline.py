@@ -158,6 +158,29 @@ def test_l1_manager_image_uses_repo_root_context():
     )
 
 
+def test_l1_data_updater_image_uses_repo_root_context():
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        pytest.skip("PyYAML not installed in test runner")
+
+    wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
+    parsed = yaml.safe_load(wf)
+    matrix = parsed["jobs"]["build"]["strategy"]["matrix"]["image"]
+    updater_entries = [
+        entry
+        for entry in matrix
+        if entry.get("name") == "nt-v3-binance-data-updater"
+    ]
+
+    assert len(updater_entries) == 1
+    updater = updater_entries[0]
+    assert updater.get("context") == ".", (
+        "Updater Dockerfile copies ntv4/ and needs the repo-root context"
+    )
+    assert updater.get("dockerfile") == "./ops/binance-data-updater/Dockerfile"
+
+
 def test_l1_workflow_pushes_multiarch():
     wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
     assert "linux/amd64" in wf

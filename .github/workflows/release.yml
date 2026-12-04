@@ -218,7 +218,7 @@ jobs:
             build_args: ""
             needs_wheels: false
           - name: nt-v3-binance-data-updater
-            context: ./ops/binance-data-updater
+            context: .
             dockerfile: ./ops/binance-data-updater/Dockerfile
             build_args: ""
             needs_wheels: false
