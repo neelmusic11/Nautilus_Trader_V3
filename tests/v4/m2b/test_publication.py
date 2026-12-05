@@ -581,6 +581,7 @@ def test_catalog_handle_is_capability_scoped_read_only_and_detects_mutation(
         with session.open_catalog_reader() as reader:
             assert not hasattr(reader, "path")
             assert not hasattr(reader, "write_bytes")
+            assert reader.paths() == ("bars/part.parquet",)
             assert reader.read_bytes("bars/part.parquet") == b"immutable"
             with pytest.raises(RuntimeError, match="finalized|immutable"):
                 session.write_catalog("bars/other.parquet", b"forbidden")

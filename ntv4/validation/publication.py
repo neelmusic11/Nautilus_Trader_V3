@@ -2024,6 +2024,11 @@ class _CatalogCapability:
             )
         return body
 
+    def paths(self) -> tuple[str, ...]:
+        if self.closed:
+            raise RuntimeError("catalog reader is closed")
+        return tuple(sorted(self.entries, key=lambda value: value.encode("utf-8")))
+
     def iter_chunks(
         self,
         relative_path: str,
@@ -2158,6 +2163,9 @@ class _CatalogReader:
 
     def read_bytes(self, relative_path: str) -> bytes:
         return self.__capability.read_bytes(relative_path)
+
+    def paths(self) -> tuple[str, ...]:
+        return self.__capability.paths()
 
     def iter_chunks(
         self,
