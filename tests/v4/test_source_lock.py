@@ -152,6 +152,7 @@ class FleetFixture:
     platform: Path
     strategy: Path
     validation_strategy: Path
+    comparison_strategy: Path
     pristine: Path
     lock: Path
     data: dict
@@ -162,10 +163,12 @@ def fleet_fixture(tmp_path: Path) -> FleetFixture:
     platform = tmp_path / "platform"
     strategy = tmp_path / "strategy"
     validation_strategy = tmp_path / "validation-strategy"
+    comparison_strategy = tmp_path / "comparison-strategy"
     pristine = tmp_path / "pristine"
     platform.mkdir()
     strategy.mkdir()
     validation_strategy.mkdir()
+    comparison_strategy.mkdir()
     pristine.mkdir()
 
     _write(platform, ".gitignore", "**/__pycache__/\n*.ignored\n")
@@ -336,6 +339,86 @@ def fleet_fixture(tmp_path: Path) -> FleetFixture:
         "HEAD^{tree}",
     )
 
+    comparison_actor = _write(
+        comparison_strategy,
+        validation_actor_relative,
+        VALIDATION_ACTOR_SOURCE + "\n# deployed accounting source\n",
+    )
+    comparison_config = comparison_strategy / validation_config_relative
+    _canonical_write(
+        comparison_config,
+        {
+            "strategy": {
+                "fee": 0.001,
+                "g1_enabled": False,
+                "g9_enabled": True,
+                "initial_equity": 400.0,
+                "max_open_trades": 10,
+                "timeframe": "5m",
+                "universe": ["BTC", "ETH"],
+                "venue": "binance",
+            },
+        },
+    )
+    for role, content in {
+        "catalog_utils": "def fixture(): pass\n",
+        "core_config": "PARAMS = {}\n",
+        "indicators": "def compute_all_5m(): pass\ndef compute_all_1h(): pass\n",
+        "order_sizing": (
+            "def quantize_qty_to_step(qty_raw, instrument, price=None):\n"
+            "    return instrument.make_qty(qty_raw)\n"
+        ),
+        "signals": "def compute_entry_signals(): pass\n",
+    }.items():
+        _write(
+            comparison_strategy,
+            validation_component_paths[role],
+            content,
+        )
+    comparison_base_commit, comparison_base_tree = _commit_repo(
+        comparison_strategy,
+        validation_remote,
+    )
+    comparison_actor_base_sha256 = _sha256(comparison_actor)
+    comparison_actor.write_text(
+        comparison_actor.read_text(encoding="utf-8").replace(
+            "class Newstrategy4dcaCTL_NTStrategy:\n",
+            "class Newstrategy4dcaCTL_NTStrategy:\n    observer_enabled = True\n",
+        ),
+        encoding="utf-8",
+    )
+    comparison_observer = _write(
+        comparison_strategy,
+        validation_component_paths["validation_observer"],
+        "class ValidationObserverSession:\n    pass\n",
+    )
+    comparison_observer_test_relative = (
+        "tests/test_s11_validation_observer_deployed_delta.py"
+    )
+    comparison_observer_test = _write(
+        comparison_strategy,
+        comparison_observer_test_relative,
+        "def test_fixture():\n    pass\n",
+    )
+    _git(comparison_strategy, "add", "-A")
+    _git(
+        comparison_strategy,
+        "commit",
+        "-q",
+        "-m",
+        "fixture deployed comparison overlay",
+    )
+    comparison_overlay_commit = _git(
+        comparison_strategy,
+        "rev-parse",
+        "HEAD",
+    )
+    comparison_overlay_tree = _git(
+        comparison_strategy,
+        "rev-parse",
+        "HEAD^{tree}",
+    )
+
     _write(pristine, "README.md", "fixture upstream\n")
     pristine_remote = "https://github.com/example/nautilus-fixture"
     upstream_tag = "v1.224.0-fixture"
@@ -484,6 +567,130 @@ def fleet_fixture(tmp_path: Path) -> FleetFixture:
         ],
         key=lambda record: record["path"],
     )
+    comparison_component_paths = {
+        role: path
+        for role, path in validation_component_paths.items()
+        if role
+        in {
+            "catalog_utils",
+            "core_config",
+            "indicators",
+            "order_sizing",
+            "signals",
+            "strategy_actor",
+            "strategy_config",
+            "validation_observer",
+        }
+    }
+    comparison_component_paths["validation_observer_tests"] = (
+        comparison_observer_test_relative
+    )
+    comparison_component_files = {
+        role: {
+            "path": relative,
+            "sha256": _sha256(comparison_strategy / relative),
+        }
+        for role, relative in comparison_component_paths.items()
+    }
+    comparison_allowed_diff = sorted(
+        [
+            {
+                "base_sha256": comparison_actor_base_sha256,
+                "overlay_sha256": _sha256(comparison_actor),
+                "path": validation_actor_relative,
+                "status": "modified",
+            },
+            {
+                "base_sha256": None,
+                "overlay_sha256": _sha256(comparison_observer),
+                "path": validation_component_paths["validation_observer"],
+                "status": "added",
+            },
+            {
+                "base_sha256": None,
+                "overlay_sha256": _sha256(comparison_observer_test),
+                "path": comparison_observer_test_relative,
+                "status": "added",
+            },
+        ],
+        key=lambda record: record["path"],
+    )
+    comparison_descriptor_schemas = {
+        "data_requirements": "nt-v4-validation-data-requirements/v1",
+        "entry_gate": "nt-v4-entry-gate-pipeline/v1",
+        "indicator": "nt-v4-indicator-pipeline/v1",
+        "observation": "nt-v4-validation-observation-binding/v1",
+        "signal": "nt-v4-signal-pipeline/v1",
+        "simulation_requirements": "nt-v4-simulation-requirements/v1",
+    }
+    comparison_trace_schemas = [
+        {
+            "payload_schema_version": payload_schema_version,
+            "record_type": record_type,
+            "record_variant": record_variant,
+        }
+        for record_type, record_variant, payload_schema_version in (
+            ("gate", "actor_stage", "s11-gate-outcome/v1"),
+            ("readiness", "actor_stage", "s11-gate-outcome/v1"),
+            ("indicator", "actor_stage", "s11-feature-output/v1"),
+            ("signal", "actor_stage", "s11-signal-output/v1"),
+            ("sizing", "actor_stage", "s11-gate-outcome/v1"),
+            ("decision", "actor_stage", "s11-entry-decision/v1"),
+            (
+                "configuration",
+                "lifecycle_event",
+                "nt-v4-configuration-event/v1",
+            ),
+            (
+                "subscription",
+                "lifecycle_event",
+                "nt-v4-subscription-event/v1",
+            ),
+            ("order", "lifecycle_event", "nt-v4-order-event/v1"),
+            ("fill", "lifecycle_event", "nt-v4-fill-event/v1"),
+            ("position", "lifecycle_event", "nt-v4-position-event/v1"),
+            (
+                "accounting",
+                "lifecycle_event",
+                "nt-v4-accounting-event/v1",
+            ),
+            ("recovery", "lifecycle_event", "nt-v4-recovery-event/v1"),
+        )
+    ]
+    comparison_contract_schema = {
+        "descriptor_schema_versions": comparison_descriptor_schemas,
+        "trace_schemas": comparison_trace_schemas,
+    }
+    comparison_config_binding = {
+        "fee": "0.001",
+        "g1_enabled": False,
+        "g9_enabled": True,
+        "initial_equity": "400",
+        "max_open_trades": 10,
+    }
+    comparison_binding = {
+        "allowed_overlay_diff": comparison_allowed_diff,
+        "behavior_base": {
+            "commit": comparison_base_commit,
+            "tree": comparison_base_tree,
+        },
+        "binding_role": "comparison_only",
+        "component_files": comparison_component_files,
+        "config_binding": comparison_config_binding,
+        "config_binding_sha256": _canonical_sha256(comparison_config_binding),
+        "contract_schema": comparison_contract_schema,
+        "contract_schema_sha256": _canonical_sha256(comparison_contract_schema),
+        "deterministic_engine_contract_sha256": contract_digests[
+            "simulation_requirements_sha256"
+        ],
+        "observation_overlay": {
+            "commit": comparison_overlay_commit,
+            "tree": comparison_overlay_tree,
+        },
+        "remote": validation_remote,
+        "source_binding_id": "fixture-deployed-comparison/v1",
+        "strategy_adapter_id": "s11_ns4dca/v1",
+    }
     validation_target = {
         "adapter_files": [
             {"path": path.relative_to(platform).as_posix(), "sha256": _sha256(path)}
@@ -549,6 +756,9 @@ def fleet_fixture(tmp_path: Path) -> FleetFixture:
         source_files,
     )
     validation_target["contract_digests"] = validation_adapter.contract_digests()
+    comparison_binding["deterministic_engine_contract_sha256"] = validation_target[
+        "contract_digests"
+    ]["simulation_requirements_sha256"]
     validation_target["payload_schema_versions"] = list(
         validation_adapter.payload_schema_versions()
     )
@@ -735,6 +945,7 @@ def fleet_fixture(tmp_path: Path) -> FleetFixture:
                 "state": "unverified",
             },
         },
+        "validation_comparisons": {"s11_ns4dca": comparison_binding},
         "validation_targets": {"s11_ns4dca": validation_target},
     }
     lock = platform / "config/v4/fleet.lock.yaml"
@@ -743,6 +954,7 @@ def fleet_fixture(tmp_path: Path) -> FleetFixture:
         platform,
         strategy,
         validation_strategy,
+        comparison_strategy,
         pristine,
         lock,
         data,
@@ -768,6 +980,8 @@ def _run_check(
         str(strategy_root or fixture.strategy),
         "--validation-strategy-root",
         str(fixture.validation_strategy),
+        "--comparison-strategy-root",
+        str(fixture.comparison_strategy),
         "--pristine-root",
         str(fixture.pristine),
     ]
@@ -1037,11 +1251,105 @@ def test_generic_validation_target_schema_accepts_adapter_owned_config_and_inter
     assert verifier._validate_validation_target(target) == target
 
 
+def test_comparison_binding_is_separate_source_locked_authority(
+    fleet_fixture: FleetFixture,
+) -> None:
+    target = fleet_fixture.data["validation_targets"]["s11_ns4dca"]
+    comparison = fleet_fixture.data["validation_comparisons"]["s11_ns4dca"]
+
+    assert comparison["binding_role"] == "comparison_only"
+    assert comparison["behavior_base"]["commit"] != target["behavior_base"]["commit"]
+    assert (
+        comparison["observation_overlay"]["commit"]
+        != target["observation_overlay"]["commit"]
+    )
+    assert comparison["strategy_adapter_id"] == target["adapter_id"]
+    assert comparison["config_binding"]["max_open_trades"] == 10
+    assert target["config_binding"]["max_open_trades"] == 15
+    assert fleet_fixture.data["selected_strategy"]["strategy_id"] == "S1"
+
+    result = _run_check(fleet_fixture)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "release_eligible=false" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "mutator",
+    [
+        lambda binding: binding["behavior_base"].__setitem__("commit", "0" * 40),
+        lambda binding: binding["observation_overlay"].__setitem__("tree", "1" * 40),
+        lambda binding: binding["component_files"]["strategy_actor"].__setitem__(
+            "sha256", "2" * 64
+        ),
+        lambda binding: binding["allowed_overlay_diff"][0].__setitem__(
+            "overlay_sha256", "3" * 64
+        ),
+    ],
+)
+def test_comparison_source_tampering_has_stable_exit_3(
+    tmp_path: Path,
+    fleet_fixture: FleetFixture,
+    mutator,
+) -> None:
+    data = copy.deepcopy(fleet_fixture.data)
+    mutator(data["validation_comparisons"]["s11_ns4dca"])
+
+    result = _run_check(fleet_fixture, _write_mutated_lock(tmp_path, data))
+
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "FAIL[3] source/remote/dirt" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "mutator",
+    [
+        lambda binding: binding["config_binding"].__setitem__("max_open_trades", 11),
+        lambda binding: binding["contract_schema"][
+            "descriptor_schema_versions"
+        ].__setitem__("signal", "tampered/v1"),
+        lambda binding: binding["contract_schema"]["trace_schemas"][0].__setitem__(
+            "payload_schema_version", "tampered/v1"
+        ),
+        lambda binding: binding.__setitem__(
+            "deterministic_engine_contract_sha256", "4" * 64
+        ),
+    ],
+)
+def test_comparison_contract_tampering_has_stable_exit_2(
+    tmp_path: Path,
+    fleet_fixture: FleetFixture,
+    mutator,
+) -> None:
+    data = copy.deepcopy(fleet_fixture.data)
+    mutator(data["validation_comparisons"]["s11_ns4dca"])
+
+    result = _run_check(fleet_fixture, _write_mutated_lock(tmp_path, data))
+
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "FAIL[2] schema/canonicalization" in result.stdout
+
+
 def test_validation_overlay_content_tamper_has_stable_exit_3(
     fleet_fixture: FleetFixture,
 ) -> None:
     _write(
         fleet_fixture.validation_strategy,
+        "strategies/shared/validation_observer.py",
+        "class ValidationObserverSession:\n    tampered = True\n",
+    )
+
+    result = _run_check(fleet_fixture)
+
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "FAIL[3] source/remote/dirt" in result.stdout
+
+
+def test_comparison_overlay_content_tamper_has_stable_exit_3(
+    fleet_fixture: FleetFixture,
+) -> None:
+    _write(
+        fleet_fixture.comparison_strategy,
         "strategies/shared/validation_observer.py",
         "class ValidationObserverSession:\n    tampered = True\n",
     )

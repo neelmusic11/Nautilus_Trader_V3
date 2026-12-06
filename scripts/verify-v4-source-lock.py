@@ -368,6 +368,131 @@ def _validate_relative_path(value: str) -> None:
         _fail(2, "schema_path")
 
 
+def _validate_comparison_binding(
+    value: Any,
+    *,
+    strategy_adapter_id: str,
+    deterministic_engine_contract_sha256: str,
+) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    binding = _expect_mapping(
+        value,
+        {
+            "allowed_overlay_diff",
+            "behavior_base",
+            "binding_role",
+            "component_files",
+            "config_binding",
+            "config_binding_sha256",
+            "contract_schema",
+            "contract_schema_sha256",
+            "deterministic_engine_contract_sha256",
+            "observation_overlay",
+            "remote",
+            "source_binding_id",
+            "strategy_adapter_id",
+        },
+    )
+    if _expect_string(binding["binding_role"]) != "comparison_only":
+        _fail(2, "schema_comparison_binding")
+    if _expect_string(binding["strategy_adapter_id"]) != strategy_adapter_id:
+        _fail(2, "schema_comparison_binding")
+    _expect_string(binding["source_binding_id"])
+    normalize_remote(_expect_string(binding["remote"]))
+
+    for revision_name in ("behavior_base", "observation_overlay"):
+        revision = _expect_mapping(binding[revision_name], {"commit", "tree"})
+        _expect_sha40(revision["commit"])
+        _expect_sha40(revision["tree"])
+
+    diff_records = _expect_list(binding["allowed_overlay_diff"])
+    diff_paths: list[str] = []
+    for raw_record in diff_records:
+        record = _expect_mapping(
+            raw_record,
+            {"base_sha256", "overlay_sha256", "path", "status"},
+        )
+        path = _expect_string(record["path"])
+        _validate_relative_path(path)
+        diff_paths.append(path)
+        status = _expect_string(record["status"])
+        if status == "added":
+            if record["base_sha256"] is not None:
+                _fail(2, "schema_overlay_diff")
+        elif status == "modified":
+            _expect_sha64(record["base_sha256"])
+        else:
+            _fail(2, "schema_overlay_diff")
+        _expect_sha64(record["overlay_sha256"])
+    if not diff_records or diff_paths != sorted(set(diff_paths)):
+        _fail(2, "schema_canonical_list")
+
+    components = binding["component_files"]
+    if type(components) is not dict or not components:
+        _fail(2, "schema_shape")
+    component_paths: list[str] = []
+    for role, raw_record in components.items():
+        _expect_string(role)
+        record = _expect_mapping(raw_record, {"path", "sha256"})
+        path = _expect_string(record["path"])
+        _validate_relative_path(path)
+        _expect_sha64(record["sha256"])
+        component_paths.append(path)
+    if len(component_paths) != len(set(component_paths)):
+        _fail(2, "schema_canonical_list")
+
+    config_binding = binding["config_binding"]
+    if type(config_binding) is not dict or not config_binding:
+        _fail(2, "schema_shape")
+    _validate_json_value(config_binding)
+    config_digest = hashlib.sha256(rfc8785_canonical_json(config_binding)).hexdigest()
+    if _expect_sha64(binding["config_binding_sha256"]) != config_digest:
+        _fail(2, "schema_comparison_binding")
+
+    contract_schema = _expect_mapping(
+        binding["contract_schema"],
+        {"descriptor_schema_versions", "trace_schemas"},
+    )
+    descriptors = contract_schema["descriptor_schema_versions"]
+    if type(descriptors) is not dict or not descriptors:
+        _fail(2, "schema_shape")
+    descriptor_names = list(descriptors)
+    if descriptor_names != sorted(set(descriptor_names)):
+        _fail(2, "schema_canonical_list")
+    for name, version in descriptors.items():
+        _expect_string(name)
+        _expect_string(version)
+    trace_schemas = _expect_list(contract_schema["trace_schemas"])
+    if not trace_schemas:
+        _fail(2, "schema_shape")
+    trace_identities: list[tuple[str, str, str]] = []
+    for raw_schema in trace_schemas:
+        schema = _expect_mapping(
+            raw_schema,
+            {"payload_schema_version", "record_type", "record_variant"},
+        )
+        identity = (
+            _expect_string(schema["record_type"]),
+            _expect_string(schema["record_variant"]),
+            _expect_string(schema["payload_schema_version"]),
+        )
+        trace_identities.append(identity)
+    if len(trace_identities) != len(set(trace_identities)):
+        _fail(2, "schema_canonical_list")
+    contract_digest = hashlib.sha256(
+        rfc8785_canonical_json(contract_schema)
+    ).hexdigest()
+    if _expect_sha64(binding["contract_schema_sha256"]) != contract_digest:
+        _fail(2, "schema_comparison_binding")
+    if (
+        _expect_sha64(binding["deterministic_engine_contract_sha256"])
+        != deterministic_engine_contract_sha256
+    ):
+        _fail(2, "schema_comparison_binding")
+    return binding
+
+
 def _validate_validation_target(target: Any) -> dict[str, Any]:
     target_map = _expect_mapping(
         target,
@@ -656,6 +781,32 @@ def _validate_validation_targets(value: Any) -> dict[str, dict[str, Any]]:
     return {name: _validate_validation_target(targets[name]) for name in names}
 
 
+def _validate_validation_comparisons(
+    value: Any,
+    targets: Mapping[str, dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    comparisons = value
+    if type(comparisons) is not dict:
+        _fail(2, "schema_shape")
+    names = list(comparisons)
+    if names != sorted(set(names)) or not set(names).issubset(targets):
+        _fail(2, "schema_canonical_list")
+    validated: dict[str, dict[str, Any]] = {}
+    for name in names:
+        target = targets[name]
+        binding = _validate_comparison_binding(
+            comparisons[name],
+            strategy_adapter_id=target["adapter_id"],
+            deterministic_engine_contract_sha256=target["contract_digests"][
+                "simulation_requirements_sha256"
+            ],
+        )
+        if binding is None:
+            _fail(2, "schema_comparison_binding")
+        validated[name] = binding
+    return validated
+
+
 def validate_schema(lock: dict[str, Any]) -> None:
     root = _expect_mapping(
         lock,
@@ -669,6 +820,7 @@ def validate_schema(lock: dict[str, Any]) -> None:
             "selected_strategy",
             "sources",
             "trust",
+            "validation_comparisons",
             "validation_targets",
         },
     )
@@ -850,7 +1002,11 @@ def validate_schema(lock: dict[str, Any]) -> None:
     for value in refs.values():
         _expect_string(value)
 
-    _validate_validation_targets(root["validation_targets"])
+    validation_targets = _validate_validation_targets(root["validation_targets"])
+    _validate_validation_comparisons(
+        root["validation_comparisons"],
+        validation_targets,
+    )
 
 
 def _run(command: list[str], *, cwd: Path | None = None, timeout: int = 60) -> bytes:
@@ -1352,6 +1508,106 @@ def _verify_validation_target(
         target,
         source_files,
     )
+
+
+def _verify_comparison_binding(
+    comparison_strategy_root: Path,
+    binding: Mapping[str, Any],
+) -> None:
+    if not comparison_strategy_root.is_dir():
+        _fail(7, "comparison_source_root_unavailable")
+    try:
+        actual_remote = _actual_remote(
+            _git_text(
+                comparison_strategy_root,
+                "remote",
+                "get-url",
+                "origin",
+            )
+        )
+        actual_commit = _git_text(
+            comparison_strategy_root,
+            "rev-parse",
+            "HEAD",
+        )
+        actual_tree = _git_text(
+            comparison_strategy_root,
+            "rev-parse",
+            "HEAD^{tree}",
+        )
+    except UnicodeDecodeError:
+        _fail(7, "git_evidence_unreadable")
+    if actual_remote != binding["remote"]:
+        _fail(3, "comparison_remote_mismatch")
+
+    base = binding["behavior_base"]
+    overlay = binding["observation_overlay"]
+    if _git_tree_for_revision(comparison_strategy_root, base["commit"]) != base["tree"]:
+        _fail(3, "comparison_base_tree_mismatch")
+    if (
+        _git_tree_for_revision(comparison_strategy_root, overlay["commit"])
+        != overlay["tree"]
+    ):
+        _fail(3, "comparison_overlay_tree_mismatch")
+    if actual_commit != overlay["commit"] or actual_tree != overlay["tree"]:
+        _fail(3, "comparison_overlay_head_mismatch")
+    ancestry = _git_source_result(
+        comparison_strategy_root,
+        "merge-base",
+        "--is-ancestor",
+        base["commit"],
+        overlay["commit"],
+    )
+    if ancestry.returncode != 0:
+        _fail(3, "comparison_overlay_ancestry_mismatch")
+
+    changed_paths = _git_changed_paths(comparison_strategy_root)
+    ignored_paths = _git_ignored_runtime_paths(comparison_strategy_root, ["."])
+    if changed_paths or ignored_paths:
+        _fail(3, "comparison_source_dirt")
+
+    actual_diff = _git_overlay_diff(
+        comparison_strategy_root,
+        base["commit"],
+        overlay["commit"],
+    )
+    declared_diff = {
+        record["path"]: record["status"] for record in binding["allowed_overlay_diff"]
+    }
+    if actual_diff != declared_diff:
+        _fail(3, "comparison_overlay_diff_mismatch")
+    for record in binding["allowed_overlay_diff"]:
+        path = record["path"]
+        overlay_blob = _git_blob(
+            comparison_strategy_root,
+            overlay["commit"],
+            path,
+        )
+        if (
+            overlay_blob is None
+            or hashlib.sha256(overlay_blob).hexdigest() != record["overlay_sha256"]
+        ):
+            _fail(3, "comparison_overlay_blob_mismatch")
+        base_blob = _git_blob(
+            comparison_strategy_root,
+            base["commit"],
+            path,
+        )
+        if record["status"] == "added":
+            if base_blob is not None:
+                _fail(3, "comparison_base_blob_mismatch")
+        elif (
+            base_blob is None
+            or hashlib.sha256(base_blob).hexdigest() != record["base_sha256"]
+        ):
+            _fail(3, "comparison_base_blob_mismatch")
+
+    for record in binding["component_files"].values():
+        _verify_file_hash(
+            comparison_strategy_root,
+            record,
+            exit_code=3,
+        )
 
 
 def _read_confined_file(
@@ -2127,6 +2383,7 @@ def verify(
     platform_root: Path,
     strategy_root: Path,
     validation_strategy_root: Path,
+    comparison_strategy_root: Path,
     pristine_root: Path,
 ) -> tuple[str, bool, str]:
     lock, canonical_digest = load_checked_yaml(lock_path)
@@ -2153,6 +2410,11 @@ def verify(
             validation_strategy_root,
             target,
             platform_python_sources,
+        )
+    for comparison_binding in lock["validation_comparisons"].values():
+        _verify_comparison_binding(
+            comparison_strategy_root,
+            comparison_binding,
         )
     _verify_core(platform_root, pristine_root, lock["nautilus_core"])
     _verify_materials(platform_root, lock["materials"])
@@ -2193,6 +2455,13 @@ def _parser() -> argparse.ArgumentParser:
             "/home/neelesh/Nautilus_Strategies/.worktrees/nt-v4-m2b1-observer",
         ),
     )
+    parser.add_argument(
+        "--comparison-strategy-root",
+        type=Path,
+        default=Path(
+            "/home/neelesh/Nautilus_Strategies/.worktrees/nt-v4-m2b1-deployed-observer",
+        ),
+    )
     parser.add_argument("--require-release", action="store_true")
     return parser
 
@@ -2205,6 +2474,7 @@ def main(argv: list[str] | None = None) -> int:
             arguments.platform_root,
             arguments.strategy_root,
             arguments.validation_strategy_root,
+            arguments.comparison_strategy_root,
             arguments.pristine_root,
         )
     except CheckFailure as failure:
