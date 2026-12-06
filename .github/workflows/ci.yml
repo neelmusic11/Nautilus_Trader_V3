@@ -809,6 +809,18 @@ jobs:
           npm install --no-save @playwright/test
           npx playwright install --with-deps chrome
 
+      - name: Build local manager fixture image
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build \
+            --build-arg NTV3_BUILD_COMMIT="$GITHUB_SHA" \
+            --build-arg NTV3_BUILD_SOURCE=ci-accounting-contract \
+            --tag nt-v3-manager:latest \
+            --file nui/manager/Dockerfile \
+            .
+
       - name: Assert accounting source and schema reuse boundaries
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         run: |

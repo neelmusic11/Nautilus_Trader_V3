@@ -283,6 +283,30 @@ def test_accounting_lane_installs_the_hash_locked_core_runtime() -> None:
     assert "python -m pip check" in install
 
 
+def test_accounting_lane_builds_the_local_manager_fixture_image() -> None:
+    steps = _job_steps("accounting-contract")
+    names = [step.get("name") for step in steps]
+    build = _job_step("accounting-contract", "Build local manager fixture image")
+
+    assert names.index("Build local manager fixture image") < names.index(
+        "Run the accounting release lane"
+    )
+    assert build["if"] == (
+        "${{ needs.baseline-route.result == 'success' && "
+        "needs.lint.result == 'success' && "
+        "needs.baseline-route.outputs.static_route == 'false' && "
+        "needs.baseline-route.outputs.m2a_route != 'true' }}"
+    )
+    run = build["run"]
+    assert type(run) is str
+    assert "docker build" in run
+    assert "--tag nt-v3-manager:latest" in run
+    assert "--file nui/manager/Dockerfile" in run
+    assert 'NTV3_BUILD_COMMIT="$GITHUB_SHA"' in run
+    assert "NTV3_BUILD_SOURCE=ci-accounting-contract" in run
+    assert run.rstrip().endswith(".")
+
+
 def test_broad_v4_branch_trigger_is_not_rerouted_to_only_the_fixture_job() -> None:
     workflow = _workflow()
     trigger = workflow["on"]
