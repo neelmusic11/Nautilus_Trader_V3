@@ -1,7 +1,10 @@
 # V4 M2B Modular Reuse-First Validation Design — S11 First Adapter
 
-**Status:** Written specification and modularity amendment independently approved
-**Decision:** C1 plus strategy-neutral modularity approved by the user on 2026-12-04
+**Status:** Written specification and modularity amendment independently approved;
+trusted-source/completion-gate amendment approved by the user on 2026-12-06
+**Decision:** C1 plus strategy-neutral modularity approved by the user on
+2026-12-04, narrowly amended by
+[`2026-12-06-v4-m2b1-trusted-source-completion-and-github-sync-amendment.md`](../plans/2026-12-06-v4-m2b1-trusted-source-completion-and-github-sync-amendment.md)
 **Milestone:** `V4-2B.1` and `V4-2B.2` only
 **Risk:** Critical, hard-gated, non-live
 
@@ -169,9 +172,20 @@ indicator names, signal count, and gate order enforce this rule. The synthetic
 adapter proves contract portability only; it is not a second production
 strategy qualification.
 
-The registry maps a versioned `adapter_id` to a reviewed factory. Configuration
-may select an ID but may not provide a Python import path, entry point, or code
-string. Unknown, duplicate, or source-lock-mismatched adapters fail closed.
+The registry maps a versioned `adapter_id` to a trusted, reviewed,
+source-locked project factory. Configuration may select an ID but may not
+provide a Python import path, entry point, code string, package name,
+executable path, or arbitrary constructor arguments. Unknown, duplicate, or
+source-lock-mismatched adapters fail closed, and supported factories honor
+their declared fresh-product contract in a clean CLI process.
+
+This registry is an allowlist and integrity boundary, not a same-process Python
+sandbox. V4-2B.1 does not accept arbitrary or third-party adapter code and does
+not promise safety after trusted code or interpreter state is maliciously
+mutated in-process. Existing deterministic defense-in-depth checks may remain,
+but speculative closure/global/metaclass/descriptor/import/object-graph attacks
+cannot create new acceptance requirements. A future untrusted-plugin milestone
+requires OS process/container isolation and separate approval.
 
 ### 4.2 Provider and data-requirement contracts
 
@@ -1269,7 +1283,9 @@ archive/REST parsers, exact coverage math, catalog materialization, real S11
 calculations/gates, engine semantics, trace equality, and restart failure modes.
 Its output must state `external_p1y_qualified=false`.
 A green fixture CI job is never presented as proof that Binance supplied or the
-system processed the full one-year corpus.
+system processed the full one-year corpus. It can, together with the remaining
+offline gates, establish `development_complete`; it cannot establish
+`external_qualification_complete` or `release_eligible`.
 
 ### 13.5 External full-dataset qualification
 
@@ -1279,10 +1295,26 @@ symbols for the initial binding) is a separately named mandatory gate:
 Binance data and produces large external artifacts. Its reviewed, checked
 summary binds the external receipt, catalog inventory, trace artifact, source
 identities, exact code SHA and command, runtime, disk measurements, and hashes.
-V4-2B.1 is not accepted until this external qualification succeeds and receives
-independent review, even if fixture CI is green.
+This separately authorized gate is required for
+`external_qualification_complete` and `release_eligible`, even if fixture CI is
+green. It does not block fixture-based development completion, scoped commits,
+or normal feature-branch synchronization.
 
 ## 14. Acceptance criteria
+
+### Completion-state vocabulary
+
+- `development_complete`: Tasks 1–12 and offline Task 14A are green on exact
+  local SHAs; external qualification and release eligibility remain false.
+- `external_qualification_complete`: the development state plus separately
+  authorized, independently reviewed, sealed Task 13 evidence.
+- `release_eligible`: the external qualification state plus exact-remote-SHA
+  protected CI, required integration/repository review, and explicit user
+  approval.
+
+Status reports must use these exact labels. Repository privacy does not change
+the labels or permit raw market data, secrets, candidates/review bodies,
+catalogs, or large traces to enter Git.
 
 ### V4-2B.1
 
@@ -1312,9 +1344,10 @@ independent review, even if fixture CI is green.
   positions, fees, PnL, equity, and accounting are traced deterministically.
 - Repeated execution over identical inputs produces identical canonical trace
   and summary hashes.
-- `m2b-fixture-contract` succeeds without claiming external qualification, and
-  the separately reviewed `m2b-p1y-qualification` succeeds over the full
-  configured window/universe before B.1 acceptance.
+- `m2b-fixture-contract` succeeds without claiming external qualification and
+  may establish `development_complete`; the separately reviewed
+  `m2b-p1y-qualification` must succeed over the full configured window/universe
+  before `external_qualification_complete` or `release_eligible`.
 - The deployed accounting delta report is separate and accurately identifies
   expected configuration/sizing/accounting differences.
 
@@ -1360,8 +1393,9 @@ After this written spec is approved, produce two implementation plans:
    contract.
 
 Both plans use isolated worktrees, TDD, exact-path staging, frequent scoped
-commits, independent review, and exact-SHA CI. B.2 cannot begin until B.1 is
-accepted.
+commits, bounded evidence-based independent review, and exact-SHA CI. B.2
+cannot begin until the user accepts B.1's external qualification and separately
+authorizes B.2.
 
 ## 16. Rollback and cleanup
 
@@ -1376,7 +1410,9 @@ accepted.
 
 ## 17. Open gate
 
-Implementation remains blocked until:
+The historical implementation-start gate below was satisfied on 2026-12-04.
+Current completion, external-qualification, and integration gates are defined by
+the 2026-12-06 amendment. The original start conditions were:
 
 1. this independently approved modularity amendment remains byte-identical to
    the reviewed specification;
@@ -1388,8 +1424,9 @@ Implementation remains blocked until:
    calculation passes; and
 6. isolated worktrees are created without touching existing work.
 
-The current planning copy is intentionally not committed because the disk gate
-prohibits creating the required isolated worktree. After the gate passes, the
-approved specification will be placed at
+Before that gate passed, the planning copy was intentionally not committed
+because the disk gate prohibited creating the required isolated worktree. Once
+the gate passed, the approved specification was placed at
 `docs/superpowers/specs/2026-12-04-v4-m2b-s11-reuse-first-validation-design.md`
-and committed as the first scoped documentation change.
+and committed as the first scoped documentation change. That historical
+restriction no longer prohibits use of the existing isolated worktrees.

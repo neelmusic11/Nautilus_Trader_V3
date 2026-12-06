@@ -24,8 +24,28 @@
 - [x] Fresh platform and strategy source refs revalidated.
 - [x] Three isolated worktrees/branches created without switching or modifying
   existing checkouts.
-- [x] V4-2B.1 implementation and public Binance Spot download authority
-  enabled by the user's `approved, proceed` instruction on 2026-12-04.
+- [x] V4-2B.1 fixture/offline implementation enabled by the user's
+  `approved, proceed` instruction on 2026-12-04. The final Task 13 P1Y run still
+  requires its explicit execution/download gate and fresh headroom proof.
+- [x] Platform Tasks 1–6 and 8–12 have scoped local commits through `1897119`;
+  strategy Task 7 is locally committed through `058c7b4` (2026-12-06).
+- [x] Trusted-source threat model and three completion states approved by the
+  user and recorded in the 2026-12-06 plan amendment.
+- [x] User requested scoped commit plus normal GitHub feature-branch sync in the
+  continuation prompt; PR/merge/release/deployment remain unauthorized.
+- [x] Both feature worktrees were clean and both remote feature branches were
+  absent when the amendment checkpoint was recorded.
+- [x] Current free space is above the absolute floor (`33,191,473,152` bytes at
+  amendment inspection); this is not a substitute for a fresh Task 13 projected
+  post-run headroom check.
+- [ ] Commit the six amendment documents, planning-authority test refresh, and
+  required fleet-lock development-overlay refresh as one exact-path platform
+  authority commit.
+- [ ] Complete bounded offline Task 14A and record `development_complete`.
+- [ ] Push and exact-SHA verify the strategy branch, then the platform branch.
+- [ ] Obtain separate authority before Task 13, any PR/merge, release,
+  deployment, production access, or V4-2B.2.
 
-Implementation remains blocked until the unchecked storage, source, and
-isolated-worktree prerequisites pass. V4-2B.2 remains separately gated.
+V4-2B.1 fixture/offline implementation is no longer blocked. Only the unchecked
+closeout/sync items above remain for `development_complete`; external
+qualification, release eligibility, and V4-2B.2 retain their separate gates.

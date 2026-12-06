@@ -17,7 +17,11 @@
 - Selected workflow: validated design -> written specification -> independent
   specification review -> user approval -> implementation planning -> isolated
   TDD -> independent review -> exact-SHA CI
-- Implementation allowed: `no`
+- Implementation allowed: `yes` for V4-2B.1 fixture/offline development under
+  the approved plan. As amended on 2026-12-06, scoped commits and normal
+  non-force pushes of the two named feature branches are allowed after offline
+  closeout. Task 13, PR/merge/release/deployment, production access, and B.2
+  remain separately gated.
 
 ## Approved Scope
 
@@ -36,6 +40,12 @@
   evaluation contracts, entry-gate tracing, simulation orchestration, and
   restart proof must have strategy-neutral interfaces and configuration so
   later strategies can add adapters without forking the pipeline.
+- Treat those adapters as trusted, reviewed, source-locked project code. The
+  explicit registry is a symbolic allowlist/integrity control, not a
+  same-process sandbox for hostile Python plugins.
+- Use the explicit states `development_complete`,
+  `external_qualification_complete`, and `release_eligible`; Task 13 blocks the
+  latter two but not offline development completion or feature-branch sync.
 
 ## Explicit Non-Authority
 
@@ -61,10 +71,10 @@
 
 ## Immediate Next Step
 
-Stop at the execution gate with the approved, independently reviewed
-specification and separate READY B.1/B.2 plans. Before B.1 begins, raise free
-space above `25,000,000,000` bytes, pass dataset/worktree/catalog post-run
-headroom, freshly revalidate exact platform/golden/deployed-delta sources, and
-obtain separate implementation plus public-download approval. B.2 remains
-prohibited until B.1 and its reviewed `m2b-p1y-qualification` are accepted and
-B.2 receives separate execution approval.
+Continue from the clean local B.1 candidates recorded in the 2026-12-06 plan
+amendment. Commit the amendment separately, perform the focused trusted-source
+conformance check, run offline Task 14A, and normally push the strategy feature
+branch before the platform feature branch. Do not run Task 13 until a new
+explicit download/execution instruction and fresh projected post-run headroom
+check pass. B.2 remains prohibited until B.1's reviewed
+`m2b-p1y-qualification` is accepted and B.2 receives separate approval.

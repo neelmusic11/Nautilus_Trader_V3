@@ -1,10 +1,13 @@
 # V4-2B.1 Modular Validation Kernel and S11 Simulation Implementation Plan
 
-> **Execution instruction:** Use `executing-plans` or
-> `subagent-driven-development` only after the user separately authorizes
-> implementation. Execute in isolated worktrees. This plan does not authorize a
-> Binance download, Git push, pull request, merge, deployment, credential use,
-> or production access.
+> **Execution instruction (amended 2026-12-06):** Execute in isolated
+> worktrees under the approved
+> [`2026-12-06 trusted-source/completion/GitHub-sync amendment`](2026-12-06-v4-m2b1-trusted-source-completion-and-github-sync-amendment.md).
+> The user has authorized scoped local commits and normal non-force pushes of
+> the two reviewed `codex/...` feature branches after offline closeout. This
+> still does not authorize Task 13's external P1Y download, a pull request,
+> merge, protected/default-branch update, tag, release, deployment, credential
+> use, production access, or V4-2B.2.
 
 **Goal:** Build a reusable, strategy-neutral validation kernel and qualify S11
 as its first source-locked adapter using configurable public Binance Spot data,
@@ -27,7 +30,9 @@ REST endpoints, `ParquetDataCatalog`, Git/GitHub Actions.
 
 **Normative design:**
 `docs/superpowers/specs/2026-12-04-v4-m2b-s11-reuse-first-validation-design.md`
-at the exact reviewed SHA recorded in the planning handoff.
+at the exact reviewed SHA recorded in the planning handoff, as narrowly amended
+by
+`docs/superpowers/plans/2026-12-06-v4-m2b1-trusted-source-completion-and-github-sync-amendment.md`.
 
 ---
 
@@ -48,6 +53,14 @@ at the exact reviewed SHA recorded in the planning handoff.
   time during simulation.
 - [ ] Full data remains outside Git. Only fixtures, schemas, manifests,
   summaries, receipts/digests, and reviewed evidence may be committed.
+- [ ] Treat adapter/provider implementations as trusted, reviewed,
+  source-locked project code. The registry is a symbolic allowlist and integrity
+  control, not a same-process Python sandbox. Do not accept configuration-supplied
+  imports/code, and do not expand speculative runtime object-graph hardening.
+- [ ] Report the exact completion state: `development_complete`,
+  `external_qualification_complete`, or `release_eligible`. Task 13 blocks the
+  latter two states, not fixture-based development completion or feature-branch
+  sync.
 - [ ] Stop before creating worktrees or downloading if free bytes are below
   `25,000,000,000`, or if projected post-run headroom cannot retain that floor.
 - [ ] Use `apply_patch` for source-controlled file changes and exact-path
@@ -479,6 +492,16 @@ git commit -m "feat(validation): expose behavior-neutral strategy observation"
 
 ## Task 8: Implement synthetic and S11 adapters plus source locking
 
+**Amended threat model:** The factories in this task are trusted reviewed
+project code bound by repository/file/config identities. The blocking registry
+contract is the explicit versioned allowlist, rejection of unknown/duplicate
+IDs and configuration-supplied executable references, exact source-lock
+matching, import neutrality, and declared fresh-product behavior in a clean CLI
+process. Existing additional same-process tamper checks are defense-in-depth:
+do not expand them or let speculative mutations of trusted interpreter state
+create new acceptance gates. Apply the bounded-finding rules in the 2026-12-06
+amendment.
+
 **Platform files:**
 
 - Create `ntv4/validation/adapters/{__init__,synthetic,s11_ns4dca}.py`.
@@ -671,7 +694,8 @@ git commit -m "test(v4): characterize the deployed S11 accounting delta"
   `candidate_unreviewed`, never a success claim.
 - [ ] Make the always-green negative contract test assert that absent,
   unreviewed, fixture-only, failed, or self-declared external evidence cannot
-  satisfy B.1 acceptance. It must not depend on a future checked evidence file.
+  satisfy `external_qualification_complete` or `release_eligible`. It must not
+  depend on a future checked evidence file.
 - [ ] Define a separate `seal-reviewed` operation and final checked-result
   schema. It accepts the frozen candidate plus a completed independent review
   record, recomputes both hashes, and only then may emit terminal success.
@@ -706,7 +730,7 @@ git commit -m "feat(v4): add configurable M2B validation CLI"
 - [ ] Assert fixture CI cannot emit a successful
   `m2b-p1y-qualification` result. The named external gate is invoked only by
   the separately authorized Task 13 and its checked result is independently
-  reviewed before B.1 acceptance.
+  reviewed before `external_qualification_complete` or `release_eligible`.
 - [ ] Keep ordinary migration/accounting/security jobs active. Do not route all
   future `codex/nt-v4-*` branches through a narrowed M2B lane.
 - [ ] Run the complete fixture contract locally with bytecode/cache disabled.
@@ -722,6 +746,8 @@ git commit -m "ci(v4): add M2B modular fixture contract"
 
 **Authority:** Requires a separate explicit execution/download approval and a
 passing fresh disk/headroom preflight. It is not implied by plan approval.
+It is also not required for `development_complete`, committing the reviewed
+fixture-based implementation, or normally pushing the two feature branches.
 
 **Platform files created/modified only after successful qualification:**
 
@@ -783,33 +809,64 @@ git add -- \
 git commit -m "docs(v4): bind reviewed M2B P1Y qualification evidence"
 ```
 
-## Task 14: Final verification, review, and protected integration gate
+## Task 14: Development closeout, GitHub sync, and protected integration gate
+
+### Task 14A — offline `development_complete` and feature-branch sync
 
 - [ ] Run the exact fixture suite, existing affected tests, source verifier,
   expected release denial, Ruff, compile, JSON/YAML duplicate-safe parsing,
-  `bash -n`, `git diff --check`, cache scan, scope inventory, and free-space
-  check on the frozen candidate.
-- [ ] Run two independent reviews: specification/correctness and
-  security/provenance. Resolve every Critical/Important finding with new RED
-  evidence and rerun full gates.
-- [ ] Exact-path stage and commit any final evidence/ledger refresh.
-- [ ] Push only with separate Git authorization; verify remote branch equals the
-  local exact SHA and required CI including `m2b-fixture-contract` succeeds.
-- [ ] Do not create or merge a PR without separate authorization and the
-  repository's independent-review requirements.
-- [ ] Stop at the B.1 acceptance gate. B.2 remains prohibited until the user
-  accepts B.1 and its external qualification.
+  `bash -n`, `git diff --check`, cache/large-file/secret scan, scope inventory,
+  and free-space check on the frozen candidate.
+- [ ] Run the specification/correctness and security/provenance reviews under
+  the bounded review contract in the 2026-12-06 amendment. Resolve every
+  reproducible Critical/Important violation of an approved requirement with RED
+  then GREEN evidence; record speculative/future hardening as non-blocking
+  backlog.
+- [ ] Exact-path stage and commit the six amendment documents together with
+  `tests/v4/m2b/test_planning_authority.py` and the required
+  `config/v4/fleet.lock.yaml` development-overlay refresh. Keep any later
+  in-scope code fix in a separate logical commit. Do not rewrite the existing
+  scoped history.
+- [ ] Declare `development_complete` only when local fixture/offline gates are
+  green and the handoff explicitly says `external_p1y_qualified=false` and
+  `release_eligible=false`.
+- [ ] Under the user's 2026-12-06 Git authorization, normally push
+  `codex/nt-v4-m2b1-observer` first and then
+  `codex/nt-v4-m2b1-validation`. Never force push. Verify each remote feature
+  branch equals its local exact SHA and record automatically triggered CI.
+- [ ] Do not open or merge a PR, update a protected/default branch, tag,
+  release, publish, or deploy without separate authorization.
+
+### Task 14B — external qualification and release eligibility
+
+- [ ] Only after separately authorized Task 13 is independently sealed, bind
+  the checked result and declare `external_qualification_complete`.
+- [ ] Require exact-remote-SHA protected CI including `m2b-fixture-contract`,
+  repository integration/review controls, no unresolved blocking findings, and
+  explicit user approval before declaring `release_eligible`.
+- [ ] Stop before PR/merge/release/deployment unless those actions receive
+  separate authority. B.2 remains prohibited until the user accepts B.1's
+  external qualification and separately authorizes B.2.
 
 ---
 
 ## B.1 completion evidence
 
-The handoff must include exact platform/strategy commits and trees, changed
-path inventories, reviewed spec/plan hashes, source-lock canonical digest,
-  fixture test counts, exact CI run/check IDs, external generation/receipt/catalog
-IDs, resolved window, derived universe digest/count, trace/summary hashes, disk
-measurements, the exact `m2b-p1y-qualification` checked-result hash, upstream
-convention binding, deployed-delta report identity, review verdicts, and
-explicit statements that no live exchange,
-credential, production database/service, release, image, wheel, or deployment
-was used.
+The handoff must report the three states separately:
+
+- `development_complete`: exact platform/strategy commits and trees, changed
+  path inventories, reviewed spec/plan/amendment hashes, source-lock canonical
+  digest, fixture test counts, local review verdicts, remote feature-branch SHAs
+  if synced, CI statuses if triggered, and explicit
+  `external_p1y_qualified=false` / `release_eligible=false` statements.
+- `external_qualification_complete`: all development evidence plus external
+  generation/receipt/catalog IDs, resolved window, derived universe
+  digest/count, trace/summary hashes, disk measurements, the exact reviewed
+  `m2b-p1y-qualification` checked-result hash, upstream convention binding, and
+  deployed-delta report identity.
+- `release_eligible`: all preceding evidence plus exact-remote-SHA protected CI,
+  required integration/repository review, and explicit user approval.
+
+Every state must explicitly confirm that no live exchange, credential,
+production database/service, unauthorized protected-branch update, release
+artifact, or deployment was used.

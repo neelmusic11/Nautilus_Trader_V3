@@ -271,17 +271,19 @@ sources:
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
         sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
-        sha256: 84048098f4f9e02e7aa196291257371dee26d24bc2d14bc695a149a7c3288d46
+        sha256: 601b0256cbfef0a9dc8d16666aa9a9a4362f0a247d297645f148262384ed5c81
       - path: docs/superpowers/plans/2026-12-04-v4-m2b2-modular-restart-readiness.md
         sha256: d309f102b7d39803cde4eea46a4764166d3c687bbe4d3a729d9219b9c4326ae1
+      - path: docs/superpowers/plans/2026-12-06-v4-m2b1-trusted-source-completion-and-github-sync-amendment.md
+        sha256: 0ffdb198ab8736d9c7483d3fb52463e11da83740a237c9c1eb3ede7955359589
       - path: docs/superpowers/specs/2026-12-04-v4-m2b-s11-reuse-first-validation-design.md
-        sha256: 2bef6f0c89d6df2705e50fab44c33c401dc5e4fa2a6759bafda306d5b0c78f1d
+        sha256: e2a661faddfa04e4585add9d2f37aa5411734bab9dcc6965e7796d477bcf9fb5
       - path: docs/superpowers/startup/v4-m2b/INITIAL_EXECUTION_CHECKLIST.md
-        sha256: d0a8c85af9b3f244d92a1ba5d672bc4742d3086f9c9c24a50e36d07f441a8955
+        sha256: cd440934f0cd20190152043ea0eae40158c65197cd21cb725d7170bb5a143562
       - path: docs/superpowers/startup/v4-m2b/PROJECT_STARTUP_RECORD.md
-        sha256: f4c57286e42678c09bb82b845d777f4eaa3e3ab467cdd591cb387665173aeaa2
+        sha256: 1c8c5d8e137ba035718466db30ffed9e3f951beb5d3fd8d12a9565603e3a600c
       - path: docs/superpowers/startup/v4-m2b/RISK_SNAPSHOT.md
-        sha256: 06480b9e6b604124f7dc12f554e4b35bdf1631d71d914619a44a4240fd9902df
+        sha256: 6aab19eccdccfe14c8d21642b74d14a063e1b0f7f5f6d242a9185b81c4b6d043
       - path: nautilus_core/PATCH_REGISTER.md
         sha256: 00655e0756ee39eeddd716daab5991a719e5ef75d707c6deea2277075f45001e
       - path: ntv4/__init__.py
@@ -411,7 +413,7 @@ sources:
       - path: tests/v4/m2b/test_outcomes.py
         sha256: 7f17ecc24f4fb20220f0a90dfa4e86f2c46139629371ace3efebf8fdba832ffe
       - path: tests/v4/m2b/test_planning_authority.py
-        sha256: 4b5b935fe5e291a962cf93ba406c5c51d0a988881f08f518be8c9bf15ef90fd1
+        sha256: d5c93a06ac152ba90efa714d97d30929a496337be4335d6495d1ca1436c2d881
       - path: tests/v4/m2b/test_provider_contract.py
         sha256: 03024e0e5ffe8dc60b7883a0e887c8591abe6a7cb2ff4a502e1dd68b729b2496
       - path: tests/v4/m2b/test_publication.py
