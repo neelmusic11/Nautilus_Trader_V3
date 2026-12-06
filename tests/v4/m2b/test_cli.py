@@ -9,6 +9,7 @@ from pathlib import Path
 import socket
 import sys
 from types import SimpleNamespace
+from urllib.error import URLError
 
 import pytest
 import yaml
@@ -805,6 +806,58 @@ def test_authorized_default_acquire_reaches_allowlisted_transport_and_coordinato
     assert coordinator_calls[0][0] == adapter.data_requirements()
     assert result["command"] == "acquire"
     assert result["evidence"]["candidate_stream_sha256"] == "c" * 64
+
+
+def test_authorized_acquire_maps_offline_transport_to_shared_unavailable_outcome(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = _load_script()
+    from ntv4.validation.adapters.synthetic import SyntheticValidationAdapter
+
+    monkeypatch.setattr(
+        module,
+        "_reviewed_strategy_adapter",
+        lambda *_args: SyntheticValidationAdapter(),
+    )
+
+    def unavailable_transport(_url: str, _query: object = None) -> object:
+        raise URLError("deterministic offline transport")
+
+    monkeypatch.setattr(module, "_public_http_request", unavailable_transport)
+    generation_root = (tmp_path / "external-generation").resolve()
+    payload = _valid_service_payload("acquire", tmp_path)
+    request = _write_request(
+        module,
+        tmp_path,
+        command="acquire",
+        generation_root=generation_root,
+        payload=payload,
+    )
+    output = io.StringIO()
+    error = io.StringIO()
+
+    code = module.main(
+        [
+            "--manifest",
+            str(MANIFEST),
+            "--fleet-lock",
+            str(FLEET_LOCK),
+            "--generation-root",
+            str(generation_root),
+            "acquire",
+            "--input",
+            str(request),
+            "--authorize-public-egress",
+        ],
+        stdout=output,
+        stderr=error,
+    )
+
+    assert code == 4
+    assert output.getvalue() == ""
+    assert "deterministic offline transport" in error.getvalue()
+    assert "internal error" not in error.getvalue()
 
 
 def _qualification_run_input(generation_root: Path) -> dict[str, object]:

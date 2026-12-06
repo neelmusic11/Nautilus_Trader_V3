@@ -347,7 +347,7 @@ sources:
       - path: scripts/v4-m2b-p1y-qualification.py
         sha256: a5dad78f52f6d22e4d22a28c9efd54917c88a449d5ff7054b33a9b83b57fa36b
       - path: scripts/v4-m2b-validate.py
-        sha256: bac1fff2094f30f6ccd9f0db1f159852e30353c528b37a7df8fdfd2b38de1014
+        sha256: fbc3ba7ef42421d81bd4890e999613a07cb1a8a9ada60ce4b8e7c95c8772d871
       - path: scripts/verify-v4-source-lock.py
         sha256: 118086c7675b4e027570adc17a2989a5f74cc5a4d7d3df54855a9518691b816a
       - path: tests/test_b3_s2_build_anywhere.py
@@ -383,7 +383,7 @@ sources:
       - path: tests/v4/m2b/test_ci_contract.py
         sha256: d753a0cc72acc443d922d36d5b8371e02f46444207793fa36984ea240d14ce91
       - path: tests/v4/m2b/test_cli.py
-        sha256: 7e6a50671b4d48a4933253074ae3dd411beccb335db09d713d86a25d0da80fe2
+        sha256: d11f0920b8b25494c6f2b1c48918f799423f35eacc44c83792c3d777d02e6380
       - path: tests/v4/m2b/test_config.py
         sha256: 6b189b4496feb6ead701f7bd9680d14c52da309320ce45f016e340747e4b1a2a
       - path: tests/v4/m2b/test_contracts.py

@@ -864,7 +864,7 @@ def _call_stage_service(
         raise
     except SourceBindingMismatch:
         raise
-    except (FileNotFoundError, KeyError, TypeError, ValueError) as exc:
+    except (OSError, KeyError, TypeError, ValueError) as exc:
         raise StageExecutionFailure(_STAGE_FAILURE_CODE[command], str(exc)) from exc
 
 
