@@ -263,6 +263,26 @@ def test_accounting_release_lanes_use_a_private_temporary_root() -> None:
         assert 'TMPDIR="$secure_tmp"' in run
 
 
+def test_accounting_lane_installs_the_hash_locked_core_runtime() -> None:
+    install = _job_step("accounting-contract", "Install Python test dependencies")[
+        "run"
+    ]
+    assert type(install) is str
+    assert (
+        "python -m pip install --require-hashes \\\n"
+        "  -r runner/requirements-ntcore-build.lock"
+    ) in install
+    assert (
+        "python -m pip install --require-hashes \\\n"
+        "  -r runner/requirements-runtime.lock"
+    ) in install
+    assert (
+        "python -m pip install --no-build-isolation --no-deps ./nautilus_core"
+        in install
+    )
+    assert "python -m pip check" in install
+
+
 def test_broad_v4_branch_trigger_is_not_rerouted_to_only_the_fixture_job() -> None:
     workflow = _workflow()
     trigger = workflow["on"]

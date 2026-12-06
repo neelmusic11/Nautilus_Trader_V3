@@ -736,7 +736,13 @@ jobs:
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         run: |
           python -m pip install --upgrade pip
-          pip install pytest pytest-timeout pyyaml -r nui/manager/requirements.txt
+          python -m pip install pytest pytest-timeout pyyaml -r nui/manager/requirements.txt
+          python -m pip install --require-hashes \
+            -r runner/requirements-ntcore-build.lock
+          python -m pip install --require-hashes \
+            -r runner/requirements-runtime.lock
+          python -m pip install --no-build-isolation --no-deps ./nautilus_core
+          python -m pip check
 
       - name: Checkout pinned public companion source
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.m2a_route != 'true' }}
