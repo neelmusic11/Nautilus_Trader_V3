@@ -813,3 +813,121 @@ jobs:
             docs/sys_docs/_forensics/accounting/phase1/*.md
             docs/sys_docs/_forensics/accounting/phase2/*.md
           if-no-files-found: error
+
+  m2b-fixture-contract:
+    name: m2b-fixture-contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      external_p1y_qualified: ${{ steps.fixture-result.outputs.external_p1y_qualified }}
+      release_eligible: ${{ steps.fixture-result.outputs.release_eligible }}
+    steps:
+      - name: Checkout platform source at the event revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout exact public golden strategy overlay
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: neelmusic11/Nautilus_Strategies
+          ref: 058c7b49087f0b298b75127c1fba7e462153206e
+          path: _m2b_strategy/golden
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout exact public deployed strategy overlay
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: neelmusic11/Nautilus_Strategies
+          ref: de68aaa86f624798980e9e42e5e6a6764b582ca2
+          path: _m2b_strategy/deployed
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python 3.12 for the fixture contract
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+
+      - name: Verify exact public strategy overlay identities
+        shell: bash
+        run: |
+          set -euo pipefail
+          golden="$GITHUB_WORKSPACE/_m2b_strategy/golden"
+          deployed="$GITHUB_WORKSPACE/_m2b_strategy/deployed"
+          [[ "$(git -C "$golden" rev-parse HEAD)" == "058c7b49087f0b298b75127c1fba7e462153206e" ]]
+          [[ "$(git -C "$golden" rev-parse 'HEAD^{tree}')" == "16721f4d11ad7e1a335728f2d1a1e40920cf0778" ]]
+          [[ "$(git -C "$deployed" rev-parse HEAD)" == "de68aaa86f624798980e9e42e5e6a6764b582ca2" ]]
+          [[ "$(git -C "$deployed" rev-parse 'HEAD^{tree}')" == "653b92f924fe4be83b07d51599348c62ed0f6500" ]]
+          git -C "$golden" diff --quiet
+          git -C "$golden" diff --cached --quiet
+          git -C "$deployed" diff --quiet
+          git -C "$deployed" diff --cached --quiet
+
+      - name: Install pinned fixture dependencies before network isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv .m2b-ci-venv
+          .m2b-ci-venv/bin/python -m pip install --require-hashes \
+            -r runner/requirements-ntcore-build.lock
+          .m2b-ci-venv/bin/python -m pip install --require-hashes \
+            -r runner/requirements-runtime.lock
+          .m2b-ci-venv/bin/python -m pip install \
+            pytest==9.0.2 ruff==0.15.4
+          .m2b-ci-venv/bin/python -m pip install \
+            --no-build-isolation --no-deps ./nautilus_core
+          .m2b-ci-venv/bin/python -m pip check
+
+      - name: Expose reviewed overlays at the fixture-only test paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture_worktrees=/home/neelesh/Nautilus_Strategies/.worktrees
+          sudo install -d -m 0755 "$fixture_worktrees"
+          sudo test ! -e "$fixture_worktrees/nt-v4-m2b1-observer"
+          sudo test ! -e "$fixture_worktrees/nt-v4-m2b1-deployed-observer"
+          sudo ln -s "$GITHUB_WORKSPACE/_m2b_strategy/golden" \
+            "$fixture_worktrees/nt-v4-m2b1-observer"
+          sudo ln -s "$GITHUB_WORKSPACE/_m2b_strategy/deployed" \
+            "$fixture_worktrees/nt-v4-m2b1-deployed-observer"
+
+      - name: Run the complete fixture contract without network
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture_home="$RUNNER_TEMP/m2b-fixture-home"
+          fixture_tmp="$RUNNER_TEMP/m2b-fixture-pytest"
+          install -d -m 0700 "$fixture_home" "$fixture_tmp"
+          sudo env -i \
+            HOME="$fixture_home" \
+            PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            GITHUB_WORKSPACE="$GITHUB_WORKSPACE" \
+            RUNNER_TEMP="$RUNNER_TEMP" \
+            PYTHONPATH="$GITHUB_WORKSPACE" \
+            PYTHONDONTWRITEBYTECODE=1 \
+            PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+            unshare --net -- bash --noprofile --norc -c '
+              set -euo pipefail
+              cd "$GITHUB_WORKSPACE"
+              git config --global --add safe.directory "$GITHUB_WORKSPACE/_m2b_strategy/golden"
+              git config --global --add safe.directory "$GITHUB_WORKSPACE/_m2b_strategy/deployed"
+              git config --global --add safe.directory /home/neelesh/Nautilus_Strategies/.worktrees/nt-v4-m2b1-observer
+              git config --global --add safe.directory /home/neelesh/Nautilus_Strategies/.worktrees/nt-v4-m2b1-deployed-observer
+              .m2b-ci-venv/bin/python -m ruff check --no-cache \
+                ntv4/validation scripts/v4-m2b-*.py tests/v4/m2b \
+                tests/v4/test_source_lock.py
+              .m2b-ci-venv/bin/python -m pytest -q -p no:cacheprovider \
+                --basetemp "$RUNNER_TEMP/m2b-fixture-pytest" \
+                tests/v4/m2b tests/v4/test_source_lock.py
+            '
+
+      - name: Record fixture-only non-eligibility
+        id: fixture-result
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "external_p1y_qualified=false" | tee -a "$GITHUB_OUTPUT"
+          echo "release_eligible=false" | tee -a "$GITHUB_OUTPUT"

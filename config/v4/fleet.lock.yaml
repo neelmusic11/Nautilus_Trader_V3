@@ -245,7 +245,7 @@ sources:
       - path: .dockerignore
         sha256: 6599a7519b7f500a5016c9d641ff79d81940248934a46b0db56b7f2ce1241498
       - path: .github/workflows/ci.yml
-        sha256: 71b02fea20469eb87736d9d37a67efb6a3c778646f57eb17b418980de6016ff3
+        sha256: 75acfb2d614e852ea16d75ebb7ecdf191bcc53539f591b90d45c5bed04f39e1e
       - path: .github/workflows/release.yml
         sha256: 09b2583fb157c171319ccb751e1ed03323d99a707c23fbf090c07b94a04f4059
       - path: AGENT_MEMORY.md
@@ -256,6 +256,8 @@ sources:
         sha256: c3564ff7610a4e08871f197dcc3281e805de07bff8ff8dbdcaf5509ded393505
       - path: SESSION_MEMORY.md
         sha256: 8ba5f171a0cfc23f0839e26e5a79f604eb5c1939b0766a34333de11c60c72480
+      - path: config/v4/validation/s11.yaml
+        sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/upstream/binance-public.lock.json
         sha256: a04c1eb65cf5f77870e8e2a38869cad3af30d5bb4adff574ab654e36fe514763
       - path: deploy/v4/compose.dev.yml
@@ -342,6 +344,10 @@ sources:
         sha256: 4a3407f46dfd7b2ce1a743d2a08b1e5c1d48b41a581e8e654790080bec428bcb
       - path: scripts/test-accounting-release.sh
         sha256: 2f9d7369b1c61308b9cf14ae8ee46469c207c291539aff9f9f0f2d3798c1d658
+      - path: scripts/v4-m2b-p1y-qualification.py
+        sha256: a5dad78f52f6d22e4d22a28c9efd54917c88a449d5ff7054b33a9b83b57fa36b
+      - path: scripts/v4-m2b-validate.py
+        sha256: d37929115df5eaa4d1d3d7d2706bb3b86b99ebb1ef1681a53c0e64199a7763d1
       - path: scripts/verify-v4-source-lock.py
         sha256: 118086c7675b4e027570adc17a2989a5f74cc5a4d7d3df54855a9518691b816a
       - path: tests/test_b3_s2_build_anywhere.py
@@ -374,6 +380,10 @@ sources:
         sha256: 62e3e25624440fddaf45c68b7220f521d44e74ff2f07c69723d43c862f431e59
       - path: tests/v4/m2b/test_catalog.py
         sha256: 1fa933b14f38d57f350fb5ad7d7f607b90b1397e211ea79cf2f0619fa58b6045
+      - path: tests/v4/m2b/test_ci_contract.py
+        sha256: d753a0cc72acc443d922d36d5b8371e02f46444207793fa36984ea240d14ce91
+      - path: tests/v4/m2b/test_cli.py
+        sha256: c2ed55da612d139adbb2c19161db170b131ac181192209380672eae819fc8e59
       - path: tests/v4/m2b/test_config.py
         sha256: 6b189b4496feb6ead701f7bd9680d14c52da309320ce45f016e340747e4b1a2a
       - path: tests/v4/m2b/test_contracts.py
@@ -388,6 +398,8 @@ sources:
         sha256: 64e7b6b8dbcb71372a1dd57ee7f24295730b18a2b64fa3b4a0257ad0cdb38617
       - path: tests/v4/m2b/test_existing_updater_compatibility.py
         sha256: 01dcdf7ebc7ecf675e3621936e9bce4784d47502d802967e89cd84a54b1c14f5
+      - path: tests/v4/m2b/test_external_qualification_contract.py
+        sha256: 3c78c88a73e49c97510fb17e861fd04c5f92f79673386f0f83812a854a435b57
       - path: tests/v4/m2b/test_import_boundaries.py
         sha256: 4b50cbcc1916565036f8e64a681e8d84cdf6c1aeafd6d12ced908e73b49bda2d
       - path: tests/v4/m2b/test_instrument_set.py

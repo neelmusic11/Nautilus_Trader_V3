@@ -1,0 +1,194 @@
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import yaml
+
+
+REPO = Path(__file__).resolve().parents[3]
+WORKFLOW_PATH = REPO / ".github/workflows/ci.yml"
+CHECKOUT_SHA = "11bd71901bbe5b1630ceea73d27597364c9af683"
+SETUP_PYTHON_SHA = "a26af69be951a213d495a4c3e4e4022e16d87065"
+GOLDEN_COMMIT = "058c7b49087f0b298b75127c1fba7e462153206e"
+GOLDEN_TREE = "16721f4d11ad7e1a335728f2d1a1e40920cf0778"
+DEPLOYED_COMMIT = "de68aaa86f624798980e9e42e5e6a6764b582ca2"
+DEPLOYED_TREE = "653b92f924fe4be83b07d51599348c62ed0f6500"
+
+
+def _workflow() -> dict[str, object]:
+    loaded = yaml.load(
+        WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader
+    )
+    assert type(loaded) is dict
+    return loaded
+
+
+def _fixture_job() -> dict[str, object]:
+    jobs = _workflow()["jobs"]
+    assert type(jobs) is dict
+    job = jobs["m2b-fixture-contract"]
+    assert type(job) is dict
+    return job
+
+
+def _steps() -> list[dict[str, object]]:
+    steps = _fixture_job()["steps"]
+    assert type(steps) is list
+    assert all(type(step) is dict for step in steps)
+    return steps  # type: ignore[return-value]
+
+
+def _step(name: str) -> dict[str, object]:
+    matches = [step for step in _steps() if step.get("name") == name]
+    assert len(matches) == 1
+    return matches[0]
+
+
+def test_fixture_job_has_the_exact_name_and_false_eligibility_outputs() -> None:
+    job = _fixture_job()
+
+    assert job["name"] == "m2b-fixture-contract"
+    assert job["runs-on"] == "ubuntu-latest"
+    assert "if" not in job
+    assert job["outputs"] == {
+        "external_p1y_qualified": (
+            "${{ steps.fixture-result.outputs.external_p1y_qualified }}"
+        ),
+        "release_eligible": "${{ steps.fixture-result.outputs.release_eligible }}",
+    }
+    result = _step("Record fixture-only non-eligibility")
+    assert result["id"] == "fixture-result"
+    run = result["run"]
+    assert type(run) is str
+    assert "external_p1y_qualified=false" in run
+    assert "release_eligible=false" in run
+    assert "external_p1y_qualified=true" not in run
+    assert "release_eligible=true" not in run
+
+
+def test_every_fixture_job_action_is_pinned_to_one_exact_commit() -> None:
+    uses = [step["uses"] for step in _steps() if "uses" in step]
+
+    assert uses
+    assert all(
+        type(value) is str
+        and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}", value)
+        for value in uses
+    )
+    assert f"actions/checkout@{CHECKOUT_SHA}" in uses
+    assert f"actions/setup-python@{SETUP_PYTHON_SHA}" in uses
+
+
+def test_public_strategy_overlays_are_checked_out_at_exact_commits_and_trees() -> None:
+    strategy_steps = [
+        step
+        for step in _steps()
+        if type(step.get("with")) is dict
+        and step["with"].get("repository") == "neelmusic11/Nautilus_Strategies"
+    ]
+
+    assert len(strategy_steps) == 2
+    checkouts = {
+        step["with"]["path"]: step["with"]  # type: ignore[index]
+        for step in strategy_steps
+    }
+    assert checkouts == {
+        "_m2b_strategy/golden": {
+            "repository": "neelmusic11/Nautilus_Strategies",
+            "ref": GOLDEN_COMMIT,
+            "path": "_m2b_strategy/golden",
+            "fetch-depth": "0",
+            "persist-credentials": "false",
+        },
+        "_m2b_strategy/deployed": {
+            "repository": "neelmusic11/Nautilus_Strategies",
+            "ref": DEPLOYED_COMMIT,
+            "path": "_m2b_strategy/deployed",
+            "fetch-depth": "0",
+            "persist-credentials": "false",
+        },
+    }
+    verify = _step("Verify exact public strategy overlay identities")["run"]
+    assert type(verify) is str
+    for identity in (GOLDEN_COMMIT, GOLDEN_TREE, DEPLOYED_COMMIT, DEPLOYED_TREE):
+        assert identity in verify
+    serialized = yaml.safe_dump(_fixture_job())
+    assert "secrets." not in serialized
+    assert "token:" not in serialized
+
+
+def test_fixture_execution_is_small_local_and_network_disabled() -> None:
+    run = _step("Run the complete fixture contract without network")["run"]
+    assert type(run) is str
+
+    assert "env -i" in run
+    assert "unshare --net" in run
+    assert "PYTHONDONTWRITEBYTECODE=1" in run
+    assert "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1" in run
+    assert "-p no:cacheprovider" in run
+    assert "tests/v4/m2b" in run
+    assert "tests/v4/test_source_lock.py" in run
+    assert "ruff check --no-cache" in run
+    forbidden = {
+        "curl ",
+        "wget ",
+        "data.binance.vision",
+        "api.binance.com",
+        "v4-m2b-p1y-qualification.py",
+        "m2b-p1y-qualification.candidate.json",
+        "seal-reviewed",
+    }
+    assert all(token not in run for token in forbidden)
+
+
+def test_fixture_job_cannot_publish_or_claim_external_gate_success() -> None:
+    job_text = yaml.safe_dump(_fixture_job())
+
+    assert "upload-artifact" not in job_text
+    assert "attest" not in job_text
+    assert "softprops/action-gh-release" not in job_text
+    assert "docker/build-push-action" not in job_text
+    assert "publish" not in job_text.lower()
+    assert "m2b-p1y-qualification" not in job_text
+    assert "candidate_unreviewed" not in job_text
+
+
+def test_existing_migration_accounting_and_security_lanes_remain_active() -> None:
+    workflow = _workflow()
+    jobs = workflow["jobs"]
+    assert type(jobs) is dict
+    assert set(jobs) == {
+        "baseline-route",
+        "lint",
+        "test",
+        "accounting-contract",
+        "m2b-fixture-contract",
+    }
+    assert jobs["lint"]["name"] == "Lint scripts + compose"  # type: ignore[index]
+    assert jobs["test"]["name"] == "Migration test suite"  # type: ignore[index]
+    assert jobs["accounting-contract"]["name"] == "Accounting release contract"  # type: ignore[index]
+    workflow_text = WORKFLOW_PATH.read_text(encoding="utf-8")
+    for required in (
+        "bash -n every shell script",
+        "docker compose config validation",
+        "Run static-only migration tests",
+        "Run the accounting release lane",
+        "Run the Phase 2 accounting release lane",
+    ):
+        assert required in workflow_text
+
+
+def test_broad_v4_branch_trigger_is_not_rerouted_to_only_the_fixture_job() -> None:
+    workflow = _workflow()
+    trigger = workflow["on"]
+    assert type(trigger) is dict
+    push = trigger["push"]
+    assert type(push) is dict
+    assert "codex/nt-v4-*" in push["branches"]
+    assert "paths" not in push
+    for name in ("lint", "test", "accounting-contract"):
+        job = workflow["jobs"][name]  # type: ignore[index]
+        serialized = yaml.safe_dump(job)
+        assert "m2b-fixture-contract" not in serialized
+        assert "codex/nt-v4-" not in serialized
