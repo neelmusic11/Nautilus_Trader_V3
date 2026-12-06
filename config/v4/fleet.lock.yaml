@@ -338,6 +338,16 @@ sources:
         sha256: 569926a1fd752fe147c4fbbcdc8d3d41baddf8cd4d39abd5671bc92fb2b46bd2
       - path: ntv4/validation/window.py
         sha256: 11a22bb58026eb65c855afc66e3b23049a2183fab78b8087499d4f09f9216b59
+      - path: nui/manager/static/v3/components/v3_app.jsx
+        sha256: 92c7b8925b0c610aa0ea53bee8a066ccddd765ecd2a84044413fed24d68d4287
+      - path: nui/manager/static/v3/components/v3_ext.jsx
+        sha256: 72243280d0a493473251505a79f2b378b2c8ad5ec9446a6653ecb9501ef6e80b
+      - path: nui/manager/static/v3/data/nt_data.js
+        sha256: d438d0abffb7df7f679713e3fe349c4d2eb247b77aaa1651ccfe09f74ed40a3d
+      - path: nui/manager/static/v3/dist/v3_app.js
+        sha256: abd27cceb21cb27ca644181090b6e4b8b8f80b47d805c4aad4a961033264e576
+      - path: nui/manager/static/v3/dist/v3_ext.js
+        sha256: ae751e3758f82c8a63a08809ce34234338b59f45c541acb3edfd023191121855
       - path: ops/binance-data-updater/Dockerfile
         sha256: 3ded813ba9b0907f1f4725170fbd00007c8897c57be8db3e62bec6d1e5dd09ac
       - path: ops/binance-data-updater/scripts/binance_fetcher.py
@@ -345,7 +355,7 @@ sources:
       - path: scripts/audit-nautilus-patches.py
         sha256: 4a3407f46dfd7b2ce1a743d2a08b1e5c1d48b41a581e8e654790080bec428bcb
       - path: scripts/test-accounting-release.sh
-        sha256: 2f9d7369b1c61308b9cf14ae8ee46469c207c291539aff9f9f0f2d3798c1d658
+        sha256: 6648ffc7ef03a3fac24ddec82f952b3b7d397731319aed77f0e783dd47c5b111
       - path: scripts/v4-m2b-p1y-qualification.py
         sha256: a5dad78f52f6d22e4d22a28c9efd54917c88a449d5ff7054b33a9b83b57fa36b
       - path: scripts/v4-m2b-validate.py
@@ -353,13 +363,19 @@ sources:
       - path: scripts/verify-v4-source-lock.py
         sha256: 118086c7675b4e027570adc17a2989a5f74cc5a4d7d3df54855a9518691b816a
       - path: tests/accounting/test_release_lane.py
-        sha256: acd4a3f502c51ea8029ad2c0f95d1e1217234c22ca5252b9432e70aa16bea5b3
+        sha256: 52e71d8a9d846b849a6332faab9c185fd1ed8fcdaa37c19143709f25f03b8e86
       - path: tests/test_b3_s2_build_anywhere.py
         sha256: b3ca24d114180683a3dddb285a824d42119c36c9caf4c294baeeaa83332b9f3d
       - path: tests/test_build_provenance.py
         sha256: 5817242a9916f01e8c9fd06dc28d161acdbe9dba994bdeeae39461609b53d48d
+      - path: tests/test_frontend_build.py
+        sha256: 916fa70b78994d35e11bbd5bee4ed33475b0d1e0d8d1f039610bf4007d72f1fa
       - path: tests/test_l_release_pipeline.py
         sha256: e86ba019a35564643bc33c877baa1f7a29f889d48da8e28f8480b476633eb9f6
+      - path: tests/ui/accounting_reset_manager.spec.js
+        sha256: cfc09649071e54c56c4be7238336c385ac6c94856008141e1baf400c00d1f843
+      - path: tests/ui/manager_db_fixture_server.py
+        sha256: 1049fd5323a8c08ccb12b12322707eb847f84e6e3d86aff99797c0ed63f8db45
       - path: tests/v4/m2b/fixtures/binance/BTCUSDT-5m-2025-01-01.zip.CHECKSUM
         sha256: 896472166febb2292ac72ff163d37dd81b8abde62b1cfeec81992cabbddd91df
       - path: tests/v4/m2b/fixtures/binance/BTCUSDT-5m-2025-01-01.zip.b64
