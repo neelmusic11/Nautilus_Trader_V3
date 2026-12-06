@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import argparse
 import ast
+import base64
+import errno
 import hashlib
 import json
 import os
@@ -12,10 +14,11 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 from urllib.parse import urlsplit
 
 try:
@@ -43,9 +46,7 @@ SELECTED_EXECUTABLE_PATH = (
 )
 SELECTED_EXECUTABLE_CLASS = "VisionDonchianV1C_NTStrategy"
 SELECTED_CONFIG_CLASS = "VisionDonchianV1C_NTConfig"
-SELECTED_CONFIG_PATH = (
-    "strategies/S1/S1_VisionDonchian_Binance/s1_vd_nt_config.yaml"
-)
+SELECTED_CONFIG_PATH = "strategies/S1/S1_VisionDonchian_Binance/s1_vd_nt_config.yaml"
 SELECTED_DECLARED_STRATEGY = "VisionDonchianV1C_NT:VisionDonchianV1C_NTStrategy"
 SELECTED_DECLARED_CONFIG = "VisionDonchianV1C_NT:VisionDonchianV1C_NTConfig"
 EXPECTED_CONFIGURATION_PATHS = {
@@ -55,6 +56,11 @@ EXPECTED_CONFIGURATION_PATHS = {
 POSTGRES_INIT_ROOT = "postgres/init"
 CHECKED_LOCK_PATH = "config/v4/fleet.lock.yaml"
 CHECKED_PLAN_PATH = "docs/NT_V4_V3_MODERNISATION_PLAN.md"
+RUNNING_VERIFIER_PATH = "scripts/verify-v4-source-lock.py"
+try:
+    _RUNNING_VERIFIER_BODY = Path(__file__).read_bytes()
+except OSError:  # pragma: no cover - startup evidence failure is handled in main
+    _RUNNING_VERIFIER_BODY = b""
 UPSTREAM_TAG = "v1.224.0"
 UPSTREAM_REMOTE = "https://github.com/nautechsystems/nautilus_trader"
 UPSTREAM_COMMIT = "076fe374f769ab65654aa5d472f8970ae47607eb"
@@ -72,6 +78,12 @@ PATCH_REGISTER_TABLE_HEADER = (
     "Fork SHA-256 | Owner | Purpose | Tests | Disposition |"
 )
 PATCH_REGISTER_TABLE_SEPARATOR = "|---|---|---:|---|---:|---|---|---|---|---|"
+REAL_ENGINE_PARITY_STATUSES = {
+    "failed",
+    "missing",
+    "pending",
+    "reviewed_complete",
+}
 
 
 @dataclass(frozen=True)
@@ -93,6 +105,14 @@ class CheckedArtifactSummary:
     patch_delta_sha256: str
     patch_counts: dict[str, int]
     patch_total: int
+    validation_target_count: int
+
+
+@dataclass(frozen=True)
+class VerifiedFile:
+    relative_path: str
+    body: bytes
+    sha256: str
 
 
 def _fail(exit_code: int, reason: str) -> None:
@@ -123,6 +143,18 @@ def _expect_positive_int(value: Any) -> int:
     return value
 
 
+def _expect_nonnegative_int(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        _fail(2, "schema_type")
+    return value
+
+
+def _expect_bool(value: Any) -> bool:
+    if type(value) is not bool:
+        _fail(2, "schema_type")
+    return value
+
+
 def _expect_sha40(value: Any) -> str:
     value = _expect_string(value)
     if SHA40.fullmatch(value) is None:
@@ -144,6 +176,27 @@ def _expect_sorted_unique_strings(value: Any) -> list[str]:
     if values != sorted(set(values)):
         _fail(2, "schema_canonical_list")
     return values
+
+
+def _validate_json_value(value: Any) -> None:
+    if value is None or type(value) in {bool, int, float, str}:
+        if isinstance(value, float) and not (float("-inf") < value < float("inf")):
+            _fail(2, "schema_type")
+        return
+    if type(value) is list:
+        for item in value:
+            _validate_json_value(item)
+        return
+    if type(value) is dict:
+        keys = list(value)
+        if not all(type(key) is str and key for key in keys) or keys != sorted(
+            set(keys)
+        ):
+            _fail(2, "schema_canonical_list")
+        for item in value.values():
+            _validate_json_value(item)
+        return
+    _fail(2, "schema_type")
 
 
 def normalize_remote(value: str) -> str:
@@ -226,10 +279,11 @@ if yaml is not None:
     class _UniqueKeyLoader(yaml.SafeLoader):
         pass
 
-
     def _construct_unique_mapping(loader, node, deep=False):
         if not isinstance(node, yaml.nodes.MappingNode):
-            raise yaml.constructor.ConstructorError(None, None, "mapping required", node.start_mark)
+            raise yaml.constructor.ConstructorError(
+                None, None, "mapping required", node.start_mark
+            )
         mapping = {}
         for key_node, value_node in node.value:
             key = loader.construct_object(key_node, deep=deep)
@@ -252,7 +306,6 @@ if yaml is not None:
             mapping[key] = loader.construct_object(value_node, deep=deep)
         return mapping
 
-
     _UniqueKeyLoader.add_constructor(
         yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
         _construct_unique_mapping,
@@ -271,7 +324,9 @@ def load_checked_yaml(path: Path) -> tuple[dict[str, Any], str]:
     try:
         text = raw.decode("utf-8")
         for event in yaml.parse(text, Loader=yaml.SafeLoader):
-            if isinstance(event, yaml.events.AliasEvent) or getattr(event, "anchor", None):
+            if isinstance(event, yaml.events.AliasEvent) or getattr(
+                event, "anchor", None
+            ):
                 _fail(2, "yaml_alias_or_anchor")
         value = yaml.load(text, Loader=_UniqueKeyLoader)
     except CheckFailure:
@@ -313,6 +368,294 @@ def _validate_relative_path(value: str) -> None:
         _fail(2, "schema_path")
 
 
+def _validate_validation_target(target: Any) -> dict[str, Any]:
+    target_map = _expect_mapping(
+        target,
+        {
+            "adapter_files",
+            "adapter_id",
+            "allowed_overlay_diff",
+            "behavior_base",
+            "common_requirements",
+            "component_files",
+            "config_binding",
+            "contract_digests",
+            "observation_overlay",
+            "ordered_universe",
+            "payload_schema_versions",
+            "real_engine_parity",
+            "remote",
+            "simulation_requirements",
+            "source_binding_id",
+        },
+    )
+    _validate_file_records(target_map["adapter_files"])
+    _expect_string(target_map["adapter_id"])
+    _expect_string(target_map["source_binding_id"])
+    normalize_remote(_expect_string(target_map["remote"]))
+
+    for revision_name in ("behavior_base", "observation_overlay"):
+        revision = _expect_mapping(target_map[revision_name], {"commit", "tree"})
+        _expect_sha40(revision["commit"])
+        _expect_sha40(revision["tree"])
+
+    diff_records = _expect_list(target_map["allowed_overlay_diff"])
+    diff_paths: list[str] = []
+    for raw_record in diff_records:
+        record = _expect_mapping(
+            raw_record,
+            {"base_sha256", "overlay_sha256", "path", "status"},
+        )
+        path = _expect_string(record["path"])
+        _validate_relative_path(path)
+        diff_paths.append(path)
+        status = _expect_string(record["status"])
+        if status == "added":
+            if record["base_sha256"] is not None:
+                _fail(2, "schema_overlay_diff")
+        elif status == "modified":
+            _expect_sha64(record["base_sha256"])
+        else:
+            _fail(2, "schema_overlay_diff")
+        _expect_sha64(record["overlay_sha256"])
+    if not diff_records or diff_paths != sorted(set(diff_paths)):
+        _fail(2, "schema_canonical_list")
+
+    components = target_map["component_files"]
+    if not isinstance(components, dict) or not components:
+        _fail(2, "schema_shape")
+    component_paths: list[str] = []
+    for role, raw_record in components.items():
+        _expect_string(role)
+        record = _expect_mapping(raw_record, {"path", "sha256"})
+        path = _expect_string(record["path"])
+        _validate_relative_path(path)
+        _expect_sha64(record["sha256"])
+        component_paths.append(path)
+    if len(component_paths) != len(set(component_paths)):
+        _fail(2, "schema_canonical_list")
+
+    config_binding = target_map["config_binding"]
+    if type(config_binding) is not dict or not config_binding:
+        _fail(2, "schema_shape")
+    _validate_json_value(config_binding)
+
+    contract_digests = _expect_mapping(
+        target_map["contract_digests"],
+        {
+            "data_requirements_sha256",
+            "entry_gate_descriptor_sha256",
+            "indicator_descriptor_sha256",
+            "observation_contract_sha256",
+            "signal_descriptor_sha256",
+            "simulation_requirements_sha256",
+        },
+    )
+    for digest in contract_digests.values():
+        _expect_sha64(digest)
+
+    common = _expect_mapping(
+        target_map["common_requirements"],
+        {
+            "cutoff_alignment_ns",
+            "market_type",
+            "provider_adapter_id",
+            "provider_capability_id",
+            "schema_version",
+            "stream_count",
+            "venue",
+        },
+    )
+    for name in (
+        "cutoff_alignment_ns",
+        "market_type",
+        "provider_adapter_id",
+        "provider_capability_id",
+        "schema_version",
+        "venue",
+    ):
+        _expect_string(common[name])
+    _expect_positive_int(common["stream_count"])
+
+    universe = _expect_mapping(
+        target_map["ordered_universe"],
+        {
+            "derived_count",
+            "instrument_keys",
+            "reference_instrument_keys",
+            "sha256",
+        },
+    )
+    _expect_positive_int(universe["derived_count"])
+    instrument_keys = _expect_list(universe["instrument_keys"])
+    if (
+        not instrument_keys
+        or not all(type(value) is str and value for value in instrument_keys)
+        or len(instrument_keys) != len(set(instrument_keys))
+    ):
+        _fail(2, "schema_canonical_list")
+    references = _expect_sorted_unique_strings(universe["reference_instrument_keys"])
+    if not references or not set(references).issubset(instrument_keys):
+        _fail(2, "schema_universe")
+    _expect_sha64(universe["sha256"])
+
+    _expect_sorted_unique_strings(target_map["payload_schema_versions"])
+    parity = _expect_mapping(
+        target_map["real_engine_parity"],
+        {"owner_task", "required", "status"},
+    )
+    _expect_string(parity["owner_task"])
+    _expect_bool(parity["required"])
+    if _expect_string(parity["status"]) not in REAL_ENGINE_PARITY_STATUSES:
+        _fail(2, "schema_real_engine_parity_status")
+
+    simulation = _expect_mapping(
+        target_map["simulation_requirements"],
+        {
+            "account",
+            "data_requirements_id",
+            "engine",
+            "fee_model",
+            "fill_model",
+            "input_order",
+            "latency",
+            "random_seed",
+            "schema_version",
+            "strategy_adapter_id",
+        },
+    )
+    for name in ("data_requirements_id", "schema_version", "strategy_adapter_id"):
+        _expect_string(simulation[name])
+    _expect_sha64(simulation["data_requirements_id"])
+    _expect_nonnegative_int(simulation["random_seed"])
+
+    account = _expect_mapping(
+        simulation["account"],
+        {
+            "account_type",
+            "allow_cash_borrowing",
+            "base_currency",
+            "frozen_account",
+            "leverage",
+            "oms_type",
+            "starting_balance",
+            "venue",
+        },
+    )
+    for name in (
+        "account_type",
+        "base_currency",
+        "leverage",
+        "oms_type",
+        "starting_balance",
+        "venue",
+    ):
+        _expect_string(account[name])
+    _expect_bool(account["allow_cash_borrowing"])
+    _expect_bool(account["frozen_account"])
+
+    engine = _expect_mapping(
+        simulation["engine"],
+        {
+            "adaptive_high_low_ordering",
+            "bar_execution",
+            "honor_reduce_only",
+            "internal_message_queue",
+            "liquidity_consumption",
+            "queue_position",
+            "routing",
+            "trade_execution",
+            "use_position_ids",
+            "use_random_ids",
+        },
+    )
+    for value in engine.values():
+        _expect_bool(value)
+
+    fee_model = _expect_mapping(
+        simulation["fee_model"],
+        {"maker_fee", "model_id", "taker_fee"},
+    )
+    for value in fee_model.values():
+        _expect_string(value)
+    fill_model = _expect_mapping(
+        simulation["fill_model"],
+        {
+            "price_protection",
+            "probability_fill_on_limit",
+            "probability_slippage",
+            "random_seed",
+            "use_market_order_acks",
+        },
+    )
+    _expect_bool(fill_model["price_protection"])
+    _expect_string(fill_model["probability_fill_on_limit"])
+    _expect_string(fill_model["probability_slippage"])
+    _expect_nonnegative_int(fill_model["random_seed"])
+    _expect_bool(fill_model["use_market_order_acks"])
+    latency = _expect_mapping(
+        simulation["latency"],
+        {"base_ns", "cancel_ns", "insert_ns", "update_ns"},
+    )
+    for value in latency.values():
+        _expect_string(value)
+    input_order = _expect_mapping(
+        simulation["input_order"],
+        {
+            "derived_stream_count",
+            "interval_priorities",
+            "key_fields",
+            "policy",
+            "sha256",
+            "source_sequence_semantics",
+        },
+    )
+    _expect_positive_int(input_order["derived_stream_count"])
+    interval_priorities = input_order["interval_priorities"]
+    if type(interval_priorities) is not dict or not interval_priorities:
+        _fail(2, "schema_shape")
+    interval_names = list(interval_priorities)
+    priority_values = list(interval_priorities.values())
+    if (
+        not all(type(name) is str and name for name in interval_names)
+        or interval_names != sorted(set(interval_names))
+        or not all(type(priority) is int for priority in priority_values)
+        or sorted(priority_values) != list(range(len(priority_values)))
+    ):
+        _fail(2, "schema_input_order")
+    if input_order["key_fields"] != [
+        "ts_init",
+        "interval_priority",
+        "instrument_id",
+        "source_sequence",
+    ]:
+        _fail(2, "schema_input_order")
+    if (
+        _expect_string(input_order["policy"])
+        != "ts-init-interval-priority-instrument-id-source-sequence/v1"
+    ):
+        _fail(2, "schema_input_order")
+    if (
+        _expect_string(input_order["source_sequence_semantics"])
+        != "normalized_row_sequence"
+    ):
+        _fail(2, "schema_input_order")
+    _expect_sha64(input_order["sha256"])
+    return target_map
+
+
+def _validate_validation_targets(value: Any) -> dict[str, dict[str, Any]]:
+    targets = value
+    if not isinstance(targets, dict) or not targets:
+        _fail(2, "schema_shape")
+    names = list(targets)
+    if not all(type(name) is str and name for name in names) or names != sorted(
+        set(names)
+    ):
+        _fail(2, "schema_canonical_list")
+    return {name: _validate_validation_target(targets[name]) for name in names}
+
+
 def validate_schema(lock: dict[str, Any]) -> None:
     root = _expect_mapping(
         lock,
@@ -326,6 +669,7 @@ def validate_schema(lock: dict[str, Any]) -> None:
             "selected_strategy",
             "sources",
             "trust",
+            "validation_targets",
         },
     )
     if root["schema_version"] != "nt-v4-fleet-lock/v1":
@@ -395,7 +739,9 @@ def validate_schema(lock: dict[str, Any]) -> None:
     _expect_string(config["declared_config_path"])
     _expect_string(config["declared_strategy_path"])
 
-    core = _expect_mapping(root["nautilus_core"], {"audit_script", "patch_register", "upstream"})
+    core = _expect_mapping(
+        root["nautilus_core"], {"audit_script", "patch_register", "upstream"}
+    )
     _validate_file_records([core["audit_script"]])
     patch_register = _expect_mapping(
         core["patch_register"],
@@ -479,14 +825,21 @@ def validate_schema(lock: dict[str, Any]) -> None:
 
     trust = _expect_mapping(
         root["trust"],
-        {"lock_authorities", "manifest_signer", "oci_attestation_roots", "protected_refs"},
+        {
+            "lock_authorities",
+            "manifest_signer",
+            "oci_attestation_roots",
+            "protected_refs",
+        },
     )
     authorities = _expect_mapping(
         trust["lock_authorities"],
         {"designated_deployer", "required_reviewer", "state"},
     )
     signer = _expect_mapping(trust["manifest_signer"], {"identity", "state"})
-    roots = _expect_mapping(trust["oci_attestation_roots"], {"state", "trusted_identities"})
+    roots = _expect_mapping(
+        trust["oci_attestation_roots"], {"state", "trusted_identities"}
+    )
     refs = _expect_mapping(trust["protected_refs"], {"ruleset_evidence", "state"})
     for value in authorities.values():
         _expect_string(value)
@@ -496,6 +849,8 @@ def validate_schema(lock: dict[str, Any]) -> None:
     _expect_sorted_unique_strings(roots["trusted_identities"])
     for value in refs.values():
         _expect_string(value)
+
+    _validate_validation_targets(root["validation_targets"])
 
 
 def _run(command: list[str], *, cwd: Path | None = None, timeout: int = 60) -> bytes:
@@ -518,7 +873,9 @@ def _git_text(root: Path, *arguments: str) -> str:
     return _run(["git", "-C", str(root), *arguments]).decode("utf-8", "strict").strip()
 
 
-def _git_source_result(root: Path, *arguments: str) -> subprocess.CompletedProcess[bytes]:
+def _git_source_result(
+    root: Path, *arguments: str
+) -> subprocess.CompletedProcess[bytes]:
     try:
         return subprocess.run(
             ["git", "-C", str(root), *arguments],
@@ -609,11 +966,7 @@ def _git_committed_paths(root: Path, locked_commit: str) -> set[str]:
     if result.returncode != 0:
         _fail(7, "git_diff_unavailable")
     try:
-        return {
-            path.decode("utf-8")
-            for path in result.stdout.split(b"\0")
-            if path
-        }
+        return {path.decode("utf-8") for path in result.stdout.split(b"\0") if path}
     except UnicodeDecodeError:
         _fail(7, "git_diff_unreadable")
 
@@ -735,34 +1088,361 @@ def _verify_git_source(
             _verify_file_hash(root, record, exit_code=3)
 
 
-def _resolve_file(root: Path, relative: str, *, exit_code: int) -> Path:
+def _git_tree_for_revision(root: Path, revision: str) -> str:
+    result = _git_source_result(root, "rev-parse", f"{revision}^{{tree}}")
+    if result.returncode != 0:
+        _fail(3, "validation_revision_mismatch")
     try:
-        root_resolved = root.resolve(strict=True)
-        candidate = root.joinpath(*PurePosixPath(relative).parts)
-        candidate_resolved = candidate.resolve(strict=True)
-    except OSError:
-        _fail(exit_code, "declared_file_missing")
-    if not candidate_resolved.is_relative_to(root_resolved) or not candidate_resolved.is_file():
+        return result.stdout.decode("utf-8", "strict").strip()
+    except UnicodeDecodeError:
+        _fail(7, "git_evidence_unreadable")
+
+
+def _git_overlay_diff(root: Path, base: str, overlay: str) -> dict[str, str]:
+    result = _git_source_result(
+        root,
+        "diff",
+        "--no-renames",
+        "--name-status",
+        "-z",
+        base,
+        overlay,
+        "--",
+    )
+    if result.returncode != 0:
+        _fail(3, "validation_overlay_diff_mismatch")
+    fields = result.stdout.split(b"\0")
+    if fields and fields[-1] == b"":
+        fields.pop()
+    if len(fields) % 2:
+        _fail(7, "git_diff_unreadable")
+    status_names = {b"A": "added", b"M": "modified"}
+    records: dict[str, str] = {}
+    for index in range(0, len(fields), 2):
+        raw_status, raw_path = fields[index : index + 2]
+        if raw_status not in status_names:
+            _fail(3, "validation_overlay_diff_mismatch")
+        try:
+            path = raw_path.decode("utf-8", "strict")
+        except UnicodeDecodeError:
+            _fail(7, "git_diff_unreadable")
+        if path in records:
+            _fail(7, "git_diff_unreadable")
+        records[path] = status_names[raw_status]
+    return records
+
+
+def _git_blob(root: Path, revision: str, path: str) -> bytes | None:
+    result = _git_source_result(root, "show", f"{revision}:{path}")
+    if result.returncode != 0:
+        return None
+    return result.stdout
+
+
+def _snapshot_platform_python_sources(platform_root: Path) -> dict[str, bytes]:
+    paths = sorted(
+        path
+        for path in _discover_regular_files(platform_root, "ntv4")
+        if path.endswith(".py")
+    )
+    if "ntv4/__init__.py" not in paths:
+        _fail(3, "validation_adapter_package_missing")
+    return {
+        path: _read_confined_file(platform_root, path, exit_code=3).body
+        for path in paths
+    }
+
+
+def _verify_running_verifier(
+    platform_root: Path,
+    platform: Mapping[str, Any],
+    *,
+    require_overlay_binding: bool,
+) -> None:
+    overlay_records = {
+        record["path"]: record for record in platform["development_overlay"]["files"]
+    }
+    record = overlay_records.get(RUNNING_VERIFIER_PATH)
+    if record is None:
+        if require_overlay_binding:
+            _fail(3, "verifier_source_missing")
+        verified = _read_confined_file(
+            platform_root,
+            RUNNING_VERIFIER_PATH,
+            exit_code=3,
+        )
+    else:
+        verified = _verify_file_hash(platform_root, record, exit_code=3)
+    if not _RUNNING_VERIFIER_BODY or verified.body != _RUNNING_VERIFIER_BODY:
+        _fail(3, "verifier_source_mismatch")
+
+
+_ATTESTED_ADAPTER_RUNNER = """\
+import base64
+import json
+import sys
+
+platform_root, payload_path = sys.argv[1:]
+sys.path.insert(0, platform_root)
+with open(payload_path, encoding="utf-8") as payload_stream:
+    payload = json.load(payload_stream)
+target = payload["target"]
+source_files = {
+    path: base64.b64decode(body, validate=True)
+    for path, body in payload["source_files"].items()
+}
+from ntv4.validation.adapters import build_attested_adapter_registry
+
+registry = build_attested_adapter_registry(
+    target=target,
+    source_files=source_files,
+)
+registration = registry.resolve(target["adapter_id"])
+adapter = registry.create(
+    target["adapter_id"],
+    expected_source_lock=registration.source_lock,
+)
+adapter.validate_target_contract(target)
+"""
+
+
+def _execute_attested_adapter_contract(
+    platform_python_sources: Mapping[str, bytes],
+    target: Mapping[str, Any],
+    source_files: Mapping[str, bytes],
+) -> None:
+    payload = {
+        "source_files": {
+            path: base64.b64encode(body).decode("ascii")
+            for path, body in sorted(source_files.items())
+        },
+        "target": target,
+    }
+    try:
+        serialized_payload = json.dumps(
+            payload,
+            allow_nan=False,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+    except (TypeError, ValueError):
+        _fail(3, "validation_target_mismatch")
+    try:
+        with tempfile.TemporaryDirectory(prefix="ntv4-attested-adapter-") as temporary:
+            temporary_root = Path(temporary)
+            for relative, body in sorted(platform_python_sources.items()):
+                destination = temporary_root.joinpath(*PurePosixPath(relative).parts)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(body)
+            payload_path = temporary_root / "adapter-contract.json"
+            payload_path.write_bytes(serialized_payload)
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-c",
+                    _ATTESTED_ADAPTER_RUNNER,
+                    str(temporary_root),
+                    str(payload_path),
+                ],
+                cwd=temporary_root,
+                check=False,
+                capture_output=True,
+                timeout=30,
+            )
+    except (OSError, subprocess.TimeoutExpired):
+        _fail(7, "validation_adapter_execution_unavailable")
+    if result.returncode != 0:
+        _fail(3, "validation_target_mismatch")
+
+
+def _verify_validation_target(
+    platform_root: Path,
+    validation_strategy_root: Path,
+    target: dict[str, Any],
+    platform_python_sources: Mapping[str, bytes],
+) -> None:
+    if not validation_strategy_root.is_dir():
+        _fail(7, "validation_source_root_unavailable")
+    try:
+        actual_remote = _actual_remote(
+            _git_text(validation_strategy_root, "remote", "get-url", "origin")
+        )
+        actual_commit = _git_text(validation_strategy_root, "rev-parse", "HEAD")
+        actual_tree = _git_text(
+            validation_strategy_root,
+            "rev-parse",
+            "HEAD^{tree}",
+        )
+    except UnicodeDecodeError:
+        _fail(7, "git_evidence_unreadable")
+    if actual_remote != target["remote"]:
+        _fail(3, "validation_remote_mismatch")
+
+    base = target["behavior_base"]
+    overlay = target["observation_overlay"]
+    if _git_tree_for_revision(validation_strategy_root, base["commit"]) != base["tree"]:
+        _fail(3, "validation_base_tree_mismatch")
+    if (
+        _git_tree_for_revision(validation_strategy_root, overlay["commit"])
+        != overlay["tree"]
+    ):
+        _fail(3, "validation_overlay_tree_mismatch")
+    if actual_commit != overlay["commit"] or actual_tree != overlay["tree"]:
+        _fail(3, "validation_overlay_head_mismatch")
+    ancestry = _git_source_result(
+        validation_strategy_root,
+        "merge-base",
+        "--is-ancestor",
+        base["commit"],
+        overlay["commit"],
+    )
+    if ancestry.returncode != 0:
+        _fail(3, "validation_overlay_ancestry_mismatch")
+
+    changed_paths = _git_changed_paths(validation_strategy_root)
+    ignored_paths = _git_ignored_runtime_paths(validation_strategy_root, ["."])
+    if changed_paths or ignored_paths:
+        _fail(3, "validation_source_dirt")
+
+    actual_diff = _git_overlay_diff(
+        validation_strategy_root,
+        base["commit"],
+        overlay["commit"],
+    )
+    declared_diff = {
+        record["path"]: record["status"] for record in target["allowed_overlay_diff"]
+    }
+    if actual_diff != declared_diff:
+        _fail(3, "validation_overlay_diff_mismatch")
+    for record in target["allowed_overlay_diff"]:
+        path = record["path"]
+        overlay_blob = _git_blob(validation_strategy_root, overlay["commit"], path)
+        if (
+            overlay_blob is None
+            or hashlib.sha256(overlay_blob).hexdigest() != record["overlay_sha256"]
+        ):
+            _fail(3, "validation_overlay_blob_mismatch")
+        base_blob = _git_blob(validation_strategy_root, base["commit"], path)
+        if record["status"] == "added":
+            if base_blob is not None:
+                _fail(3, "validation_base_blob_mismatch")
+        elif (
+            base_blob is None
+            or hashlib.sha256(base_blob).hexdigest() != record["base_sha256"]
+        ):
+            _fail(3, "validation_base_blob_mismatch")
+
+    for record in target["adapter_files"]:
+        body = platform_python_sources.get(record["path"])
+        if body is None or hashlib.sha256(body).hexdigest() != record["sha256"]:
+            _fail(3, "file_hash_mismatch")
+    source_files: dict[str, bytes] = {}
+    for record in target["component_files"].values():
+        component = _verify_file_hash(
+            validation_strategy_root,
+            record,
+            exit_code=3,
+        )
+        source_files[record["path"]] = component.body
+
+    _execute_attested_adapter_contract(
+        platform_python_sources,
+        target,
+        source_files,
+    )
+
+
+def _read_confined_file(
+    root: Path,
+    relative: str,
+    *,
+    exit_code: int,
+) -> VerifiedFile:
+    """Read one regular file once through no-follow directory descriptors."""
+
+    parts = PurePosixPath(relative).parts
+    if (
+        not parts
+        or PurePosixPath(relative).is_absolute()
+        or any(part in {"", ".", ".."} for part in parts)
+    ):
         _fail(exit_code, "declared_path_escape")
-    return candidate
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
+    no_follow = getattr(os, "O_NOFOLLOW", None)
+    directory_flag = getattr(os, "O_DIRECTORY", None)
+    if no_follow is None or directory_flag is None:
+        _fail(7, "no_follow_unavailable")
+    common_flags = os.O_RDONLY | os.O_CLOEXEC | no_follow
+    opened: list[int] = []
     try:
-        with path.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-    except OSError:
+        current_fd = os.open(root, common_flags | directory_flag)
+        opened.append(current_fd)
+        for part in parts[:-1]:
+            current_fd = os.open(
+                part,
+                common_flags | directory_flag,
+                dir_fd=current_fd,
+            )
+            opened.append(current_fd)
+        file_fd = os.open(parts[-1], common_flags, dir_fd=current_fd)
+        opened.append(file_fd)
+        before = os.fstat(file_fd)
+        if not stat.S_ISREG(before.st_mode):
+            _fail(exit_code, "declared_path_escape")
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(file_fd, 1024 * 1024)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        after = os.fstat(file_fd)
+    except FileNotFoundError:
+        _fail(exit_code, "declared_file_missing")
+    except OSError as exc:
+        if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
+            _fail(exit_code, "declared_path_escape")
         _fail(7, "file_unreadable")
-    return digest.hexdigest()
+    finally:
+        for descriptor in reversed(opened):
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+    identity_before = (
+        before.st_dev,
+        before.st_ino,
+        before.st_size,
+        before.st_mtime_ns,
+        before.st_ctime_ns,
+    )
+    identity_after = (
+        after.st_dev,
+        after.st_ino,
+        after.st_size,
+        after.st_mtime_ns,
+        after.st_ctime_ns,
+    )
+    if identity_before != identity_after:
+        _fail(exit_code, "file_changed_during_read")
+    body = b"".join(chunks)
+    return VerifiedFile(
+        relative_path=relative,
+        body=body,
+        sha256=hashlib.sha256(body).hexdigest(),
+    )
 
 
-def _verify_file_hash(root: Path, record: dict[str, str], *, exit_code: int) -> Path:
-    path = _resolve_file(root, record["path"], exit_code=exit_code)
-    if path.is_symlink() or _sha256(path) != record["sha256"]:
+def _verify_file_hash(
+    root: Path,
+    record: dict[str, str],
+    *,
+    exit_code: int,
+) -> VerifiedFile:
+    verified = _read_confined_file(root, record["path"], exit_code=exit_code)
+    if verified.sha256 != record["sha256"]:
         _fail(exit_code, "file_hash_mismatch")
-    return path
+    return verified
 
 
 def _decode_register_code_cell(value: str) -> str | None:
@@ -787,7 +1467,9 @@ def _decode_register_code_cell(value: str) -> str | None:
     return "".join(decoded)
 
 
-def _parse_checked_register_rows(lines: list[str], table_index: int) -> list[dict[str, Any]]:
+def _parse_checked_register_rows(
+    lines: list[str], table_index: int
+) -> list[dict[str, Any]]:
     payload: list[dict[str, Any]] = []
     paths: list[str] = []
     for line in lines[table_index + 2 :]:
@@ -877,13 +1559,15 @@ def verify_checked_patch_register(
         _fail(4, "checked_register_delta_mismatch")
     register = _verify_file_hash(repository_root, patch_record, exit_code=4)
     try:
-        text = register.read_text(encoding="utf-8")
+        text = register.body.decode("utf-8")
     except UnicodeDecodeError:
         _fail(4, "checked_register_encoding")
-    except OSError:
-        _fail(7, "checked_register_unavailable")
     lines = text.splitlines()
-    if not lines or lines[0] != "# Nautilus Core Patch Register" or not text.endswith("\n"):
+    if (
+        not lines
+        or lines[0] != "# Nautilus Core Patch Register"
+        or not text.endswith("\n")
+    ):
         _fail(4, "checked_register_header_mismatch")
     if lines.count(PATCH_REGISTER_TABLE_HEADER) != 1:
         _fail(4, "checked_register_table_mismatch")
@@ -927,7 +1611,10 @@ def verify_checked_patch_register(
 
 
 def _verify_selected_strategy(strategy_root: Path, selected: dict[str, Any]) -> None:
-    if selected["strategy_id"] != SELECTED_STRATEGY_ID or selected["variant"] != SELECTED_VARIANT:
+    if (
+        selected["strategy_id"] != SELECTED_STRATEGY_ID
+        or selected["variant"] != SELECTED_VARIANT
+    ):
         _fail(3, "selected_variant_mismatch")
     executable = selected["executable"]
     config = selected["config"]
@@ -940,18 +1627,20 @@ def _verify_selected_strategy(strategy_root: Path, selected: dict[str, Any]) -> 
         or config["declared_config_path"] != SELECTED_DECLARED_CONFIG
     ):
         _fail(3, "selected_binding_mismatch")
-    executable_path = _verify_file_hash(strategy_root, executable, exit_code=3)
-    config_path = _verify_file_hash(strategy_root, config, exit_code=3)
+    executable_source = _verify_file_hash(strategy_root, executable, exit_code=3)
+    config_source = _verify_file_hash(strategy_root, config, exit_code=3)
     try:
-        tree = ast.parse(executable_path.read_text(encoding="utf-8"))
-        class_names = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
-    except (OSError, UnicodeDecodeError, SyntaxError):
+        tree = ast.parse(executable_source.body.decode("utf-8"))
+        class_names = {
+            node.name for node in tree.body if isinstance(node, ast.ClassDef)
+        }
+    except (UnicodeDecodeError, SyntaxError):
         _fail(3, "selected_executable_unreadable")
     if {SELECTED_EXECUTABLE_CLASS, SELECTED_CONFIG_CLASS} - class_names:
         _fail(3, "selected_class_missing")
     try:
-        config_data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        config_data = yaml.safe_load(config_source.body.decode("utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError):
         _fail(3, "selected_config_unreadable")
     if not isinstance(config_data, dict):
         _fail(3, "selected_config_unreadable")
@@ -1007,32 +1696,38 @@ def _verify_core(
     audit_script = _verify_file_hash(platform_root, core["audit_script"], exit_code=4)
     register = _verify_file_hash(platform_root, core["patch_register"], exit_code=4)
     try:
-        result = subprocess.run(
-            [
-                sys.executable,
-                str(audit_script),
-                "--check",
-                "--pristine-root",
-                str(pristine_root),
-                "--fork-root",
-                str(platform_root / "nautilus_core"),
-                "--register",
-                str(register),
-                "--upstream-remote",
-                core["upstream"]["remote"],
-                "--upstream-tag",
-                core["upstream"]["tag"],
-                "--upstream-commit",
-                core["upstream"]["commit"],
-                "--upstream-tree",
-                core["upstream"]["tree"],
-            ],
-            cwd=platform_root,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
+        with tempfile.TemporaryDirectory(prefix="ntv4-patch-audit-") as temporary:
+            temporary_root = Path(temporary)
+            audit_path = temporary_root / "audit.py"
+            register_path = temporary_root / "PATCH_REGISTER.md"
+            audit_path.write_bytes(audit_script.body)
+            register_path.write_bytes(register.body)
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(audit_path),
+                    "--check",
+                    "--pristine-root",
+                    str(pristine_root),
+                    "--fork-root",
+                    str(platform_root / "nautilus_core"),
+                    "--register",
+                    str(register_path),
+                    "--upstream-remote",
+                    core["upstream"]["remote"],
+                    "--upstream-tag",
+                    core["upstream"]["tag"],
+                    "--upstream-commit",
+                    core["upstream"]["commit"],
+                    "--upstream-tree",
+                    core["upstream"]["tree"],
+                ],
+                cwd=platform_root,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
     except (OSError, subprocess.TimeoutExpired):
         _fail(7, "patch_audit_unavailable")
     if result.returncode == 7:
@@ -1061,15 +1756,16 @@ def _discover_lockfiles(root: Path) -> set[str]:
 
 
 def _discover_migration_files(root: Path, migration_root: str) -> set[str]:
-    base = _resolve_file(root, f"{migration_root}/alembic.ini", exit_code=5).parent
-    result = {f"{migration_root}/alembic.ini"}
-    try:
-        for candidate in base.rglob("*.py"):
-            if candidate.is_file() and "__pycache__" not in candidate.parts:
-                result.add(candidate.relative_to(root).as_posix())
-    except OSError:
-        _fail(7, "migration_inventory_unavailable")
-    return result
+    files = _discover_regular_files(root, migration_root)
+    alembic_ini = f"{migration_root}/alembic.ini"
+    if alembic_ini not in files:
+        _fail(5, "migration_inventory_mismatch")
+    return {
+        relative
+        for relative in files
+        if relative == alembic_ini
+        or (relative.endswith(".py") and "/__pycache__/" not in relative)
+    }
 
 
 def _discover_regular_files(root: Path, relative_root: str) -> set[str]:
@@ -1119,8 +1815,8 @@ def _discover_regular_files(root: Path, relative_root: str) -> set[str]:
 
 
 def _migration_head(
-    root: Path,
     paths: Iterable[str],
+    sources: Mapping[str, bytes],
     *,
     required_revision: str | None = None,
 ) -> str:
@@ -1128,16 +1824,18 @@ def _migration_head(
     for relative in paths:
         if "/versions/" not in relative or not relative.endswith(".py"):
             continue
-        path = _resolve_file(root, relative, exit_code=5)
         try:
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, SyntaxError):
+            tree = ast.parse(sources[relative].decode("utf-8"))
+        except (KeyError, UnicodeDecodeError, SyntaxError):
             _fail(5, "migration_parse")
         values: dict[str, Any] = {}
         for node in tree.body:
             if isinstance(node, ast.Assign) and len(node.targets) == 1:
                 target = node.targets[0]
-                if isinstance(target, ast.Name) and target.id in {"revision", "down_revision"}:
+                if isinstance(target, ast.Name) and target.id in {
+                    "revision",
+                    "down_revision",
+                }:
                     try:
                         values[target.id] = ast.literal_eval(node.value)
                     except (ValueError, TypeError, SyntaxError):
@@ -1196,12 +1894,18 @@ def _verify_materials(platform_root: Path, materials: dict[str, Any]) -> None:
     actual_migrations = _discover_migration_files(platform_root, migrations["root"])
     if expected_migrations != actual_migrations:
         _fail(5, "migration_inventory_mismatch")
-    for record in migrations["files"]:
-        _verify_file_hash(platform_root, record, exit_code=5)
+    migration_sources = {
+        record["path"]: _verify_file_hash(
+            platform_root,
+            record,
+            exit_code=5,
+        ).body
+        for record in migrations["files"]
+    }
     if (
         _migration_head(
-            platform_root,
             actual_migrations,
+            migration_sources,
             required_revision=compatibility["baseline_revision"],
         )
         != migrations["head"]
@@ -1227,7 +1931,9 @@ def _is_configured_identity(value: str) -> bool:
         value not in {"not_configured", "unavailable"}
         and value == value.strip()
         and 3 <= len(value) <= 512
-        and all(character.isprintable() and not character.isspace() for character in value)
+        and all(
+            character.isprintable() and not character.isspace() for character in value
+        )
     )
 
 
@@ -1283,6 +1989,14 @@ def _verify_image_and_trust(lock: dict[str, Any]) -> tuple[bool, str]:
         _fail(6, "release_eligibility_invalid")
     if eligibility["blocking_reasons"]:
         _fail(6, "release_blockers_mismatch")
+    if any(
+        parity["required"] and parity["status"] != "reviewed_complete"
+        for parity in (
+            target["real_engine_parity"]
+            for target in lock["validation_targets"].values()
+        )
+    ):
+        _fail(6, "required_real_engine_parity_incomplete")
     overlay = lock["sources"]["platform"]["development_overlay"]
     if overlay["files"] or overlay["self_lock_path"] is not None:
         _fail(6, "release_source_overlay_declared")
@@ -1300,9 +2014,8 @@ def _verify_image_and_trust(lock: dict[str, Any]) -> tuple[bool, str]:
 
     manifest_signer = trust["manifest_signer"]
     signer_identity = manifest_signer["identity"]
-    if (
-        manifest_signer["state"] != "configured"
-        or not _is_configured_identity(signer_identity)
+    if manifest_signer["state"] != "configured" or not _is_configured_identity(
+        signer_identity
     ):
         _fail(6, "manifest_signer_unverified")
 
@@ -1371,6 +2084,11 @@ def verify_checked_repository_artifacts(
         core["audit_script"],
         core["patch_register"],
         *lock["materials"]["configurations"],
+        *(
+            record
+            for target in lock["validation_targets"].values()
+            for record in target["adapter_files"]
+        ),
     ]
     for record in required_overlay_bindings:
         if overlay_records.get(record["path"]) != {
@@ -1381,6 +2099,11 @@ def verify_checked_repository_artifacts(
 
     for record in overlay["files"]:
         _verify_file_hash(repository_root, record, exit_code=3)
+    _verify_running_verifier(
+        repository_root,
+        lock["sources"]["platform"],
+        require_overlay_binding=(lock["eligibility"]["declared"] == "development_only"),
+    )
     _verify_file_hash(
         repository_root,
         {"path": CHECKED_PLAN_PATH, "sha256": lock["metadata"]["plan_sha256"]},
@@ -1395,6 +2118,7 @@ def verify_checked_repository_artifacts(
         patch_delta_sha256=patch_summary.delta_sha256,
         patch_counts=patch_summary.counts,
         patch_total=patch_summary.total,
+        validation_target_count=len(lock["validation_targets"]),
     )
 
 
@@ -1402,6 +2126,7 @@ def verify(
     lock_path: Path,
     platform_root: Path,
     strategy_root: Path,
+    validation_strategy_root: Path,
     pristine_root: Path,
 ) -> tuple[str, bool, str]:
     lock, canonical_digest = load_checked_yaml(lock_path)
@@ -1414,8 +2139,21 @@ def verify(
         platform,
         allow_declared_overlay=lock["eligibility"]["declared"] == "development_only",
     )
+    _verify_running_verifier(
+        platform_root,
+        platform,
+        require_overlay_binding=(lock["eligibility"]["declared"] == "development_only"),
+    )
+    platform_python_sources = _snapshot_platform_python_sources(platform_root)
     _verify_git_source(strategy_root, strategy)
     _verify_selected_strategy(strategy_root, lock["selected_strategy"])
+    for target in lock["validation_targets"].values():
+        _verify_validation_target(
+            platform_root,
+            validation_strategy_root,
+            target,
+            platform_python_sources,
+        )
     _verify_core(platform_root, pristine_root, lock["nautilus_core"])
     _verify_materials(platform_root, lock["materials"])
     release_eligible, image_state = _verify_image_and_trust(lock)
@@ -1448,6 +2186,13 @@ def _parser() -> argparse.ArgumentParser:
             "upstream-nautilus-v1.224.0",
         ),
     )
+    parser.add_argument(
+        "--validation-strategy-root",
+        type=Path,
+        default=Path(
+            "/home/neelesh/Nautilus_Strategies/.worktrees/nt-v4-m2b1-observer",
+        ),
+    )
     parser.add_argument("--require-release", action="store_true")
     return parser
 
@@ -1459,6 +2204,7 @@ def main(argv: list[str] | None = None) -> int:
             arguments.lock,
             arguments.platform_root,
             arguments.strategy_root,
+            arguments.validation_strategy_root,
             arguments.pristine_root,
         )
     except CheckFailure as failure:

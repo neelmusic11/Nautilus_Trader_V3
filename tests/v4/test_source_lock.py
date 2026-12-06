@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import importlib.util
+import json
 import re
 import subprocess
 import sys
@@ -24,6 +25,61 @@ RELEASE_SIGNER = (
     ".github/workflows/release.yml@refs/heads/main"
 )
 
+VALIDATION_ACTOR_SOURCE = """from strategies.shared.order_sizing import QuantitySizingAudit, quantize_qty_to_step
+
+class Newstrategy4dcaCTL_NTStrategy:
+    def on_bar(self, bar):
+        if self._bars_processed < WARMUP_BARS:
+            return
+        sym = "PAIR"
+        self._emit_entry_observation(observation, sym, "global_warmup", "PASS", {})
+        if not self._has_open_position(sym):
+            self._emit_entry_observation(observation, sym, "position_available", "PASS", {})
+            if self._get_open_count() < self._cfg.max_open_trades:
+                self._emit_entry_observation(observation, sym, "capacity", "PASS", {})
+                self._check_entry(sym)
+
+    def _check_entry(self, sym):
+        if self._cfg.g1_enabled and not self._btc_g1_bull:
+            return
+        if self._cfg.g9_enabled:
+            vol_buf = self._volume_buffers.get(sym)
+            close_buf = self._close_buffers.get(sym)
+        sigs = compute_entry_signals(ind5m, ind1h, PARAMS)
+        if tag == "clucha_signal" and not self._btc_ema200_bull:
+            return
+        if tag == "nfix29" and not self._btc_ema200_slope_pos:
+            return
+        recent_notional = (
+            ind5m["close"][-LIQUIDITY_LOOKBACK_BARS:]
+            * ind5m["volume"][-LIQUIDITY_LOOKBACK_BARS:]
+        )
+
+    def _open_position(self, sym):
+        if not self._recovery_complete:
+            return
+        sizing_audit = QuantitySizingAudit()
+        qty = quantize_qty_to_step(
+            raw_quantity,
+            instrument,
+            price=price,
+            audit=sizing_audit,
+        )
+        self._emit_quantity_sizing_observation(
+            observation,
+            sym,
+            raw_quantity=raw_quantity,
+            quantized_quantity=qty,
+            audit=sizing_audit,
+        )
+        for component_id in (
+            "precision",
+            "minimum_quantity",
+            "minimum_notional",
+        ):
+            pass
+"""
+
 
 def _write(root: Path, relative: str, content: str) -> Path:
     path = root / relative
@@ -32,8 +88,26 @@ def _write(root: Path, relative: str, content: str) -> Path:
     return path
 
 
+def _write_bytes(root: Path, relative: str, content: bytes) -> Path:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    return path
+
+
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _canonical_sha256(value: object) -> str:
+    payload = json.dumps(
+        value,
+        allow_nan=False,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 
 
 def _git(root: Path, *arguments: str) -> str:
@@ -77,6 +151,7 @@ def _canonical_write(path: Path, data: dict) -> None:
 class FleetFixture:
     platform: Path
     strategy: Path
+    validation_strategy: Path
     pristine: Path
     lock: Path
     data: dict
@@ -86,15 +161,19 @@ class FleetFixture:
 def fleet_fixture(tmp_path: Path) -> FleetFixture:
     platform = tmp_path / "platform"
     strategy = tmp_path / "strategy"
+    validation_strategy = tmp_path / "validation-strategy"
     pristine = tmp_path / "pristine"
     platform.mkdir()
     strategy.mkdir()
+    validation_strategy.mkdir()
     pristine.mkdir()
 
     _write(platform, ".gitignore", "**/__pycache__/\n*.ignored\n")
     _write(platform, "deploy/v4/compose.dev.yml", "services: {}\n")
     _write(platform, "deploy/v4/env/validation.env", "NT_V4_MODE=validation\n")
-    _write(platform, "runner/fixture.lock", "fixture==1.0 --hash=sha256:" + "b" * 64 + "\n")
+    _write(
+        platform, "runner/fixture.lock", "fixture==1.0 --hash=sha256:" + "b" * 64 + "\n"
+    )
     _write(platform, "runner/runtime.py", "VALUE = 1\n")
     _write(platform, "nautilus_core/runtime.py", "VALUE = 1\n")
     _write(platform, "alembic/alembic.ini", "[alembic]\nscript_location = alembic\n")
@@ -110,7 +189,9 @@ def fleet_fixture(tmp_path: Path) -> FleetFixture:
         'revision = "018_epoch_owned_progress"\ndown_revision = "001_baseline"\n',
     )
     _write(platform, "postgres/init/00_fixture.sql", "CREATE TABLE fixture (id int);\n")
-    _write(platform, "postgres/init/01_grants.sql", "GRANT SELECT ON fixture TO public;\n")
+    _write(
+        platform, "postgres/init/01_grants.sql", "GRANT SELECT ON fixture TO public;\n"
+    )
     platform_remote = "https://github.com/example/platform-fixture"
     platform_commit, platform_tree = _commit_repo(platform, platform_remote)
 
@@ -120,7 +201,9 @@ def fleet_fixture(tmp_path: Path) -> FleetFixture:
         "class VisionDonchianV1C_NTConfig: pass\n"
         "class VisionDonchianV1C_NTStrategy: pass\n",
     )
-    config_path = strategy / "strategies/S1/S1_VisionDonchian_Binance/s1_vd_nt_config.yaml"
+    config_path = (
+        strategy / "strategies/S1/S1_VisionDonchian_Binance/s1_vd_nt_config.yaml"
+    )
     _canonical_write(
         config_path,
         {
@@ -133,6 +216,126 @@ def fleet_fixture(tmp_path: Path) -> FleetFixture:
     strategy_remote = "https://github.com/example/strategy-fixture"
     strategy_commit, strategy_tree = _commit_repo(strategy, strategy_remote)
 
+    validation_actor_relative = (
+        "strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py"
+    )
+    validation_config_relative = (
+        "strategies/S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml"
+    )
+    validation_actor = _write(
+        validation_strategy,
+        validation_actor_relative,
+        VALIDATION_ACTOR_SOURCE,
+    )
+    validation_config = validation_strategy / validation_config_relative
+    _canonical_write(
+        validation_config,
+        {
+            "strategy": {
+                "fee": 0.001,
+                "g1_enabled": False,
+                "g9_enabled": True,
+                "initial_equity": 400.0,
+                "max_open_trades": 15,
+                "timeframe": "5m",
+                "universe": ["BTC", "ETH"],
+                "venue": "binance",
+            },
+        },
+    )
+    validation_component_paths = {
+        "catalog_utils": "strategies/shared/catalog_utils.py",
+        "core_config": "strategies/S11/S11_ns4dca_Binance/core/config.py",
+        "indicators": "strategies/S11/S11_ns4dca_Binance/core/indicators.py",
+        "signals": "strategies/S11/S11_ns4dca_Binance/core/signals.py",
+        "strategy_actor": validation_actor_relative,
+        "strategy_config": validation_config_relative,
+        "order_sizing": "strategies/shared/order_sizing.py",
+        "order_sizing_tests": "tests/test_order_sizing.py",
+        "validation_observer": "strategies/shared/validation_observer.py",
+        "validation_observer_tests": "tests/test_s11_validation_observer.py",
+    }
+    _write(
+        validation_strategy,
+        validation_component_paths["core_config"],
+        "PARAMS = {}\n",
+    )
+    _write(
+        validation_strategy,
+        validation_component_paths["indicators"],
+        "def compute_all_5m(): pass\ndef compute_all_1h(): pass\n",
+    )
+    _write(
+        validation_strategy,
+        validation_component_paths["signals"],
+        "def compute_entry_signals(): pass\n",
+    )
+    _write(
+        validation_strategy,
+        validation_component_paths["catalog_utils"],
+        "def fixture(): pass\n",
+    )
+    validation_order_sizing = _write(
+        validation_strategy,
+        validation_component_paths["order_sizing"],
+        "def quantize_qty_to_step(qty_raw, instrument, price=None):\n"
+        "    return instrument.make_qty(qty_raw)\n",
+    )
+    validation_order_sizing_tests = _write(
+        validation_strategy,
+        validation_component_paths["order_sizing_tests"],
+        "def test_quantity_sizing_fixture():\n    pass\n",
+    )
+    validation_remote = "https://github.com/example/validation-strategy-fixture"
+    validation_base_commit, validation_base_tree = _commit_repo(
+        validation_strategy,
+        validation_remote,
+    )
+    validation_actor_base_sha256 = _sha256(validation_actor)
+    validation_order_sizing_base_sha256 = _sha256(validation_order_sizing)
+    validation_order_sizing_tests_base_sha256 = _sha256(validation_order_sizing_tests)
+    validation_actor.write_text(
+        VALIDATION_ACTOR_SOURCE.replace(
+            "class Newstrategy4dcaCTL_NTStrategy:\n",
+            "class Newstrategy4dcaCTL_NTStrategy:\n    observer_enabled = True\n",
+        ),
+        encoding="utf-8",
+    )
+    validation_order_sizing.write_text(
+        "class QuantitySizingAudit:\n    pass\n\n"
+        "def quantize_qty_to_step(qty_raw, instrument, price=None, *, audit=None):\n"
+        "    return instrument.make_qty(qty_raw)\n",
+        encoding="utf-8",
+    )
+    validation_order_sizing_tests.write_text(
+        "def test_quantity_sizing_fixture():\n    assert True\n",
+        encoding="utf-8",
+    )
+    validation_observer = _write(
+        validation_strategy,
+        validation_component_paths["validation_observer"],
+        "class ValidationObserverSession:\n    pass\n",
+    )
+    validation_observer_tests = _write(
+        validation_strategy,
+        validation_component_paths["validation_observer_tests"],
+        "def test_fixture():\n    pass\n",
+    )
+    _git(validation_strategy, "add", "-A")
+    _git(
+        validation_strategy,
+        "commit",
+        "-q",
+        "-m",
+        "fixture observation overlay",
+    )
+    validation_overlay_commit = _git(validation_strategy, "rev-parse", "HEAD")
+    validation_overlay_tree = _git(
+        validation_strategy,
+        "rev-parse",
+        "HEAD^{tree}",
+    )
+
     _write(pristine, "README.md", "fixture upstream\n")
     pristine_remote = "https://github.com/example/nautilus-fixture"
     upstream_tag = "v1.224.0-fixture"
@@ -142,12 +345,216 @@ def fleet_fixture(tmp_path: Path) -> FleetFixture:
         tag=upstream_tag,
     )
 
+    adapter_paths = (
+        "ntv4/validation/adapters/__init__.py",
+        "ntv4/validation/adapters/s11_ns4dca.py",
+        "ntv4/validation/adapters/synthetic.py",
+        "ntv4/validation/registry.py",
+    )
+    platform_python_paths = sorted(
+        path.relative_to(REPO).as_posix() for path in (REPO / "ntv4").rglob("*.py")
+    )
+    platform_python_files = [
+        _write_bytes(platform, relative, (REPO / relative).read_bytes())
+        for relative in platform_python_paths
+    ]
+    adapter_files = [platform / relative for relative in adapter_paths]
+    verifier_script = _write_bytes(
+        platform,
+        "scripts/verify-v4-source-lock.py",
+        SCRIPT.read_bytes(),
+    )
     audit_script = _write(
         platform,
         "scripts/audit-nautilus-patches.py",
         f'print("PATCH_AUDIT_OK modified=0 fork_only=0 upstream_only_pruned=0 total=0 delta_sha256={DELTA_SHA256}")\n',
     )
     register = _write(platform, "nautilus_core/PATCH_REGISTER.md", "fixture register\n")
+
+    instrument_keys = ["BTC/USDT", "ETH/USDT"]
+    simulation_requirements = {
+        "account": {
+            "account_type": "CASH",
+            "allow_cash_borrowing": False,
+            "base_currency": "USDT",
+            "frozen_account": False,
+            "leverage": "1",
+            "oms_type": "NETTING",
+            "starting_balance": "400",
+            "venue": "BINANCE",
+        },
+        "data_requirements_id": "e" * 64,
+        "engine": {
+            "adaptive_high_low_ordering": False,
+            "bar_execution": True,
+            "honor_reduce_only": True,
+            "internal_message_queue": True,
+            "liquidity_consumption": False,
+            "queue_position": False,
+            "routing": False,
+            "trade_execution": False,
+            "use_position_ids": True,
+            "use_random_ids": False,
+        },
+        "fee_model": {
+            "maker_fee": "0.001",
+            "model_id": "maker_taker",
+            "taker_fee": "0.001",
+        },
+        "fill_model": {
+            "price_protection": False,
+            "probability_fill_on_limit": "1",
+            "probability_slippage": "0",
+            "random_seed": 0,
+            "use_market_order_acks": False,
+        },
+        "input_order": [
+            {"priority": index, "stream_id": stream_id}
+            for index, stream_id in enumerate(
+                (
+                    "btc_usdt_1h",
+                    "eth_usdt_1h",
+                    "btc_usdt_5m",
+                    "eth_usdt_5m",
+                )
+            )
+        ],
+        "latency": {
+            "base_ns": "0",
+            "cancel_ns": "0",
+            "insert_ns": "0",
+            "update_ns": "0",
+        },
+        "random_seed": 0,
+        "schema_version": "nt-v4-simulation-requirements/v1",
+        "strategy_adapter_id": "s11_ns4dca/v1",
+    }
+    contract_digests = {
+        name: hashlib.sha256(name.encode("ascii")).hexdigest()
+        for name in (
+            "data_requirements_sha256",
+            "entry_gate_descriptor_sha256",
+            "indicator_descriptor_sha256",
+            "observation_contract_sha256",
+            "signal_descriptor_sha256",
+        )
+    }
+    contract_digests["simulation_requirements_sha256"] = _canonical_sha256(
+        simulation_requirements
+    )
+    component_files = {
+        role: {
+            "path": relative,
+            "sha256": _sha256(validation_strategy / relative),
+        }
+        for role, relative in validation_component_paths.items()
+    }
+    allowed_overlay_diff = sorted(
+        [
+            {
+                "base_sha256": validation_actor_base_sha256,
+                "overlay_sha256": _sha256(validation_actor),
+                "path": validation_actor_relative,
+                "status": "modified",
+            },
+            {
+                "base_sha256": validation_order_sizing_base_sha256,
+                "overlay_sha256": _sha256(validation_order_sizing),
+                "path": validation_component_paths["order_sizing"],
+                "status": "modified",
+            },
+            {
+                "base_sha256": None,
+                "overlay_sha256": _sha256(validation_observer),
+                "path": validation_component_paths["validation_observer"],
+                "status": "added",
+            },
+            {
+                "base_sha256": validation_order_sizing_tests_base_sha256,
+                "overlay_sha256": _sha256(validation_order_sizing_tests),
+                "path": validation_component_paths["order_sizing_tests"],
+                "status": "modified",
+            },
+            {
+                "base_sha256": None,
+                "overlay_sha256": _sha256(validation_observer_tests),
+                "path": validation_component_paths["validation_observer_tests"],
+                "status": "added",
+            },
+        ],
+        key=lambda record: record["path"],
+    )
+    validation_target = {
+        "adapter_files": [
+            {"path": path.relative_to(platform).as_posix(), "sha256": _sha256(path)}
+            for path in adapter_files
+        ],
+        "adapter_id": "s11_ns4dca/v1",
+        "allowed_overlay_diff": allowed_overlay_diff,
+        "behavior_base": {
+            "commit": validation_base_commit,
+            "tree": validation_base_tree,
+        },
+        "common_requirements": {
+            "cutoff_alignment_ns": "300000000000",
+            "market_type": "spot",
+            "provider_adapter_id": "binance_spot_public/v1",
+            "provider_capability_id": "binance-spot-public/v1",
+            "schema_version": "nt-v4-validation-data-requirements/v1",
+            "stream_count": 2 * len(instrument_keys),
+            "venue": "BINANCE",
+        },
+        "component_files": component_files,
+        "config_binding": {
+            "fee": "0.001",
+            "g1_enabled": False,
+            "g9_enabled": True,
+            "initial_equity": "400",
+            "max_open_trades": 15,
+        },
+        "contract_digests": contract_digests,
+        "observation_overlay": {
+            "commit": validation_overlay_commit,
+            "tree": validation_overlay_tree,
+        },
+        "ordered_universe": {
+            "derived_count": len(instrument_keys),
+            "instrument_keys": instrument_keys,
+            "reference_instrument_keys": ["BTC/USDT"],
+            "sha256": _canonical_sha256(instrument_keys),
+        },
+        "payload_schema_versions": [
+            "s11-entry-decision/v1",
+            "s11-feature-output/v1",
+            "s11-gate-outcome/v1",
+            "s11-signal-output/v1",
+        ],
+        "real_engine_parity": {
+            "owner_task": "V4-2B.1-Task-9",
+            "required": True,
+            "status": "pending",
+        },
+        "remote": validation_remote,
+        "simulation_requirements": simulation_requirements,
+        "source_binding_id": "fixture-s11-overlay/v1",
+    }
+    from ntv4.validation.adapters.s11_ns4dca import S11Ns4dcaAdapter
+
+    source_files = {
+        record["path"]: (validation_strategy / record["path"]).read_bytes()
+        for record in component_files.values()
+    }
+    validation_adapter = S11Ns4dcaAdapter.from_source_files(
+        validation_target,
+        source_files,
+    )
+    validation_target["contract_digests"] = validation_adapter.contract_digests()
+    validation_target["payload_schema_versions"] = list(
+        validation_adapter.payload_schema_versions()
+    )
+    validation_target["simulation_requirements"] = (
+        validation_adapter.simulation_lock_binding()
+    )
 
     migration_paths = [
         "alembic/alembic.ini",
@@ -186,10 +593,16 @@ def fleet_fixture(tmp_path: Path) -> FleetFixture:
         "materials": {
             "configurations": [
                 {"path": path, "sha256": _sha256(platform / path)}
-                for path in ["deploy/v4/compose.dev.yml", "deploy/v4/env/validation.env"]
+                for path in [
+                    "deploy/v4/compose.dev.yml",
+                    "deploy/v4/env/validation.env",
+                ]
             ],
             "lockfiles": [
-                {"path": "runner/fixture.lock", "sha256": _sha256(platform / "runner/fixture.lock")}
+                {
+                    "path": "runner/fixture.lock",
+                    "sha256": _sha256(platform / "runner/fixture.lock"),
+                }
             ],
             "migrations": {
                 "compatibility": {
@@ -201,7 +614,8 @@ def fleet_fixture(tmp_path: Path) -> FleetFixture:
                     "validated_path": "existing_v3_fresh_init",
                 },
                 "files": [
-                    {"path": path, "sha256": _sha256(platform / path)} for path in migration_paths
+                    {"path": path, "sha256": _sha256(platform / path)}
+                    for path in migration_paths
                 ],
                 "head": "018_epoch_owned_progress",
                 "root": "alembic",
@@ -257,16 +671,26 @@ def fleet_fixture(tmp_path: Path) -> FleetFixture:
             "platform": {
                 "commit": platform_commit,
                 "development_overlay": {
-                    "files": [
-                        {
-                            "path": "nautilus_core/PATCH_REGISTER.md",
-                            "sha256": _sha256(register),
-                        },
-                        {
-                            "path": "scripts/audit-nautilus-patches.py",
-                            "sha256": _sha256(audit_script),
-                        },
-                    ],
+                    "files": sorted(
+                        [
+                            {
+                                "path": "nautilus_core/PATCH_REGISTER.md",
+                                "sha256": _sha256(register),
+                            },
+                            *[
+                                {
+                                    "path": path.relative_to(platform).as_posix(),
+                                    "sha256": _sha256(path),
+                                }
+                                for path in [*platform_python_files, verifier_script]
+                            ],
+                            {
+                                "path": "scripts/audit-nautilus-patches.py",
+                                "sha256": _sha256(audit_script),
+                            },
+                        ],
+                        key=lambda record: record["path"],
+                    ),
                     "self_lock_path": "config/v4/fleet.lock.yaml",
                 },
                 "remote": platform_remote,
@@ -298,14 +722,31 @@ def fleet_fixture(tmp_path: Path) -> FleetFixture:
                 "required_reviewer": "not_configured",
                 "state": "not_configured",
             },
-            "manifest_signer": {"identity": "not_configured", "state": "not_configured"},
-            "oci_attestation_roots": {"state": "not_configured", "trusted_identities": []},
-            "protected_refs": {"ruleset_evidence": "unavailable", "state": "unverified"},
+            "manifest_signer": {
+                "identity": "not_configured",
+                "state": "not_configured",
+            },
+            "oci_attestation_roots": {
+                "state": "not_configured",
+                "trusted_identities": [],
+            },
+            "protected_refs": {
+                "ruleset_evidence": "unavailable",
+                "state": "unverified",
+            },
         },
+        "validation_targets": {"s11_ns4dca": validation_target},
     }
     lock = platform / "config/v4/fleet.lock.yaml"
     _canonical_write(lock, data)
-    return FleetFixture(platform, strategy, pristine, lock, data)
+    return FleetFixture(
+        platform,
+        strategy,
+        validation_strategy,
+        pristine,
+        lock,
+        data,
+    )
 
 
 def _run_check(
@@ -325,12 +766,16 @@ def _run_check(
         str(fixture.platform),
         "--strategy-root",
         str(strategy_root or fixture.strategy),
+        "--validation-strategy-root",
+        str(fixture.validation_strategy),
         "--pristine-root",
         str(fixture.pristine),
     ]
     if require_release:
         command.append("--require-release")
-    return subprocess.run(command, cwd=REPO, check=False, capture_output=True, text=True)
+    return subprocess.run(
+        command, cwd=REPO, check=False, capture_output=True, text=True
+    )
 
 
 def _write_mutated_lock(tmp_path: Path, data: dict) -> Path:
@@ -344,8 +789,33 @@ def _repin_platform_source(data: dict, platform: Path) -> None:
     data["sources"]["platform"]["tree"] = _git(platform, "rev-parse", "HEAD^{tree}")
 
 
+def _repin_declared_platform_file(
+    fixture: FleetFixture,
+    relative: str,
+    body: bytes,
+) -> None:
+    path = _write_bytes(fixture.platform, relative, body)
+    sha256 = _sha256(path)
+    overlay_records = fixture.data["sources"]["platform"]["development_overlay"][
+        "files"
+    ]
+    overlay_record = next(
+        record for record in overlay_records if record["path"] == relative
+    )
+    overlay_record["sha256"] = sha256
+    for target in fixture.data["validation_targets"].values():
+        for record in target["adapter_files"]:
+            if record["path"] == relative:
+                record["sha256"] = sha256
+    _canonical_write(fixture.lock, fixture.data)
+
+
 def _make_release_eligible(data: dict) -> None:
     data["eligibility"] = {"blocking_reasons": [], "declared": "release_eligible"}
+    for target in data["validation_targets"].values():
+        parity = target["real_engine_parity"]
+        if parity["required"]:
+            parity["status"] = "reviewed_complete"
     data["images"][0] = {
         "attestation": {
             "predicate_type": "https://slsa.dev/provenance/v1",
@@ -415,6 +885,7 @@ def test_checked_repository_artifact_contract_is_ci_portable() -> None:
         "upstream-only/pruned": 93,
     }
     assert summary.patch_total == 133
+    assert summary.validation_target_count == 1
 
 
 def test_hermetic_development_check_passes_and_reports_release_ineligible(
@@ -425,6 +896,242 @@ def test_hermetic_development_check_passes_and_reports_release_ineligible(
     assert "DEVELOPMENT_CHECK_OK" in result.stdout
     assert "release_eligible=false" in result.stdout
     assert "images=not_built" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "attested_body",
+    [
+        b"# intentionally non-importable S11 adapter fixture\n",
+        (
+            b"class S11Ns4dcaAdapter:\n"
+            b"    @classmethod\n"
+            b"    def from_source_files(cls, target, source_files):\n"
+            b"        raise ValueError('attested behavior executed')\n"
+        ),
+    ],
+)
+def test_full_verifier_executes_attested_platform_adapter_bytes(
+    fleet_fixture: FleetFixture,
+    attested_body: bytes,
+) -> None:
+    _repin_declared_platform_file(
+        fleet_fixture,
+        "ntv4/validation/adapters/s11_ns4dca.py",
+        attested_body,
+    )
+
+    result = _run_check(fleet_fixture)
+
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "reason=validation_target_mismatch" in result.stdout
+
+
+def test_full_verifier_refuses_a_different_attested_verifier_body(
+    fleet_fixture: FleetFixture,
+) -> None:
+    _repin_declared_platform_file(
+        fleet_fixture,
+        "scripts/verify-v4-source-lock.py",
+        b"raise SystemExit('different verifier body')\n",
+    )
+
+    result = _run_check(fleet_fixture)
+
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "reason=verifier_source_mismatch" in result.stdout
+
+
+def test_verified_file_bytes_cannot_change_after_hash_verification(
+    tmp_path: Path,
+) -> None:
+    verifier = _load_verifier_module()
+    root = tmp_path / "root"
+    original = b"reviewed bytes\n"
+    path = _write_bytes(root, "nested/artifact.py", original)
+    record = {"path": "nested/artifact.py", "sha256": _sha256(path)}
+
+    verified = verifier._verify_file_hash(root, record, exit_code=3)
+    path.write_bytes(b"replacement bytes\n")
+
+    assert getattr(verified, "body", None) == original
+
+
+def test_verified_file_rejects_an_ancestor_symlink_swap(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    verifier = _load_verifier_module()
+    root = tmp_path / "root"
+    reviewed_directory = root / "reviewed"
+    reviewed_path = _write_bytes(root, "reviewed/artifact.py", b"reviewed\n")
+    outside = tmp_path / "outside"
+    _write_bytes(outside, "artifact.py", b"outside\n")
+    detached = root / "reviewed-detached"
+    original_open = verifier.os.open
+    swapped = False
+
+    def racing_open(
+        path: str | bytes | Path,
+        flags: int,
+        mode: int = 0o777,
+        *,
+        dir_fd: int | None = None,
+    ) -> int:
+        nonlocal swapped
+        if path == "reviewed" and dir_fd is not None and not swapped:
+            reviewed_directory.rename(detached)
+            reviewed_directory.symlink_to(outside, target_is_directory=True)
+            swapped = True
+        return original_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(verifier.os, "open", racing_open)
+    record = {"path": "reviewed/artifact.py", "sha256": _sha256(reviewed_path)}
+
+    with pytest.raises(verifier.CheckFailure) as failure:
+        verifier._verify_file_hash(root, record, exit_code=3)
+
+    assert swapped is True
+    assert failure.value.exit_code == 3
+    assert failure.value.reason == "declared_path_escape"
+
+
+def test_validation_target_binds_canonical_input_total_order(
+    fleet_fixture: FleetFixture,
+) -> None:
+    input_order = fleet_fixture.data["validation_targets"]["s11_ns4dca"][
+        "simulation_requirements"
+    ]["input_order"]
+
+    assert input_order == {
+        "derived_stream_count": 4,
+        "interval_priorities": {"1h": 0, "5m": 1},
+        "key_fields": [
+            "ts_init",
+            "interval_priority",
+            "instrument_id",
+            "source_sequence",
+        ],
+        "policy": "ts-init-interval-priority-instrument-id-source-sequence/v1",
+        "sha256": input_order["sha256"],
+        "source_sequence_semantics": "normalized_row_sequence",
+    }
+    assert re.fullmatch(r"[0-9a-f]{64}", input_order["sha256"])
+
+
+def test_generic_validation_target_schema_accepts_adapter_owned_config_and_intervals(
+    fleet_fixture: FleetFixture,
+) -> None:
+    verifier = _load_verifier_module()
+    target = copy.deepcopy(fleet_fixture.data["validation_targets"]["s11_ns4dca"])
+    target["adapter_id"] = "portable_example/v3"
+    target["config_binding"] = {
+        "alpha": ["one", 2, False],
+        "nested": {"threshold": "7.5"},
+    }
+    target["simulation_requirements"]["strategy_adapter_id"] = target["adapter_id"]
+    target["simulation_requirements"]["input_order"]["interval_priorities"] = {
+        "15m": 0,
+        "4h": 1,
+    }
+
+    assert verifier._validate_validation_target(target) == target
+
+
+def test_validation_overlay_content_tamper_has_stable_exit_3(
+    fleet_fixture: FleetFixture,
+) -> None:
+    _write(
+        fleet_fixture.validation_strategy,
+        "strategies/shared/validation_observer.py",
+        "class ValidationObserverSession:\n    tampered = True\n",
+    )
+
+    result = _run_check(fleet_fixture)
+
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "FAIL[3] source/remote/dirt" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "mutator",
+    [
+        lambda target: target["behavior_base"].__setitem__("commit", "0" * 40),
+        lambda target: target["observation_overlay"].__setitem__("tree", "1" * 40),
+        lambda target: target["component_files"]["signals"].__setitem__(
+            "sha256", "2" * 64
+        ),
+        lambda target: target["adapter_files"][0].__setitem__("sha256", "6" * 64),
+        lambda target: target["allowed_overlay_diff"][0].__setitem__(
+            "overlay_sha256", "3" * 64
+        ),
+        lambda target: target["ordered_universe"].__setitem__("sha256", "4" * 64),
+        lambda target: target["ordered_universe"].__setitem__(
+            "derived_count", target["ordered_universe"]["derived_count"] + 1
+        ),
+        lambda target: target["config_binding"].__setitem__("fee", "0.002"),
+        lambda target: target["contract_digests"].__setitem__(
+            "signal_descriptor_sha256", "5" * 64
+        ),
+        lambda target: target["simulation_requirements"]["engine"].__setitem__(
+            "routing", True
+        ),
+    ],
+)
+def test_validation_target_tampering_has_stable_exit_3(
+    tmp_path: Path,
+    fleet_fixture: FleetFixture,
+    mutator,
+) -> None:
+    data = copy.deepcopy(fleet_fixture.data)
+    mutator(data["validation_targets"]["s11_ns4dca"])
+
+    result = _run_check(fleet_fixture, _write_mutated_lock(tmp_path, data))
+
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "FAIL[3] source/remote/dirt" in result.stdout
+
+
+def test_validation_target_schema_tamper_has_stable_exit_2(
+    tmp_path: Path,
+    fleet_fixture: FleetFixture,
+) -> None:
+    data = copy.deepcopy(fleet_fixture.data)
+    versions = data["validation_targets"]["s11_ns4dca"]["payload_schema_versions"]
+    versions.append(versions[0])
+
+    result = _run_check(fleet_fixture, _write_mutated_lock(tmp_path, data))
+
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "FAIL[2] schema/canonicalization" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "mutator",
+    [
+        lambda order: order["interval_priorities"].__setitem__("1h", 1),
+        lambda order: order["key_fields"].__setitem__(0, "ts_event"),
+        lambda order: order.__setitem__("policy", "config-order/v1"),
+        lambda order: order.__setitem__(
+            "source_sequence_semantics",
+            "provider_arrival_order",
+        ),
+    ],
+)
+def test_validation_input_total_order_schema_tamper_has_stable_exit_2(
+    tmp_path: Path,
+    fleet_fixture: FleetFixture,
+    mutator,
+) -> None:
+    data = copy.deepcopy(fleet_fixture.data)
+    input_order = data["validation_targets"]["s11_ns4dca"]["simulation_requirements"][
+        "input_order"
+    ]
+    mutator(input_order)
+
+    result = _run_check(fleet_fixture, _write_mutated_lock(tmp_path, data))
+
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "FAIL[2] schema/canonicalization" in result.stdout
 
 
 def test_committed_declared_platform_evidence_overlay_passes(
@@ -462,6 +1169,29 @@ def test_hermetic_release_eligible_check_passes(
     assert result.returncode == 0, result.stdout + result.stderr
     assert "release_eligible=true" in result.stdout
     assert "images=built" in result.stdout
+
+
+@pytest.mark.parametrize("parity_status", ["pending", "missing", "failed"])
+def test_release_check_denies_incomplete_required_real_engine_parity(
+    tmp_path: Path,
+    fleet_fixture: FleetFixture,
+    parity_status: str,
+) -> None:
+    data = copy.deepcopy(fleet_fixture.data)
+    _seal_platform_source_for_release(fleet_fixture, data)
+    _make_release_eligible(data)
+    data["validation_targets"]["s11_ns4dca"]["real_engine_parity"]["status"] = (
+        parity_status
+    )
+
+    result = _run_check(
+        fleet_fixture,
+        _write_mutated_lock(tmp_path, data),
+        require_release=True,
+    )
+
+    assert result.returncode == 6
+    assert "required_real_engine_parity_incomplete" in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -532,7 +1262,10 @@ def test_release_trust_evidence_tampering_has_stable_exit_6(
 
 @pytest.mark.parametrize(
     "suffix",
-    ["\nschema_version: duplicate\n", "\nalias_probe: &probe [value]\nalias_copy: *probe\n"],
+    [
+        "\nschema_version: duplicate\n",
+        "\nalias_probe: &probe [value]\nalias_copy: *probe\n",
+    ],
 )
 def test_schema_rejects_duplicates_and_aliases(
     tmp_path: Path,
@@ -540,7 +1273,9 @@ def test_schema_rejects_duplicates_and_aliases(
     suffix: str,
 ) -> None:
     path = tmp_path / "malformed.yaml"
-    path.write_text(fleet_fixture.lock.read_text(encoding="utf-8") + suffix, encoding="utf-8")
+    path.write_text(
+        fleet_fixture.lock.read_text(encoding="utf-8") + suffix, encoding="utf-8"
+    )
     result = _run_check(fleet_fixture, path)
     assert result.returncode == 2
     assert "FAIL[2] schema/canonicalization" in result.stdout
@@ -552,7 +1287,9 @@ def test_schema_rejects_noncanonical_yaml_order(
 ) -> None:
     path = tmp_path / "noncanonical.yaml"
     path.write_text(
-        yaml.safe_dump(dict(reversed(list(fleet_fixture.data.items()))), sort_keys=False),
+        yaml.safe_dump(
+            dict(reversed(list(fleet_fixture.data.items()))), sort_keys=False
+        ),
         encoding="utf-8",
     )
     result = _run_check(fleet_fixture, path)
@@ -583,7 +1320,9 @@ def test_schema_rejects_invalid_remote_port(
         lambda lock: lock["sources"]["platform"].__setitem__("commit", "0" * 40),
         lambda lock: lock["sources"]["strategy"].__setitem__("tree", "1" * 40),
         lambda lock: lock["selected_strategy"].__setitem__("variant", "V1.2"),
-        lambda lock: lock["selected_strategy"]["executable"].__setitem__("sha256", "2" * 64),
+        lambda lock: lock["selected_strategy"]["executable"].__setitem__(
+            "sha256", "2" * 64
+        ),
     ],
 )
 def test_source_tampering_has_stable_exit_3(
