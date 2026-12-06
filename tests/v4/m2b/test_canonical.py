@@ -103,9 +103,7 @@ def test_strict_json_rejects_a_bom_and_non_finite_tokens() -> None:
         load_json_strict('{"value": NaN}')
 
 
-@pytest.mark.parametrize(
-    "document", (TextSubclass("{}"), BytesSubclass(b"{}"))
-)
+@pytest.mark.parametrize("document", (TextSubclass("{}"), BytesSubclass(b"{}")))
 def test_strict_json_rejects_document_subclasses(document: object) -> None:
     with pytest.raises(TypeError, match="document must be str or bytes"):
         load_json_strict(document)  # type: ignore[arg-type]
@@ -160,9 +158,7 @@ def test_unsigned_64_bit_strings_accept_only_canonical_base10() -> None:
         lambda: require_canonical_decimal(TextSubclass("12.5")),
         lambda: require_u64_string(TextSubclass("12")),
         lambda: canonical.require_sha256(TextSubclass("a" * 64)),
-        lambda: require_canonical_utc_timestamp(
-            TextSubclass("2026-12-04T12:30:00Z")
-        ),
+        lambda: require_canonical_utc_timestamp(TextSubclass("2026-12-04T12:30:00Z")),
         lambda: domain_hash(TextSubclass("requirements/v1"), b"payload"),
         lambda: canonical.canonical_id(TextSubclass("requirements"), {}),
     ),
@@ -236,9 +232,7 @@ def test_row_stream_hash_requires_exact_builtin_bytes(invalid_row: object) -> No
 def test_exact_row_stream_hash_matches_fixed_preimage_vector() -> None:
     rows = (b'{"a":1}', "café".encode())
 
-    assert canonical.ROW_STREAM_HASH_PREFIX == (
-        b"nt-v4-validation-row-stream/v1\0"
-    )
+    assert canonical.ROW_STREAM_HASH_PREFIX == (b"nt-v4-validation-row-stream/v1\0")
     assert canonical.row_stream_hash(rows) == (
         "156f55d545591ddb741fb9e17471c1b63260751bdb7a6fedc0f9012b99cd57e7"
     )

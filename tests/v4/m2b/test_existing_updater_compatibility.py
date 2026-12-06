@@ -223,9 +223,7 @@ def test_existing_spot_discovery_and_resolution_are_byte_equivalent(
 
     pairs = updater.discover_binance_spot()
 
-    assert _exact_bytes(pairs) == (
-        b'[["ALPHA","1000ALPHAUSDT"],["ZETA","ZETAUSDT"]]'
-    )
+    assert _exact_bytes(pairs) == (b'[["ALPHA","1000ALPHAUSDT"],["ZETA","ZETAUSDT"]]')
     assert scripted.calls == [(updater._BINANCE_SPOT_INFO, {})]
     assert updater.resolve_binance_symbol("ALPHA", pairs) == "1000ALPHAUSDT"
     assert updater.resolve_binance_symbol("alpha", pairs) is None
@@ -261,10 +259,7 @@ def test_existing_candle_wrapper_preserves_requests_timing_and_output_bytes(
         sleep_s=0.25,
     )
 
-    expected = (
-        b"[[900000,1.0,2.0,0.5,1.5,10.0],"
-        b"[1800000,2.0,3.0,1.0,2.5,20.0]]"
-    )
+    expected = b"[[900000,1.0,2.0,0.5,1.5,10.0],[1800000,2.0,3.0,1.0,2.5,20.0]]"
     assert _exact_bytes(result) == expected
     assert scripted.calls == [
         (
@@ -293,9 +288,7 @@ def test_existing_progress_guard_remains_nonadvancing_and_nonsleeping(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     updater = _load_updater()
-    scripted = _ScriptedJson(
-        [_kline(900_000, "1", "2", "0.5", "1.5", "10")]
-    )
+    scripted = _ScriptedJson([_kline(900_000, "1", "2", "0.5", "1.5", "10")])
     sleeps: list[float] = []
     monkeypatch.setattr(updater, "_get_json", scripted)
     monkeypatch.setattr(updater.time, "time", lambda: 10_000.0)
@@ -325,9 +318,7 @@ def test_existing_get_json_keeps_retry_injection_and_terminal_error_identity(
     sleeps: list[int] = []
 
     def scripted_urlopen(request, *, timeout):
-        calls.append(
-            (request.full_url, request.get_header("User-agent"), timeout)
-        )
+        calls.append((request.full_url, request.get_header("User-agent"), timeout))
         step = steps.pop(0)
         if isinstance(step, BaseException):
             raise step

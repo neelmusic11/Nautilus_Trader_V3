@@ -74,15 +74,11 @@ def test_outcome_descriptions_match_the_approved_table_byte_for_byte() -> None:
         OutcomeCode.INVALID_CONFIGURATION: (
             "invalid configuration, window, or universe"
         ),
-        OutcomeCode.SOURCE_BINDING_MISMATCH: (
-            "source identity or binding mismatch"
-        ),
+        OutcomeCode.SOURCE_BINDING_MISMATCH: ("source identity or binding mismatch"),
         OutcomeCode.ACQUISITION_UNAVAILABLE: (
             "acquisition or public-network unavailable"
         ),
-        OutcomeCode.SOURCE_ARTIFACT_MISMATCH: (
-            "checksum or source-artifact mismatch"
-        ),
+        OutcomeCode.SOURCE_ARTIFACT_MISMATCH: ("checksum or source-artifact mismatch"),
         OutcomeCode.DATA_VALIDATION_FAILURE: (
             "timestamp, OHLCV, duplicate, normalization, or coverage failure"
         ),

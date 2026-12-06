@@ -194,9 +194,7 @@ class ProviderSelectorPayload:
             PROVIDER_SELECTOR_SCHEMA_VERSION,
             "provider selector",
         )
-        _require_versioned_id(
-            self.payload_schema_version, "payload_schema_version"
-        )
+        _require_versioned_id(self.payload_schema_version, "payload_schema_version")
         frozen = _freeze_json(self.payload)
         if not isinstance(frozen, Mapping):
             raise TypeError("provider selector payload must be an object")
@@ -503,16 +501,13 @@ class InstrumentSelector:
         if type(self.roles) not in (list, tuple):
             raise TypeError("roles must be a list or tuple")
         roles = tuple(
-            _enum_value(InstrumentRole, role, "instrument role")
-            for role in self.roles
+            _enum_value(InstrumentRole, role, "instrument role") for role in self.roles
         )
         if not roles:
             raise ValueError("instrument selector requires at least one role")
         _require_unique(tuple(role.value for role in roles), "instrument role")
         object.__setattr__(self, "roles", roles)
-        _require_versioned_id(
-            self.selector_schema_version, "selector_schema_version"
-        )
+        _require_versioned_id(self.selector_schema_version, "selector_schema_version")
         frozen = _freeze_json(self.selector_payload)
         if not isinstance(frozen, Mapping):
             raise TypeError("selector_payload must be an object")
@@ -638,9 +633,7 @@ class StreamRequirement:
             "duration_ns": self.duration_ns,
             "price_type": self.price_type,
             "aggregation_type": self.aggregation_type,
-            "required_provider_capability_id": (
-                self.required_provider_capability_id
-            ),
+            "required_provider_capability_id": (self.required_provider_capability_id),
         }
 
     @classmethod
@@ -657,9 +650,7 @@ class StreamRequirement:
         _require_exact_fields(raw, fields, "stream requirement")
         return cls(
             stream_id=_require_string(raw["stream_id"], "stream_id"),
-            instrument_key=_require_string(
-                raw["instrument_key"], "instrument_key"
-            ),
+            instrument_key=_require_string(raw["instrument_key"], "instrument_key"),
             data_kind=_enum_value(
                 StreamKind,
                 _require_string(raw["data_kind"], "data_kind"),
@@ -742,9 +733,7 @@ class DataRequirements:
         _require_versioned_id(self.strategy_adapter_id, "strategy_adapter_id")
         _require_string(self.source_binding_id, "source_binding_id")
         _require_versioned_id(self.provider_adapter_id, "provider_adapter_id")
-        _require_versioned_id(
-            self.provider_capability_id, "provider_capability_id"
-        )
+        _require_versioned_id(self.provider_capability_id, "provider_capability_id")
         _require_string(self.venue, "venue")
         object.__setattr__(
             self,
@@ -755,9 +744,7 @@ class DataRequirements:
             self.instrument_selectors, InstrumentSelector, "instrument_selectors"
         )
         _require_exact_instances(self.streams, StreamRequirement, "streams")
-        _require_exact_instances(
-            self.warmup, DataStreamWarmup, "warmup"
-        )
+        _require_exact_instances(self.warmup, DataStreamWarmup, "warmup")
         selectors = tuple(self.instrument_selectors)
         streams = tuple(self.streams)
         warmup = tuple(self.warmup)
@@ -779,13 +766,9 @@ class DataRequirements:
         logical_streams = tuple(item.logical_key for item in streams)
         if len(set(logical_streams)) != len(logical_streams):
             raise ValueError("duplicate logical stream")
-        _require_unique(
-            tuple(item.stream_id for item in warmup), "warmup stream_id"
-        )
+        _require_unique(tuple(item.stream_id for item in warmup), "warmup stream_id")
         _require_unique(metadata, "required_metadata_field_id")
-        if {item.stream_id for item in warmup} != {
-            item.stream_id for item in streams
-        }:
+        if {item.stream_id for item in warmup} != {item.stream_id for item in streams}:
             raise ValueError("warmup stream coverage must exactly match streams")
         object.__setattr__(self, "instrument_selectors", selectors)
         object.__setattr__(self, "streams", streams)
@@ -799,9 +782,7 @@ class DataRequirements:
         self._validate_references()
 
     def _validate_references(self) -> None:
-        instrument_keys = {
-            item.instrument_key for item in self.instrument_selectors
-        }
+        instrument_keys = {item.instrument_key for item in self.instrument_selectors}
         alignment = int(self.cutoff_alignment_ns)
         for stream in self.streams:
             if int(stream.duration_ns) % alignment:
@@ -809,16 +790,12 @@ class DataRequirements:
                     "stream duration is incompatible with cutoff alignment"
                 )
             if stream.instrument_key not in instrument_keys:
-                raise ValueError(
-                    f"unresolved instrument_key: {stream.instrument_key}"
-                )
+                raise ValueError(f"unresolved instrument_key: {stream.instrument_key}")
 
     @property
     def requirements_id(self) -> str:
         prefix = DATA_REQUIREMENTS_SCHEMA_VERSION.encode("ascii") + b"\0"
-        return hashlib.sha256(
-            prefix + canonical_json_bytes(self.to_dict())
-        ).hexdigest()
+        return hashlib.sha256(prefix + canonical_json_bytes(self.to_dict())).hexdigest()
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -890,9 +867,7 @@ class DataRequirements:
             ),
             warmup=tuple(
                 DataStreamWarmup.from_dict(item)
-                for item in _mapping_sequence_of_mappings(
-                    raw["warmup"], "warmup"
-                )
+                for item in _mapping_sequence_of_mappings(raw["warmup"], "warmup")
             ),
             cutoff_alignment_ns=_require_string(
                 raw["cutoff_alignment_ns"], "cutoff_alignment_ns"
@@ -930,13 +905,10 @@ def validate_data_requirements(
         ):
             raise ValueError("provider selector schema capability mismatch")
     advertised_by_id = {
-        item.capability_id: item
-        for item in selected_capability.stream_capabilities
+        item.capability_id: item for item in selected_capability.stream_capabilities
     }
     for stream in requirements.streams:
-        advertised = advertised_by_id.get(
-            stream.required_provider_capability_id
-        )
+        advertised = advertised_by_id.get(stream.required_provider_capability_id)
         if advertised is None or advertised.logical_key != (
             stream.data_kind.value,
             stream.duration_ns,
@@ -1768,9 +1740,7 @@ class FillModelSettings:
             use_market_order_acks=_require_bool(
                 raw["use_market_order_acks"], "use_market_order_acks"
             ),
-            price_protection=_require_bool(
-                raw["price_protection"], "price_protection"
-            ),
+            price_protection=_require_bool(raw["price_protection"], "price_protection"),
         )
 
 
@@ -1947,9 +1917,7 @@ class SimulationRequirements:
             account=AccountSettings.from_dict(
                 _require_mapping(raw["account"], "account")
             ),
-            engine=EngineSettings.from_dict(
-                _require_mapping(raw["engine"], "engine")
-            ),
+            engine=EngineSettings.from_dict(_require_mapping(raw["engine"], "engine")),
             fill_model=FillModelSettings.from_dict(
                 _require_mapping(raw["fill_model"], "fill_model")
             ),
@@ -2289,9 +2257,7 @@ class TraceEnvelope:
         ):
             _require_string(value, name)
         _require_versioned_id(self.strategy_adapter_id, "strategy_adapter_id")
-        _require_versioned_id(
-            self.payload_schema_version, "payload_schema_version"
-        )
+        _require_versioned_id(self.payload_schema_version, "payload_schema_version")
         require_u64_string(self.ts_event_ns)
         require_u64_string(self.ts_init_ns)
         if self.input_total_order_key is not None:
@@ -2437,16 +2403,10 @@ def actor_stage_context_to_dict(
         "implementation_digest": observation.implementation_digest,
         "configuration_digest": observation.configuration_digest,
         "input_digest": observation.input_digest,
-        "output_payload_schema_version": (
-            observation.output_payload_schema_version
-        ),
+        "output_payload_schema_version": (observation.output_payload_schema_version),
         "output_payload_sha256": observation.output_payload_sha256,
-        "state_before_projection_digest": (
-            observation.state_before_projection_digest
-        ),
-        "state_after_projection_digest": (
-            observation.state_after_projection_digest
-        ),
+        "state_before_projection_digest": (observation.state_before_projection_digest),
+        "state_after_projection_digest": (observation.state_after_projection_digest),
         "stage_outcome": observation.stage_outcome,
         "final_decision": observation.final_decision,
         "final_reason": observation.final_reason,
@@ -2547,17 +2507,11 @@ def _validate_trace_record_partition(
 ) -> None:
     record_type = _require_string(record_type, "record_type")
     record_variant = _require_string(record_variant, "record_variant")
-    if (
-        record_type in _ACTOR_STAGE_RECORD_TYPES
-        and record_variant == "lifecycle_event"
-    ):
+    if record_type in _ACTOR_STAGE_RECORD_TYPES and record_variant == "lifecycle_event":
         raise ValueError(
             f"trace record partition mismatch: {record_type} requires actor_stage"
         )
-    if (
-        record_type in _LIFECYCLE_EVENT_RECORD_TYPES
-        and record_variant == "actor_stage"
-    ):
+    if record_type in _LIFECYCLE_EVENT_RECORD_TYPES and record_variant == "actor_stage":
         raise ValueError(
             f"trace record partition mismatch: {record_type} requires lifecycle_event"
         )
@@ -2608,9 +2562,7 @@ class TraceRecordSchema:
         )
         return cls(
             record_type=_require_string(raw["record_type"], "record_type"),
-            record_variant=_require_string(
-                raw["record_variant"], "record_variant"
-            ),
+            record_variant=_require_string(raw["record_variant"], "record_variant"),
             payload_schema_version=_require_string(
                 raw["payload_schema_version"], "payload_schema_version"
             ),
@@ -2662,13 +2614,9 @@ class ActorStageTraceRecord:
             raise TypeError("envelope must be TraceEnvelope")
         if type(self.stage_context) is not ObservationEnvelope:
             raise TypeError("stage_context must be ObservationEnvelope")
-        _validate_trace_record_partition(
-            self.envelope.record_type, self.record_variant
-        )
+        _validate_trace_record_partition(self.envelope.record_type, self.record_variant)
         if self.envelope.record_type != self.stage_context.component_kind:
-            raise ValueError(
-                "actor stage record_type must equal stage component_kind"
-            )
+            raise ValueError("actor stage record_type must equal stage component_kind")
         if self.envelope.trace_sequence != self.stage_context.trace_sequence:
             raise ValueError("actor stage trace_sequence mismatch")
         if (
@@ -2703,9 +2651,7 @@ class LifecycleEventTraceRecord:
             raise TypeError("envelope must be TraceEnvelope")
         if type(self.event_context) is not LifecycleEventContext:
             raise TypeError("event_context must be LifecycleEventContext")
-        _validate_trace_record_partition(
-            self.envelope.record_type, self.record_variant
-        )
+        _validate_trace_record_partition(self.envelope.record_type, self.record_variant)
         if self.envelope.record_type in {"actor_stage", "lifecycle_event"}:
             raise ValueError("lifecycle event record_type must name an event type")
 
@@ -2737,9 +2683,7 @@ def validate_trace_record(
 ) -> None:
     if type(record) not in (ActorStageTraceRecord, LifecycleEventTraceRecord):
         raise TypeError("record must be an exact trace record variant")
-    _validate_trace_record_partition(
-        record.envelope.record_type, record.record_variant
-    )
+    _validate_trace_record_partition(record.envelope.record_type, record.record_variant)
     _require_exact_instances(
         registered_schemas, TraceRecordSchema, "registered_schemas"
     )
@@ -2757,9 +2701,7 @@ def validate_trace_record(
     schema_by_type = {item.record_type: item for item in schemas}
     schema = schema_by_type.get(record.envelope.record_type)
     if schema is None:
-        raise ValueError(
-            f"unregistered trace record: {record.envelope.record_type}"
-        )
+        raise ValueError(f"unregistered trace record: {record.envelope.record_type}")
     if schema.record_variant != record.record_variant:
         raise ValueError("registered trace record_variant mismatch")
     if schema.payload_schema_version != record.envelope.payload_schema_version:

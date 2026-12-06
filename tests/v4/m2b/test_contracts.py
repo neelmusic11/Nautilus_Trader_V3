@@ -321,13 +321,18 @@ def test_fixed_common_requirements_are_frozen_and_strategy_neutral() -> None:
         requirements.strategy_extension.payload["extra"] = True  # type: ignore[index]
 
 
-def test_data_requirements_document_and_literal_prefix_digest_match_fixed_vector() -> None:
+def test_data_requirements_document_and_literal_prefix_digest_match_fixed_vector() -> (
+    None
+):
     requirements = _requirements()
 
     assert canonical_json_bytes(requirements.to_dict()) == EXPECTED_REQUIREMENTS_JCS
-    assert hashlib.sha256(
-        b"nt-v4-validation-data-requirements/v1\0" + EXPECTED_REQUIREMENTS_JCS
-    ).hexdigest() == REQUIREMENTS_SHA
+    assert (
+        hashlib.sha256(
+            b"nt-v4-validation-data-requirements/v1\0" + EXPECTED_REQUIREMENTS_JCS
+        ).hexdigest()
+        == REQUIREMENTS_SHA
+    )
     assert requirements.requirements_id == REQUIREMENTS_SHA
 
 
@@ -342,9 +347,10 @@ def test_selector_and_extension_payload_hash_formulas_are_pinned() -> None:
         SELECTOR_SOL_SHA
     )
     assert provider_payload.payload_sha256 == SELECTOR_SOL_SHA
-    assert contracts.ProviderSelectorPayload.from_dict(
-        provider_payload.to_dict()
-    ) == provider_payload
+    assert (
+        contracts.ProviderSelectorPayload.from_dict(provider_payload.to_dict())
+        == provider_payload
+    )
     assert requirements.instrument_selectors[1].selector_payload_sha256 == (
         SELECTOR_EUR_SHA
     )
@@ -474,7 +480,9 @@ def test_instrument_selectors_require_ordered_unique_nonempty_roles() -> None:
     )
 
 
-def test_selected_provider_capability_matches_top_level_and_structured_streams() -> None:
+def test_selected_provider_capability_matches_top_level_and_structured_streams() -> (
+    None
+):
     requirements = _requirements()
     selected_capability = _capability()
 
@@ -501,9 +509,7 @@ def test_selected_provider_capability_matches_top_level_and_structured_streams()
 
 def test_unchanged_15m_capability_rejects_a_30m_requirement() -> None:
     requirements = _requirements()
-    thirty_minute = replace(
-        requirements.streams[0], duration_ns="1800000000000"
-    )
+    thirty_minute = replace(requirements.streams[0], duration_ns="1800000000000")
     changed = replace(
         requirements,
         streams=(thirty_minute, requirements.streams[1]),
@@ -540,7 +546,9 @@ def test_provider_capability_structured_streams_roundtrip_strictly() -> None:
     raw = capability.to_dict()
 
     assert ProviderCapability.from_dict(raw) == capability
-    assert raw["stream_capabilities"] == [advertised.to_dict() for advertised in capability.stream_capabilities]
+    assert raw["stream_capabilities"] == [
+        advertised.to_dict() for advertised in capability.stream_capabilities
+    ]
     with pytest.raises(ValueError, match="unknown fields"):
         ProviderCapability.from_dict({**raw, "stream_kinds": ["bar"]})
     stream = raw["stream_capabilities"][0]
@@ -1123,9 +1131,7 @@ def test_pipeline_parser_rejects_unknown_fields_and_versions() -> None:
         "schema_version": "nt-v4-indicator-pipeline/v1",
         "pipeline_id": "eur_indicators/v2",
         "input_stream_ids": ["sol_eur_bars_15m"],
-        "warmup": [
-            {"stream_id": "sol_eur_bars_15m", "minimum_observations": 32}
-        ],
+        "warmup": [{"stream_id": "sol_eur_bars_15m", "minimum_observations": 32}],
         "configuration_digest": SHA_B,
         "ordered_feature_ids": ["deviation"],
         "output_schema": {"schema_id": "features", "schema_version": "v2"},
@@ -1144,7 +1150,9 @@ def test_pipeline_parser_rejects_unknown_fields_and_versions() -> None:
         )
 
 
-def test_signal_pipeline_parser_independently_rejects_unknown_fields_and_version() -> None:
+def test_signal_pipeline_parser_independently_rejects_unknown_fields_and_version() -> (
+    None
+):
     _, signal, _ = _descriptors()
     raw = signal.to_dict()
 
@@ -1399,9 +1407,7 @@ def _actor_trace(component_kind: str = "signal") -> ActorStageTraceRecord:
 
 def _lifecycle_trace(record_type: str = "order") -> LifecycleEventTraceRecord:
     return LifecycleEventTraceRecord(
-        envelope=_trace_envelope(
-            record_type, f"fixture-{record_type}-trace/v1"
-        ),
+        envelope=_trace_envelope(record_type, f"fixture-{record_type}-trace/v1"),
         event_context=LifecycleEventContext(
             event_id=f"{record_type}:7",
             event_ordinal=7,
@@ -1429,9 +1435,7 @@ def _fabricated_cross_partition_trace(
         object.__setattr__(record, "envelope", envelope)
         object.__setattr__(record, "stage_context", observation)
     else:
-        envelope = _trace_envelope(
-            record_type, f"fixture-{record_type}-trace/v1"
-        )
+        envelope = _trace_envelope(record_type, f"fixture-{record_type}-trace/v1")
         record = object.__new__(LifecycleEventTraceRecord)
         object.__setattr__(record, "envelope", envelope)
         object.__setattr__(
@@ -1461,9 +1465,7 @@ def test_trace_parser_returns_registered_actor_and_lifecycle_variants() -> None:
         actor = _actor_trace(component_kind)
         contracts.validate_trace_record(actor, schemas)
         assert isinstance(
-            parse_trace_record(
-                trace_record_to_dict(actor), registered_schemas=schemas
-            ),
+            parse_trace_record(trace_record_to_dict(actor), registered_schemas=schemas),
             ActorStageTraceRecord,
         )
     for record_type in ("order", "fill"):
@@ -1539,9 +1541,7 @@ def test_trace_validation_rejects_fabricated_cross_partition_records(
     record_type: str,
     record_variant: str,
 ) -> None:
-    record, schema = _fabricated_cross_partition_trace(
-        record_type, record_variant
-    )
+    record, schema = _fabricated_cross_partition_trace(record_type, record_variant)
 
     with pytest.raises(ValueError, match="partition"):
         contracts.validate_trace_record(record, (schema,))
@@ -1555,9 +1555,7 @@ def test_serialized_trace_parser_rejects_cross_partition_records(
     record_type: str,
     record_variant: str,
 ) -> None:
-    record, schema = _fabricated_cross_partition_trace(
-        record_type, record_variant
-    )
+    record, schema = _fabricated_cross_partition_trace(record_type, record_variant)
 
     with pytest.raises(ValueError, match="partition"):
         parse_trace_record(
@@ -1575,9 +1573,10 @@ def test_registered_custom_lifecycle_trace_type_remains_supported() -> None:
     )
 
     contracts.validate_trace_record(record, (schema,))
-    assert parse_trace_record(
-        trace_record_to_dict(record), registered_schemas=(schema,)
-    ) == record
+    assert (
+        parse_trace_record(trace_record_to_dict(record), registered_schemas=(schema,))
+        == record
+    )
 
 
 def test_actor_stage_context_serializes_only_the_approved_projection() -> None:
@@ -1609,9 +1608,9 @@ def test_actor_stage_context_serializes_only_the_approved_projection() -> None:
         "causation_id",
         "trace_sequence",
     }.isdisjoint(stage_context)
-    assert stage_context["output_payload_schema_version"] == raw[
-        "payload_schema_version"
-    ]
+    assert (
+        stage_context["output_payload_schema_version"] == raw["payload_schema_version"]
+    )
     assert stage_context["output_payload_sha256"] == raw["payload_sha256"]
     assert raw["payload"] == {"active": True, "strength": "0.25"}
 
@@ -1781,9 +1780,7 @@ def test_lifecycle_trace_requires_exact_variant_record_type() -> None:
 
     with pytest.raises(ValueError, match="record_type"):
         LifecycleEventTraceRecord(
-            envelope=_trace_envelope(
-                "lifecycle_event", "fixture-order-trace/v1"
-            ),
+            envelope=_trace_envelope("lifecycle_event", "fixture-order-trace/v1"),
             event_context=context,
         )
 
