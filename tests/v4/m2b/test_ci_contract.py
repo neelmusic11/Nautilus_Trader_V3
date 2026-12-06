@@ -15,6 +15,8 @@ GOLDEN_COMMIT = "058c7b49087f0b298b75127c1fba7e462153206e"
 GOLDEN_TREE = "16721f4d11ad7e1a335728f2d1a1e40920cf0778"
 DEPLOYED_COMMIT = "de68aaa86f624798980e9e42e5e6a6764b582ca2"
 DEPLOYED_TREE = "653b92f924fe4be83b07d51599348c62ed0f6500"
+COMPANION_COMMIT = "6459d02e87c91940a77d3e11556e36595e1b28d8"
+COMPANION_PATH = "_companion/Nautilus_Strategies"
 
 
 def _workflow() -> dict[str, object]:
@@ -31,6 +33,23 @@ def _fixture_job() -> dict[str, object]:
     job = jobs["m2b-fixture-contract"]
     assert type(job) is dict
     return job
+
+
+def _job_steps(job_name: str) -> list[dict[str, object]]:
+    jobs = _workflow()["jobs"]
+    assert type(jobs) is dict
+    job = jobs[job_name]
+    assert type(job) is dict
+    steps = job["steps"]
+    assert type(steps) is list
+    assert all(type(step) is dict for step in steps)
+    return steps  # type: ignore[return-value]
+
+
+def _job_step(job_name: str, step_name: str) -> dict[str, object]:
+    matches = [step for step in _job_steps(job_name) if step.get("name") == step_name]
+    assert len(matches) == 1
+    return matches[0]
 
 
 def _steps() -> list[dict[str, object]]:
@@ -199,6 +218,49 @@ def test_existing_migration_accounting_and_security_lanes_remain_active() -> Non
         "Run the Phase 2 accounting release lane",
     ):
         assert required in workflow_text
+
+
+def test_ordinary_lanes_bind_the_exact_public_companion_checkout() -> None:
+    expected_checkout = {
+        "repository": "neelmusic11/Nautilus_Strategies",
+        "ref": COMPANION_COMMIT,
+        "path": COMPANION_PATH,
+        "fetch-depth": "1",
+        "persist-credentials": "false",
+    }
+    migration_environment = {
+        "STRATEGIES_COMMIT": COMPANION_COMMIT,
+        "STRATEGIES_REPO": "${{ github.workspace }}/_companion/Nautilus_Strategies",
+    }
+    accounting_environment = migration_environment
+
+    for job_name in ("test", "accounting-contract"):
+        checkout = _job_step(job_name, "Checkout pinned public companion source")
+        assert checkout["uses"] == f"actions/checkout@{CHECKOUT_SHA}"
+        assert checkout["with"] == expected_checkout
+        assert "m2a_route != 'true'" in checkout["if"]
+
+    migration = _job_step("test", "Run static-only migration tests")
+    assert migration["env"] == migration_environment
+    for step_name in (
+        "Run the accounting release lane",
+        "Run the Phase 2 accounting release lane",
+    ):
+        assert _job_step("accounting-contract", step_name)["env"] == (
+            accounting_environment
+        )
+
+
+def test_accounting_release_lanes_use_a_private_temporary_root() -> None:
+    for step_name in (
+        "Run the accounting release lane",
+        "Run the Phase 2 accounting release lane",
+    ):
+        run = _job_step("accounting-contract", step_name)["run"]
+        assert type(run) is str
+        assert 'secure_tmp="$HOME/.cache/ntv3-accounting-tmp"' in run
+        assert 'install -d -m 0700 "$secure_tmp"' in run
+        assert 'TMPDIR="$secure_tmp"' in run
 
 
 def test_broad_v4_branch_trigger_is_not_rerouted_to_only_the_fixture_job() -> None:

@@ -3476,6 +3476,7 @@ def _fast_lane_env(
         ACCOUNTING_EVIDENCE_ROOT=str(tmp_path / "evidence"),
         ACCOUNTING_RELEASE_INJECT_FAIL_SECTION="vendored-core-build",
         PATH=f"{bin_dir}:{env['PATH']}",
+        STRATEGIES_COMMIT=_git_head(strategies_repo),
         STRATEGIES_REPO=str(strategies_repo),
         STRATEGY_TEST_EXIT_STATUS=str(strategy_exit_status),
     )
