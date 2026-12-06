@@ -8,8 +8,9 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[3]
 WORKFLOW_PATH = REPO / ".github/workflows/ci.yml"
-CHECKOUT_SHA = "11bd71901bbe5b1630ceea73d27597364c9af683"
+CHECKOUT_SHA = "11d5960a326750d5838078e36cf38b85af677262"
 SETUP_PYTHON_SHA = "a26af69be951a213d495a4c3e4e4022e16d87065"
+UPLOAD_ARTIFACT_SHA = "ea165f8d65b6e75b540449e92b4886f43607fa02"
 GOLDEN_COMMIT = "058c7b49087f0b298b75127c1fba7e462153206e"
 GOLDEN_TREE = "16721f4d11ad7e1a335728f2d1a1e40920cf0778"
 DEPLOYED_COMMIT = "de68aaa86f624798980e9e42e5e6a6764b582ca2"
@@ -78,6 +79,27 @@ def test_every_fixture_job_action_is_pinned_to_one_exact_commit() -> None:
     )
     assert f"actions/checkout@{CHECKOUT_SHA}" in uses
     assert f"actions/setup-python@{SETUP_PYTHON_SHA}" in uses
+
+
+def test_every_workflow_action_matches_the_repository_allowlist() -> None:
+    workflow = _workflow()
+    jobs = workflow["jobs"]
+    assert type(jobs) is dict
+    uses = [
+        step["uses"] for job in jobs.values() for step in job["steps"] if "uses" in step
+    ]
+
+    assert uses
+    assert set(uses) == {
+        f"actions/checkout@{CHECKOUT_SHA}",
+        f"actions/setup-python@{SETUP_PYTHON_SHA}",
+        f"actions/upload-artifact@{UPLOAD_ARTIFACT_SHA}",
+    }
+    assert all(
+        type(value) is str
+        and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}", value)
+        for value in uses
+    )
 
 
 def test_public_strategy_overlays_are_checked_out_at_exact_commits_and_trees() -> None:

@@ -245,7 +245,7 @@ sources:
       - path: .dockerignore
         sha256: 6599a7519b7f500a5016c9d641ff79d81940248934a46b0db56b7f2ce1241498
       - path: .github/workflows/ci.yml
-        sha256: 75acfb2d614e852ea16d75ebb7ecdf191bcc53539f591b90d45c5bed04f39e1e
+        sha256: 3e22e86b9f294c81fc7288556cb3fa27cc2b773a95e0a50d28f9cdf1d72131b5
       - path: .github/workflows/release.yml
         sha256: 09b2583fb157c171319ccb751e1ed03323d99a707c23fbf090c07b94a04f4059
       - path: AGENT_MEMORY.md
@@ -383,7 +383,7 @@ sources:
       - path: tests/v4/m2b/test_catalog.py
         sha256: 1fa933b14f38d57f350fb5ad7d7f607b90b1397e211ea79cf2f0619fa58b6045
       - path: tests/v4/m2b/test_ci_contract.py
-        sha256: d753a0cc72acc443d922d36d5b8371e02f46444207793fa36984ea240d14ce91
+        sha256: ce9ad0badcfe5b0049da18cedea8b1f1bea54b88e19f8e7a96f640ab3bf0ba38
       - path: tests/v4/m2b/test_cli.py
         sha256: d11f0920b8b25494c6f2b1c48918f799423f35eacc44c83792c3d777d02e6380
       - path: tests/v4/m2b/test_config.py
