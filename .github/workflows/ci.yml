@@ -915,16 +915,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m venv .m2b-ci-venv
-          .m2b-ci-venv/bin/python -m pip install --require-hashes \
+          m2b_venv="$RUNNER_TEMP/m2b-ci-venv"
+          python3 -m venv "$m2b_venv"
+          "$m2b_venv/bin/python" -m pip install --require-hashes \
             -r runner/requirements-ntcore-build.lock
-          .m2b-ci-venv/bin/python -m pip install --require-hashes \
+          "$m2b_venv/bin/python" -m pip install --require-hashes \
             -r runner/requirements-runtime.lock
-          .m2b-ci-venv/bin/python -m pip install \
+          "$m2b_venv/bin/python" -m pip install \
             pytest==9.0.2 ruff==0.15.4
-          .m2b-ci-venv/bin/python -m pip install \
+          "$m2b_venv/bin/python" -m pip install \
             --no-build-isolation --no-deps ./nautilus_core
-          .m2b-ci-venv/bin/python -m pip check
+          "$m2b_venv/bin/python" -m pip check
 
       - name: Expose reviewed overlays at the fixture-only test paths
         shell: bash
@@ -950,6 +951,7 @@ jobs:
             HOME="$fixture_home" \
             PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             GITHUB_WORKSPACE="$GITHUB_WORKSPACE" \
+            M2B_VENV="$RUNNER_TEMP/m2b-ci-venv" \
             RUNNER_TEMP="$RUNNER_TEMP" \
             PYTHONPATH="$GITHUB_WORKSPACE" \
             PYTHONDONTWRITEBYTECODE=1 \
@@ -961,10 +963,10 @@ jobs:
               git config --global --add safe.directory "$GITHUB_WORKSPACE/_m2b_strategy/deployed"
               git config --global --add safe.directory /home/neelesh/Nautilus_Strategies/.worktrees/nt-v4-m2b1-observer
               git config --global --add safe.directory /home/neelesh/Nautilus_Strategies/.worktrees/nt-v4-m2b1-deployed-observer
-              .m2b-ci-venv/bin/python -m ruff check --no-cache \
+              "$M2B_VENV/bin/python" -m ruff check --no-cache \
                 ntv4/validation scripts/v4-m2b-*.py tests/v4/m2b \
                 tests/v4/test_source_lock.py
-              .m2b-ci-venv/bin/python -m pytest -q -p no:cacheprovider \
+              "$M2B_VENV/bin/python" -m pytest -q -p no:cacheprovider \
                 --basetemp "$RUNNER_TEMP/m2b-fixture-pytest" \
                 tests/v4/m2b tests/v4/test_source_lock.py
             '

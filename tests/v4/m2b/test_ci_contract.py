@@ -183,6 +183,22 @@ def test_fixture_execution_is_small_local_and_network_disabled() -> None:
     assert all(token not in run for token in forbidden)
 
 
+def test_fixture_runtime_environment_stays_outside_checked_source_root() -> None:
+    install = _step("Install pinned fixture dependencies before network isolation")[
+        "run"
+    ]
+    execute = _step("Run the complete fixture contract without network")["run"]
+    assert type(install) is str
+    assert type(execute) is str
+
+    assert 'm2b_venv="$RUNNER_TEMP/m2b-ci-venv"' in install
+    assert 'M2B_VENV="$RUNNER_TEMP/m2b-ci-venv"' in execute
+    assert '"$M2B_VENV/bin/python" -m ruff check --no-cache' in execute
+    assert '"$M2B_VENV/bin/python" -m pytest -q -p no:cacheprovider' in execute
+    assert ".m2b-ci-venv" not in install
+    assert ".m2b-ci-venv" not in execute
+
+
 def test_fixture_job_cannot_publish_or_claim_external_gate_success() -> None:
     job_text = yaml.safe_dump(_fixture_job())
 
