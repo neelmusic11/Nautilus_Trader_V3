@@ -1,9 +1,8 @@
 eligibility:
   blocking_reasons:
-  - lock_authorities_not_configured
+  - annotated_tag_signature_not_verified
   - oci_images_not_built
   - oci_sbom_attestation_roots_not_configured
-  - protected_refs_not_verified
   - release_manifest_signer_not_configured
   declared: development_only
 images:
@@ -207,9 +206,10 @@ materials:
       sha256: 256a24b439970b2eabf568fba15b8adfde8f13e69f1e8b1b5f76d0bbcf7104e6
     root: postgres/init
 metadata:
+  authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
+  candidate_plan_sha256: 952450c434b1d7c5c25ad42021172c649130509f8d05c01a9896bb6cf0ecc33a
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
-  plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  task: V4-2A.3+V4-2A.4
+  task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
   audit_script:
     path: scripts/audit-nautilus-patches.py
@@ -238,24 +238,50 @@ selected_strategy:
   strategy_id: S1
   variant: V1C
 sources:
+  ci_dependencies:
+    strategy_test_requirements:
+      commit: 69db9b679cea0276ddbf13fb6698cf4cd9ca93fa
+      path: .github/requirements-ci.txt
+      remote: https://github.com/neelmusic11/Nautilus_Strategies
+      role: ci_only_test_dependency
+      runtime_eligible: false
+      tree: 0ebbf73b986cea75a1b0ce65f458b1af63641dc8
   platform:
     commit: b73eb8a54ec4bf3be64b240f77292366b5d72886
     development_overlay:
       files:
       - path: .dockerignore
         sha256: 6599a7519b7f500a5016c9d641ff79d81940248934a46b0db56b7f2ce1241498
+      - path: .github/CODEOWNERS
+        sha256: 440a22e89af524beea252b3683df1e86c3ef1bcb2010ae51b3a02c5e6d20576e
+      - path: .github/governance/branch-ruleset-bootstrap.json
+        sha256: cec528b1b453699ab047cf4724cf72070142024f16f55f90fee322b07de6028b
+      - path: .github/governance/branch-ruleset.json
+        sha256: 8dde1e34e835ae5d60279b749cd6a49482b59be4684016fa63eca55634bbf9a6
+      - path: .github/governance/evidence/github-governance-after.json
+        sha256: d12113c79cb93c416f847297bab613b8b8a2f8ff470036b8410afe5f4595f2f3
+      - path: .github/governance/governance-bootstrap.json
+        sha256: f6361a1f394fe9c2f6da34c473a5a88088c946e10983b2f672278bb8b5ec0fdb
+      - path: .github/governance/platform-policy.json
+        sha256: 14bf9332ad087d0d16ccf7b6d51c37ac6d718a5126e5b89ad321874d949392b0
+      - path: .github/governance/tag-creation-ruleset.json
+        sha256: d6517f9a119e5b0c7add87881a03f519735b35fa9fa272da7eb4d93e79bc137e
+      - path: .github/governance/tag-immutability-ruleset.json
+        sha256: d64998e7357613c1dfaef6c32ccf4332243168ef288c2dadbba61081e0c28b25
+      - path: .github/workflow-dependencies.json
+        sha256: 0ae1c7089a54b538204fc83f55e654905461ddde4374d35658839e8aa22c61a2
       - path: .github/workflows/ci.yml
-        sha256: 19d9284e193e10fddec349e90669eb79157c2645bc3accb8b104c1f66a8a9c1d
+        sha256: 5771a932023ce05662606fcecaca141c769a32840bd1878dc78734d25a0d67fc
       - path: .github/workflows/release.yml
-        sha256: 09b2583fb157c171319ccb751e1ed03323d99a707c23fbf090c07b94a04f4059
+        sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: 693f1ff8a2dba34ef391611438ac8a683445cb71e0945aaffa43866abc332d14
+        sha256: 916140f574051bcf7c9edb72b1d40877fd6ae08a96c91536614006b2c8b28e57
       - path: CHANGELOG.md
         sha256: 831885a13a96d8b43cd2b2e6d8a358a35366e523f73f093c5418f0e68ec0aded
       - path: README.md
         sha256: 6958201155cd20a9e822376ebfab1ae977b2f1ee278d80fc170a072577d6bb01
       - path: SESSION_MEMORY.md
-        sha256: 8ba5f171a0cfc23f0839e26e5a79f604eb5c1939b0766a34333de11c60c72480
+        sha256: 05ab9ea839931630c34d68025b6e63aa78351512c60cd38f02beeb40bf8017bf
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -273,7 +299,7 @@ sources:
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
         sha256: f2373c7c7d504b8578332ffeaf02781b7b220816ac87473c8a741bdbc60ccf59
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
+        sha256: 952450c434b1d7c5c25ad42021172c649130509f8d05c01a9896bb6cf0ecc33a
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -298,6 +324,18 @@ sources:
         sha256: fcacb1afec213212f2e4d4b9ec2f06692c37cc1e3b82e4de22e4232638165993
       - path: docs/sys_docs/STORAGE_TIERING.md
         sha256: d192ad9c7610558fc945c67f2843a75ec82c69b85bc07727056debf77132ed06
+      - path: docs/sys_docs/_evidence/2026-12-02-v4-2a7/github-governance-before.json
+        sha256: 9b1eb0e3b2c05600343aa33ffa479da8ec1e14283764050bf2754fb1d1059934
+      - path: docs/sys_docs/_evidence/2026-12-03-v4-2a7/github-governance-bootstrap-after.json
+        sha256: 5c4673a3d1ec0699a71fc98d42b401be889560523dea71efc6a851aa1f8f97c6
+      - path: docs/sys_docs/_evidence/2026-12-03-v4-2a7/github-governance-final-after.json
+        sha256: 814c146630117f2d311520f9f2f956a0a58719cf74d61b8bcf0b45dd7740fe42
+      - path: docs/sys_docs/_evidence/2026-12-03-v4-2a7/strategy-github-governance-after.json
+        sha256: fddfea026d2ecc02be0f9010cdc5f798e7375121b50321a36e2178cb5de1d53a
+      - path: docs/sys_docs/_evidence/2026-12-08-v4-pf0.2/github-governance-current.json
+        sha256: 1726c74471f6e34255c2a24203cfad81203a25aa38ecfcc5f3b0673f00649db5
+      - path: docs/sys_docs/_evidence/2026-12-08-v4-pf0.2/strategy-github-governance-current.json
+        sha256: 7db24ad5e2a9d7ca0fb01c0cbedfdfd987d8ff9935a9742220b4e940a2df07f6
       - path: nautilus_core/PATCH_REGISTER.md
         sha256: 00655e0756ee39eeddd716daab5991a719e5ef75d707c6deea2277075f45001e
       - path: ntv4/__init__.py
@@ -377,7 +415,7 @@ sources:
       - path: scripts/v4-m2b-validate.py
         sha256: 10d20b711ea9c863a8cad30e4f2c64aa6e53b9655951c3299665b4c12e8da006
       - path: scripts/verify-v4-source-lock.py
-        sha256: cfccd7bed6aacbc63a9ecf2bf10d40621de18cf11d073a440cd71036b4d9df4f
+        sha256: 62e4cf53e80354c5c7987ecd16e1daba3cec9614ac5410b721661e56cb8958bf
       - path: tests/accounting/test_release_lane.py
         sha256: 52e71d8a9d846b849a6332faab9c185fd1ed8fcdaa37c19143709f25f03b8e86
       - path: tests/test_b3_s2_build_anywhere.py
@@ -387,7 +425,9 @@ sources:
       - path: tests/test_frontend_build.py
         sha256: 916fa70b78994d35e11bbd5bee4ed33475b0d1e0d8d1f039610bf4007d72f1fa
       - path: tests/test_l_release_pipeline.py
-        sha256: e86ba019a35564643bc33c877baa1f7a29f889d48da8e28f8480b476633eb9f6
+        sha256: fe3d152aea7642412ecfbcc2e770e890c0ae2b1dfc250776be0c3827975601c8
+      - path: tests/test_subaccount_baseline_v2_governance.py
+        sha256: 541bcc047bc12c8efce2e510a759c2a96fed56fe870534ac3ff8d4c92b843cb8
       - path: tests/ui/accounting_reset_manager.spec.js
         sha256: cfc09649071e54c56c4be7238336c385ac6c94856008141e1baf400c00d1f843
       - path: tests/ui/manager_db_fixture_server.py
@@ -481,11 +521,13 @@ sources:
       - path: tests/v4/m2b/test_window.py
         sha256: 1f939ac8e8a182bd55fcac68aba1344695bd050312f3a0e21488675696854b12
       - path: tests/v4/test_compose_safety.py
-        sha256: 4ad55dbd1108e1d6eb77ea87252e833deaf33fe0fde738e08bf356d985c9a04c
+        sha256: 257e465586030b69b97ddecc12e73b3e2da6ac5179043dbff0f5afa5527862f2
+      - path: tests/v4/test_github_governance.py
+        sha256: a46e0a39e678dd48eb5b7258d6ab21a9637145c47b3432b896a81a5e2e46cabc
       - path: tests/v4/test_nautilus_patch_audit.py
         sha256: 162fb6abc9ba4962782fcb3655609fb785229a91ab8302336de26632f7edb357
       - path: tests/v4/test_source_lock.py
-        sha256: 8cf8a1e48f75ba03fc9b53ce7bc42f5e983c385c057f71226ea0d210bdd7e38d
+        sha256: 1f60c1c3f13952f7899fbbcf2678f1075c01069f89a7a9f6497f4543b7d65813
       self_lock_path: config/v4/fleet.lock.yaml
       storage_profile:
         canonical_sha256: 01abc7c4c92135bb85635f6cfaffc4223511f1d97f04b391cab6e2cdfda9f892
@@ -577,9 +619,13 @@ sources:
     tree: 9ca210fad5f876f314a84600bb3aed5dab64a85e
 trust:
   lock_authorities:
-    designated_deployer: not_configured
-    required_reviewer: not_configured
-    state: not_configured
+    designated_deployer:
+      database_id: 212898828
+      login: neelmusic11
+    required_reviewer:
+      database_id: 360517431
+      login: msaineelesh
+    state: configured
   manifest_signer:
     identity: not_configured
     state: not_configured
@@ -587,8 +633,11 @@ trust:
     state: not_configured
     trusted_identities: []
   protected_refs:
-    ruleset_evidence: unavailable
-    state: unverified
+    after_evidence:
+      path: .github/governance/evidence/github-governance-after.json
+      sha256: d12113c79cb93c416f847297bab613b8b8a2f8ff470036b8410afe5f4595f2f3
+    repository_id: 1220550993
+    state: verified
 validation_comparisons:
   s11_ns4dca:
     allowed_overlay_diff:

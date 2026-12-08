@@ -1,108 +1,97 @@
 # SESSION_MEMORY
 
-## Current state
+## Handoff status
 
-- Timestamp: `2026-12-02T17:45:57+04:00` (`Asia/Dubai`).
-- Current task: `V4-2A.1` through `V4-2A.6` implemented and reviewed. The code-bearing commits are pushed and exact-SHA CI is successful; the final evidence-only handoff commit, its push, and its exact-SHA CI remain.
-- Gate: `hard-gate`; project `migration`; risk `critical`; repository state `inspect-first`.
-- Branch owner / sole Git writer: coordinating agent `/root`.
-- Worktree: `/home/neelesh/Workspace/nt-v4-development/nt-v4-foundation`.
-- Branch: `codex/nt-v4-foundation`; upstream is `origin/codex/nt-v4-foundation` after the verified first push.
-- Current code-bearing HEAD: `d598b9dc85a522d2bdfc997e0dd0ec63d97f1d04`; platform base: `b73eb8a54ec4bf3be64b240f77292366b5d72886`.
-- Platform base tree: `e3fba877c83ca3158aafb6c7f1339ca89b372816`.
-- Strategy source/tree: `dabda68f268b997dcb3030ca798c12eb4735370b` / `9ca210fad5f876f314a84600bb3aed5dab64a85e`.
-- Nautilus upstream: `v1.224.0@076fe374f769ab65654aa5d472f8970ae47607eb`.
-- Last synchronized platform main: `b73eb8a54ec4bf3be64b240f77292366b5d72886`; pre-commit and both pre-push fetch/ancestry checks reconfirmed it unchanged.
-- Remote target branch: absent at startup and immediately before the first push; first created at `4ecebdeea2afacfe5fb8401a1641f4fba65ab6dd`, then normally fast-forwarded to `d598b9dc85a522d2bdfc997e0dd0ec63d97f1d04`. Each post-push `ls-remote` exactly matched local `HEAD`.
+- Timestamp: `2026-12-09T00:40:13+04:00` (`Asia/Dubai`).
+- Active task: approved `V4-PF0.2`, selective governance/source-lock integration and read-only settings re-attestation. It is an implemented local candidate with scoped verification green; commit, push and exact-SHA CI remain pending. `V4-PF0.1` is implemented-verified in this working tree and not committed.
+- Worktree: `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`.
+- Branch/HEAD: `codex/nt-v4-m2b1-validation@c05ba85df5db339c84d6df0bb63547463c3ea035`.
+- Upstream: `origin/codex/nt-v4-m2b1-validation@d4a238c42f23e6761ef25902642a6a9011227071`; relation `0/2`.
+- Remote main: `31176d2b5eba2296f90227227a68d0dce847a92f`; current HEAD is 23 commits ahead. `origin/maintenance/v3@e16afce` and HEAD diverge `11/23`.
+- Owned files for the approved batch are exactly the section-20.6 table plus common coordinator closeout files. No broad staging, cleanup, rebase, amend, force-push or PR merge is permitted.
 
-## Authority reconciliation
+## Current authority and provenance
 
-- Authorization: `/home/neelesh/Workspace/nt-v4-planning/2026-12-02-a644a941/NEXT_SESSION_M2A_DEVELOPMENT_PROMPT.md`, SHA-256 `21fcbff1d6c5d350543c60d9701c9aa2b5f60cc9474317ece2bac7004a225135`; read completely before action.
-- Architecture/migration design is approved and this prompt authorizes exactly `V4-2A.1` through `V4-2A.6`.
-- `V4-2A.7`, every `V4-2B`/`V4-2C` task, and every later phase remain unauthorized.
-- PR, merge, tag, release, image/package publication, repository-setting changes, deployment, production/exchange/credential actions, V4 DDL, and strategy-repository edits are not authorized and have not been performed.
-- Planning evidence remained immutable.
+- Root requirements are the submitted `/home/neelesh/Downloads/NT_V4_Codex_Master_Prompt(1).txt`, SHA-256 `62fe66fc74eaa99ff0c90b5a3e5950f673a671176eb66660f352f0e44908cb81`, recovered byte-identically from the 2026-12-02 session. The older `95d7…` prompt candidate has no located submission evidence.
+- The original choice A authorized architecture only. Closed design decisions are S1 V1C/narrow launch topology, the accounting/target methodology and entry-only pause plus explicit pause-and-cancel/non-flattening lifecycle behavior.
+- M2A `V4-2A.1`–`V4-2A.6` was later authorized by prompt SHA-256 `21fcbff1d6c5d350543c60d9701c9aa2b5f60cc9474317ece2bac7004a225135`, implemented, merged to `main@31176d2` and exact-SHA CI-green.
+- M2A.7 is implemented and CI-green at `maintenance/v3@e16afce` but absent from current main/M2B. The user said “proceed to next task”; the assistant mapped that to `V4-2A.7`, so the contextual-not-literal authorization wording is preserved.
+- M2B C1/modular/offline work was approved in bounded steps. Remote `d4a238c` is an unmerged, CI-green offline candidate. Local `c05ba85` contains the later approved storage implementation but has no exact-SHA remote CI. Draft PR #156 is not merge authority.
+- The approved Dec-6 amendment separates `development_complete`, `external_qualification_complete` and `release_eligible`. Task 13 P1Y evidence remains mandatory for external qualification/release; the optional six-month pilot cannot substitute without a policy amendment.
+- The user's subsequent `approved` message authorizes exactly `V4-PF0.2`, `V4-PF0.3`, `V4-PF0.4`, `V4-PF1.1`, `V4-PF1.2` and `V4-PF1.3`, including their exact paths, isolated checks, scoped commits/push and exact-SHA CI. It does not authorize GitHub-setting mutation, PR merge, M2B.2, PF2+, SC1/CO1, image/release/deployment work, Docker startup, database operations, credentials, exchange access or production mutation.
 
-## Canonical planning and startup evidence
+## Implemented versus proposed
 
-- Plan: `/home/neelesh/Workspace/nt-v4-planning/2026-12-02-a644a941/NT_V4_V3_MODERNISATION_PLAN.md`; SHA-256 `af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35`.
-- Operations guide: `/home/neelesh/Workspace/nt-v4-planning/2026-12-02-a644a941/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md`; SHA-256 `f2373c7c7d504b8578332ffeaf02781b7b220816ac87473c8a741bdbc60ccf59`.
-- Platform remote/default: `https://github.com/neelmusic11/Nautilus_Trader_V3.git`, private, `main@b73eb8a54ec4bf3be64b240f77292366b5d72886` at startup.
-- Strategy remote/default: `https://github.com/neelmusic11/Nautilus_Strategies.git`, private, `main@dabda68f268b997dcb3030ca798c12eb4735370b` at startup.
-- Both `main` branches reported `protected: false`; protection/ruleset APIs returned plan-limit HTTP 403. Platform Actions were enabled with `allowed_actions: all`, default workflow permission `write`, and no required SHA pinning. Strategy Actions were enabled with default `read`, no workflow, and no required SHA pinning.
-- Protected `/home/neelesh/NT-V3` remained on `codex/windows-release-wheels@a644a941ce54fad426e00a8b276bd77d132f8811`, tree `54b30eb7d802070db011f3355977a8880b5865df`, with its recorded 40 tracked deletions, 10 untracked entries, and tracked diff ID `b589fcba9ad206f806495bc3f674befb20ff635e` unchanged.
-- Protected strategy checkout remained clean on `codex/nui-single-journal-pnl-capital@e625afeaa520a45c15fdb5c3c49e05eebd10537f`.
+- Implemented/verified foundation: M2A `2A.1`–`2A.6` for development-only provenance, patch inventory, validation Compose/CI and handoff. This is not a production graph or core-platform completion.
+- Implemented local candidate: the reviewed M2A.7 governance/source-lock subset and historical evidence are selectively integrated with retained M2B semantics. Runtime strategy remains `dabda68`; CI-only requirements use `69db9b` with `runtime_eligible: false`; current settings were exported read-only and compared semantically. This is not implemented-verified until exact-SHA remote CI passes.
+- Implemented candidate only: M2B.1 offline catalog/acquisition/simulation/validation work. `ntv4.validation` uses native `BacktestEngine`/`ParquetDataCatalog` but has no production import/wiring.
+- Proposed/unapproved: all platform runtime PF2–PF11, external qualification SC1.0, individual compatibility/ports SC1.1–SC1.3, conditional optimization SC1.4, demo/paper SC1.5, release-fleet/cutover CO1, release/deployment and live action.
+- No deployed V4 runtime, V4 NUI, V4 production Compose graph or V4 release exists in the inspected evidence.
 
-## Disk, tools, and resources
+## Reconciled architecture decisions
 
-- Shared filesystem: `/dev/nvme0n1p6`; available before worktree `31074070528` bytes, after worktree `30893592576`, before disposable validation `30327226368`, after teardown `30108606464`, at the first ledger refresh `30595346432`, at the pre-commit refresh `30357286912`, and after the successful code-bearing CI run `30536667136`.
-- Required creation gate `25000000000`, disk-heavy stop `<20000000000`, and nonessential-write stop `<15000000000` all remained satisfied.
-- Startup Docker baseline: 56 images / 21.52 GB (16.77 GB reported reclaimable but protected), 18/18 active containers, four local volumes / 153.1 MB, zero build cache.
-- Host tools: Git `2.43.0`, Python `3.12.3`, Docker `29.9.1`, Compose `5.6.0`, uv `0.10.10`, Node `25.6.1`, npm `11.9.0`, Rust/Cargo `1.94.0`; repository Rust pin `1.93.1`.
-- No Rust/native build, dependency installation, wheel compilation, image build/pull/tag/removal, or broad cleanup was performed.
-- M2A created one disposable PostgreSQL container `d22b673cd9478f58e37e721e4b79f055c04e4a3352e61ab7c5835a7a0bd29c02`, internal network `ntv4-m2a-validation_validation-internal`, volume `ntv4-m2a-validation_schema-data`, and an automatically removed one-shot upgrade container. Exact-project teardown removed them; subsequent Compose/network/volume checks proved them absent.
-- One ignored task-generated `nui/manager/__pycache__/build_info.cpython-312.pyc` was individually verified, removed, and its now-empty directory removed after the strengthened runtime-dirt gate detected it.
-- Exact task-created pytest bytecode and Ruff cache files were listed and individually removed before the push gate; the final code-bearing local gate found no `.pytest_cache`, `.ruff_cache`, or `__pycache__` directory within the checked depth.
+- Reuse NautilusTrader `v1.224.0@076fe374f769ab65654aa5d472f8970ae47607eb` as the only execution/order/position/portfolio/native-risk authority. Build no parallel engine, book, position service, risk engine or speculative data service.
+- Use one immutable deployment/LiveNode/exclusive account/credential set/accounting epoch per strategy. The manager/API/NUI issue durable commands and project facts; they never submit orders or calculate authoritative accounting.
+- Financial authority is complete signed venue evidence plus an append-only exact-Decimal journal. Nautilus cache is operational state; strategy events supply intent/attribution; API/UI/export share one versioned calculator/projection.
+- Finish generic engine/adapters, data, orders/positions, risk, accounting/PnL/journal, reconciliation/recovery/restore, schema/DB, API/CLI/NUI, supervisor/onboarding, release Compose/install, monitoring/security and operational controls before individual strategy ports.
+- Generic onboarding is core (`PF8.1`) and must prove manifest/config/dependency/data/risk/native registration plus disabled synthetic deployment. `SC1.3` only validates/extensions against real strategies or a separately approved extra venue.
+- Core completion can precede ports, but the original approved full fleet remains the default production release scope. A reduced fleet requires a scope amendment; every included strategy must pass its exact gate. Unported strategies remain V3-only with no shared authority.
+- Simulation/isolated fixtures are insufficient for venue qualification. `SC1.5` separately owns a future Binance Demo/Paper run on the exact RC and requires its own explicit non-production authorization before `G-RELEASE`; it may not access live mode.
 
-## Agent and review results
+## Audit findings retained in the plan
 
-- `baseline_revalidator` (read-only): no remote/source drift; target absent; protected dirty checkout must not be used as the base.
-- `reuse_and_space_auditor` (read-only): identified reusable CI/provenance/Compose/migration patterns, disk gates, the broad-lane hazard, and the coarse 62-record pristine/fork delta.
-- `compose_and_ci_worker`: TDD delivered validation Compose, provenance correction, and exact foundation-branch/same-repository CI routing. RED evidence included 5 initial failures, then 6 route/model failures; final owned suite is 16 passing.
-- `source_lock_and_patch_register_worker`: TDD delivered the lock/verifier and exact patch inventory, then closed the final checked-artifact CI finding. Final source/patch suite is 79 passing; real development check and 133-file patch audit pass; release check fails closed with expected exit 6.
-- Preliminary task `m2a_adversarial_review` found and drove closure of P1/P2 defects: unbound 57-file PostgreSQL init input, open and path-only platform overlays, ignored runtime artifacts, missing hypothetical eligible-manifest support, absent migration-compatibility claim, misclassified patch/upstream identity mismatches, and over-broad CI suppression.
-- Orchestration deviation: the preliminary task name omitted the mandated `-er` suffix, and the source worker briefly reactivated its nested reviewer while the preliminary reviewer was live, exceeding the two-subagent cap. The nested reviewer was interrupted immediately, its result is not final evidence, and no third agent was allowed to mutate Git/Docker/memory.
-- Fresh non-overlapping task `m2a_adversarial_reviewer` independently found one P2 checked-artifact CI gap. The accepted TDD remediation makes CI parse and validate the real canonical fleet lock and bind every repository-local material plus the exact register header, rows, counts, and delta without private checkouts. Its narrow re-review reported `No findings` and `READY`, independently reproducing 95 M2A tests, 115 combined tests, the real development/release-denial checks, the 133-file audit, static Compose rendering, Ruff, and `git diff --check`.
-- Exact-SHA CI run `46893511425` exposed one environment-dependent test defect: the forbidden-capability scan matched `runner` in GitHub's generated `/home/runner/...` bind source. The coordinator reproduced it RED, changed only the Compose safety test plus its lock hash, and obtained 17 focused / 116 combined passes. The same reviewer independently returned `No findings` and `READY`, confirming bind sources alone are scrubbed while service/profile/image/command/environment/target and structural safety checks remain enforced.
-- No worker or reviewer agent committed, pushed, fetched Git state, accessed secrets, contacted an exchange, or operated production services/data. Only the coordinating agent performed the authorized pre-commit `origin/main` fetch recorded above.
+- The accessible local Docker context at `2026-12-08T06:27:46+04:00` had zero containers, images, Compose projects or inspected listeners; manager curl failed. No deployed revision, service health, command consumption, auth behavior or browser flow is verified. An unconfigured remote host is neither proved nor disproved.
+- Current V3 controls are incomplete: Start is queued to a poller that exists only after runner registration; Stop is cooperative and not a durable stopped state under restart policy; `reconcile_now` is acknowledgement-only; pause/resume persistence warnings can become success; recovery operation records are process memory.
+- Consequential security is incomplete: all password logins become `admin`; recovery is a subject allowlist; JS receives tokens; direct container stop accepts a mutable proxy-visible name outside the exact-ID recovery guard.
+- Restore/upgrade/shutdown are unsafe as V4 operations: restore omits accounting writers and venue-delta tie-out; shutdown does not quiesce/reconcile; upgrade loses source provenance and has an ineffective rollback path; readiness waits only for manager.
+- Deployment/release defects include `strategy-net` versus `nt-v3-strategy-net`, four local builds retained in the production render, mutable tags, structurally wrong dev build context, incomplete healthchecks/monitor coverage and no V4 release graph.
+- Current NUI is the V3 static application. It overstates lifecycle/reconcile semantics, contains an unwired reconciliation View action and converts some exact Decimals to JavaScript Number. Browser verification could not run because no endpoint existed; no screenshots were created.
+- Positive reusable evidence remains: PostgreSQL commands are durably enqueued/claimed with CAS; force-exit has a real bridge/subscriber/projection path; native TradingNode/risk/order/position machinery and the exact accounting journal are substantive and should be adapted rather than replaced.
 
-## Exact implementation inventory
+## Current checks and known failures
 
-- `.github/workflows/ci.yml`
-- `AGENT_MEMORY.md`
-- `CHANGELOG.md`
-- `README.md`
-- `SESSION_MEMORY.md`
-- `config/v4/fleet.lock.yaml`
-- `deploy/v4/compose.dev.yml`
-- `deploy/v4/env/validation.env` (ignored by the inherited `env/` rule; must be force-staged by exact path)
-- `docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md`
-- `docs/NT_V4_V3_MODERNISATION_PLAN.md`
-- `nautilus_core/PATCH_REGISTER.md`
-- `scripts/audit-nautilus-patches.py`
-- `scripts/verify-v4-source-lock.py`
-- `tests/test_build_provenance.py`
-- `tests/v4/test_compose_safety.py`
-- `tests/v4/test_nautilus_patch_audit.py`
-- `tests/v4/test_source_lock.py`
+- `V4-PF0.1`: embedded `VC-PLAN-NOW` and the three-file `git diff --check` pass; an independent final documentation review returned READY.
+- `V4-PF0.2`: the final scoped suite passed `247 passed in 100.37s`; the coordinator replay passed `247 passed in 101.58s`. Ruff, `git diff --check`, conflict-marker, YAML/workflow-shape and overlay-hash checks pass. The exact eight historical/current accounting-classifier failures were repaired without changing the immutable historical marker semantics.
+- A clean detached CI-equivalent platform/validation/comparison simulation, with the clean frozen strategy and pristine Nautilus sources, returned `DEVELOPMENT_CHECK_OK`, `release_eligible=false`, and `images=not_built`. Its non-self-referential canonical digest belongs in the external verification receipt rather than a fleet-locked memory file. The shared worktree still reports `runtime_dirt` solely from inventoried ignored bytecode under runtime paths; no user/concurrent artifact was deleted.
+- Current GitHub evidence was collected through read-only API calls only. Tests now compare repository identities, active exact rulesets, release environment reviewers/self-review/tag scope, immutable-release policy, selected SHA-pinned actions, default workflow permissions and reviewer access. No settings mutation occurred.
+- The V3 release workflow is now globally serialized and release assets explicitly set `overwrite_files: false`. Its pre-existing non-atomic wheel/image publication graph remains a recorded, out-of-`PF0.2` release-engineering risk; it is not release-ready evidence.
+- Focused storage/streaming suite at `c05ba85`: `134 passed`.
+- Remote `d4a238c` CI was green; no exact-SHA CI exists for local `c05ba85`.
+- `tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme` currently fails because these committed docs are absent from README: `2026-12-07-v4-m2b1-evidence-based-storage-estimation-design.md` and `2026-12-07-v4-m2b1-task13-storage-estimation-correction.md`.
+- Exact-SHA remote CI for the `V4-PF0.2` commit is still missing and is the remaining acceptance gate before the task can be marked implemented-verified.
+- Static V3 and V4 validation Compose rendering and seven script syntax checks passed during the audit. This proves configuration/syntax only, not builds or running behavior.
+- The plan’s current structural registry owns exact sets for 23 canonical requirements, FND-001–024, all 41 legacy tasks, all PF/SC/CO definitions, seven gates, six first-batch IDs and table shape. A durable `tests/v4/test_plan_traceability.py` is proposed under `PF0.3`.
 
-No strategy, execution, risk, accounting, production Compose, release workflow, V4 DDL, or Nautilus behavior file was changed.
+## Platform-first gates
 
-## Verification evidence
+1. `G-SOURCE`: PF0 accepted at one exact SHA with governance/source lock/docs/tests and exact-SHA CI.
+2. `G-CONTRACT`: PF1 schema/adoption, execution ownership, lifecycle/remove, restore, RBAC/actuator and monitoring contracts approved before effects.
+3. `G-CORE`: PF0–PF11 pass on one signed immutable clean-host platform with a platform-owned synthetic strategy, including NUI/browser, restore, alerts, adversarial/load/freshness/RPO/RTO and rollback proof.
+4. `G-EXTERNAL`: separately authorized Task 13 P1Y approved-source evidence passes.
+5. `G-STRATEGY`: each exact strategy/version/config/account binding passes compatibility, lifecycle, risk, accounting, recovery and ownership checks.
+6. `G-RELEASE`: exact fleet additionally passes separately authorized demo/paper evidence, provenance/security, clean-host install/upgrade/rollback, restore/tie-out, fleet-specific headroom and alert delivery.
+7. `G-CUTOVER`: current runtime attestation, shadow/rehearsal, exclusive ownership, complete financial reconciliation, qualified V3 fallback and tested delta-preserving rollback all pass. Live `V4-CO1.4` still requires separate production authorization.
 
-- Plan/guide copies exactly match their approved SHA-256 values; README links and non-live boundary checks pass. Their approved Markdown hard-break spaces caused the raw staged whitespace check to report only those canonical lines, so byte equality and the two approved hashes were used as the exception proof; every other staged path and the clean committed tree passed `git diff --check`.
-- Fleet lock is canonical and development-only. It binds the exact M2A overlay (16 path/hash records plus the sole self-lock exception), platform/strategy identities, S1 V1C files/classes/config, 57 PostgreSQL-init files, existing-V3 `001_baseline` to `018_epoch_owned_progress` compatibility, migration/lock/config hashes, Nautilus delta, and hypothetical eligible image/trust semantics. The real check reports `release_eligible=false` and `images=not_built`.
-- CI-portable checked-artifact verification opens the real fleet lock with duplicate-safe parsing, schema and canonicalization checks, verifies 105 repository-local hash records and exact inventories, and binds the real patch register by whole-file hash, fixed authority headers, 133 sorted row identities/modes/hashes, counts, and canonical delta. Resealed row/header tampering fails closed; full local external-source verification remains separate and intact.
-- Patch audit reports 34 modified + 6 fork-only + 93 upstream-only/pruned = 133, delta SHA-256 `636d709426c5ac4ea13ff05e58ab046f22f297c290f5add0b5760469516890e1`.
-- Static Compose safety and render pass. Resolved model contains only digest-pinned local PostgreSQL and one-shot Alembic services, no exposed port/secret/socket/external network/execution capability.
-- Disposable existing-V3 validation initialized all 57 frozen SQL files at `001_baseline` and upgraded the current repository Alembic graph to `018_epoch_owned_progress`; all resources were removed.
-- `tests/test_l_release_pipeline.py`: 20 passed.
-- Broad accounting run under deliberately unavailable Docker-image/blank-DSN/blank-exchange safety variables: 828 passed, 4 failed, 200 skipped, 1 warning. All four failures required absent `STRATEGIES_REPO`/`STRATEGIES_COMMIT`; rerunning those four against audited clean strategy snapshot `6459d02e87c91940a77d3e11556e36595e1b28d8` produced 4 passed. Container-dependent accounting paths remain recorded as skipped, not passed.
-- Latest task-owner suites: source/patch 79 passed; Compose/provenance 17 passed. The final code-bearing coordinator run combined source-lock, patch-audit, Compose-safety, provenance, and release-pipeline tests: 116 passed in 19.92 seconds. Its real source check passed with canonical digest `445d5ced39598bc86e30c0e64cc910a44f8e6a50d21337cda751e4494ae7624b`; later evidence-ledger binding changes necessarily produce a new non-self-referential digest reported in the external handoff. The release check returned expected 6, patch audit passed, Compose rendered only the two approved immutable images, Ruff passed, and `git diff --check` was clean.
+## Exact next approval batch
 
-## Commits, push, CI, blockers, and next gate
+Dependency order:
 
-- Code-bearing commits, oldest first:
-  - `c50ee1bb1118a2124053b8cb7d1b2ddf64555afa` — `docs(v4): establish M2A foundation records [V4-2A.2]`
-  - `43b8db709eb9152e15d056135ae35703179429f2` — `build(v4): register exact Nautilus patch delta [V4-2A.4]`
-  - `8fe5024778b460bd2833047a579090843b6eb8c3` — `ci(v4): add isolated M2A validation lane [V4-2A.5]`
-  - `4ecebdeea2afacfe5fb8401a1641f4fba65ab6dd` — `build(v4): enforce deterministic source lock [V4-2A.3]`
-  - `d598b9dc85a522d2bdfc997e0dd0ec63d97f1d04` — `fix(v4): make Compose safety path-independent [V4-2A.5]`
-- First push created the authorized branch at `4ecebdeea2afacfe5fb8401a1641f4fba65ab6dd`; the corrective push normally fast-forwarded it to `d598b9dc85a522d2bdfc997e0dd0ec63d97f1d04`. No force push or history rewrite occurred.
-- Exact-SHA run `46893511425` (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/46893511425`) failed only `Migration test suite` at `4ecebdee...` because `/home/runner` triggered the path-dependent false positive; `Classify baseline v2 CI route`, `Lint scripts + compose`, and `Accounting release contract` succeeded. The failure was diagnosed from its log and was not blindly rerun.
-- Exact-SHA run `46894744611` (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/46894744611`) succeeded at code-bearing HEAD `d598b9dc85a522d2bdfc997e0dd0ec63d97f1d04`. Required job conclusions: `Classify baseline v2 CI route=success`, `Lint scripts + compose=success`, `Migration test suite=success`, `Accounting release contract=success`.
-- This ledger records the verified code-bearing SHA/run. The following evidence-only commit cannot contain its own future SHA or run ID without recursion; its exact remote SHA and required-job run will be verified and reported in the external final handoff.
-- Pull request, merge, release, tag, deployment, and repository-setting status: not authorized / not performed.
-- Current blocker: none. Only the scoped evidence-ledger commit, pre-push drift check, explicit fast-forward push, and successful required jobs on that final exact SHA remain.
-- Untested/deferred: container-dependent broad accounting cases; Rust/Nautilus build; release workflow; live/exchange/credential connectivity; account bindings; production schema/data fitness; separate live host; protected refs; signer/SBOM/attestation roots; strategy CI. These remain outside M2A or deliberately safety-skipped.
-- Next approval gate after verified M2A push/CI: separate authority for any PR/merge, `V4-2A.7`, `V4-2B`, `V4-2C`, release, deployment, or production/exchange action.
+1. `V4-PF0.2` — selectively integrate/review the exact M2A.7 governance/source-lock subset and re-attest settings read-only; no settings mutation.
+2. `V4-PF0.3` — close README/storage-authority/source-lock/full-M2B/exact-CI evidence gaps; no Task 13 or pilot.
+3. `V4-PF0.4` — add a test-only platform synthetic native order actor independent of S11.
+4. `V4-PF1.1` — design schema/object/adoption/rollback contracts and static fixtures; no DDL.
+5. `V4-PF1.2` — design execution lease/fencing/cutover/fallback contracts and fixtures; no credentials/runtime.
+6. `V4-PF1.3` — design lifecycle/remove, restore, durable recovery, RBAC/actuator and health/alert contracts/negative fixtures; no endpoint/control enablement.
+
+The exhaustive editable-path list is section 20.6 of the canonical plan. New paths or actions require an approval amendment. Explicit exclusions include GitHub-setting mutation, merge, image build/pull/push, Compose `up`, DB migration/restore, secrets/credentials, exchange/demo/paper/live access, production mutation, mutating NUI controls, Task 13/pilot, M2B.2, PF2+, SC1 and CO1.
+
+## Exact continuation
+
+1. Repin the final plan/memory hashes, rerun the `V4-PF0.2` source-lock gate, create one scoped commit, push the branch and record every required job against the exact `headSha`.
+2. After exact-SHA CI accepts `V4-PF0.2`, execute `V4-PF0.3`, `V4-PF0.4`, `V4-PF1.1`, `V4-PF1.2` and `V4-PF1.3` in dependency order, never crossing section 20.6.
+3. Reconcile plan/memory/changelog status at each accepted gate and retain the clean-worktree receipts; do not turn local green tests into deployed/release claims.
+4. Stop before `PF2+`, external qualification, strategy migration, release, deployment or runtime work.
+
+## Actions not performed
+
+- Approved governance/workflow/source-lock/test/document changes exist only in the working tree. No application or schema behavior change, GitHub-setting mutation, package/image build, Docker startup/teardown, database operation, secret read, exchange call, browser flow, deployment, production action, Git stage/commit/push/merge/tag/release or cleanup of user artifacts was performed.

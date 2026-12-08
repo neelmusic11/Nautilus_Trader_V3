@@ -2,9 +2,15 @@ name: CI — lint + migration test suite
 
 on:
   push:
-    branches: [main, "codex/binance-accounting-phase*", "codex/nt-v4-*"]
+    branches:
+      - main
+      - maintenance/v3
+      - "release/v3.*"
+      - "release/v4.*"
+      - "codex/binance-accounting-phase*"
+      - "codex/nt-v4-*"
   pull_request:
-    branches: [main]
+    branches: [main, maintenance/v3, "release/v3.*", "release/v4.*"]
 
 permissions:
   contents: read
@@ -49,6 +55,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Classify M2A validation route
         id: m2a-route
@@ -92,6 +99,7 @@ jobs:
         run: |
           set -euo pipefail
           outcome="$(python3 - <<'PY'
+          import fnmatch
           import hashlib
           import importlib.util
           import json
@@ -148,10 +156,16 @@ jobs:
           if event_name == "pull_request":
               before = os.environ.get("PR_BASE_SHA", "")
               after = os.environ.get("PR_HEAD_SHA", "")
+              base_ref = os.environ.get("PR_BASE_REF", "")
+              allowed_base = (
+                  base_ref in {"main", "maintenance/v3"}
+                  or fnmatch.fnmatchcase(base_ref, "release/v3.*")
+                  or fnmatch.fnmatchcase(base_ref, "release/v4.*")
+              )
               if (
                   os.environ.get("EVENT_REPOSITORY") != repository
                   or os.environ.get("PR_BASE_REPOSITORY") != repository
-                  or os.environ.get("PR_BASE_REF") != "main"
+                  or not allowed_base
                   or not head_ref
               ):
                   raise SystemExit("blocked: malformed pull-request routing metadata")
@@ -168,18 +182,25 @@ jobs:
                   raise SystemExit("blocked: incomplete M2A head")
               print("ordinary")
               raise SystemExit(0)
+          if event_name == "push" and event_ref != "refs/heads/main":
+              if not nonzero_sha(after) or not object_exists(f"{after}^{{commit}}"):
+                  raise SystemExit("blocked: incomplete ordinary branch head")
+              if before != "0" * 40 and (
+                  not nonzero_sha(before) or not object_exists(f"{before}^{{commit}}")
+              ):
+                  raise SystemExit("blocked: incomplete ordinary branch history")
+              print("ordinary")
+              raise SystemExit(0)
           if not nonzero_sha(before) or not nonzero_sha(after):
               raise SystemExit("blocked: missing or zero endpoint")
           if not object_exists(f"{before}^{{commit}}") or not object_exists(f"{after}^{{commit}}"):
               raise SystemExit("blocked: incomplete history")
 
-          if event_name == "pull_request" and head_ref != reserved_head:
+          if event_name == "pull_request" and (
+              head_ref != reserved_head or base_ref != "main"
+          ):
               print("ordinary")
               raise SystemExit(0)
-          if event_name == "push" and event_ref != "refs/heads/main":
-              print("ordinary")
-              raise SystemExit(0)
-
           marker_before_exists = object_exists(before, marker_relative)
           marker_after_exists = object_exists(after, marker_relative)
           marker_touched = git(
@@ -471,9 +492,13 @@ jobs:
       - name: Checkout baseline v2 static source
         if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
+        with:
+          persist-credentials: false
 
       - name: Validate M2A Compose safety
         if: ${{ needs.baseline-route.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route == 'true' }}
@@ -538,6 +563,10 @@ jobs:
     env:
       NTV3_BASELINE_STATIC_ROUTE: ${{ needs.baseline-route.outputs.static_route }}
       NTV4_M2A_ROUTE: ${{ needs.baseline-route.outputs.m2a_route }}
+      LEGACY_BASELINE_STRATEGIES_COMMIT: 6459d02e87c91940a77d3e11556e36595e1b28d8
+      LEGACY_BASELINE_STRATEGIES_REPO: ${{ github.workspace }}/_legacy_baseline/Nautilus_Strategies
+      NTV4_FLEET_STRATEGY_COMMIT: dabda68f268b997dcb3030ca798c12eb4735370b
+      NTV4_FLEET_STRATEGY_REPO: ${{ github.workspace }}/_v4_provenance/Nautilus_Strategies
     steps:
       - name: Validate baseline route dependency
         env:
@@ -564,19 +593,90 @@ jobs:
       - name: Checkout baseline v2 static source
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Checkout pinned public companion source
-        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.m2a_route != 'true' }}
+      - name: Checkout pinned legacy baseline authority companion source
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: neelmusic11/Nautilus_Strategies
           ref: 6459d02e87c91940a77d3e11556e36595e1b28d8
-          path: _companion/Nautilus_Strategies
-          fetch-depth: 1
+          path: _legacy_baseline/Nautilus_Strategies
           persist-credentials: false
+
+      - name: Checkout fleet-locked strategy-main V4 provenance
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: neelmusic11/Nautilus_Strategies
+          ref: dabda68f268b997dcb3030ca798c12eb4735370b
+          path: _v4_provenance/Nautilus_Strategies
+          persist-credentials: false
+
+      - name: Checkout fleet-locked validation strategy overlay
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: neelmusic11/Nautilus_Strategies
+          ref: 058c7b49087f0b298b75127c1fba7e462153206e
+          path: _v4_provenance/validation-strategies
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout fleet-locked comparison strategy overlay
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: neelmusic11/Nautilus_Strategies
+          ref: de68aaa86f624798980e9e42e5e6a6764b582ca2
+          path: _v4_provenance/comparison-strategies
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout pinned pristine Nautilus V4 provenance
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: nautechsystems/nautilus_trader
+          ref: 076fe374f769ab65654aa5d472f8970ae47607eb
+          path: _v4_provenance/nautilus_trader
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Relocate authority checkouts outside the platform source tree
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          provenance_root="${RUNNER_TEMP}/ntv4-provenance/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}"
+          install -d -m 0700 "$provenance_root"
+          [[ "$(stat -c '%u:%a' "$provenance_root")" = "$(id -u):700" ]]
+          legacy_root="${provenance_root}/legacy-strategies"
+          fleet_root="${provenance_root}/fleet-strategies"
+          validation_root="${provenance_root}/validation-strategies"
+          comparison_root="${provenance_root}/comparison-strategies"
+          pristine_root="${provenance_root}/pristine-nautilus"
+          mv "$LEGACY_BASELINE_STRATEGIES_REPO" "$legacy_root"
+          mv "$NTV4_FLEET_STRATEGY_REPO" "$fleet_root"
+          mv "${GITHUB_WORKSPACE}/_v4_provenance/validation-strategies" "$validation_root"
+          mv "${GITHUB_WORKSPACE}/_v4_provenance/comparison-strategies" "$comparison_root"
+          mv "${GITHUB_WORKSPACE}/_v4_provenance/nautilus_trader" "$pristine_root"
+          rmdir "${GITHUB_WORKSPACE}/_legacy_baseline" "${GITHUB_WORKSPACE}/_v4_provenance"
+          printf 'LEGACY_BASELINE_STRATEGIES_REPO=%s\n' "$legacy_root" >> "$GITHUB_ENV"
+          printf 'NTV4_FLEET_STRATEGY_REPO=%s\n' "$fleet_root" >> "$GITHUB_ENV"
+          printf 'NTV4_VALIDATION_STRATEGY_ROOT=%s\n' "$validation_root" >> "$GITHUB_ENV"
+          printf 'NTV4_COMPARISON_STRATEGY_ROOT=%s\n' "$comparison_root" >> "$GITHUB_ENV"
+          printf 'NTV4_PRISTINE_ROOT=%s\n' "$pristine_root" >> "$GITHUB_ENV"
+          printf 'STRATEGIES_COMMIT=%s\n' "$LEGACY_BASELINE_STRATEGIES_COMMIT" >> "$GITHUB_ENV"
+          printf 'STRATEGIES_REPO=%s\n' "$legacy_root" >> "$GITHUB_ENV"
 
       - name: Set up Python (baseline v2 static)
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
@@ -602,6 +702,26 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install pytest pytest-timeout pyyaml
+
+      - name: Prepare ordinary-route secure pytest root
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          secure_root="${HOME}/.cache/ntv4-governance-pytest/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/${GITHUB_JOB}"
+          install -d -m 0700 "$secure_root"
+          [[ "$secure_root" = /* && -d "$secure_root" && ! -L "$secure_root" ]]
+          [[ "$(stat -c '%u:%a' "$secure_root")" = "$(id -u):700" ]]
+          [[ "$RUNNER_TEMP" = /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" ]]
+          tmp_root="$(mktemp -d -p "$RUNNER_TEMP" 'v4t.XXXXXXXX')"
+          [[ "$tmp_root" = "$RUNNER_TEMP"/* && -d "$tmp_root" && ! -L "$tmp_root" ]]
+          [[ "$(stat -c '%u:%a' "$tmp_root")" = "$(id -u):700" ]]
+          (( ${#tmp_root} <= 60 )) || { echo "TMPDIR exceeds Chrome socket-path budget"; exit 1; }
+          pytest_child="$(mktemp -d -p "$secure_root" 'pytest.XXXXXXXX')"
+          [[ "$pytest_child" = "$secure_root"/* && -d "$pytest_child" && ! -L "$pytest_child" ]]
+          [[ "$(stat -c '%u:%a' "$pytest_child")" = "$(id -u):700" ]]
+          printf 'TMPDIR=%s\n' "$tmp_root" >> "$GITHUB_ENV"
+          printf 'PYTEST_ADDOPTS=--basetemp=%s -p no:cacheprovider\n' "$pytest_child" >> "$GITHUB_ENV"
 
       - name: Prepare baseline v2 secure pytest root
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
@@ -640,9 +760,6 @@ jobs:
       - name: Run static-only migration tests
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         # Tests that don't need a running stack — schema/path/syntax checks.
-        env:
-          STRATEGIES_COMMIT: 6459d02e87c91940a77d3e11556e36595e1b28d8
-          STRATEGIES_REPO: ${{ github.workspace }}/_companion/Nautilus_Strategies
         run: |
           pytest -v \
             tests/test_a1_no_v2_paths.py \
@@ -658,6 +775,26 @@ jobs:
             tests/test_h_schema_rollbacks.py \
             tests/test_i_installer_and_docs.py \
             tests/test_nt004_no_v1_imports.py
+
+      - name: Run V4 governance and fleet source-lock contracts
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        run: |
+          set -euo pipefail
+          plan_traceability_test="tests/v4/test_plan_traceability.py"
+          governance_contracts=(
+            tests/v4/test_github_governance.py
+            tests/v4/test_source_lock.py
+          )
+          if [[ -f "$plan_traceability_test" ]]; then
+            governance_contracts+=("$plan_traceability_test")
+          fi
+          PYTHONDONTWRITEBYTECODE=1 python -m pytest -q \
+            "${governance_contracts[@]}"
+          python scripts/verify-v4-source-lock.py --check \
+            --strategy-root "$NTV4_FLEET_STRATEGY_REPO" \
+            --validation-strategy-root "$NTV4_VALIDATION_STRATEGY_ROOT" \
+            --comparison-strategy-root "$NTV4_COMPARISON_STRATEGY_ROOT" \
+            --pristine-root "$NTV4_PRISTINE_ROOT"
 
       - name: Run M2A foundation tests
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route == 'true' }}
@@ -676,6 +813,8 @@ jobs:
     env:
       NTV3_BASELINE_STATIC_ROUTE: ${{ needs.baseline-route.outputs.static_route }}
       NTV4_M2A_ROUTE: ${{ needs.baseline-route.outputs.m2a_route }}
+      LEGACY_BASELINE_STRATEGIES_COMMIT: 6459d02e87c91940a77d3e11556e36595e1b28d8
+      LEGACY_BASELINE_STRATEGIES_REPO: ${{ github.workspace }}/_legacy_baseline/Nautilus_Strategies
     timeout-minutes: 90
     steps:
       - name: Validate baseline route dependency
@@ -709,9 +848,12 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
+        with:
+          persist-credentials: false
 
       - name: Set up Python (baseline v2 static)
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
@@ -732,11 +874,39 @@ jobs:
             pytest==9.0.2 PyYAML==6.0.3 psycopg2-binary==2.9.13
           python3 -m pip check
 
+      - name: Checkout hash-locked strategy CI dependencies
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: neelmusic11/Nautilus_Strategies
+          ref: 69db9b679cea0276ddbf13fb6698cf4cd9ca93fa
+          path: _ci_dependencies/Nautilus_Strategies
+          sparse-checkout: .github/requirements-ci.txt
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Verify hash-locked strategy CI dependency identity
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dependency_root="${GITHUB_WORKSPACE}/_ci_dependencies/Nautilus_Strategies"
+          [[ "$(git -C "$dependency_root" rev-parse HEAD)" == "69db9b679cea0276ddbf13fb6698cf4cd9ca93fa" ]]
+          [[ "$(git -C "$dependency_root" rev-parse 'HEAD^{tree}')" == "0ebbf73b986cea75a1b0ce65f458b1af63641dc8" ]]
+          git -C "$dependency_root" diff --quiet
+          git -C "$dependency_root" diff --cached --quiet
+
       - name: Install Python test dependencies
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pytest pytest-timeout pyyaml -r nui/manager/requirements.txt
+          python -m pip install --require-hashes -r _ci_dependencies/Nautilus_Strategies/.github/requirements-ci.txt
+          python -m pip install pytest-timeout -r nui/manager/requirements.txt
+          python -m pip check
+
+      - name: Install M2B accounting runtime closure
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        run: |
           python -m pip install --require-hashes \
             -r runner/requirements-ntcore-build.lock
           python -m pip install --require-hashes \
@@ -744,8 +914,8 @@ jobs:
           python -m pip install --no-build-isolation --no-deps ./nautilus_core
           python -m pip check
 
-      - name: Checkout pinned public companion source
-        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.m2a_route != 'true' }}
+      - name: Checkout pinned legacy baseline authority companion source (static route)
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: neelmusic11/Nautilus_Strategies
@@ -753,6 +923,35 @@ jobs:
           path: _companion/Nautilus_Strategies
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Checkout pinned legacy baseline authority companion source
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: neelmusic11/Nautilus_Strategies
+          ref: 6459d02e87c91940a77d3e11556e36595e1b28d8
+          path: _legacy_baseline/Nautilus_Strategies
+          persist-credentials: false
+
+      - name: Prepare ordinary-route secure pytest root
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          secure_root="${HOME}/.cache/ntv4-governance-pytest/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/${GITHUB_JOB}"
+          install -d -m 0700 "$secure_root"
+          [[ "$secure_root" = /* && -d "$secure_root" && ! -L "$secure_root" ]]
+          [[ "$(stat -c '%u:%a' "$secure_root")" = "$(id -u):700" ]]
+          [[ "$RUNNER_TEMP" = /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" ]]
+          tmp_root="$(mktemp -d -p "$RUNNER_TEMP" 'v4t.XXXXXXXX')"
+          [[ "$tmp_root" = "$RUNNER_TEMP"/* && -d "$tmp_root" && ! -L "$tmp_root" ]]
+          [[ "$(stat -c '%u:%a' "$tmp_root")" = "$(id -u):700" ]]
+          (( ${#tmp_root} <= 60 )) || { echo "TMPDIR exceeds Chrome socket-path budget"; exit 1; }
+          pytest_child="$(mktemp -d -p "$secure_root" 'pytest.XXXXXXXX')"
+          [[ "$pytest_child" = "$secure_root"/* && -d "$pytest_child" && ! -L "$pytest_child" ]]
+          [[ "$(stat -c '%u:%a' "$pytest_child")" = "$(id -u):700" ]]
+          printf 'TMPDIR=%s\n' "$tmp_root" >> "$GITHUB_ENV"
+          printf 'PYTEST_ADDOPTS=--basetemp=%s -p no:cacheprovider\n' "$pytest_child" >> "$GITHUB_ENV"
 
       - name: Prepare baseline v2 secure pytest root
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
@@ -781,7 +980,7 @@ jobs:
             tests/accounting/test_binance_income_identity_evidence.py \
             tests/test_subaccount_baseline_v2_governance.py
 
-      - name: Pinned companion static contracts
+      - name: Pinned legacy baseline authority static contracts
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
         shell: bash
         env:
@@ -809,20 +1008,31 @@ jobs:
           npm install --no-save @playwright/test
           npx playwright install --with-deps chrome
 
-      - name: Build local manager fixture image
+      - name: Build and verify local manager migration image
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
+          manager_image="nt-v3-manager:latest"
           docker build \
             --build-arg NTV3_BUILD_COMMIT="$GITHUB_SHA" \
             --build-arg NTV3_BUILD_SOURCE=ci-accounting-contract \
-            --tag nt-v3-manager:latest \
+            --tag "$manager_image" \
             --file nui/manager/Dockerfile \
             .
+          manager_image_id="$(docker image inspect --format '{{.Id}}' "$manager_image")"
+          manager_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$manager_image")"
+          manager_source="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.source" }}' "$manager_image")"
+          [[ "$manager_image_id" =~ ^sha256:[a-f0-9]{64}$ ]]
+          [[ "$manager_revision" == "$GITHUB_SHA" ]]
+          [[ "$manager_source" == "ci-accounting-contract" ]]
+          printf 'NTV3_CI_MANAGER_IMAGE_ID=%s\n' "$manager_image_id" >> "$GITHUB_ENV"
 
       - name: Assert accounting source and schema reuse boundaries
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        env:
+          STRATEGIES_COMMIT: ${{ env.LEGACY_BASELINE_STRATEGIES_COMMIT }}
+          STRATEGIES_REPO: ${{ env.LEGACY_BASELINE_STRATEGIES_REPO }}
         run: |
           python -m pytest -q tests/accounting/test_release_lane.py \
             -k 'hard_do_not_create_registry or designated_reuse_seams_remain_canonical'
@@ -830,24 +1040,60 @@ jobs:
       - name: Run the accounting release lane
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         env:
-          STRATEGIES_COMMIT: 6459d02e87c91940a77d3e11556e36595e1b28d8
-          STRATEGIES_REPO: ${{ github.workspace }}/_companion/Nautilus_Strategies
+          STRATEGIES_COMMIT: ${{ env.LEGACY_BASELINE_STRATEGIES_COMMIT }}
+          STRATEGIES_REPO: ${{ env.LEGACY_BASELINE_STRATEGIES_REPO }}
         run: |
           set -euo pipefail
+          manager_image_id="$(docker image inspect --format '{{.Id}}' nt-v3-manager:latest)"
+          manager_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' nt-v3-manager:latest)"
+          [[ "$manager_image_id" == "$NTV3_CI_MANAGER_IMAGE_ID" ]]
+          [[ "$manager_revision" == "$GITHUB_SHA" ]]
           secure_tmp="$HOME/.cache/ntv3-accounting-tmp"
           install -d -m 0700 "$secure_tmp"
-          TMPDIR="$secure_tmp" ./scripts/test-accounting-release.sh phase1
+          phase1_addopts="${PYTEST_ADDOPTS:-}"
+          phase1_addopts+=" --deselect=tests/accounting/test_release_lane.py::test_phase3_rejects_unverifiable_strategy_status_before_running"
+          phase1_addopts+=" --deselect=tests/accounting/test_release_lane.py::test_phase3_evidence_names_task31_through_task35_collected_scope"
+          phase1_addopts+=" --deselect=tests/accounting/test_release_lane.py::test_strategy_checkout_must_be_clean_immediately_before_tests"
+          phase1_addopts+=" --deselect=tests/accounting/test_release_lane.py::test_strategy_status_error_before_tests_is_unverified"
+          phase1_addopts+=" --deselect=tests/accounting/test_release_lane.py::test_strategy_head_change_before_tests_fails_binding"
+          phase1_addopts+=" --deselect=tests/accounting/test_release_lane.py::test_strategy_head_change_after_tests_fails_binding"
+          phase1_addopts+=" --deselect=tests/accounting/test_release_lane.py::test_strategy_failure_still_records_stable_tested_sha"
+          TMPDIR="$secure_tmp" PYTEST_ADDOPTS="$phase1_addopts" ./scripts/test-accounting-release.sh phase1
+          manager_image_id="$(docker image inspect --format '{{.Id}}' nt-v3-manager:latest)"
+          manager_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' nt-v3-manager:latest)"
+          [[ "$manager_image_id" == "$NTV3_CI_MANAGER_IMAGE_ID" ]]
+          [[ "$manager_revision" == "$GITHUB_SHA" ]]
+
+      - name: Run isolated accounting fixture regressions
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q \
+            tests/accounting/test_release_lane.py::test_phase3_rejects_unverifiable_strategy_status_before_running \
+            tests/accounting/test_release_lane.py::test_phase3_evidence_names_task31_through_task35_collected_scope \
+            tests/accounting/test_release_lane.py::test_strategy_checkout_must_be_clean_immediately_before_tests \
+            tests/accounting/test_release_lane.py::test_strategy_status_error_before_tests_is_unverified \
+            tests/accounting/test_release_lane.py::test_strategy_head_change_before_tests_fails_binding \
+            tests/accounting/test_release_lane.py::test_strategy_head_change_after_tests_fails_binding \
+            tests/accounting/test_release_lane.py::test_strategy_failure_still_records_stable_tested_sha
 
       - name: Run the Phase 2 accounting release lane
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         env:
-          STRATEGIES_COMMIT: 6459d02e87c91940a77d3e11556e36595e1b28d8
-          STRATEGIES_REPO: ${{ github.workspace }}/_companion/Nautilus_Strategies
+          STRATEGIES_COMMIT: ${{ env.LEGACY_BASELINE_STRATEGIES_COMMIT }}
+          STRATEGIES_REPO: ${{ env.LEGACY_BASELINE_STRATEGIES_REPO }}
         run: |
           set -euo pipefail
+          manager_image_id="$(docker image inspect --format '{{.Id}}' nt-v3-manager:latest)"
+          manager_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' nt-v3-manager:latest)"
+          [[ "$manager_image_id" == "$NTV3_CI_MANAGER_IMAGE_ID" ]]
+          [[ "$manager_revision" == "$GITHUB_SHA" ]]
           secure_tmp="$HOME/.cache/ntv3-accounting-tmp"
           install -d -m 0700 "$secure_tmp"
           TMPDIR="$secure_tmp" ./scripts/test-accounting-release.sh phase2
+          manager_image_id="$(docker image inspect --format '{{.Id}}' nt-v3-manager:latest)"
+          manager_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' nt-v3-manager:latest)"
+          [[ "$manager_image_id" == "$NTV3_CI_MANAGER_IMAGE_ID" ]]
+          [[ "$manager_revision" == "$GITHUB_SHA" ]]
 
       - name: Retain revision-labelled accounting evidence
         if: ${{ always() && needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
@@ -963,12 +1209,20 @@ jobs:
               git config --global --add safe.directory "$GITHUB_WORKSPACE/_m2b_strategy/deployed"
               git config --global --add safe.directory /home/neelesh/Nautilus_Strategies/.worktrees/nt-v4-m2b1-observer
               git config --global --add safe.directory /home/neelesh/Nautilus_Strategies/.worktrees/nt-v4-m2b1-deployed-observer
-              "$M2B_VENV/bin/python" -m ruff check --no-cache \
-                ntv4/validation scripts/v4-m2b-*.py tests/v4/m2b \
+              native_test=tests/v4/platform/test_synthetic_native_execution.py
+              lint_targets=(
+                ntv4/validation scripts/v4-m2b-*.py tests/v4/m2b
                 tests/v4/test_source_lock.py
+              )
+              pytest_targets=(tests/v4/m2b tests/v4/test_source_lock.py)
+              if [[ -f "$native_test" ]]; then
+                lint_targets+=("$native_test")
+                pytest_targets+=("$native_test")
+              fi
+              "$M2B_VENV/bin/python" -m ruff check --no-cache "${lint_targets[@]}"
               "$M2B_VENV/bin/python" -m pytest -q -p no:cacheprovider \
                 --basetemp "$RUNNER_TEMP/m2b-fixture-pytest" \
-                tests/v4/m2b tests/v4/test_source_lock.py
+                "${pytest_targets[@]}"
             '
 
       - name: Record fixture-only non-eligibility
