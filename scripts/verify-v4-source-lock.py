@@ -18,6 +18,7 @@ import tempfile
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from types import MappingProxyType
 from typing import Any, Iterable, Mapping
 from urllib.parse import urlsplit
 
@@ -84,6 +85,10 @@ REAL_ENGINE_PARITY_STATUSES = {
     "pending",
     "reviewed_complete",
 }
+STORAGE_PROFILE_SCHEMA_VERSION = "nt-v4-storage-observation-profile/v1"
+STORAGE_PROFILE_ID = re.compile(r"[a-z0-9][a-z0-9._-]*\Z")
+STORAGE_TRACKED_COPY_ORIGINAL_KINDS = {"git_common_dir"}
+MAX_JSON_INTEGER = (1 << 53) - 1
 
 
 @dataclass(frozen=True)
@@ -226,39 +231,55 @@ def normalize_remote(value: str) -> str:
     return normalized
 
 
-def _validate_json_subset(value: Any) -> None:
-    if value is None or isinstance(value, bool):
-        return
-    if isinstance(value, str):
-        if unicodedata.normalize("NFC", value) != value:
+def _require_unicode_scalar_string(value: str) -> str:
+    for character in value:
+        if 0xD800 <= ord(character) <= 0xDFFF:
             _fail(2, "noncanonical_unicode")
-        return
-    if isinstance(value, int) and not isinstance(value, bool):
-        return
-    if isinstance(value, float):
+    if unicodedata.normalize("NFC", value) != value:
+        _fail(2, "noncanonical_unicode")
+    return value
+
+
+def _utf16_sort_key(value: str) -> bytes:
+    return value.encode("utf-16-be")
+
+
+def _validate_json_subset(value: Any) -> Any:
+    if value is None or type(value) is bool:
+        return value
+    if type(value) is str:
+        return _require_unicode_scalar_string(value)
+    if type(value) is int:
+        if abs(value) > MAX_JSON_INTEGER:
+            _fail(2, "noncanonical_number")
+        return value
+    if type(value) is float:
         _fail(2, "noncanonical_number")
-    if isinstance(value, list):
-        for item in value:
-            _validate_json_subset(item)
-        return
-    if isinstance(value, dict):
-        for key, item in value.items():
-            if not isinstance(key, str):
+    if type(value) in (dict, MappingProxyType):
+        items = tuple(value.items())
+        for key, _ in items:
+            if type(key) is not str:
                 _fail(2, "non_string_key")
-            _validate_json_subset(key)
-            _validate_json_subset(item)
-        return
+            _require_unicode_scalar_string(key)
+        return {
+            key: _validate_json_subset(item)
+            for key, item in sorted(
+                items,
+                key=lambda pair: _utf16_sort_key(pair[0]),
+            )
+        }
+    if type(value) in (list, tuple):
+        return [_validate_json_subset(item) for item in value]
     _fail(2, "schema_type")
 
 
 def rfc8785_canonical_json(value: Any) -> bytes:
-    _validate_json_subset(value)
+    normalized = _validate_json_subset(value)
     return json.dumps(
-        value,
+        normalized,
         allow_nan=False,
         ensure_ascii=False,
         separators=(",", ":"),
-        sort_keys=True,
     ).encode("utf-8")
 
 
@@ -312,13 +333,9 @@ if yaml is not None:
     )
 
 
-def load_checked_yaml(path: Path) -> tuple[dict[str, Any], str]:
+def _parse_checked_yaml(raw: bytes) -> tuple[dict[str, Any], str]:
     if yaml is None:
         _fail(7, "yaml_parser_unavailable")
-    try:
-        raw = path.read_bytes()
-    except OSError:
-        _fail(7, "lock_unavailable")
     if len(raw) > 1024 * 1024 or raw.startswith(b"\xef\xbb\xbf"):
         _fail(2, "schema_encoding")
     try:
@@ -342,6 +359,14 @@ def load_checked_yaml(path: Path) -> tuple[dict[str, Any], str]:
     return value, digest
 
 
+def load_checked_yaml(path: Path) -> tuple[dict[str, Any], str]:
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        _fail(7, "lock_unavailable")
+    return _parse_checked_yaml(raw)
+
+
 def _validate_file_records(value: Any) -> list[dict[str, str]]:
     records = _expect_list(value)
     paths: list[str] = []
@@ -354,6 +379,71 @@ def _validate_file_records(value: Any) -> list[dict[str, str]]:
     if paths != sorted(set(paths)):
         _fail(2, "schema_canonical_list")
     return records
+
+
+def _validate_storage_evidence_records(value: Any) -> list[dict[str, Any]]:
+    records = _expect_list(value)
+    if not records:
+        _fail(2, "schema_storage_evidence")
+    paths: list[str] = []
+    for raw_record in records:
+        record = _expect_mapping(raw_record, {"path", "provenance", "sha256"})
+        path = _expect_string(record["path"])
+        _validate_relative_path(path)
+        _expect_sha64(record["sha256"])
+        provenance = record["provenance"]
+        if not isinstance(provenance, dict):
+            _fail(2, "schema_storage_evidence")
+        kind = _expect_string(provenance.get("kind"))
+        if kind in {"working_tree", "git_common_dir"}:
+            _expect_mapping(provenance, {"kind"})
+            if kind == "git_common_dir" and not path.startswith(".git/"):
+                _fail(2, "schema_storage_evidence")
+        elif kind == "git_blob":
+            provenance = _expect_mapping(
+                provenance,
+                {"blob", "commit", "kind"},
+            )
+            _expect_sha40(provenance["blob"])
+            _expect_sha40(provenance["commit"])
+        elif kind == "tracked_copy":
+            provenance = _expect_mapping(
+                provenance,
+                {"kind", "original_kind", "tracked_path"},
+            )
+            original_kind = _expect_string(provenance["original_kind"])
+            if original_kind not in STORAGE_TRACKED_COPY_ORIGINAL_KINDS:
+                _fail(2, "schema_storage_evidence")
+            if original_kind == "git_common_dir" and not path.startswith(".git/"):
+                _fail(2, "schema_storage_evidence")
+            tracked_path = _expect_string(provenance["tracked_path"])
+            _validate_relative_path(tracked_path)
+            if tracked_path.startswith(".git/"):
+                _fail(2, "schema_storage_evidence")
+        else:
+            _fail(2, "schema_storage_evidence")
+        paths.append(path)
+    if paths != sorted(set(paths)):
+        _fail(2, "schema_canonical_list")
+    return records
+
+
+def _validate_storage_profile_binding(value: Any) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    binding = _expect_mapping(
+        value,
+        {"canonical_sha256", "evidence", "path", "profile_id", "sha256"},
+    )
+    path = _expect_string(binding["path"])
+    _validate_relative_path(path)
+    _expect_sha64(binding["sha256"])
+    _expect_sha64(binding["canonical_sha256"])
+    profile_id = _expect_string(binding["profile_id"])
+    if STORAGE_PROFILE_ID.fullmatch(profile_id) is None:
+        _fail(2, "schema_storage_profile")
+    _validate_storage_evidence_records(binding["evidence"])
+    return binding
 
 
 def _validate_relative_path(value: str) -> None:
@@ -862,9 +952,10 @@ def validate_schema(lock: dict[str, Any]) -> None:
             _validate_relative_path(path)
     overlay = _expect_mapping(
         platform_source["development_overlay"],
-        {"files", "self_lock_path"},
+        {"files", "self_lock_path", "storage_profile"},
     )
     overlay_files = _validate_file_records(overlay["files"])
+    storage_profile = _validate_storage_profile_binding(overlay["storage_profile"])
     self_lock_path = overlay["self_lock_path"]
     if self_lock_path is not None:
         _validate_relative_path(_expect_string(self_lock_path))
@@ -872,6 +963,28 @@ def validate_schema(lock: dict[str, Any]) -> None:
             _fail(2, "schema_self_lock_path")
     if any(record["path"] == self_lock_path for record in overlay_files):
         _fail(2, "schema_self_lock_path")
+    if eligibility["declared"] == "development_only" and storage_profile is None:
+        _fail(2, "schema_storage_profile")
+    if storage_profile is not None:
+        overlay_by_path = {record["path"]: record for record in overlay_files}
+        if overlay_by_path.get(storage_profile["path"]) != {
+            "path": storage_profile["path"],
+            "sha256": storage_profile["sha256"],
+        }:
+            _fail(2, "schema_storage_profile_binding")
+        for evidence in storage_profile["evidence"]:
+            kind = evidence["provenance"]["kind"]
+            if kind == "working_tree":
+                bound_path = evidence["path"]
+            elif kind == "tracked_copy":
+                bound_path = evidence["provenance"]["tracked_path"]
+            else:
+                continue
+            if overlay_by_path.get(bound_path) != {
+                "path": bound_path,
+                "sha256": evidence["sha256"],
+            }:
+                _fail(2, "schema_storage_evidence_binding")
 
     selected = _expect_mapping(
         root["selected_strategy"],
@@ -1701,6 +1814,124 @@ def _verify_file_hash(
     return verified
 
 
+def _verify_git_blob_storage_evidence(
+    root: Path,
+    record: dict[str, Any],
+) -> None:
+    provenance = record["provenance"]
+    result = _git_source_result(
+        root,
+        "rev-parse",
+        f"{provenance['commit']}:{record['path']}",
+    )
+    if result.returncode != 0:
+        _fail(3, "storage_evidence_git_blob_missing")
+    try:
+        blob = result.stdout.decode("ascii", "strict").strip()
+    except UnicodeDecodeError:
+        _fail(7, "git_evidence_unreadable")
+    if blob != provenance["blob"]:
+        _fail(3, "storage_evidence_git_blob_mismatch")
+    body = _git_blob(root, provenance["commit"], record["path"])
+    if body is None or hashlib.sha256(body).hexdigest() != record["sha256"]:
+        _fail(3, "storage_evidence_git_blob_mismatch")
+
+
+def _verify_git_common_dir_storage_evidence(
+    root: Path,
+    record: dict[str, Any],
+) -> None:
+    result = _git_source_result(root, "rev-parse", "--git-common-dir")
+    if result.returncode != 0:
+        _fail(3, "storage_evidence_common_dir_missing")
+    try:
+        raw_common_dir = result.stdout.decode("utf-8", "strict").strip()
+    except UnicodeDecodeError:
+        _fail(7, "git_evidence_unreadable")
+    common_dir = Path(raw_common_dir)
+    if not common_dir.is_absolute():
+        common_dir = root / common_dir
+    try:
+        common_dir = common_dir.resolve(strict=True)
+    except OSError:
+        _fail(3, "storage_evidence_common_dir_missing")
+    relative = record["path"][len(".git/") :]
+    _verify_file_hash(
+        common_dir,
+        {"path": relative, "sha256": record["sha256"]},
+        exit_code=3,
+    )
+
+
+def _verify_storage_profile(
+    platform_root: Path,
+    binding: dict[str, Any] | None,
+) -> None:
+    if binding is None:
+        return
+    verified = _verify_file_hash(
+        platform_root,
+        {"path": binding["path"], "sha256": binding["sha256"]},
+        exit_code=3,
+    )
+    profile, _document_digest = _parse_checked_yaml(verified.body)
+    profile = _expect_mapping(
+        profile,
+        {
+            "canonical_sha256",
+            "creation",
+            "evidence",
+            "fixed_evidence",
+            "planning_margin",
+            "profile_id",
+            "retained_market_data",
+            "schema_version",
+            "trace",
+        },
+    )
+    if profile["schema_version"] != STORAGE_PROFILE_SCHEMA_VERSION:
+        _fail(2, "schema_storage_profile")
+    profile_id = _expect_string(profile["profile_id"])
+    if profile_id != binding["profile_id"]:
+        _fail(2, "schema_storage_profile_id")
+    declared_digest = _expect_sha64(profile["canonical_sha256"])
+    unsigned = dict(profile)
+    del unsigned["canonical_sha256"]
+    actual_digest = hashlib.sha256(rfc8785_canonical_json(unsigned)).hexdigest()
+    if (
+        declared_digest != actual_digest
+        or declared_digest != binding["canonical_sha256"]
+    ):
+        _fail(2, "schema_storage_profile_digest")
+    profile_evidence = _validate_storage_evidence_records(profile["evidence"])
+    if profile_evidence != binding["evidence"]:
+        _fail(2, "schema_storage_evidence_binding")
+
+    for record in profile_evidence:
+        kind = record["provenance"]["kind"]
+        if kind == "working_tree":
+            _verify_file_hash(
+                platform_root,
+                {"path": record["path"], "sha256": record["sha256"]},
+                exit_code=3,
+            )
+        elif kind == "git_blob":
+            _verify_git_blob_storage_evidence(platform_root, record)
+        elif kind == "git_common_dir":
+            _verify_git_common_dir_storage_evidence(platform_root, record)
+        elif kind == "tracked_copy":
+            _verify_file_hash(
+                platform_root,
+                {
+                    "path": record["provenance"]["tracked_path"],
+                    "sha256": record["sha256"],
+                },
+                exit_code=3,
+            )
+        else:  # pragma: no cover - schema validation above is authoritative
+            raise AssertionError("unvalidated storage evidence provenance")
+
+
 def _decode_register_code_cell(value: str) -> str | None:
     if value == "—":
         return None
@@ -2355,6 +2586,7 @@ def verify_checked_repository_artifacts(
 
     for record in overlay["files"]:
         _verify_file_hash(repository_root, record, exit_code=3)
+    _verify_storage_profile(repository_root, overlay["storage_profile"])
     _verify_running_verifier(
         repository_root,
         lock["sources"]["platform"],
@@ -2400,6 +2632,10 @@ def verify(
         platform_root,
         platform,
         require_overlay_binding=(lock["eligibility"]["declared"] == "development_only"),
+    )
+    _verify_storage_profile(
+        platform_root,
+        platform["development_overlay"]["storage_profile"],
     )
     platform_python_sources = _snapshot_platform_python_sources(platform_root)
     _verify_git_source(strategy_root, strategy)

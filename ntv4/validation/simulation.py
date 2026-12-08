@@ -54,6 +54,12 @@ class SimulationObservationRuntime(Protocol):
     def finalize(self) -> None: ...
 
 
+class SimulationResultWriter(Protocol):
+    """Non-returning external sink for an already actor-owned result."""
+
+    def write_result(self, result: SimulationResult) -> None: ...
+
+
 @contextmanager
 def _network_disabled():
     with (
@@ -481,6 +487,7 @@ class DeterministicSimulationRunner:
         actor_projection: Callable[[Any], Mapping[str, object]],
         strategy_local_accounting: Callable[[Any], Mapping[str, object]],
         observation_runtime: SimulationObservationRuntime | None = None,
+        result_writer: SimulationResultWriter | None = None,
     ) -> SimulationResult:
         if self._ran:
             raise RuntimeError("simulation runner is single-use")
@@ -497,6 +504,10 @@ class DeterministicSimulationRunner:
                         "observation_runtime must provide non-returning "
                         "before_input, after_input, and finalize methods"
                     )
+        if result_writer is not None and not callable(
+            getattr(result_writer, "write_result", None)
+        ):
+            raise TypeError("result_writer must provide non-returning write_result")
         self.engine.add_strategy(actor)
         with _network_disabled():
             for item in self._inputs:
@@ -539,7 +550,7 @@ class DeterministicSimulationRunner:
             "native_accounting": list(native_accounting),
         }
         body = canonical_json_bytes(summary)
-        return SimulationResult(
+        result = SimulationResult(
             summary_bytes=body,
             summary_sha256=hashlib.sha256(body).hexdigest(),
             input_order_keys=input_order_keys,
@@ -552,6 +563,10 @@ class DeterministicSimulationRunner:
                 MappingProxyType(item) for item in native_accounting
             ),
         )
+        if result_writer is not None:
+            if result_writer.write_result(result) is not None:
+                raise TypeError("result_writer write_result returned a value")
+        return result
 
     def dispose(self) -> None:
         if not self._disposed:
@@ -563,6 +578,7 @@ __all__ = [
     "DeterministicSimulationRunner",
     "NetworkAccessDisabled",
     "SimulationObservationRuntime",
+    "SimulationResultWriter",
     "SimulationInput",
     "SimulationResult",
     "ordered_simulation_inputs",

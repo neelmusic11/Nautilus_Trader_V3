@@ -258,6 +258,10 @@ sources:
         sha256: 8ba5f171a0cfc23f0839e26e5a79f604eb5c1939b0766a34333de11c60c72480
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
+      - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
+        sha256: e20a5cbb6893962f0c654b25c1b009a1ff114d1390bb4a4cf0011bc68c42a8fb
+      - path: config/v4/validation/storage/ntv3-observed-v1.yaml
+        sha256: f075cc02611ab04c053993aa7e5e9a227a40e6ceab643c11933d344e592e484e
       - path: config/v4/validation/upstream/binance-public.lock.json
         sha256: a04c1eb65cf5f77870e8e2a38869cad3af30d5bb4adff574ab654e36fe514763
       - path: deploy/v4/compose.dev.yml
@@ -270,20 +274,30 @@ sources:
         sha256: f2373c7c7d504b8578332ffeaf02781b7b220816ac87473c8a741bdbc60ccf59
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
         sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
+      - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
+        sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
         sha256: 601b0256cbfef0a9dc8d16666aa9a9a4362f0a247d297645f148262384ed5c81
       - path: docs/superpowers/plans/2026-12-04-v4-m2b2-modular-restart-readiness.md
         sha256: d309f102b7d39803cde4eea46a4764166d3c687bbe4d3a729d9219b9c4326ae1
       - path: docs/superpowers/plans/2026-12-06-v4-m2b1-trusted-source-completion-and-github-sync-amendment.md
         sha256: 0ffdb198ab8736d9c7483d3fb52463e11da83740a237c9c1eb3ede7955359589
+      - path: docs/superpowers/plans/2026-12-07-v4-m2b1-task13-storage-estimation-correction.md
+        sha256: 6c92613fe526508f76b45ca978189c469cbaa2bde00221decfa6be0109645426
       - path: docs/superpowers/specs/2026-12-04-v4-m2b-s11-reuse-first-validation-design.md
         sha256: e2a661faddfa04e4585add9d2f37aa5411734bab9dcc6965e7796d477bcf9fb5
+      - path: docs/superpowers/specs/2026-12-07-v4-m2b1-evidence-based-storage-estimation-design.md
+        sha256: de8a4f17662074dcaa856d742d1c19a2f06329463c392460775449276849174f
       - path: docs/superpowers/startup/v4-m2b/INITIAL_EXECUTION_CHECKLIST.md
         sha256: cd440934f0cd20190152043ea0eae40158c65197cd21cb725d7170bb5a143562
       - path: docs/superpowers/startup/v4-m2b/PROJECT_STARTUP_RECORD.md
         sha256: 1c8c5d8e137ba035718466db30ffed9e3f951beb5d3fd8d12a9565603e3a600c
       - path: docs/superpowers/startup/v4-m2b/RISK_SNAPSHOT.md
         sha256: 6aab19eccdccfe14c8d21642b74d14a063e1b0f7f5f6d242a9185b81c4b6d043
+      - path: docs/sys_docs/DATA_DOMAINS_P2.md
+        sha256: fcacb1afec213212f2e4d4b9ec2f06692c37cc1e3b82e4de22e4232638165993
+      - path: docs/sys_docs/STORAGE_TIERING.md
+        sha256: d192ad9c7610558fc945c67f2843a75ec82c69b85bc07727056debf77132ed06
       - path: nautilus_core/PATCH_REGISTER.md
         sha256: 00655e0756ee39eeddd716daab5991a719e5ef75d707c6deea2277075f45001e
       - path: ntv4/__init__.py
@@ -307,13 +321,13 @@ sources:
       - path: ntv4/validation/catalog.py
         sha256: b8ecb68828eca4432bfb1c67c5f11c56862bd94516391afe733eac0f43a66276
       - path: ntv4/validation/comparison.py
-        sha256: 5a94ede31c4a2974d0ceb8f44566bee86e76e9f6f4f8ac612933e98f134ed674
+        sha256: a4173a98bf8837beddd3ae534684d946fefaea1e5eb8542158f057b20c5cd4a1
       - path: ntv4/validation/config.py
         sha256: c604aa9c274d90f572949573ff2b20be15c7ff932d09e409d9d4ae765a34287e
       - path: ntv4/validation/contracts.py
         sha256: e982f155b5f1a1b48315612361b79e08cd7956f5364e7f63c7b61bda1c32a19b
       - path: ntv4/validation/coverage.py
-        sha256: 0e1ffcba328f2c2d4698ab7460e9132626c950b2e84acdd2dcca3dec5c932f32
+        sha256: 871b4fff8c4ddfaf98ca842c526dc1a7f05d5ddddf6d38fbd25747937fa95547
       - path: ntv4/validation/dataset.py
         sha256: 3f0e79d6bae4d7c6aaae20cc37c179eaccb16716d651c1c12915c5c5913d3657
       - path: ntv4/validation/normalization.py
@@ -325,19 +339,21 @@ sources:
       - path: ntv4/validation/providers/__init__.py
         sha256: 9c7dabc146cf0e7591a92985cfc3071bb272b86f086b3432b704ca07b1708f94
       - path: ntv4/validation/providers/binance_spot_public.py
-        sha256: 5cc2624502121b96e05b6d8bb654507df616767fc97e59859627b706575fdf4f
+        sha256: 0baebbf259f08c39a7abefcf65f1fcd3db6d8b790573027be7d26a27acb0d798
       - path: ntv4/validation/providers/fixture_public.py
         sha256: 8fc679f9defeee3b3dee3a984b9d923cd01f467090ad314a03974b5c1ebaee25
       - path: ntv4/validation/publication.py
-        sha256: 4ee15ba8397360babb825b484f57739902f2adb63cbb0f8783032ec55fcf9f27
+        sha256: 9f299f9ed54ccb956000a209f70e40c8fcd8c2786a167f4033de389d8b506d49
       - path: ntv4/validation/registry.py
         sha256: 68b565e293b2a5a6902d89ea38cc3148288f164d5eaebdbe97e08b02e74771db
       - path: ntv4/validation/simulation.py
-        sha256: de68d55d201c9e8912b17d9a19524d13a347aeb02a21a5205c8606692487d00b
+        sha256: eccd3b8c735adbe4a6566fcbf4a7380e91e9b507cfc1b52fdbc4a22f670cbcb3
+      - path: ntv4/validation/storage.py
+        sha256: 6fccc9bb71d1ce4aaf2d88aff089a3d4eebd0d2cd3bbd8e2fa5569439042dc18
       - path: ntv4/validation/trace.py
-        sha256: 569926a1fd752fe147c4fbbcdc8d3d41baddf8cd4d39abd5671bc92fb2b46bd2
+        sha256: 6d3a59925b2021de16eb264ffcada70fe80a436b2921a1450616a266df9b29dd
       - path: ntv4/validation/window.py
-        sha256: 11a22bb58026eb65c855afc66e3b23049a2183fab78b8087499d4f09f9216b59
+        sha256: 79fae1308a364c5a848e3cd1399ddb801f7884857fe26ca1eb839da6d8d2b4a8
       - path: nui/manager/static/v3/components/v3_app.jsx
         sha256: 92c7b8925b0c610aa0ea53bee8a066ccddd765ecd2a84044413fed24d68d4287
       - path: nui/manager/static/v3/components/v3_ext.jsx
@@ -357,11 +373,11 @@ sources:
       - path: scripts/test-accounting-release.sh
         sha256: 6648ffc7ef03a3fac24ddec82f952b3b7d397731319aed77f0e783dd47c5b111
       - path: scripts/v4-m2b-p1y-qualification.py
-        sha256: a5dad78f52f6d22e4d22a28c9efd54917c88a449d5ff7054b33a9b83b57fa36b
+        sha256: 35b0648651ed1666a18a0d8bf6c90249283491dabcb86c5a37524d0eb6bcf66a
       - path: scripts/v4-m2b-validate.py
-        sha256: fbc3ba7ef42421d81bd4890e999613a07cb1a8a9ada60ce4b8e7c95c8772d871
+        sha256: 10d20b711ea9c863a8cad30e4f2c64aa6e53b9655951c3299665b4c12e8da006
       - path: scripts/verify-v4-source-lock.py
-        sha256: 118086c7675b4e027570adc17a2989a5f74cc5a4d7d3df54855a9518691b816a
+        sha256: cfccd7bed6aacbc63a9ecf2bf10d40621de18cf11d073a440cd71036b4d9df4f
       - path: tests/accounting/test_release_lane.py
         sha256: 52e71d8a9d846b849a6332faab9c185fd1ed8fcdaa37c19143709f25f03b8e86
       - path: tests/test_b3_s2_build_anywhere.py
@@ -393,7 +409,7 @@ sources:
       - path: tests/v4/m2b/test_acquisition.py
         sha256: cb4e2157c1db6a7cffb26b5065256d7e5dd9a8e5a70cfc0e0b403af5a82c2c9f
       - path: tests/v4/m2b/test_binance_archive.py
-        sha256: 084e5e37e13e57a31cb3c36e829e901950eba9cf5ab3fbf20c9d903757eed620
+        sha256: d710dff6a31ede6be284f00401d132cc8a925bff68d49f3595a551b79e1debf4
       - path: tests/v4/m2b/test_binance_public_client.py
         sha256: e43dc30c5b585b47debb409e275d4a0b21ad744b05f8fe576f4ff0f788e15ae8
       - path: tests/v4/m2b/test_canonical.py
@@ -403,7 +419,7 @@ sources:
       - path: tests/v4/m2b/test_ci_contract.py
         sha256: c7df70a6b329077cc6c7b51b1f8651aeb08109f20234f4a188a7c629b44f10d6
       - path: tests/v4/m2b/test_cli.py
-        sha256: d11f0920b8b25494c6f2b1c48918f799423f35eacc44c83792c3d777d02e6380
+        sha256: 27520d84fc4bb925cbb6871ac105ef379cd51ca514b4ba2f0b0043e8388f6f07
       - path: tests/v4/m2b/test_config.py
         sha256: 6b189b4496feb6ead701f7bd9680d14c52da309320ce45f016e340747e4b1a2a
       - path: tests/v4/m2b/test_contracts.py
@@ -414,14 +430,16 @@ sources:
         sha256: 19bc70491d5815407cb6c586bc2d7896eaab20ffebb994222edeee449d58425b
       - path: tests/v4/m2b/test_deployed_delta_report.py
         sha256: d4d4618f4a7cab4b72f7384b6a9935a6bfbdd0054ddd8aa49193280e55009817
+      - path: tests/v4/m2b/test_deployed_delta_streaming.py
+        sha256: 9c671abe086a92d765623c740a754876002c8de4f32ad8f82b8c9db4f27fbc62
       - path: tests/v4/m2b/test_disk_preflight.py
-        sha256: 64e7b6b8dbcb71372a1dd57ee7f24295730b18a2b64fa3b4a0257ad0cdb38617
+        sha256: 490145c22e0650512d63ee4cf8c35aff325616c16f0b70d943afcb73b479e31b
       - path: tests/v4/m2b/test_existing_updater_compatibility.py
         sha256: 0fa45a7b1c3782b34164b77ec820132cfa70409537658c16059acf32568ce58c
       - path: tests/v4/m2b/test_external_qualification_contract.py
-        sha256: 3c78c88a73e49c97510fb17e861fd04c5f92f79673386f0f83812a854a435b57
+        sha256: 7846409cf580a90fd6416456f1d3fb7a7acd81cddffc91d71d271a2c629e9314
       - path: tests/v4/m2b/test_import_boundaries.py
-        sha256: 4b50cbcc1916565036f8e64a681e8d84cdf6c1aeafd6d12ced908e73b49bda2d
+        sha256: 473fb7bce5d18a3c8412c92cfe4acba2b621107145962ba2a593855ff23eb04f
       - path: tests/v4/m2b/test_instrument_set.py
         sha256: 62f5ba17356d346ad35090ee5f5c98af1f8bb0700ec8374dd4c7a5894c2df3a8
       - path: tests/v4/m2b/test_normalization.py
@@ -435,7 +453,7 @@ sources:
       - path: tests/v4/m2b/test_provider_contract.py
         sha256: 03024e0e5ffe8dc60b7883a0e887c8591abe6a7cb2ff4a502e1dd68b729b2496
       - path: tests/v4/m2b/test_publication.py
-        sha256: a04448a02d8f542e344f615ba1e301c38e046984f66dbc3cec9ecdeb61960df8
+        sha256: ffa5dafdfae3db85a09b8686963297825edc448003995b932e50787dee2b13b2
       - path: tests/v4/m2b/test_registry.py
         sha256: 85d06856a78796b7bb21428516cdb89cc57fe5394228eb394d0edca2117ca8e0
       - path: tests/v4/m2b/test_rest_repair.py
@@ -449,11 +467,15 @@ sources:
       - path: tests/v4/m2b/test_simulation_s11.py
         sha256: 8e07d7675319bd97b07b57b417de04f4a6e2d674f538174f2fa0c002425ca7a5
       - path: tests/v4/m2b/test_simulation_synthetic.py
-        sha256: 8da446cb3e9c842be5548a279a36341ba0dca93d3a9e46e1fa2fbb1a4e215fb3
+        sha256: 5d122774b9200bec083b7f59c1fffb8a65c2cf81a6a9b424c0f42863a46ec94f
+      - path: tests/v4/m2b/test_storage_profile.py
+        sha256: 2ae7611da03e978561ea12c2dfd036898b5a295b7b5325e559d3a628f8ff9b92
       - path: tests/v4/m2b/test_synthetic_adapter.py
         sha256: 33345a8f55defd5051cd91e5c565616df3b3734818efb9270d633ff3ee51f1c0
       - path: tests/v4/m2b/test_trace.py
-        sha256: d15ee6163d56a577ece4626a77054edb3b238e1b4d41e3be299a73979fda20bc
+        sha256: 85dea452ebeea6a3b32a2fc0ba5be6652d20a4f8dcee22e872729ff713da513c
+      - path: tests/v4/m2b/test_trace_streaming.py
+        sha256: 7be90a1d478a34aa5c087c5c19fbba12b0f02c4e82131b19f906c003eef358ff
       - path: tests/v4/m2b/test_upstream_binding.py
         sha256: fabcdf45b4971509f45feb51fa7b053c1e9bf485566c011c822ed053bdd1b55a
       - path: tests/v4/m2b/test_window.py
@@ -463,8 +485,78 @@ sources:
       - path: tests/v4/test_nautilus_patch_audit.py
         sha256: 162fb6abc9ba4962782fcb3655609fb785229a91ab8302336de26632f7edb357
       - path: tests/v4/test_source_lock.py
-        sha256: f1b9fe6c3479858b05970e795b162351698c34c264c1bc5ea3797a89ea94dd85
+        sha256: 8cf8a1e48f75ba03fc9b53ce7bc42f5e983c385c057f71226ea0d210bdd7e38d
       self_lock_path: config/v4/fleet.lock.yaml
+      storage_profile:
+        canonical_sha256: 01abc7c4c92135bb85635f6cfaffc4223511f1d97f04b391cab6e2cdfda9f892
+        evidence:
+        - path: .git/baseline-v2-evidence/20261123T053022Z-fbc45ab2e81c/storage.txt
+          provenance:
+            kind: tracked_copy
+            original_kind: git_common_dir
+            tracked_path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
+          sha256: e20a5cbb6893962f0c654b25c1b009a1ff114d1390bb4a4cf0011bc68c42a8fb
+        - path: config/v4/validation/s11.yaml
+          provenance:
+            kind: working_tree
+          sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
+        - path: docs/QUICKSTART.md
+          provenance:
+            blob: 2a3545cf3dcccf5242d7d0fbcf11be7ee4c19e0d
+            commit: ab257673ce8a1e9d59b5617430ba4cd96fd82145
+            kind: git_blob
+          sha256: c09c94a8ad298470609d9c40aea699c1e40eddd4d7a0116fcc6bf2dd0625e81c
+        - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
+          provenance:
+            kind: working_tree
+          sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
+        - path: docs/sys_docs/DATA_DOMAINS_P2.md
+          provenance:
+            kind: working_tree
+          sha256: fcacb1afec213212f2e4d4b9ec2f06692c37cc1e3b82e4de22e4232638165993
+        - path: docs/sys_docs/STORAGE_TIERING.md
+          provenance:
+            kind: working_tree
+          sha256: d192ad9c7610558fc945c67f2843a75ec82c69b85bc07727056debf77132ed06
+        - path: ntv4/validation/comparison.py
+          provenance:
+            kind: working_tree
+          sha256: a4173a98bf8837beddd3ae534684d946fefaea1e5eb8542158f057b20c5cd4a1
+        - path: ntv4/validation/publication.py
+          provenance:
+            kind: working_tree
+          sha256: 9f299f9ed54ccb956000a209f70e40c8fcd8c2786a167f4033de389d8b506d49
+        - path: ntv4/validation/simulation.py
+          provenance:
+            kind: working_tree
+          sha256: eccd3b8c735adbe4a6566fcbf4a7380e91e9b507cfc1b52fdbc4a22f670cbcb3
+        - path: ntv4/validation/trace.py
+          provenance:
+            kind: working_tree
+          sha256: 6d3a59925b2021de16eb264ffcada70fe80a436b2921a1450616a266df9b29dd
+        - path: tests/v4/m2b/fixtures/s11_positive_hashes.json
+          provenance:
+            kind: working_tree
+          sha256: b71cabefc35983d83f914dff882a928fd08fb3bcd86a31222ecd6d24f72e111f
+        - path: tests/v4/m2b/test_deployed_delta_report.py
+          provenance:
+            kind: working_tree
+          sha256: d4d4618f4a7cab4b72f7384b6a9935a6bfbdd0054ddd8aa49193280e55009817
+        - path: tests/v4/m2b/test_deployed_delta_streaming.py
+          provenance:
+            kind: working_tree
+          sha256: 9c671abe086a92d765623c740a754876002c8de4f32ad8f82b8c9db4f27fbc62
+        - path: tests/v4/m2b/test_publication.py
+          provenance:
+            kind: working_tree
+          sha256: ffa5dafdfae3db85a09b8686963297825edc448003995b932e50787dee2b13b2
+        - path: tests/v4/m2b/test_simulation_s11.py
+          provenance:
+            kind: working_tree
+          sha256: 8e07d7675319bd97b07b57b417de04f4a6e2d674f538174f2fa0c002425ca7a5
+        path: config/v4/validation/storage/ntv3-observed-v1.yaml
+        profile_id: ntv3-observed-v1
+        sha256: f075cc02611ab04c053993aa7e5e9a227a40e6ceab643c11933d344e592e484e
     remote: https://github.com/neelmusic11/Nautilus_Trader_V3
     runtime_paths:
     - alembic

@@ -195,8 +195,109 @@ def fleet_fixture(tmp_path: Path) -> FleetFixture:
     _write(
         platform, "postgres/init/01_grants.sql", "GRANT SELECT ON fixture TO public;\n"
     )
+    historical_storage_evidence = _write(
+        platform,
+        "docs/historical-storage.md",
+        "approved historical storage observation\n",
+    )
+    historical_storage_sha256 = _sha256(historical_storage_evidence)
     platform_remote = "https://github.com/example/platform-fixture"
     platform_commit, platform_tree = _commit_repo(platform, platform_remote)
+    historical_storage_blob = _git(
+        platform,
+        "rev-parse",
+        f"{platform_commit}:docs/historical-storage.md",
+    )
+    historical_storage_evidence.write_text(
+        "newer unrelated worktree documentation\n",
+        encoding="utf-8",
+    )
+    current_storage_evidence = _write(
+        platform,
+        "docs/current-storage.md",
+        "current storage observation\n",
+    )
+    tracked_common_path = "config/v4/validation/storage/evidence/common-dir-storage.txt"
+    common_storage_evidence = _write(
+        platform,
+        tracked_common_path,
+        "common-dir storage observation\n",
+    )
+    storage_evidence = [
+        {
+            "path": ".git/storage-evidence/common.txt",
+            "provenance": {
+                "kind": "tracked_copy",
+                "original_kind": "git_common_dir",
+                "tracked_path": tracked_common_path,
+            },
+            "sha256": _sha256(common_storage_evidence),
+        },
+        {
+            "path": "docs/current-storage.md",
+            "provenance": {"kind": "working_tree"},
+            "sha256": _sha256(current_storage_evidence),
+        },
+        {
+            "path": "docs/historical-storage.md",
+            "provenance": {
+                "blob": historical_storage_blob,
+                "commit": platform_commit,
+                "kind": "git_blob",
+            },
+            "sha256": historical_storage_sha256,
+        },
+    ]
+    storage_profile_data = {
+        "creation": {
+            "command": "python3 -m pytest -q tests/fixture.py",
+            "dependencies": [{"name": "cpython", "version": "3.12"}],
+            "platform_commit": platform_commit,
+        },
+        "evidence": storage_evidence,
+        "fixed_evidence": {
+            "components": [{"bytes": 300, "component_id": "fixture"}],
+            "total_bytes": 300,
+        },
+        "planning_margin": {"denominator": 10, "numerator": 13},
+        "profile_id": "fixture-observed-v1",
+        "retained_market_data": {
+            "materialization_count": 3,
+            "row_observation": {
+                "observed_bytes": 800,
+                "observed_rows": 4,
+                "retained_bytes_per_row": {"denominator": 1, "numerator": 200},
+                "rounding": "ceiling",
+            },
+        },
+        "schema_version": "nt-v4-storage-observation-profile/v1",
+        "trace": {
+            "canonical_bytes_per_evaluation": {
+                "mean": {"denominator": 1, "numerator": 12},
+                "observations_bytes": [10, 12, 14],
+            },
+            "comparison_observation": {
+                "canonical_bytes": 1000,
+                "compressed_bytes": 200,
+            },
+            "deterministic_compression": {
+                "canonical_bytes": 100,
+                "compressed_bytes": 25,
+                "identity": "gzip-level-9-mtime-0",
+                "ratio": {"denominator": 4, "numerator": 1},
+            },
+        },
+    }
+    storage_profile_data["canonical_sha256"] = _canonical_sha256(storage_profile_data)
+    storage_profile_path = platform / "config/v4/validation/storage/fixture.yaml"
+    _canonical_write(storage_profile_path, storage_profile_data)
+    storage_profile_binding = {
+        "canonical_sha256": storage_profile_data["canonical_sha256"],
+        "evidence": storage_evidence,
+        "path": "config/v4/validation/storage/fixture.yaml",
+        "profile_id": "fixture-observed-v1",
+        "sha256": _sha256(storage_profile_path),
+    }
 
     executable_path = _write(
         strategy,
@@ -887,6 +988,22 @@ def fleet_fixture(tmp_path: Path) -> FleetFixture:
                                 "path": "nautilus_core/PATCH_REGISTER.md",
                                 "sha256": _sha256(register),
                             },
+                            {
+                                "path": "config/v4/validation/storage/fixture.yaml",
+                                "sha256": _sha256(storage_profile_path),
+                            },
+                            {
+                                "path": tracked_common_path,
+                                "sha256": _sha256(common_storage_evidence),
+                            },
+                            {
+                                "path": "docs/current-storage.md",
+                                "sha256": _sha256(current_storage_evidence),
+                            },
+                            {
+                                "path": "docs/historical-storage.md",
+                                "sha256": _sha256(historical_storage_evidence),
+                            },
                             *[
                                 {
                                     "path": path.relative_to(platform).as_posix(),
@@ -902,6 +1019,7 @@ def fleet_fixture(tmp_path: Path) -> FleetFixture:
                         key=lambda record: record["path"],
                     ),
                     "self_lock_path": "config/v4/fleet.lock.yaml",
+                    "storage_profile": storage_profile_binding,
                 },
                 "remote": platform_remote,
                 "runtime_paths": [
@@ -1067,6 +1185,7 @@ def _seal_platform_source_for_release(fixture: FleetFixture, data: dict) -> None
     data["sources"]["platform"]["development_overlay"] = {
         "files": [],
         "self_lock_path": None,
+        "storage_profile": None,
     }
 
 
@@ -1084,6 +1203,58 @@ def _load_verifier_module():
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def test_integrity_canon_utf16_001_orders_keys_and_rejects_surrogates() -> None:
+    verifier = _load_verifier_module()
+    fixture = {
+        "\ue000": "basic-multilingual-plane-private-use",
+        "\U00010000": "supplementary-plane",
+    }
+
+    assert verifier.rfc8785_canonical_json(fixture) == (
+        '{"\U00010000":"supplementary-plane",'
+        '"\ue000":"basic-multilingual-plane-private-use"}'
+    ).encode("utf-8")
+
+    invalid_values = (
+        {"valid-key": "lone-high-surrogate-\ud800"},
+        {"lone-low-surrogate-\udfff": "valid-value"},
+    )
+    for invalid_value in invalid_values:
+        with pytest.raises(verifier.CheckFailure) as exc_info:
+            verifier.rfc8785_canonical_json(invalid_value)
+        assert (exc_info.value.exit_code, exc_info.value.reason) == (
+            2,
+            "noncanonical_unicode",
+        )
+
+
+def test_integrity_canon_ijson_002_enforces_exact_safe_integer_boundary() -> None:
+    verifier = _load_verifier_module()
+    maximum_safe_integer = (1 << 53) - 1
+    boundary_fixture = {
+        "false": False,
+        "minimum": -maximum_safe_integer,
+        "maximum": maximum_safe_integer,
+        "true": True,
+    }
+
+    assert verifier.rfc8785_canonical_json(boundary_fixture) == (
+        b'{"false":false,"maximum":9007199254740991,'
+        b'"minimum":-9007199254740991,"true":true}'
+    )
+
+    for unsafe_integer in (
+        maximum_safe_integer + 1,
+        -(maximum_safe_integer + 1),
+    ):
+        with pytest.raises(verifier.CheckFailure) as exc_info:
+            verifier.rfc8785_canonical_json({"unsafe": unsafe_integer})
+        assert (exc_info.value.exit_code, exc_info.value.reason) == (
+            2,
+            "noncanonical_number",
+        )
 
 
 def test_checked_repository_artifact_contract_is_ci_portable() -> None:
@@ -1110,6 +1281,153 @@ def test_hermetic_development_check_passes_and_reports_release_ineligible(
     assert "DEVELOPMENT_CHECK_OK" in result.stdout
     assert "release_eligible=false" in result.stdout
     assert "images=not_built" in result.stdout
+
+
+def test_storage_profile_binds_historical_blob_without_substituting_worktree(
+    fleet_fixture: FleetFixture,
+) -> None:
+    binding = fleet_fixture.data["sources"]["platform"]["development_overlay"][
+        "storage_profile"
+    ]
+    historical = next(
+        item
+        for item in binding["evidence"]
+        if item["path"] == "docs/historical-storage.md"
+    )
+
+    assert historical["provenance"]["kind"] == "git_blob"
+    assert historical["sha256"] != _sha256(fleet_fixture.platform / historical["path"])
+    result = _run_check(fleet_fixture)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_storage_profile_tracked_copy_is_portable_without_host_source(
+    fleet_fixture: FleetFixture,
+) -> None:
+    binding = fleet_fixture.data["sources"]["platform"]["development_overlay"][
+        "storage_profile"
+    ]
+    copied = next(
+        item
+        for item in binding["evidence"]
+        if item["path"] == ".git/storage-evidence/common.txt"
+    )
+
+    assert copied["provenance"] == {
+        "kind": "tracked_copy",
+        "original_kind": "git_common_dir",
+        "tracked_path": (
+            "config/v4/validation/storage/evidence/common-dir-storage.txt"
+        ),
+    }
+    assert not (fleet_fixture.platform / copied["path"]).exists()
+    result = _run_check(fleet_fixture)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_storage_profile_rejects_tampered_tracked_copy(
+    fleet_fixture: FleetFixture,
+) -> None:
+    binding = fleet_fixture.data["sources"]["platform"]["development_overlay"][
+        "storage_profile"
+    ]
+    copied = next(
+        item
+        for item in binding["evidence"]
+        if item["provenance"]["kind"] == "tracked_copy"
+    )
+    _write(
+        fleet_fixture.platform,
+        copied["provenance"]["tracked_path"],
+        "tampered tracked storage evidence\n",
+    )
+
+    result = _run_check(fleet_fixture)
+
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "FAIL[3] source/remote/dirt" in result.stdout
+
+
+def test_storage_profile_rejects_changed_evidence(
+    fleet_fixture: FleetFixture,
+) -> None:
+    _write(
+        fleet_fixture.platform,
+        "docs/current-storage.md",
+        "tampered storage observation\n",
+    )
+
+    result = _run_check(fleet_fixture)
+
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "FAIL[3] source/remote/dirt" in result.stdout
+
+
+def test_storage_profile_rejects_changed_values_after_file_repin(
+    tmp_path: Path,
+    fleet_fixture: FleetFixture,
+) -> None:
+    data = copy.deepcopy(fleet_fixture.data)
+    binding = data["sources"]["platform"]["development_overlay"]["storage_profile"]
+    profile_path = fleet_fixture.platform / binding["path"]
+    profile = yaml.safe_load(profile_path.read_text(encoding="utf-8"))
+    profile["fixed_evidence"]["total_bytes"] += 1
+    _canonical_write(profile_path, profile)
+    new_sha256 = _sha256(profile_path)
+    binding["sha256"] = new_sha256
+    overlay_record = next(
+        record
+        for record in data["sources"]["platform"]["development_overlay"]["files"]
+        if record["path"] == binding["path"]
+    )
+    overlay_record["sha256"] = new_sha256
+
+    result = _run_check(fleet_fixture, _write_mutated_lock(tmp_path, data))
+
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "FAIL[2] schema/canonicalization" in result.stdout
+
+
+def test_storage_profile_rejects_changed_profile_id(
+    tmp_path: Path,
+    fleet_fixture: FleetFixture,
+) -> None:
+    data = copy.deepcopy(fleet_fixture.data)
+    data["sources"]["platform"]["development_overlay"]["storage_profile"][
+        "profile_id"
+    ] = "changed-profile-v1"
+
+    result = _run_check(fleet_fixture, _write_mutated_lock(tmp_path, data))
+
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "FAIL[2] schema/canonicalization" in result.stdout
+
+
+def test_storage_profile_rejects_noncanonical_profile_serialization(
+    tmp_path: Path,
+    fleet_fixture: FleetFixture,
+) -> None:
+    data = copy.deepcopy(fleet_fixture.data)
+    binding = data["sources"]["platform"]["development_overlay"]["storage_profile"]
+    profile_path = fleet_fixture.platform / binding["path"]
+    profile = yaml.safe_load(profile_path.read_text(encoding="utf-8"))
+    profile_path.write_text(
+        yaml.safe_dump(dict(reversed(list(profile.items()))), sort_keys=False),
+        encoding="utf-8",
+    )
+    new_sha256 = _sha256(profile_path)
+    binding["sha256"] = new_sha256
+    overlay_record = next(
+        record
+        for record in data["sources"]["platform"]["development_overlay"]["files"]
+        if record["path"] == binding["path"]
+    )
+    overlay_record["sha256"] = new_sha256
+
+    result = _run_check(fleet_fixture, _write_mutated_lock(tmp_path, data))
+
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "FAIL[2] schema/canonicalization" in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -1658,7 +1976,7 @@ def test_runtime_rename_outside_runtime_has_stable_exit_3(
     committed: bool,
 ) -> None:
     destination = fleet_fixture.platform / "docs/runtime.py"
-    destination.parent.mkdir(parents=True)
+    destination.parent.mkdir(parents=True, exist_ok=True)
     (fleet_fixture.platform / "runner/runtime.py").rename(destination)
     _git(fleet_fixture.platform, "add", "-A")
     if committed:

@@ -288,6 +288,69 @@ git commit -m "docs(v4): approve evidence-based M2B storage planning"
   bytes are final.
 - [ ] Run positive and tamper source-lock checks and expected release denial.
 
+### Task 6 frozen calibration evidence
+
+The exact offline calibration command is:
+
+```text
+PYTHONDONTWRITEBYTECODE=1 python3 -B -m pytest -p no:cacheprovider -q tests/v4/m2b/test_storage_profile.py::test_checked_profile_fixture_calibration
+```
+
+It is bound to platform commit
+`de1c7b819c5d6c8f8991af82d744409dd7cef337`, Linux
+`7.0.0-44-generic` x86_64/glibc 2.39, CPython 3.12.3, PyYAML 6.0.1,
+zlib 1.3, and pytest 9.0.2. The exact calibration-code inputs are
+`ntv4/validation/comparison.py` at
+`a4173a98bf8837beddd3ae534684d946fefaea1e5eb8542158f057b20c5cd4a1`,
+`tests/v4/m2b/test_deployed_delta_streaming.py` at
+`9c671abe086a92d765623c740a754876002c8de4f32ad8f82b8c9db4f27fbc62`,
+`ntv4/validation/publication.py` at
+`9f299f9ed54ccb956000a209f70e40c8fcd8c2786a167f4033de389d8b506d49`,
+`tests/v4/m2b/test_publication.py` at
+`ffa5dafdfae3db85a09b8686963297825edc448003995b932e50787dee2b13b2`,
+`ntv4/validation/simulation.py` at
+`eccd3b8c735adbe4a6566fcbf4a7380e91e9b507cfc1b52fdbc4a22f670cbcb3`,
+and `ntv4/validation/trace.py` at
+`6d3a59925b2021de16eb264ffcada70fe80a436b2921a1450616a266df9b29dd`.
+
+Each canonical one-, two-, and eight-segment comparison fixture measures
+2,359 baseline bytes, 2,345 deployed bytes, 36,221 report bytes, 40,925 total
+bytes, and 44 report fields. The publication fixture measures 9,994 staged
+generation bytes before `COMMITTED.json`: 13 source bytes, 476 retained-market
+bytes, 20 trace bytes, and a 9,485-byte metadata/receipt residual. Thus the
+profile freezes `C = 40,925 + 9,485 = 50,410` bytes. The unsigned canonical
+profile SHA-256 is
+`01abc7c4c92135bb85635f6cfaffc4223511f1d97f04b391cab6e2cdfda9f892`.
+
+The exact P1Y planning preview is:
+
+```text
+S=626,563,085  R=17,765,124  E=16,398,564
+market=11,871,886,577
+trace=ceil(E * (76,873/2) * 4,389/41,693)=66,351,705,211
+margin-adjusted=ceil((market + trace) * 13/10)=101,690,669,325
+working=margin-adjusted + C=101,690,719,735
+required=working + 25,000,000,000=126,690,719,735
+```
+
+The exact `[2025-01-01T00:00:00Z,2025-07-01T00:00:00Z)` six-calendar-month
+planning preview is:
+
+```text
+S=313,281,543  R=8,809,632  E=8,131,968
+market=5,889,778,599
+trace=ceil(E * (76,873/2) * 4,389/41,693)=32,903,487,374
+margin-adjusted=ceil((market + trace) * 13/10)=50,431,245,765
+working=margin-adjusted + C=50,431,296,175
+required=working + 25,000,000,000=75,431,296,175
+```
+
+These are planning previews only. Exact later selected `HEAD` lengths replace
+the projected source terms, exact frozen-window requirements replace the pilot
+row/evaluation terms, and a fresh local free-space measurement is always
+required. Neither preview qualifies or releases anything, runs a pilot, or
+authorizes acquisition.
+
 ## Task 7: Complete offline verification and bounded review
 
 - [ ] Run the complete M2B fixture suite with bytecode and pytest cache
@@ -351,7 +414,7 @@ Then stop. The six-month pilot requires all of:
 6. continued prohibition of credentials, account access, live trading,
    production services, release, deployment, and V4-2B.2.
 
-The preliminary planning target is `77,113,770,120` free bytes at pilot start,
+The preliminary planning target is `75,431,296,175` free bytes at pilot start,
 including the 25 GB floor. This is not a substitute for the later exact
 preflight.
 

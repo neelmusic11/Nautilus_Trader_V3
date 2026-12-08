@@ -11,7 +11,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import Callable
 import weakref
 
@@ -28,12 +28,17 @@ from .coverage import (
     CanonicalObservationEvidence,
     CoverageResult,
     IdenticalOverlapEvidence,
+    INHERITED_MINIMUM_FREE_AFTER_BYTES,
     expected_slot_bounds,
 )
 from .dataset import DatasetContentIdentity
 from .normalization import NORMALIZED_BAR_SCHEMA_VERSION
 from .registry import ReviewedRegistry, SourceLock, validate_registry_id
-from .window import ResolvedWindow, WindowMode
+from .window import (
+    ResolvedWindow,
+    WindowMode,
+    shift_canonical_utc_calendar_months,
+)
 
 
 REQUEST_LOCK_SCHEMA_VERSION = "nt-v4-validation-request-lock/v1"
@@ -78,6 +83,672 @@ class RequestLockContendedError(RuntimeError):
 
 class PublicationIntegrityError(RuntimeError):
     """Published or finalized bytes do not match their bound hashes."""
+
+
+_STORAGE_PHASE_COMPONENT = {
+    "after_acquisition": "source",
+    "after_catalog": "retained_market",
+    "during_trace": "trace",
+    "before_publication": "fixed",
+    "after_publication": None,
+}
+_STORAGE_PHASE_ORDER = tuple(_STORAGE_PHASE_COMPONENT)
+_STORAGE_MATERIALIZED_COMPONENTS = {
+    "after_acquisition": frozenset({"source"}),
+    "after_catalog": frozenset({"source", "retained_market"}),
+    "during_trace": frozenset({"source", "retained_market", "trace"}),
+    "before_publication": frozenset(
+        {"fixed", "margin_reserve", "retained_market", "source", "trace"}
+    ),
+    "after_publication": frozenset(
+        {"fixed", "margin_reserve", "retained_market", "source", "trace"}
+    ),
+}
+
+
+def _storage_bytes(value: object, label: str, *, positive: bool = False) -> int:
+    if type(value) is not int:
+        raise TypeError(f"{label} must be an exact integer")
+    if value < 0 or (positive and value == 0):
+        qualifier = "positive" if positive else "nonnegative"
+        raise ValueError(f"{label} must be {qualifier}")
+    if value > (1 << 64) - 1:
+        raise OverflowError(f"{label} exceeds unsigned 64-bit range")
+    return value
+
+
+def _document_u64(value: object, label: str) -> int:
+    if type(value) is not str:
+        raise TypeError(f"{label} must be a canonical integer string")
+    return int(require_u64_string(value))
+
+
+@dataclass(frozen=True)
+class StoragePhaseMeasurement:
+    phase: str
+    actual_component_bytes: tuple[tuple[str, int], ...]
+    current_free_bytes: int
+    projected_working_bytes: int
+    projected_headroom_bytes: int
+    measured_headroom_bytes: int
+    effective_headroom_bytes: int
+    generation_bytes: int | None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "phase": self.phase,
+            "actual_component_bytes": {
+                name: str(value) for name, value in self.actual_component_bytes
+            },
+            "current_free_bytes": str(self.current_free_bytes),
+            "projected_working_bytes": str(self.projected_working_bytes),
+            "projected_headroom_bytes": str(self.projected_headroom_bytes),
+            "measured_headroom_bytes": str(self.measured_headroom_bytes),
+            "effective_headroom_bytes": str(self.effective_headroom_bytes),
+            "generation_bytes": (
+                None if self.generation_bytes is None else str(self.generation_bytes)
+            ),
+        }
+
+
+@dataclass(frozen=True)
+class StoragePhaseLedger:
+    """Immutable, identity-bound replacement ledger for exact phase bytes."""
+
+    preflight_result_sha256: str
+    source_identity_sha256: str
+    data_identity_sha256: str
+    initial_free_bytes: int
+    minimum_free_after_bytes: int
+    initial_components: tuple[tuple[str, int], ...]
+    initial_working_bytes: int
+    projected_components: tuple[tuple[str, int], ...]
+    projected_working_bytes: int
+    projected_headroom_bytes: int
+    measured_headroom_bytes: int
+    effective_headroom_bytes: int
+    measurements: tuple[StoragePhaseMeasurement, ...]
+    rename_occupancy_bytes: int | None
+    complete: bool
+
+    @classmethod
+    def from_preflight(
+        cls,
+        preflight: dict[str, object],
+        *,
+        result_sha256: str,
+        source_identity_sha256: str,
+        data_identity_sha256: str,
+    ) -> StoragePhaseLedger:
+        if type(preflight) is not dict:
+            raise TypeError("disk preflight must be an exact object")
+        snapshot = load_json_strict(canonical_json_bytes(preflight))
+        if type(snapshot) is not dict:
+            raise AssertionError("disk preflight snapshot changed type")
+        result_digest = require_sha256(
+            result_sha256,
+            field_name="preflight result SHA-256",
+        )
+        if _sha256(canonical_json_bytes(snapshot)) != result_digest:
+            raise PublicationIntegrityError("preflight result hash mismatch")
+        source_digest = require_sha256(
+            source_identity_sha256,
+            field_name="source identity SHA-256",
+        )
+        data_digest = require_sha256(
+            data_identity_sha256,
+            field_name="data identity SHA-256",
+        )
+        if snapshot.get("schema_version") != "nt-v4-validation-disk-preflight/v2":
+            raise ValueError("storage phase ledger requires disk preflight v2")
+        if snapshot.get("formula_id") != "nt-v4-evidence-storage-formula/v1":
+            raise ValueError("storage phase ledger formula identity mismatch")
+        if snapshot.get("status") != "pass":
+            raise ValueError("storage phase ledger requires a passing preflight")
+        source = _document_u64(snapshot.get("exact_source_bytes"), "source bytes")
+        retained = _document_u64(
+            snapshot.get("retained_market_state_bytes"),
+            "retained market bytes",
+        )
+        trace = _document_u64(snapshot.get("trace_bytes"), "trace bytes")
+        fixed = _document_u64(
+            snapshot.get("fixed_metadata_and_comparison_bytes"),
+            "fixed evidence bytes",
+        )
+        variable = _document_u64(snapshot.get("variable_bytes"), "variable bytes")
+        margin_adjusted = _document_u64(
+            snapshot.get("margin_adjusted_variable_bytes"),
+            "margin-adjusted bytes",
+        )
+        working = _document_u64(snapshot.get("working_bytes"), "working bytes")
+        current_free = _document_u64(
+            snapshot.get("current_free_bytes"),
+            "current free bytes",
+        )
+        floor = _document_u64(
+            snapshot.get("minimum_free_after_bytes"),
+            "minimum free after bytes",
+        )
+        if floor < INHERITED_MINIMUM_FREE_AFTER_BYTES:
+            raise ValueError("storage phase ledger cannot lower the inherited floor")
+        if margin_adjusted < variable:
+            raise ValueError("preflight margin arithmetic is inconsistent")
+        margin_reserve = margin_adjusted - variable
+        components = (
+            ("fixed", fixed),
+            ("margin_reserve", margin_reserve),
+            ("retained_market", retained),
+            ("source", source),
+            ("trace", trace),
+        )
+        if sum(value for _, value in components) != working:
+            raise ValueError("preflight component arithmetic is inconsistent")
+        if current_free < working + floor:
+            raise ValueError("preflight no longer preserves the inherited floor")
+        headroom = current_free - working - floor
+        return cls(
+            preflight_result_sha256=result_digest,
+            source_identity_sha256=source_digest,
+            data_identity_sha256=data_digest,
+            initial_free_bytes=current_free,
+            minimum_free_after_bytes=floor,
+            initial_components=components,
+            initial_working_bytes=working,
+            projected_components=components,
+            projected_working_bytes=working,
+            projected_headroom_bytes=headroom,
+            measured_headroom_bytes=headroom,
+            effective_headroom_bytes=headroom,
+            measurements=(),
+            rename_occupancy_bytes=None,
+            complete=False,
+        )
+
+    @classmethod
+    def from_dict(cls, value: object) -> StoragePhaseLedger:
+        """Rebuild a ledger by replaying every identity-bound measurement."""
+
+        if type(value) is not dict:
+            raise TypeError("storage phase ledger must be an exact object")
+        snapshot = load_json_strict(canonical_json_bytes(value))
+        if type(snapshot) is not dict:
+            raise AssertionError("storage phase ledger snapshot changed type")
+        fields = {
+            "schema_version",
+            "preflight_result_sha256",
+            "source_identity_sha256",
+            "data_identity_sha256",
+            "initial_free_bytes",
+            "minimum_free_after_bytes",
+            "initial_component_bytes",
+            "initial_working_bytes",
+            "projected_component_bytes",
+            "projected_working_bytes",
+            "projected_headroom_bytes",
+            "measured_headroom_bytes",
+            "effective_headroom_bytes",
+            "measurements",
+            "rename_occupancy_model",
+            "rename_occupancy_bytes",
+            "complete",
+        }
+        if set(snapshot) != fields:
+            raise ValueError("storage phase ledger field shape mismatch")
+        if snapshot["schema_version"] != "nt-v4-storage-phase-ledger/v1":
+            raise ValueError("storage phase ledger schema mismatch")
+        if snapshot["rename_occupancy_model"] != "same_device_atomic_rename_once":
+            raise ValueError("storage phase ledger rename model mismatch")
+        if type(snapshot["complete"]) is not bool:
+            raise TypeError("storage phase ledger complete must be an exact boolean")
+        component_names = {
+            "fixed",
+            "margin_reserve",
+            "retained_market",
+            "source",
+            "trace",
+        }
+
+        def components(field_name: str) -> tuple[tuple[str, int], ...]:
+            raw = snapshot[field_name]
+            if type(raw) is not dict or set(raw) != component_names:
+                raise ValueError(f"storage phase ledger {field_name} shape mismatch")
+            return tuple(
+                sorted(
+                    (
+                        name,
+                        _document_u64(raw[name], f"{field_name}.{name}"),
+                    )
+                    for name in component_names
+                )
+            )
+
+        initial_components = components("initial_component_bytes")
+        initial_working = _document_u64(
+            snapshot["initial_working_bytes"],
+            "initial working bytes",
+        )
+        if sum(amount for _, amount in initial_components) != initial_working:
+            raise ValueError("storage phase ledger initial arithmetic mismatch")
+        initial_free = _document_u64(
+            snapshot["initial_free_bytes"],
+            "initial free bytes",
+        )
+        floor = _document_u64(
+            snapshot["minimum_free_after_bytes"],
+            "minimum free after bytes",
+        )
+        if (
+            floor < INHERITED_MINIMUM_FREE_AFTER_BYTES
+            or initial_free < initial_working + floor
+        ):
+            raise ValueError("storage phase ledger initial floor mismatch")
+        initial_headroom = initial_free - initial_working - floor
+        ledger = cls(
+            preflight_result_sha256=require_sha256(
+                snapshot["preflight_result_sha256"],
+                field_name="preflight result SHA-256",
+            ),
+            source_identity_sha256=require_sha256(
+                snapshot["source_identity_sha256"],
+                field_name="source identity SHA-256",
+            ),
+            data_identity_sha256=require_sha256(
+                snapshot["data_identity_sha256"],
+                field_name="data identity SHA-256",
+            ),
+            initial_free_bytes=initial_free,
+            minimum_free_after_bytes=floor,
+            initial_components=initial_components,
+            initial_working_bytes=initial_working,
+            projected_components=initial_components,
+            projected_working_bytes=initial_working,
+            projected_headroom_bytes=initial_headroom,
+            measured_headroom_bytes=initial_headroom,
+            effective_headroom_bytes=initial_headroom,
+            measurements=(),
+            rename_occupancy_bytes=None,
+            complete=False,
+        )
+        raw_measurements = snapshot["measurements"]
+        if type(raw_measurements) is not list:
+            raise TypeError("storage phase ledger measurements must be an exact list")
+        measurement_fields = {
+            "phase",
+            "actual_component_bytes",
+            "current_free_bytes",
+            "projected_working_bytes",
+            "projected_headroom_bytes",
+            "measured_headroom_bytes",
+            "effective_headroom_bytes",
+            "generation_bytes",
+        }
+        for index, raw in enumerate(raw_measurements):
+            if type(raw) is not dict or set(raw) != measurement_fields:
+                raise ValueError(
+                    f"storage phase ledger measurement[{index}] shape mismatch"
+                )
+            actual_raw = raw["actual_component_bytes"]
+            if type(actual_raw) is not dict:
+                raise TypeError("storage phase actual bytes must be an exact object")
+            actual = {
+                name: _document_u64(amount, f"actual {name} bytes")
+                for name, amount in actual_raw.items()
+            }
+            generation_raw = raw["generation_bytes"]
+            generation = (
+                None
+                if generation_raw is None
+                else _document_u64(generation_raw, "generation bytes")
+            )
+            ledger = ledger.advance(
+                phase=raw["phase"],
+                actual_component_bytes=actual,
+                source_identity_sha256=ledger.source_identity_sha256,
+                data_identity_sha256=ledger.data_identity_sha256,
+                current_free_bytes=_document_u64(
+                    raw["current_free_bytes"],
+                    "measurement current free bytes",
+                ),
+                generation_bytes=generation,
+            )
+            if ledger.measurements[-1].to_dict() != raw:
+                raise ValueError(
+                    f"storage phase ledger measurement[{index}] arithmetic mismatch"
+                )
+        if ledger.to_dict() != snapshot:
+            raise ValueError("storage phase ledger terminal state mismatch")
+        return ledger
+
+    def check_trace_boundary(self, *, current_free_bytes: int) -> int:
+        current = _storage_bytes(current_free_bytes, "current free bytes")
+        if current < self.minimum_free_after_bytes:
+            raise RuntimeError("trace boundary would cross the inherited disk floor")
+        return current - self.minimum_free_after_bytes
+
+    def advance(
+        self,
+        *,
+        phase: str,
+        actual_component_bytes: Mapping[str, int],
+        source_identity_sha256: str,
+        data_identity_sha256: str,
+        current_free_bytes: int,
+        generation_bytes: int | None = None,
+    ) -> StoragePhaseLedger:
+        if self.complete:
+            raise RuntimeError("storage phase ledger is already complete")
+        expected_phase = _STORAGE_PHASE_ORDER[len(self.measurements)]
+        if phase != expected_phase:
+            raise ValueError(
+                f"storage phase order mismatch: expected {expected_phase}, got {phase}"
+            )
+        if (
+            require_sha256(
+                source_identity_sha256,
+                field_name="source identity SHA-256",
+            )
+            != self.source_identity_sha256
+            or require_sha256(
+                data_identity_sha256,
+                field_name="data identity SHA-256",
+            )
+            != self.data_identity_sha256
+        ):
+            raise ValueError("source or data identity changed during byte replacement")
+        if type(actual_component_bytes) is not dict or any(
+            type(key) is not str for key in actual_component_bytes
+        ):
+            raise TypeError("actual component bytes must be an exact mapping")
+        component_name = _STORAGE_PHASE_COMPONENT[phase]
+        expected_fields = set() if component_name is None else {component_name}
+        if set(actual_component_bytes) != expected_fields:
+            raise ValueError("actual component byte fields do not match the phase")
+        actual_items = tuple(
+            (name, _storage_bytes(value, f"actual {name} bytes"))
+            for name, value in sorted(actual_component_bytes.items())
+        )
+        components = dict(self.projected_components)
+        working = self.projected_working_bytes
+        if component_name is not None:
+            actual_value = dict(actual_items)[component_name]
+            projected_value = components[component_name]
+            working = working - projected_value + actual_value
+            components[component_name] = actual_value
+        if phase == "before_publication":
+            working -= components["margin_reserve"]
+            components["margin_reserve"] = 0
+        current = _storage_bytes(current_free_bytes, "current free bytes")
+        materialized = _STORAGE_MATERIALIZED_COMPONENTS[phase]
+        remaining = sum(
+            value for name, value in components.items() if name not in materialized
+        )
+        if current < self.minimum_free_after_bytes + remaining:
+            raise RuntimeError(
+                f"{phase} measurement cannot preserve the inherited disk floor "
+                "after remaining projected work"
+            )
+        if self.initial_free_bytes < working + self.minimum_free_after_bytes:
+            raise RuntimeError(f"{phase} replacement exhausts projected disk headroom")
+        projected_headroom = (
+            self.initial_free_bytes - working - self.minimum_free_after_bytes
+        )
+        measured_headroom = current - self.minimum_free_after_bytes - remaining
+        effective_headroom = min(projected_headroom, measured_headroom)
+        rename_occupancy = self.rename_occupancy_bytes
+        selected_generation: int | None = None
+        if phase == "before_publication":
+            selected_generation = _storage_bytes(
+                generation_bytes,
+                "staging generation bytes",
+                positive=True,
+            )
+            if selected_generation != working:
+                raise ValueError(
+                    "before-publication inventory differs from accounted working bytes"
+                )
+            rename_occupancy = selected_generation
+        elif phase == "after_publication":
+            selected_generation = _storage_bytes(
+                generation_bytes,
+                "final generation bytes",
+                positive=True,
+            )
+            if rename_occupancy is None or selected_generation != rename_occupancy:
+                raise PublicationIntegrityError(
+                    "atomic rename changed generation occupancy or charged a copy"
+                )
+        elif generation_bytes is not None:
+            raise ValueError("generation_bytes is allowed only at publication gates")
+        measurement = StoragePhaseMeasurement(
+            phase=phase,
+            actual_component_bytes=actual_items,
+            current_free_bytes=current,
+            projected_working_bytes=working,
+            projected_headroom_bytes=projected_headroom,
+            measured_headroom_bytes=measured_headroom,
+            effective_headroom_bytes=effective_headroom,
+            generation_bytes=selected_generation,
+        )
+        return StoragePhaseLedger(
+            preflight_result_sha256=self.preflight_result_sha256,
+            source_identity_sha256=self.source_identity_sha256,
+            data_identity_sha256=self.data_identity_sha256,
+            initial_free_bytes=self.initial_free_bytes,
+            minimum_free_after_bytes=self.minimum_free_after_bytes,
+            initial_components=self.initial_components,
+            initial_working_bytes=self.initial_working_bytes,
+            projected_components=tuple(sorted(components.items())),
+            projected_working_bytes=working,
+            projected_headroom_bytes=projected_headroom,
+            measured_headroom_bytes=measured_headroom,
+            effective_headroom_bytes=effective_headroom,
+            measurements=self.measurements + (measurement,),
+            rename_occupancy_bytes=rename_occupancy,
+            complete=phase == "after_publication",
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "schema_version": "nt-v4-storage-phase-ledger/v1",
+            "preflight_result_sha256": self.preflight_result_sha256,
+            "source_identity_sha256": self.source_identity_sha256,
+            "data_identity_sha256": self.data_identity_sha256,
+            "initial_free_bytes": str(self.initial_free_bytes),
+            "minimum_free_after_bytes": str(self.minimum_free_after_bytes),
+            "initial_component_bytes": {
+                name: str(value) for name, value in self.initial_components
+            },
+            "initial_working_bytes": str(self.initial_working_bytes),
+            "projected_component_bytes": {
+                name: str(value) for name, value in self.projected_components
+            },
+            "projected_working_bytes": str(self.projected_working_bytes),
+            "projected_headroom_bytes": str(self.projected_headroom_bytes),
+            "measured_headroom_bytes": str(self.measured_headroom_bytes),
+            "effective_headroom_bytes": str(self.effective_headroom_bytes),
+            "measurements": [item.to_dict() for item in self.measurements],
+            "rename_occupancy_model": "same_device_atomic_rename_once",
+            "rename_occupancy_bytes": (
+                None
+                if self.rename_occupancy_bytes is None
+                else str(self.rename_occupancy_bytes)
+            ),
+            "complete": self.complete,
+        }
+
+
+_PILOT_COMMANDS = (
+    "preflight",
+    "acquire",
+    "verify",
+    "catalog",
+    "simulate",
+    "comparison",
+)
+_PILOT_MANIFESTS = frozenset(
+    {"acquisition", "catalog", "comparison", "simulation", "trace", "verification"}
+)
+_PILOT_RECEIPT_FIELDS = {
+    "schema_version",
+    "status",
+    "data_classification",
+    "window",
+    "requirements",
+    "universe",
+    "preflight",
+    "output_manifests",
+    "commands",
+    "external_p1y_qualified",
+    "external_qualification_complete",
+    "release_eligible",
+}
+
+
+def _validate_six_month_window(value: object) -> dict[str, object]:
+    if type(value) is not dict or set(value) not in (
+        {"start_utc", "end_exclusive_utc"},
+        {"start_utc", "end_exclusive_utc", "sha256"},
+    ):
+        raise ValueError("pilot window field shape mismatch")
+    start_text = require_canonical_utc_timestamp(value["start_utc"])
+    end_text = require_canonical_utc_timestamp(value["end_exclusive_utc"])
+    if start_text != shift_canonical_utc_calendar_months(end_text, -6):
+        raise ValueError(
+            "pilot window endpoints must be exactly six calendar months apart"
+        )
+    unsigned = {
+        "start_utc": start_text,
+        "end_exclusive_utc": end_text,
+    }
+    digest = _sha256(canonical_json_bytes(unsigned))
+    if (
+        "sha256" in value
+        and require_sha256(
+            value["sha256"],
+            field_name="pilot window SHA-256",
+        )
+        != digest
+    ):
+        raise ValueError("pilot window hash mismatch")
+    return {**unsigned, "sha256": digest}
+
+
+def validate_pilot_only_receipt(value: object) -> dict[str, object]:
+    """Validate the non-qualification receipt emitted by a six-month pilot."""
+
+    receipt = _validate_document_object(value, label="pilot-only receipt")
+    if set(receipt) != _PILOT_RECEIPT_FIELDS:
+        raise ValueError("pilot-only receipt field shape mismatch")
+    if receipt["schema_version"] != "nt-v4-m2b-pilot-only-receipt/v1":
+        raise ValueError("pilot-only receipt schema mismatch")
+    if receipt["status"] != "pilot_only":
+        raise ValueError("pilot receipt status must be exactly pilot_only")
+    if receipt["data_classification"] != "external_public_six_month_pilot":
+        raise ValueError("pilot data classification mismatch")
+    window = _validate_six_month_window(receipt["window"])
+
+    requirements = receipt["requirements"]
+    if type(requirements) is not dict or set(requirements) != {
+        "complete",
+        "data_requirements_id",
+        "stream_count",
+    }:
+        raise ValueError("pilot requirements field shape mismatch")
+    require_sha256(
+        requirements["data_requirements_id"],
+        field_name="pilot data requirements ID",
+    )
+    if requirements["complete"] is not True:
+        raise ValueError("pilot requirements must be complete")
+    if (
+        type(requirements["stream_count"]) is not int
+        or validate_json_count(requirements["stream_count"]) <= 0
+    ):
+        raise ValueError("pilot requirements stream count must be positive")
+
+    universe = receipt["universe"]
+    if type(universe) is not dict or set(universe) != {
+        "complete",
+        "count",
+        "sha256",
+    }:
+        raise ValueError("pilot universe field shape mismatch")
+    require_sha256(universe["sha256"], field_name="pilot universe SHA-256")
+    if universe["complete"] is not True:
+        raise ValueError("pilot universe must be complete")
+    if (
+        type(universe["count"]) is not int
+        or validate_json_count(universe["count"]) <= 0
+    ):
+        raise ValueError("pilot universe count must be positive")
+
+    preflight = receipt["preflight"]
+    if type(preflight) is not dict or set(preflight) != {
+        "formula_id",
+        "profile_canonical_sha256",
+        "profile_id",
+        "result_sha256",
+    }:
+        raise ValueError("pilot preflight field shape mismatch")
+    if preflight["formula_id"] != "nt-v4-evidence-storage-formula/v1":
+        raise ValueError("pilot preflight formula mismatch")
+    if type(preflight["profile_id"]) is not str or not preflight["profile_id"]:
+        raise ValueError("pilot preflight profile ID is invalid")
+    require_sha256(
+        preflight["profile_canonical_sha256"],
+        field_name="pilot profile SHA-256",
+    )
+    require_sha256(
+        preflight["result_sha256"],
+        field_name="pilot preflight result SHA-256",
+    )
+
+    manifests = receipt["output_manifests"]
+    if type(manifests) is not dict or set(manifests) != _PILOT_MANIFESTS:
+        raise ValueError("pilot output manifests are incomplete")
+    for name, digest in manifests.items():
+        require_sha256(digest, field_name=f"pilot {name} manifest SHA-256")
+    if receipt["commands"] != list(_PILOT_COMMANDS):
+        raise ValueError("pilot commands exceed the allowed phase set or order")
+    for field_name in (
+        "external_p1y_qualified",
+        "external_qualification_complete",
+        "release_eligible",
+    ):
+        if receipt[field_name] is not False:
+            raise ValueError(f"pilot {field_name} must remain false")
+    receipt["window"] = window
+    return receipt
+
+
+def create_pilot_only_receipt(
+    *,
+    window: dict[str, object],
+    requirements: dict[str, object],
+    universe: dict[str, object],
+    preflight: dict[str, object],
+    output_manifests: dict[str, object],
+    commands: tuple[str, ...],
+) -> dict[str, object]:
+    """Create a strict pilot receipt that cannot represent P1Y qualification."""
+
+    if type(commands) is not tuple:
+        raise TypeError("pilot commands must be an exact tuple")
+    receipt = {
+        "schema_version": "nt-v4-m2b-pilot-only-receipt/v1",
+        "status": "pilot_only",
+        "data_classification": "external_public_six_month_pilot",
+        "window": _validate_six_month_window(window),
+        "requirements": requirements,
+        "universe": universe,
+        "preflight": preflight,
+        "output_manifests": output_manifests,
+        "commands": list(commands),
+        "external_p1y_qualified": False,
+        "external_qualification_complete": False,
+        "release_eligible": False,
+    }
+    return validate_pilot_only_receipt(receipt)
 
 
 def _literal_id(schema_version: str, document: object) -> str:
@@ -617,6 +1288,21 @@ def _generation_file_snapshot(root_fd: int) -> dict[str, tuple[int, str]]:
         )
         snapshot[relative] = (reference["size_bytes"], reference["sha256"])
     return snapshot
+
+
+def _generation_inventory_bytes(root_fd: int) -> int:
+    total = 0
+    for size, _digest in _generation_file_snapshot(root_fd).values():
+        total = _storage_bytes(total + size, "generation inventory bytes")
+    return total
+
+
+def _current_free_bytes(root_fd: int) -> int:
+    filesystem = os.fstatvfs(root_fd)
+    return _storage_bytes(
+        filesystem.f_bavail * filesystem.f_frsize,
+        "current filesystem free bytes",
+    )
 
 
 def _reference(path: str, body: bytes) -> dict[str, object]:
@@ -1512,6 +2198,7 @@ class PublishedGeneration:
         "_PublishedGeneration__file_snapshot",
         "_PublishedGeneration__generation_fd",
         "_PublishedGeneration__finalizer",
+        "_PublishedGeneration__storage_phase_ledger",
         "__weakref__",
     )
 
@@ -1521,6 +2208,7 @@ class PublishedGeneration:
         generation_fd: int,
         generation_id: str,
         commit_body: dict[str, object],
+        storage_phase_ledger: StoragePhaseLedger | None = None,
     ) -> None:
         require_sha256(generation_id, field_name="generation_id")
         if type(generation_fd) is not int or generation_fd < 0:
@@ -1551,10 +2239,18 @@ class PublishedGeneration:
             raise PublicationIntegrityError(
                 "published generation marker changed before capability issuance"
             )
+        if storage_phase_ledger is not None and (
+            type(storage_phase_ledger) is not StoragePhaseLedger
+            or not storage_phase_ledger.complete
+        ):
+            raise ValueError(
+                "published generation storage ledger must be exact and complete"
+            )
         self.generation_id = generation_id
         self.__commit_body_bytes = body
         self.__file_snapshot = _generation_file_snapshot(generation_fd)
         self.__generation_fd = generation_fd
+        self.__storage_phase_ledger = storage_phase_ledger
         self.__finalizer = weakref.finalize(self, os.close, generation_fd)
 
     @property
@@ -1563,6 +2259,10 @@ class PublishedGeneration:
         if type(parsed) is not dict:
             raise AssertionError("published commit body changed type")
         return parsed
+
+    @property
+    def storage_phase_ledger(self) -> StoragePhaseLedger | None:
+        return self.__storage_phase_ledger
 
     def _require_open(self) -> int:
         if not self.__finalizer.alive:
@@ -3021,8 +3721,30 @@ class _PublicationSession:
         self,
         *,
         dataset_content: DatasetContentIdentity,
+        storage_phase_ledger: StoragePhaseLedger | None = None,
     ) -> PublishedGeneration:
         run_fd = self._ensure_open()
+        if storage_phase_ledger is None:
+            raise ValueError("storage phase ledger is required for publication")
+        if type(storage_phase_ledger) is not StoragePhaseLedger:
+            raise TypeError("storage_phase_ledger must be exact")
+        try:
+            publication_input_ledger = StoragePhaseLedger.from_dict(
+                storage_phase_ledger.to_dict()
+            )
+        except (TypeError, ValueError, RuntimeError) as exc:
+            raise PublicationIntegrityError(
+                "storage phase ledger failed canonical replay"
+            ) from exc
+        if publication_input_ledger != storage_phase_ledger:
+            raise PublicationIntegrityError(
+                "storage phase ledger differs from its canonical replay"
+            )
+        storage_phase_ledger = publication_input_ledger
+        if storage_phase_ledger.complete or tuple(
+            item.phase for item in storage_phase_ledger.measurements
+        ) != ("after_acquisition", "after_catalog", "during_trace"):
+            raise ValueError("publication requires storage gates through during_trace")
         dataset = _snapshot_dataset(dataset_content)
         request_document = self._request_lock.document
         dataset_document = dataset.document
@@ -3037,6 +3759,13 @@ class _PublicationSession:
             != request_document["data_requirements_id"]
         ):
             raise PublicationIntegrityError("dataset/request identity mismatch")
+        if (
+            storage_phase_ledger.data_identity_sha256
+            != dataset_document["data_requirements_id"]
+        ):
+            raise PublicationIntegrityError(
+                "storage ledger data identity differs from dataset requirements"
+            )
         if self._reader_state["active"]:
             raise RuntimeError("catalog reader is active")
         if not all(
@@ -3117,6 +3846,26 @@ class _PublicationSession:
         os.fsync(run_fd)
         _record_directory_fsync(self._publisher.durability, self._run_root)
 
+        if self._root_fd is None:
+            raise AssertionError("open session lost the publication root")
+        generation_bytes = _generation_inventory_bytes(run_fd)
+        measured = dict(storage_phase_ledger.projected_components)
+        attributed = (
+            measured["source"] + measured["retained_market"] + measured["trace"]
+        )
+        if generation_bytes < attributed:
+            raise PublicationIntegrityError(
+                "final inventory is smaller than its measured phase components"
+            )
+        publication_ledger = storage_phase_ledger.advance(
+            phase="before_publication",
+            actual_component_bytes={"fixed": generation_bytes - attributed},
+            source_identity_sha256=(storage_phase_ledger.source_identity_sha256),
+            data_identity_sha256=storage_phase_ledger.data_identity_sha256,
+            current_free_bytes=_current_free_bytes(self._root_fd),
+            generation_bytes=generation_bytes,
+        )
+
         def exact_existing() -> PublishedGeneration:
             self._validate_held_publication_parents()
             if self._generations_fd is None:
@@ -3152,11 +3901,26 @@ class _PublicationSession:
                 )
             self._validate_held_publication_parents()
             self._discard_exact_retry()
-            opened = PublishedGeneration(
-                generation_fd=existing_fd,
-                generation_id=generation_id,
-                commit_body=existing_commit,
-            )
+            try:
+                if self._root_fd is None:
+                    raise AssertionError("open session lost the publication root")
+                completed_ledger = publication_ledger.advance(
+                    phase="after_publication",
+                    actual_component_bytes={},
+                    source_identity_sha256=(publication_ledger.source_identity_sha256),
+                    data_identity_sha256=publication_ledger.data_identity_sha256,
+                    current_free_bytes=_current_free_bytes(self._root_fd),
+                    generation_bytes=_generation_inventory_bytes(existing_fd),
+                )
+                opened = PublishedGeneration(
+                    generation_fd=existing_fd,
+                    generation_id=generation_id,
+                    commit_body=existing_commit,
+                    storage_phase_ledger=completed_ledger,
+                )
+            except BaseException:
+                os.close(existing_fd)
+                raise
             self._published = opened
             return opened
 
@@ -3164,6 +3928,7 @@ class _PublicationSession:
         if self._generations_fd is None or self._staging_fd is None:
             raise AssertionError("open session lost held rename parents")
         committed_fd: int | None = None
+        completed_ledger: StoragePhaseLedger | None = None
         try:
             destination_stat = os.stat(
                 generation_id,
@@ -3207,6 +3972,16 @@ class _PublicationSession:
                 raise PublicationIntegrityError(
                     "post-rename generation commit body changed"
                 )
+            if self._root_fd is None:
+                raise AssertionError("open session lost the publication root")
+            completed_ledger = publication_ledger.advance(
+                phase="after_publication",
+                actual_component_bytes={},
+                source_identity_sha256=(publication_ledger.source_identity_sha256),
+                data_identity_sha256=publication_ledger.data_identity_sha256,
+                current_free_bytes=_current_free_bytes(self._root_fd),
+                generation_bytes=_generation_inventory_bytes(committed_fd),
+            )
         except BaseException as exc:
             if committed_fd is not None:
                 os.close(committed_fd)
@@ -3235,6 +4010,7 @@ class _PublicationSession:
             generation_fd=committed_fd,
             generation_id=generation_id,
             commit_body=commit_body,
+            storage_phase_ledger=completed_ledger,
         )
         self._published = published
         return published

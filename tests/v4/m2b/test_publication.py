@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from copy import deepcopy
+from dataclasses import replace
 import gc
 import hashlib
 import importlib
@@ -268,6 +269,328 @@ def _receipt_provenance(
     }
 
 
+def _storage_preflight_document() -> tuple[dict[str, object], str]:
+    coverage = importlib.import_module("ntv4.validation.coverage")
+    storage = importlib.import_module("ntv4.validation.storage")
+    profile = storage.StorageObservationProfile(
+        schema_version="nt-v4-storage-observation-profile/v1",
+        profile_id="fixture-observed-v1",
+        canonical_sha256="a" * 64,
+        evidence=(),
+        retained_bytes_per_row=storage.ExactRatio(211, 1),
+        retained_materialization_count=3,
+        canonical_trace_bytes_per_evaluation=storage.ExactRatio(12, 1),
+        compression_ratio=storage.ExactRatio(1, 2),
+        planning_margin=storage.ExactRatio(13, 10),
+        fixed_evidence_bytes=100,
+    )
+    result = coverage.run_evidence_based_disk_preflight(
+        selected_sources=(
+            coverage.ExactSourceArtifact(
+                artifact_id="fixture:zip",
+                canonical_url="https://fixture.invalid/a.zip",
+                content_length=300,
+            ),
+            coverage.ExactSourceArtifact(
+                artifact_id="fixture:checksum",
+                canonical_url="https://fixture.invalid/a.zip.CHECKSUM",
+                content_length=100,
+            ),
+        ),
+        expected_normalized_rows=10,
+        expected_actor_evaluations=20,
+        data_requirements_id="d" * 64,
+        simulation_requirements_id="e" * 64,
+        profile=profile,
+        current_free_bytes=25_000_100_000,
+        minimum_free_after_bytes=25_000_000_000,
+    )
+    document = result.to_dict()
+    return document, hashlib.sha256(canonical_json_bytes(document)).hexdigest()
+
+
+def _staged_storage_ledger(
+    publication: ModuleType,
+    *,
+    data_identity_sha256: str = "a" * 64,
+) -> object:
+    preflight, result_sha256 = _storage_preflight_document()
+    ledger = publication.StoragePhaseLedger.from_preflight(
+        preflight,
+        result_sha256=result_sha256,
+        source_identity_sha256="1" * 64,
+        data_identity_sha256=data_identity_sha256,
+    )
+    for phase, component in (
+        ("after_acquisition", {"source": 0}),
+        ("after_catalog", {"retained_market": 0}),
+        ("during_trace", {"trace": 0}),
+    ):
+        ledger = ledger.advance(
+            phase=phase,
+            actual_component_bytes=component,
+            source_identity_sha256=ledger.source_identity_sha256,
+            data_identity_sha256=ledger.data_identity_sha256,
+            current_free_bytes=25_000_090_000,
+        )
+    return ledger
+
+
+def test_actual_byte_phase_ledger_orders_gates_and_never_hides_larger_actuals() -> None:
+    publication = _module()
+    preflight, result_sha256 = _storage_preflight_document()
+    source_identity = "1" * 64
+    data_identity = "2" * 64
+    ledger = publication.StoragePhaseLedger.from_preflight(
+        preflight,
+        result_sha256=result_sha256,
+        source_identity_sha256=source_identity,
+        data_identity_sha256=data_identity,
+    )
+    initial_headroom = ledger.projected_headroom_bytes
+
+    acquired = ledger.advance(
+        phase="after_acquisition",
+        actual_component_bytes={"source": 450},
+        source_identity_sha256=source_identity,
+        data_identity_sha256=data_identity,
+        current_free_bytes=25_000_090_000,
+    )
+    assert acquired.projected_working_bytes == ledger.projected_working_bytes + 50
+    assert acquired.projected_headroom_bytes == initial_headroom - 50
+
+    with pytest.raises(ValueError, match="source|data identity"):
+        acquired.advance(
+            phase="after_catalog",
+            actual_component_bytes={"retained_market": 6_000},
+            source_identity_sha256="3" * 64,
+            data_identity_sha256=data_identity,
+            current_free_bytes=25_000_089_000,
+        )
+
+    cataloged = acquired.advance(
+        phase="after_catalog",
+        actual_component_bytes={"retained_market": 6_000},
+        source_identity_sha256=source_identity,
+        data_identity_sha256=data_identity,
+        current_free_bytes=25_000_089_000,
+    )
+    assert cataloged.projected_working_bytes == acquired.projected_working_bytes - 330
+    with pytest.raises(RuntimeError, match="floor"):
+        cataloged.check_trace_boundary(current_free_bytes=24_999_999_999)
+
+    traced = cataloged.advance(
+        phase="during_trace",
+        actual_component_bytes={"trace": 130},
+        source_identity_sha256=source_identity,
+        data_identity_sha256=data_identity,
+        current_free_bytes=25_000_080_000,
+    )
+    before = traced.advance(
+        phase="before_publication",
+        actual_component_bytes={"fixed": 90},
+        source_identity_sha256=source_identity,
+        data_identity_sha256=data_identity,
+        current_free_bytes=25_000_079_000,
+        generation_bytes=6_670,
+    )
+    after = before.advance(
+        phase="after_publication",
+        actual_component_bytes={},
+        source_identity_sha256=source_identity,
+        data_identity_sha256=data_identity,
+        current_free_bytes=25_000_079_000,
+        generation_bytes=6_670,
+    )
+
+    assert after.complete is True
+    assert after.rename_occupancy_bytes == 6_670
+    assert after.to_dict()["rename_occupancy_bytes"] == "6670"
+    assert after.to_dict()["rename_occupancy_model"] == "same_device_atomic_rename_once"
+    assert publication.StoragePhaseLedger.from_dict(after.to_dict()) == after
+
+    tampered = deepcopy(after.to_dict())
+    tampered["measurements"][0]["projected_working_bytes"] = "1"
+    with pytest.raises(ValueError, match="arithmetic|terminal"):
+        publication.StoragePhaseLedger.from_dict(tampered)
+
+
+def test_phase_ledger_fresh_free_reserves_remaining_projected_work() -> None:
+    publication = _module()
+    preflight, result_sha256 = _storage_preflight_document()
+    ledger = publication.StoragePhaseLedger.from_preflight(
+        preflight,
+        result_sha256=result_sha256,
+        source_identity_sha256="1" * 64,
+        data_identity_sha256="2" * 64,
+    )
+
+    assert ledger.initial_working_bytes == 9_005
+    with pytest.raises(RuntimeError, match="remaining|floor"):
+        ledger.advance(
+            phase="after_acquisition",
+            actual_component_bytes={"source": 450},
+            source_identity_sha256=ledger.source_identity_sha256,
+            data_identity_sha256=ledger.data_identity_sha256,
+            current_free_bytes=ledger.minimum_free_after_bytes + 1,
+        )
+
+
+def test_actual_byte_phase_ledger_rejects_skip_replacement_and_duplicate_charge() -> (
+    None
+):
+    publication = _module()
+    preflight, result_sha256 = _storage_preflight_document()
+    ledger = publication.StoragePhaseLedger.from_preflight(
+        preflight,
+        result_sha256=result_sha256,
+        source_identity_sha256="1" * 64,
+        data_identity_sha256="2" * 64,
+    )
+
+    with pytest.raises(ValueError, match="phase order"):
+        ledger.advance(
+            phase="after_catalog",
+            actual_component_bytes={"retained_market": 6_330},
+            source_identity_sha256="1" * 64,
+            data_identity_sha256="2" * 64,
+            current_free_bytes=25_000_090_000,
+        )
+
+
+def _pilot_receipt_arguments() -> dict[str, object]:
+    return {
+        "window": {
+            "start_utc": "2025-01-01T00:00:00Z",
+            "end_exclusive_utc": "2025-07-01T00:00:00Z",
+        },
+        "requirements": {
+            "data_requirements_id": "1" * 64,
+            "stream_count": 312,
+            "complete": True,
+        },
+        "universe": {
+            "sha256": "2" * 64,
+            "count": 156,
+            "complete": True,
+        },
+        "preflight": {
+            "result_sha256": "3" * 64,
+            "formula_id": "nt-v4-evidence-storage-formula/v1",
+            "profile_id": "ntv3-observed-v1",
+            "profile_canonical_sha256": "4" * 64,
+        },
+        "output_manifests": {
+            name: character * 64
+            for name, character in zip(
+                (
+                    "acquisition",
+                    "catalog",
+                    "comparison",
+                    "simulation",
+                    "trace",
+                    "verification",
+                ),
+                "56789a",
+                strict=True,
+            )
+        },
+        "commands": (
+            "preflight",
+            "acquire",
+            "verify",
+            "catalog",
+            "simulate",
+            "comparison",
+        ),
+    }
+
+
+def test_pilot_only_receipt_binds_complete_six_month_run_and_false_flags() -> None:
+    publication = _module()
+
+    receipt = publication.create_pilot_only_receipt(**_pilot_receipt_arguments())
+
+    assert receipt["schema_version"] == "nt-v4-m2b-pilot-only-receipt/v1"
+    assert receipt["status"] == "pilot_only"
+    assert receipt["window"] == {
+        "start_utc": "2025-01-01T00:00:00Z",
+        "end_exclusive_utc": "2025-07-01T00:00:00Z",
+        "sha256": hashlib.sha256(
+            canonical_json_bytes(
+                {
+                    "start_utc": "2025-01-01T00:00:00Z",
+                    "end_exclusive_utc": "2025-07-01T00:00:00Z",
+                }
+            )
+        ).hexdigest(),
+    }
+    assert receipt["requirements"]["complete"] is True
+    assert receipt["universe"]["complete"] is True
+    assert receipt["commands"] == [
+        "preflight",
+        "acquire",
+        "verify",
+        "catalog",
+        "simulate",
+        "comparison",
+    ]
+    assert receipt["external_p1y_qualified"] is False
+    assert receipt["external_qualification_complete"] is False
+    assert receipt["release_eligible"] is False
+    assert "gate_name" not in receipt
+    assert "candidate_unreviewed" not in canonical_json_bytes(receipt).decode("utf-8")
+    assert publication.validate_pilot_only_receipt(receipt) == receipt
+
+
+def test_pilot_only_receipt_rejects_mismatched_submicrosecond_endpoints() -> None:
+    publication = _module()
+    arguments = _pilot_receipt_arguments()
+    arguments["window"] = {
+        "start_utc": "2025-01-01T00:00:00.123456789Z",
+        "end_exclusive_utc": "2025-07-01T00:00:00.123456799Z",
+    }
+
+    with pytest.raises(ValueError, match="six calendar months"):
+        publication.create_pilot_only_receipt(**arguments)
+
+
+def test_pilot_only_receipt_accepts_exact_eom_clamped_six_month_window() -> None:
+    publication = _module()
+    arguments = _pilot_receipt_arguments()
+    arguments["window"] = {
+        "start_utc": "2024-02-29T00:00:00.123456789Z",
+        "end_exclusive_utc": "2024-08-31T00:00:00.123456789Z",
+    }
+
+    receipt = publication.create_pilot_only_receipt(**arguments)
+
+    assert receipt["window"]["start_utc"] == ("2024-02-29T00:00:00.123456789Z")
+    assert receipt["window"]["end_exclusive_utc"] == ("2024-08-31T00:00:00.123456789Z")
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    (
+        lambda value: value.__setitem__("release_eligible", True),
+        lambda value: value["commands"].append("qualify"),
+        lambda value: value["requirements"].__setitem__("complete", False),
+        lambda value: value["window"].__setitem__(
+            "end_exclusive_utc", "2025-08-01T00:00:00Z"
+        ),
+    ),
+)
+def test_pilot_only_receipt_rejects_qualification_commands_partiality_and_true_flags(
+    mutate: Callable[[dict[str, object]], object],
+) -> None:
+    publication = _module()
+    receipt = publication.create_pilot_only_receipt(**_pilot_receipt_arguments())
+    mutate(receipt)
+
+    with pytest.raises(ValueError, match="pilot|command|complete|window|false|hash"):
+        publication.validate_pilot_only_receipt(receipt)
+
+
 def _reference(path: str, body: bytes) -> dict[str, object]:
     return {
         "path": path,
@@ -385,12 +708,19 @@ def _finalize_success_receipt(
     )
 
 
+_AUTO_STORAGE_LEDGER = object()
+
+
 def _fill_and_publish(
     publisher: object,
     *,
     run_id: str,
+    storage_phase_ledger: object | None = _AUTO_STORAGE_LEDGER,
 ) -> object:
-    request_lock = _module().create_request_lock(_request_lock_document())
+    publication = _module()
+    if storage_phase_ledger is _AUTO_STORAGE_LEDGER:
+        storage_phase_ledger = _staged_storage_ledger(publication)
+    request_lock = publication.create_request_lock(_request_lock_document())
     dataset_content = _dataset_identity(request_lock.request_lock_id)
     with publisher.begin(request_lock, run_id=run_id) as session:
         configuration = b'{"fixture":true}'
@@ -430,7 +760,208 @@ def _fill_and_publish(
             with pytest.raises(RuntimeError, match="reader|catalog.*active"):
                 session.finalize_trace_manifest()
         session.finalize_trace_manifest()
-        return session.publish(dataset_content=dataset_content)
+        return session.publish(
+            dataset_content=dataset_content,
+            storage_phase_ledger=storage_phase_ledger,
+        )
+
+
+def test_publisher_runs_exact_inventory_gates_around_one_atomic_rename(
+    tmp_path: Path,
+) -> None:
+    publication = _module()
+    preflight, result_sha256 = _storage_preflight_document()
+    source_identity = "1" * 64
+    data_identity = "a" * 64
+    ledger = publication.StoragePhaseLedger.from_preflight(
+        preflight,
+        result_sha256=result_sha256,
+        source_identity_sha256=source_identity,
+        data_identity_sha256=data_identity,
+    )
+    for phase, component in (
+        ("after_acquisition", {"source": 1}),
+        ("after_catalog", {"retained_market": 1}),
+        ("during_trace", {"trace": 1}),
+    ):
+        ledger = ledger.advance(
+            phase=phase,
+            actual_component_bytes=component,
+            source_identity_sha256=source_identity,
+            data_identity_sha256=data_identity,
+            current_free_bytes=25_000_090_000,
+        )
+
+    renames: list[tuple[str, str]] = []
+    base = publication.DurabilityOps()
+
+    class RecordingDurability:
+        def __getattr__(self, name: str) -> object:
+            return getattr(base, name)
+
+        def atomic_rename_at(
+            self,
+            source_parent_fd: int,
+            source_name: str,
+            destination_parent_fd: int,
+            destination_name: str,
+        ) -> None:
+            renames.append((source_name, destination_name))
+            base.atomic_rename_at(
+                source_parent_fd,
+                source_name,
+                destination_parent_fd,
+                destination_name,
+            )
+
+    published = _fill_and_publish(
+        publication.GenerationPublisher(
+            tmp_path,
+            durability=RecordingDurability(),
+        ),
+        run_id="storage-gated-publication",
+        storage_phase_ledger=ledger,
+    )
+
+    completed = published.storage_phase_ledger
+    assert completed is not None
+    assert completed.complete is True
+    assert [item.phase for item in completed.measurements] == [
+        "after_acquisition",
+        "after_catalog",
+        "during_trace",
+        "before_publication",
+        "after_publication",
+    ]
+    final_root = tmp_path / "generations" / published.generation_id
+    final_bytes = sum(
+        path.stat().st_size for path in final_root.rglob("*") if path.is_file()
+    )
+    assert completed.rename_occupancy_bytes == final_bytes
+    assert len(renames) == 1
+    assert renames[0] == ("storage-gated-publication", published.generation_id)
+
+
+def test_publisher_cannot_commit_without_a_staged_storage_ledger(
+    tmp_path: Path,
+) -> None:
+    publication = _module()
+    run_id = "missing-storage-ledger"
+
+    with pytest.raises(ValueError, match="storage phase ledger.*required"):
+        _fill_and_publish(
+            publication.GenerationPublisher(tmp_path),
+            run_id=run_id,
+            storage_phase_ledger=None,
+        )
+
+    assert list((tmp_path / "generations").iterdir()) == []
+    assert (tmp_path / "staging" / run_id).is_dir()
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ("zero-floor", "arithmetic", "nonboolean-complete"),
+)
+def test_publisher_replays_exact_storage_ledger_before_marker_or_rename(
+    tmp_path: Path,
+    mutation: str,
+) -> None:
+    publication = _module()
+    ledger = _staged_storage_ledger(publication)
+    if mutation == "zero-floor":
+        forged = replace(ledger, minimum_free_after_bytes=0)
+    elif mutation == "arithmetic":
+        forged = replace(
+            ledger,
+            projected_working_bytes=ledger.projected_working_bytes + 1,
+        )
+    else:
+        forged = replace(ledger, complete=0)
+    run_id = f"forged-storage-ledger-{mutation}"
+
+    with pytest.raises(
+        (ValueError, publication.PublicationIntegrityError),
+        match="storage|ledger|floor|arithmetic|terminal|inventory|accounted",
+    ):
+        _fill_and_publish(
+            publication.GenerationPublisher(tmp_path),
+            run_id=run_id,
+            storage_phase_ledger=forged,
+        )
+
+    assert list((tmp_path / "generations").iterdir()) == []
+    assert not (tmp_path / "staging" / run_id / "COMMITTED.json").exists()
+
+
+def test_publisher_rejects_storage_ledger_data_identity_mismatch_before_marker(
+    tmp_path: Path,
+) -> None:
+    publication = _module()
+    run_id = "mismatched-storage-data-identity"
+
+    with pytest.raises(
+        publication.PublicationIntegrityError,
+        match="storage.*data|data.*identity|requirements",
+    ):
+        _fill_and_publish(
+            publication.GenerationPublisher(tmp_path),
+            run_id=run_id,
+            storage_phase_ledger=_staged_storage_ledger(
+                publication,
+                data_identity_sha256="2" * 64,
+            ),
+        )
+
+    assert list((tmp_path / "generations").iterdir()) == []
+    assert not (tmp_path / "staging" / run_id / "COMMITTED.json").exists()
+
+
+def test_after_publication_floor_failure_is_rolled_back_to_quarantined_staging(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    publication = _module()
+    preflight, result_sha256 = _storage_preflight_document()
+    ledger = publication.StoragePhaseLedger.from_preflight(
+        preflight,
+        result_sha256=result_sha256,
+        source_identity_sha256="1" * 64,
+        data_identity_sha256="a" * 64,
+    )
+    for phase, component in (
+        ("after_acquisition", {"source": 1}),
+        ("after_catalog", {"retained_market": 1}),
+        ("during_trace", {"trace": 1}),
+    ):
+        ledger = ledger.advance(
+            phase=phase,
+            actual_component_bytes=component,
+            source_identity_sha256=ledger.source_identity_sha256,
+            data_identity_sha256=ledger.data_identity_sha256,
+            current_free_bytes=25_000_090_000,
+        )
+    free_measurements = iter((25_000_090_000, 24_999_999_999))
+    monkeypatch.setattr(
+        publication,
+        "_current_free_bytes",
+        lambda _descriptor: next(free_measurements),
+    )
+
+    with pytest.raises(
+        publication.PublicationIntegrityError,
+        match="post-rename.*quarantined",
+    ):
+        _fill_and_publish(
+            publication.GenerationPublisher(tmp_path),
+            run_id="after-gate-floor-failure",
+            storage_phase_ledger=ledger,
+        )
+
+    assert list((tmp_path / "generations").iterdir()) == []
+    staging = tmp_path / "staging" / "after-gate-floor-failure"
+    assert staging.is_dir()
+    assert (staging / "COMMITTED.json").is_file()
 
 
 def _fill_bound_and_publish(
@@ -456,7 +987,10 @@ def _fill_bound_and_publish(
         )
         session.write_trace("events/trace.jsonl", b"{}")
         session.finalize_trace_manifest()
-        published = session.publish(dataset_content=dataset_content)
+        published = session.publish(
+            dataset_content=dataset_content,
+            storage_phase_ledger=_staged_storage_ledger(publication),
+        )
     return published, request_lock, dataset_content
 
 
@@ -1055,7 +1589,10 @@ def test_publish_requires_transitive_registered_catalog_verification(
         session.write_trace("events/trace.jsonl", b"{}")
         session.finalize_trace_manifest()
         with pytest.raises(RuntimeError, match="receipt|inventor|final"):
-            session.publish(dataset_content=dataset_content)
+            session.publish(
+                dataset_content=dataset_content,
+                storage_phase_ledger=_staged_storage_ledger(publication),
+            )
         assert not (
             tmp_path / "staging/missing-catalog-verification/COMMITTED.json"
         ).exists()
@@ -1137,7 +1674,10 @@ def test_publish_rejects_receipt_identity_mismatch(tmp_path: Path) -> None:
             publication.PublicationIntegrityError,
             match="receipt|request|dataset|identity",
         ):
-            session.publish(dataset_content=dataset_content)
+            session.publish(
+                dataset_content=dataset_content,
+                storage_phase_ledger=_staged_storage_ledger(publication),
+            )
 
 
 def test_finalize_receipt_rejects_minimal_unbound_shape(tmp_path: Path) -> None:
@@ -1632,7 +2172,10 @@ def test_success_receipt_binds_every_artifact_and_registered_catalog_verificatio
             catalog_verifier_registry=registry,
         )
         session.finalize_trace_manifest()
-        published = session.publish(dataset_content=dataset_content)
+        published = session.publish(
+            dataset_content=dataset_content,
+            storage_phase_ledger=_staged_storage_ledger(publication),
+        )
 
     receipt = load_json_strict(published.read_bytes("receipt/receipt.json"))
     assert set(receipt) == {
@@ -2453,7 +2996,10 @@ def test_publish_revokes_retained_store_and_spool_before_commit_marker(
             catalog_verifier_registry=_catalog_verifier_registry(publication),
         )
         session.finalize_trace_manifest()
-        published = session.publish(dataset_content=dataset_content)
+        published = session.publish(
+            dataset_content=dataset_content,
+            storage_phase_ledger=_staged_storage_ledger(publication),
+        )
 
         assert marker_checks == ["revoked"]
         with pytest.raises(RuntimeError, match="closed|revok"):
@@ -2565,7 +3111,10 @@ def test_post_rename_verifier_mutation_is_revalidated_and_quarantined(
             publication.PublicationIntegrityError,
             match="post.rename|catalog|hash|quarantin|verifier|validation",
         ):
-            session.publish(dataset_content=dataset_content)
+            session.publish(
+                dataset_content=dataset_content,
+                storage_phase_ledger=_staged_storage_ledger(publication),
+            )
 
         assert list((tmp_path / "generations").iterdir()) == []
         assert (tmp_path / "staging/post-rename-verifier-mutation").is_dir()
@@ -2686,7 +3235,10 @@ def test_publish_rejects_semantically_equivalent_verifier_with_different_source_
             publication.PublicationIntegrityError,
             match="verifier|source|lock|catalog",
         ):
-            session.publish(dataset_content=dataset_content)
+            session.publish(
+                dataset_content=dataset_content,
+                storage_phase_ledger=_staged_storage_ledger(publication),
+            )
 
 
 def test_open_rejects_same_verifier_id_and_behavior_under_different_source_lock(

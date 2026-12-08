@@ -10,6 +10,7 @@ import sys
 import pytest
 
 from ntv4.validation.canonical import canonical_json_bytes, load_json_strict
+from ntv4.validation.publication import create_pilot_only_receipt
 
 
 REPO = Path(__file__).resolve().parents[3]
@@ -88,6 +89,39 @@ def _run_input(tmp_path: Path) -> dict[str, object]:
     }
 
 
+def _six_month_run_input(tmp_path: Path) -> dict[str, object]:
+    value = _run_input(tmp_path)
+    value["resolved_window"] = {
+        "schema_version": "nt-v4-validation-resolved-window/v1",
+        "start_utc": "2025-01-01T00:00:00Z",
+        "end_exclusive_utc": "2025-07-01T00:00:00Z",
+        "sha256": "3" * 64,
+    }
+    return value
+
+
+def _leap_day_p1y_run_input(tmp_path: Path) -> dict[str, object]:
+    value = _run_input(tmp_path)
+    value["resolved_window"] = {
+        "schema_version": "nt-v4-validation-resolved-window/v1",
+        "start_utc": "2023-02-28T00:00:00Z",
+        "end_exclusive_utc": "2024-02-29T00:00:00Z",
+        "sha256": "3" * 64,
+    }
+    return value
+
+
+def _nanosecond_mismatch_p1y_run_input(tmp_path: Path) -> dict[str, object]:
+    value = _run_input(tmp_path)
+    value["resolved_window"] = {
+        "schema_version": "nt-v4-validation-resolved-window/v1",
+        "start_utc": "2025-12-07T00:00:00.123456789Z",
+        "end_exclusive_utc": "2026-12-07T00:00:00.123456799Z",
+        "sha256": "3" * 64,
+    }
+    return value
+
+
 def _review(candidate_bytes: bytes) -> dict[str, object]:
     return {
         "schema_version": "nt-v4-m2b-p1y-independent-review/v1",
@@ -100,6 +134,50 @@ def _review(candidate_bytes: bytes) -> dict[str, object]:
         "completed_at_utc": "2026-12-07T01:00:00Z",
         "review_record_sha256": "5" * 64,
     }
+
+
+def _pilot_only_receipt() -> dict[str, object]:
+    return create_pilot_only_receipt(
+        window={
+            "start_utc": "2025-01-01T00:00:00Z",
+            "end_exclusive_utc": "2025-07-01T00:00:00Z",
+        },
+        requirements={
+            "data_requirements_id": "1" * 64,
+            "stream_count": 312,
+            "complete": True,
+        },
+        universe={"sha256": "2" * 64, "count": 156, "complete": True},
+        preflight={
+            "result_sha256": "3" * 64,
+            "formula_id": "nt-v4-evidence-storage-formula/v1",
+            "profile_id": "ntv3-observed-v1",
+            "profile_canonical_sha256": "4" * 64,
+        },
+        output_manifests={
+            name: character * 64
+            for name, character in zip(
+                (
+                    "acquisition",
+                    "catalog",
+                    "comparison",
+                    "simulation",
+                    "trace",
+                    "verification",
+                ),
+                "56789a",
+                strict=True,
+            )
+        },
+        commands=(
+            "preflight",
+            "acquire",
+            "verify",
+            "catalog",
+            "simulate",
+            "comparison",
+        ),
+    )
 
 
 def test_gate_name_and_two_step_schemas_are_exact() -> None:
@@ -142,6 +220,216 @@ def test_run_writes_only_a_canonical_unreviewed_candidate(tmp_path: Path) -> Non
     assert "review" not in candidate
     assert "release_eligible" not in candidate
     assert module.external_evidence_satisfies_b1(candidate) is False
+
+
+def test_run_and_seal_reject_pilot_receipt_before_checked_evidence_write(
+    tmp_path: Path,
+) -> None:
+    module = _load_script()
+    pilot_bytes = canonical_json_bytes(_pilot_only_receipt())
+    pilot = tmp_path / "pilot-only.json"
+    pilot.write_bytes(pilot_bytes)
+    candidate_output = tmp_path / "m2b-p1y-qualification.candidate.json"
+
+    run_error = io.StringIO()
+    run_code = module.main(
+        ["run", "--input", str(pilot), "--output", str(candidate_output)],
+        stdout=io.StringIO(),
+        stderr=run_error,
+    )
+
+    assert run_code == 8
+    assert "rejected" in run_error.getvalue()
+    assert not candidate_output.exists()
+
+    review = tmp_path / "review.json"
+    review.write_bytes(canonical_json_bytes(_review(pilot_bytes)))
+    reviewed_output = tmp_path / "m2b-p1y-qualification.reviewed.json"
+    seal_error = io.StringIO()
+    seal_code = module.main(
+        [
+            "seal-reviewed",
+            "--candidate",
+            str(pilot),
+            "--review",
+            str(review),
+            "--output",
+            str(reviewed_output),
+        ],
+        stdout=io.StringIO(),
+        stderr=seal_error,
+    )
+
+    assert seal_code == 8
+    assert "rejected" in seal_error.getvalue()
+    assert not reviewed_output.exists()
+    assert module.external_evidence_satisfies_b1(_pilot_only_receipt()) is False
+
+
+def test_run_rejects_six_month_p1y_relabel_before_candidate_write(
+    tmp_path: Path,
+) -> None:
+    module = _load_script()
+    run_input = tmp_path / "six-month-run-input.json"
+    run_input.write_bytes(canonical_json_bytes(_six_month_run_input(tmp_path)))
+    candidate_output = tmp_path / "m2b-p1y-qualification.candidate.json"
+
+    error = io.StringIO()
+    code = module.main(
+        ["run", "--input", str(run_input), "--output", str(candidate_output)],
+        stdout=io.StringIO(),
+        stderr=error,
+    )
+
+    assert code == 8
+    assert "one calendar year" in error.getvalue()
+    assert not candidate_output.exists()
+
+
+def test_run_and_seal_accept_canonical_leap_day_p1y_window(tmp_path: Path) -> None:
+    module = _load_script()
+    run_input = tmp_path / "leap-day-p1y-run-input.json"
+    run_input.write_bytes(canonical_json_bytes(_leap_day_p1y_run_input(tmp_path)))
+    candidate_path = tmp_path / "m2b-p1y-qualification.candidate.json"
+
+    run_error = io.StringIO()
+    run_code = module.main(
+        ["run", "--input", str(run_input), "--output", str(candidate_path)],
+        stdout=io.StringIO(),
+        stderr=run_error,
+    )
+
+    assert run_code == 0, run_error.getvalue()
+    candidate_bytes = candidate_path.read_bytes()
+    review_path = tmp_path / "review.json"
+    review_path.write_bytes(canonical_json_bytes(_review(candidate_bytes)))
+    reviewed_path = tmp_path / "m2b-p1y-qualification.reviewed.json"
+    seal_error = io.StringIO()
+
+    seal_code = module.main(
+        [
+            "seal-reviewed",
+            "--candidate",
+            str(candidate_path),
+            "--review",
+            str(review_path),
+            "--output",
+            str(reviewed_path),
+        ],
+        stdout=io.StringIO(),
+        stderr=seal_error,
+    )
+
+    assert seal_code == 0, seal_error.getvalue()
+    evidence = load_json_strict(reviewed_path.read_bytes())
+    assert module.external_evidence_satisfies_b1(
+        evidence,
+        candidate_bytes=candidate_bytes,
+        review_bytes=review_path.read_bytes(),
+    )
+
+
+def test_run_rejects_p1y_window_with_mismatched_nanoseconds_before_write(
+    tmp_path: Path,
+) -> None:
+    module = _load_script()
+    run_input = tmp_path / "nanosecond-mismatch-run-input.json"
+    run_input.write_bytes(
+        canonical_json_bytes(_nanosecond_mismatch_p1y_run_input(tmp_path))
+    )
+    candidate_path = tmp_path / "m2b-p1y-qualification.candidate.json"
+    error = io.StringIO()
+
+    code = module.main(
+        ["run", "--input", str(run_input), "--output", str(candidate_path)],
+        stdout=io.StringIO(),
+        stderr=error,
+    )
+
+    assert code == 8
+    assert "one calendar year" in error.getvalue()
+    assert not candidate_path.exists()
+
+
+def test_seal_rejects_p1y_window_with_mismatched_nanoseconds_before_write(
+    tmp_path: Path,
+) -> None:
+    module = _load_script()
+    candidate = module.build_candidate(_run_input(tmp_path))
+    candidate["resolved_window"] = _nanosecond_mismatch_p1y_run_input(tmp_path)[
+        "resolved_window"
+    ]
+    candidate_bytes = canonical_json_bytes(candidate)
+    candidate_path = tmp_path / "nanosecond-mismatch-candidate.json"
+    review_path = tmp_path / "nanosecond-mismatch-review.json"
+    output_path = tmp_path / "m2b-p1y-qualification.reviewed.json"
+    candidate_path.write_bytes(candidate_bytes)
+    review_path.write_bytes(canonical_json_bytes(_review(candidate_bytes)))
+    error = io.StringIO()
+
+    code = module.main(
+        [
+            "seal-reviewed",
+            "--candidate",
+            str(candidate_path),
+            "--review",
+            str(review_path),
+            "--output",
+            str(output_path),
+        ],
+        stdout=io.StringIO(),
+        stderr=error,
+    )
+
+    assert code == 8
+    assert "one calendar year" in error.getvalue()
+    assert not output_path.exists()
+
+
+def test_seal_rejects_six_month_p1y_relabel_and_b1_stays_false(
+    tmp_path: Path,
+) -> None:
+    module = _load_script()
+    candidate = module.build_candidate(_run_input(tmp_path))
+    candidate["resolved_window"] = _six_month_run_input(tmp_path)["resolved_window"]
+    candidate_bytes = canonical_json_bytes(candidate)
+    review_bytes = canonical_json_bytes(_review(candidate_bytes))
+    candidate_path = tmp_path / "six-month-candidate.json"
+    review_path = tmp_path / "six-month-review.json"
+    candidate_path.write_bytes(candidate_bytes)
+    review_path.write_bytes(review_bytes)
+    reviewed_output = tmp_path / "m2b-p1y-qualification.reviewed.json"
+
+    error = io.StringIO()
+    code = module.main(
+        [
+            "seal-reviewed",
+            "--candidate",
+            str(candidate_path),
+            "--review",
+            str(review_path),
+            "--output",
+            str(reviewed_output),
+        ],
+        stdout=io.StringIO(),
+        stderr=error,
+    )
+
+    assert code == 8
+    assert "one calendar year" in error.getvalue()
+    assert not reviewed_output.exists()
+    try:
+        evidence = load_json_strict(module.seal_reviewed(candidate_bytes, review_bytes))
+    except ValueError:
+        evidence = {}
+    assert (
+        module.external_evidence_satisfies_b1(
+            evidence,
+            candidate_bytes=candidate_bytes,
+            review_bytes=review_bytes,
+        )
+        is False
+    )
 
 
 @pytest.mark.parametrize(

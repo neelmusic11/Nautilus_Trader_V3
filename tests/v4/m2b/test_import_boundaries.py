@@ -47,6 +47,52 @@ def test_generic_validation_modules_have_no_strategy_or_provider_literals() -> N
     assert failures == []
 
 
+def test_storage_arithmetic_has_no_provider_selection_or_plan_literals() -> None:
+    generic_storage = (VALIDATION / "coverage.py", VALIDATION / "storage.py")
+    forbidden_fragments = {
+        "archivecadence",
+        "binance",
+        "btc",
+        "checksum",
+        "daily",
+        "monthly",
+        "s11",
+        "usdt",
+        "/data/spot/",
+        "2025-",
+        "2026-",
+    }
+    forbidden_integers = {
+        155,
+        156,
+        300_000_000_000,
+        3_600_000_000_000,
+    }
+    failures: list[str] = []
+
+    for path in generic_storage:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module is not None:
+                if "provider" in node.module.lower():
+                    failures.append(
+                        f"{path.relative_to(REPO)}:{node.lineno}:provider-import"
+                    )
+            if not isinstance(node, ast.Constant):
+                continue
+            if type(node.value) is str:
+                normalized = node.value.lower()
+                for forbidden in forbidden_fragments:
+                    if forbidden in normalized:
+                        failures.append(
+                            f"{path.relative_to(REPO)}:{node.lineno}:{forbidden}"
+                        )
+            elif type(node.value) is int and node.value in forbidden_integers:
+                failures.append(f"{path.relative_to(REPO)}:{node.lineno}:{node.value}")
+
+    assert failures == []
+
+
 def test_strategy_imports_exist_only_inside_adapter_modules() -> None:
     failures: list[str] = []
     for path in sorted(VALIDATION.rglob("*.py")):

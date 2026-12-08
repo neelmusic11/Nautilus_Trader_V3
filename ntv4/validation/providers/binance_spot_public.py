@@ -53,14 +53,18 @@ from ..contracts import (
 from ..coverage import (
     DiskPreflightResult,
     DiskPreflightStatus,
+    EvidenceBasedDiskPreflightResult,
+    ExactSourceArtifact,
     InsufficientDiskSpaceError,
     RemoteArtifactEstimateTarget,
     UnknownContentLengthError,
     expected_slot_bounds,
+    run_evidence_based_disk_preflight,
 )
 from ..normalization import ProviderBarCandidate
 from ..outcomes import ChildOutcome, OutcomeCode
 from ..registry import validate_registry_id
+from ..storage import ExactRatio, StorageObservationProfile, checked_add_u64
 from ..window import ResolvedWindow
 
 
@@ -334,7 +338,7 @@ DEFAULT_ARCHIVE_RESOURCE_LIMITS = ArchiveResourceLimits(
 
 @dataclass(frozen=True)
 class ArchivePreflightProbe:
-    """Reviewed HEAD/preflight result for one optional archive ZIP."""
+    """Reviewed HEAD result for one archive ZIP or checksum object."""
 
     status: int
     content_length: int | None
@@ -350,6 +354,223 @@ class ArchivePreflightProbe:
             validate_json_count(self.content_length)
         elif self.content_length is not None:
             raise ValueError("absent archive preflight cannot claim content length")
+
+
+class ArchiveProbeDisposition(str, Enum):
+    SELECTED = "selected"
+    EXCLUDED = "excluded"
+
+
+class ArchiveProbeReason(str, Enum):
+    MONTHLY_PAIR_SELECTED = "monthly_pair_selected"
+    MONTHLY_PAIR_NOT_FOUND = "monthly_pair_not_found"
+    DAILY_FALLBACK_SELECTED = "daily_fallback_selected"
+    DAILY_PERIOD_SELECTED = "daily_period_selected"
+    DAILY_PAIR_NOT_FOUND = "daily_pair_not_found"
+    PAIR_DISAGREEMENT = "pair_disagreement"
+
+
+@dataclass(frozen=True)
+class ArchiveSelectionTraceEntry:
+    """One selected, absent, or deliberately unprobed provider alternative."""
+
+    logical_period_id: str
+    artifact_id: str
+    cadence: ArchiveCadence
+    period: str
+    resource_kind: str
+    canonical_url: str
+    status: int | None
+    content_length: int | None
+    disposition: ArchiveProbeDisposition
+    reason: ArchiveProbeReason
+
+    def __post_init__(self) -> None:
+        if type(self.logical_period_id) is not str or not self.logical_period_id:
+            raise ValueError("logical_period_id must be a nonempty exact string")
+        if type(self.artifact_id) is not str or not self.artifact_id:
+            raise ValueError("artifact_id must be a nonempty exact string")
+        if type(self.cadence) is not ArchiveCadence:
+            raise TypeError("cadence must be an exact ArchiveCadence")
+        _validate_period(self.cadence, self.period)
+        if self.resource_kind not in {"zip", "checksum"}:
+            raise ValueError("unknown archive preflight resource kind")
+        if self.resource_kind == "zip":
+            validate_archive_url(self.canonical_url)
+        else:
+            _validate_checksum_url(self.canonical_url)
+        if type(self.disposition) is not ArchiveProbeDisposition:
+            raise TypeError("disposition must be an exact ArchiveProbeDisposition")
+        if type(self.reason) is not ArchiveProbeReason:
+            raise TypeError("reason must be an exact ArchiveProbeReason")
+        if self.status is None:
+            if (
+                self.content_length is not None
+                or self.disposition is not ArchiveProbeDisposition.EXCLUDED
+                or self.reason is not ArchiveProbeReason.MONTHLY_PAIR_SELECTED
+            ):
+                raise ValueError("unprobed alternatives must be monthly exclusions")
+            return
+        measured = ArchivePreflightProbe(self.status, self.content_length)
+        if self.disposition is ArchiveProbeDisposition.SELECTED:
+            if measured.status != 200 or measured.content_length is None:
+                raise ValueError("selected archive evidence must be a complete 200")
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "logical_period_id": self.logical_period_id,
+            "artifact_id": self.artifact_id,
+            "cadence": self.cadence.value,
+            "period": self.period,
+            "resource_kind": self.resource_kind,
+            "canonical_url": self.canonical_url,
+            "status": self.status,
+            "content_length": (
+                None if self.content_length is None else str(self.content_length)
+            ),
+            "disposition": self.disposition.value,
+            "reason": self.reason.value,
+        }
+
+
+class ArchiveSelectionError(ValueError):
+    """Provider alternatives could not be resolved from complete HEAD evidence."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        trace: tuple[ArchiveSelectionTraceEntry, ...] = (),
+    ) -> None:
+        self.trace = trace
+        super().__init__(message)
+
+
+@dataclass(frozen=True)
+class BinanceEvidenceBasedDiskPreflightResult(EvidenceBasedDiskPreflightResult):
+    """Generic v2 estimate with every provider selection decision retained."""
+
+    archive_selection_trace: tuple[ArchiveSelectionTraceEntry, ...]
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if (
+            type(self.archive_selection_trace) is not tuple
+            or not self.archive_selection_trace
+        ):
+            raise ValueError("archive_selection_trace must be a nonempty exact tuple")
+        if any(
+            type(item) is not ArchiveSelectionTraceEntry
+            for item in self.archive_selection_trace
+        ):
+            raise TypeError("archive selection trace entries must be exact")
+        trace_ids = tuple(item.artifact_id for item in self.archive_selection_trace)
+        if len(set(trace_ids)) != len(trace_ids):
+            raise ValueError("archive selection trace contains duplicate artifacts")
+        selected_trace = tuple(
+            item
+            for item in self.archive_selection_trace
+            if item.disposition is ArchiveProbeDisposition.SELECTED
+        )
+        selected_from_trace = tuple(
+            (item.artifact_id, item.canonical_url, item.content_length)
+            for item in selected_trace
+        )
+        selected_sources = tuple(
+            (item.artifact_id, item.canonical_url, item.content_length)
+            for item in self.selected_sources
+        )
+        if selected_from_trace != selected_sources:
+            raise ValueError("selected source artifacts disagree with provider trace")
+
+    def to_dict(self) -> dict[str, object]:
+        result = super().to_dict()
+        result["archive_selection_trace"] = [
+            item.to_dict() for item in self.archive_selection_trace
+        ]
+        return result
+
+
+def _bind_archive_selection_trace(
+    result: EvidenceBasedDiskPreflightResult,
+    trace: tuple[ArchiveSelectionTraceEntry, ...],
+) -> BinanceEvidenceBasedDiskPreflightResult:
+    return BinanceEvidenceBasedDiskPreflightResult(
+        schema_version=result.schema_version,
+        formula_id=result.formula_id,
+        data_requirements_id=result.data_requirements_id,
+        simulation_requirements_id=result.simulation_requirements_id,
+        profile_id=result.profile_id,
+        profile_canonical_sha256=result.profile_canonical_sha256,
+        selected_sources=result.selected_sources,
+        exact_source_bytes=result.exact_source_bytes,
+        expected_normalized_rows=result.expected_normalized_rows,
+        retained_bytes_per_row=result.retained_bytes_per_row,
+        retained_materialization_count=result.retained_materialization_count,
+        retained_market_state_bytes=result.retained_market_state_bytes,
+        market_bytes=result.market_bytes,
+        expected_actor_evaluations=result.expected_actor_evaluations,
+        canonical_trace_bytes_per_evaluation=(
+            result.canonical_trace_bytes_per_evaluation
+        ),
+        trace_compression_ratio=result.trace_compression_ratio,
+        trace_bytes=result.trace_bytes,
+        fixed_metadata_and_comparison_bytes=(
+            result.fixed_metadata_and_comparison_bytes
+        ),
+        planning_margin=result.planning_margin,
+        variable_bytes=result.variable_bytes,
+        margin_adjusted_variable_bytes=result.margin_adjusted_variable_bytes,
+        working_bytes=result.working_bytes,
+        current_free_bytes=result.current_free_bytes,
+        minimum_free_after_bytes=result.minimum_free_after_bytes,
+        required_free_bytes=result.required_free_bytes,
+        projected_free_after_bytes=result.projected_free_after_bytes,
+        status=result.status,
+        archive_selection_trace=trace,
+    )
+
+
+def _snapshot_storage_observation_profile(
+    profile: StorageObservationProfile,
+) -> StorageObservationProfile:
+    if type(profile) is not StorageObservationProfile:
+        raise TypeError("profile must be an exact StorageObservationProfile")
+    for ratio, field_name in (
+        (profile.retained_bytes_per_row, "retained_bytes_per_row"),
+        (
+            profile.canonical_trace_bytes_per_evaluation,
+            "canonical_trace_bytes_per_evaluation",
+        ),
+        (profile.compression_ratio, "compression_ratio"),
+        (profile.planning_margin, "planning_margin"),
+    ):
+        if type(ratio) is not ExactRatio:
+            raise TypeError(f"{field_name} must be an exact ExactRatio")
+    return StorageObservationProfile(
+        schema_version=profile.schema_version,
+        profile_id=profile.profile_id,
+        canonical_sha256=profile.canonical_sha256,
+        evidence=tuple(profile.evidence),
+        retained_bytes_per_row=ExactRatio(
+            profile.retained_bytes_per_row.numerator,
+            profile.retained_bytes_per_row.denominator,
+        ),
+        retained_materialization_count=profile.retained_materialization_count,
+        canonical_trace_bytes_per_evaluation=ExactRatio(
+            profile.canonical_trace_bytes_per_evaluation.numerator,
+            profile.canonical_trace_bytes_per_evaluation.denominator,
+        ),
+        compression_ratio=ExactRatio(
+            profile.compression_ratio.numerator,
+            profile.compression_ratio.denominator,
+        ),
+        planning_margin=ExactRatio(
+            profile.planning_margin.numerator,
+            profile.planning_margin.denominator,
+        ),
+        fixed_evidence_bytes=profile.fixed_evidence_bytes,
+    )
 
 
 @dataclass(frozen=True)
@@ -2000,6 +2221,322 @@ def _planned_archive_requests(
     return tuple(requests)
 
 
+def _archive_trace_entry(
+    *,
+    stream_id: str,
+    logical_period_id: str,
+    request: ArchiveRequest,
+    resource_kind: str,
+    measured: ArchivePreflightProbe | None,
+    disposition: ArchiveProbeDisposition,
+    reason: ArchiveProbeReason,
+) -> ArchiveSelectionTraceEntry:
+    url = request.zip_url if resource_kind == "zip" else request.checksum_url
+    return ArchiveSelectionTraceEntry(
+        logical_period_id=logical_period_id,
+        artifact_id=(
+            f"archive:{stream_id}:{request.cadence.value}:"
+            f"{request.period}:{resource_kind}"
+        ),
+        cadence=request.cadence,
+        period=request.period,
+        resource_kind=resource_kind,
+        canonical_url=url,
+        status=None if measured is None else measured.status,
+        content_length=None if measured is None else measured.content_length,
+        disposition=disposition,
+        reason=reason,
+    )
+
+
+def _measure_archive_pair(
+    request: ArchiveRequest,
+    *,
+    probe: Callable[[str], ArchivePreflightProbe],
+    limits: ArchiveResourceLimits,
+) -> tuple[ArchivePreflightProbe, ArchivePreflightProbe]:
+    measured: list[ArchivePreflightProbe] = []
+    for resource_kind, url in (
+        ("zip", request.zip_url),
+        ("checksum", request.checksum_url),
+    ):
+        try:
+            value = probe(url)
+        except (UnknownContentLengthError, ArchiveSelectionError):
+            raise
+        except Exception as exc:
+            raise ArchiveSelectionError(
+                f"archive preflight measurement failed for {url}"
+            ) from exc
+        if type(value) is not ArchivePreflightProbe:
+            raise TypeError("archive preflight probe must return exact evidence")
+        snapshot = ArchivePreflightProbe(value.status, value.content_length)
+        if snapshot.status == 200:
+            if snapshot.content_length is None:
+                raise AssertionError("validated preflight lost its content length")
+            maximum = (
+                limits.maximum_compressed_bytes
+                if resource_kind == "zip"
+                else MAX_CHECKSUM_RESPONSE_BYTES
+            )
+            if snapshot.content_length > maximum:
+                raise ArchiveSelectionError(
+                    f"archive {resource_kind} preflight exceeds its response cap"
+                )
+        measured.append(snapshot)
+    return measured[0], measured[1]
+
+
+def _select_archive_preflight_sources(
+    plan: BinancePlan,
+    *,
+    probe: Callable[[str], ArchivePreflightProbe],
+    limits: ArchiveResourceLimits,
+) -> tuple[
+    tuple[ExactSourceArtifact, ...],
+    tuple[ArchiveSelectionTraceEntry, ...],
+]:
+    selected: list[ExactSourceArtifact] = []
+    trace: list[ArchiveSelectionTraceEntry] = []
+    selected_urls: set[str] = set()
+
+    def retain_selected(entries: tuple[ArchiveSelectionTraceEntry, ...]) -> None:
+        for entry in entries:
+            if entry.content_length is None:
+                raise AssertionError("selected provider evidence lost its length")
+            if entry.canonical_url in selected_urls:
+                raise ArchiveSelectionError(
+                    "duplicate archive selection",
+                    trace=tuple(trace + list(entries)),
+                )
+            selected_urls.add(entry.canonical_url)
+            selected.append(
+                ExactSourceArtifact(
+                    artifact_id=entry.artifact_id,
+                    canonical_url=entry.canonical_url,
+                    content_length=entry.content_length,
+                )
+            )
+
+    for item in plan.items:
+        if item.resolution_error is not None:
+            raise ArchiveSelectionError(
+                f"unresolved provider item: {item.stream_id}",
+                trace=tuple(trace),
+            )
+        if item.provider_symbol is None or item.provider_interval is None:
+            raise ArchiveSelectionError(
+                f"unresolved provider identity: {item.stream_id}",
+                trace=tuple(trace),
+            )
+        request_keys = tuple(
+            (request.cadence, request.period) for request in item.archive_requests
+        )
+        request_urls = tuple(
+            url
+            for request in item.archive_requests
+            for url in (request.zip_url, request.checksum_url)
+        )
+        if len(set(request_keys)) != len(request_keys) or len(set(request_urls)) != len(
+            request_urls
+        ):
+            raise ArchiveSelectionError(
+                "duplicate archive request selection",
+                trace=tuple(trace),
+            )
+        expected = _planned_archive_requests(
+            item.provider_symbol,
+            item.provider_interval,
+            int(plan.window.start_ns),
+            int(plan.window.end_exclusive_ns),
+        )
+        if item.archive_requests != expected:
+            raise ArchiveSelectionError(
+                "plan archive request enumeration is unresolved",
+                trace=tuple(trace),
+            )
+        request_lookup = {
+            (request.cadence, request.period): request
+            for request in item.archive_requests
+        }
+        for cadence, period in _archive_schedule(
+            int(plan.window.start_ns),
+            int(plan.window.end_exclusive_ns),
+        ):
+            request = request_lookup.get((cadence, period))
+            if request is None:
+                raise ArchiveSelectionError(
+                    "unresolved logical archive period",
+                    trace=tuple(trace),
+                )
+            logical_period_id = f"{item.stream_id}:{cadence.value}:{period}"
+            zip_probe, checksum_probe = _measure_archive_pair(
+                request,
+                probe=probe,
+                limits=limits,
+            )
+            if zip_probe.status != checksum_probe.status:
+                disagreement = tuple(
+                    _archive_trace_entry(
+                        stream_id=item.stream_id,
+                        logical_period_id=logical_period_id,
+                        request=request,
+                        resource_kind=resource_kind,
+                        measured=measured,
+                        disposition=ArchiveProbeDisposition.EXCLUDED,
+                        reason=ArchiveProbeReason.PAIR_DISAGREEMENT,
+                    )
+                    for resource_kind, measured in (
+                        ("zip", zip_probe),
+                        ("checksum", checksum_probe),
+                    )
+                )
+                trace.extend(disagreement)
+                raise ArchiveSelectionError(
+                    "archive ZIP/checksum pair disagrees",
+                    trace=tuple(trace),
+                )
+            if cadence is ArchiveCadence.MONTHLY and zip_probe.status == 200:
+                monthly_entries = tuple(
+                    _archive_trace_entry(
+                        stream_id=item.stream_id,
+                        logical_period_id=logical_period_id,
+                        request=request,
+                        resource_kind=resource_kind,
+                        measured=measured,
+                        disposition=ArchiveProbeDisposition.SELECTED,
+                        reason=ArchiveProbeReason.MONTHLY_PAIR_SELECTED,
+                    )
+                    for resource_kind, measured in (
+                        ("zip", zip_probe),
+                        ("checksum", checksum_probe),
+                    )
+                )
+                trace.extend(monthly_entries)
+                retain_selected(monthly_entries)
+                for day in _month_days(period):
+                    daily = request_lookup.get((ArchiveCadence.DAILY, day))
+                    if daily is None:
+                        raise ArchiveSelectionError(
+                            "monthly selection omitted a daily alternative",
+                            trace=tuple(trace),
+                        )
+                    trace.extend(
+                        _archive_trace_entry(
+                            stream_id=item.stream_id,
+                            logical_period_id=logical_period_id,
+                            request=daily,
+                            resource_kind=resource_kind,
+                            measured=None,
+                            disposition=ArchiveProbeDisposition.EXCLUDED,
+                            reason=ArchiveProbeReason.MONTHLY_PAIR_SELECTED,
+                        )
+                        for resource_kind in ("zip", "checksum")
+                    )
+                continue
+            if cadence is ArchiveCadence.MONTHLY:
+                monthly_absent = tuple(
+                    _archive_trace_entry(
+                        stream_id=item.stream_id,
+                        logical_period_id=logical_period_id,
+                        request=request,
+                        resource_kind=resource_kind,
+                        measured=measured,
+                        disposition=ArchiveProbeDisposition.EXCLUDED,
+                        reason=ArchiveProbeReason.MONTHLY_PAIR_NOT_FOUND,
+                    )
+                    for resource_kind, measured in (
+                        ("zip", zip_probe),
+                        ("checksum", checksum_probe),
+                    )
+                )
+                trace.extend(monthly_absent)
+                for day in _month_days(period):
+                    daily = request_lookup.get((ArchiveCadence.DAILY, day))
+                    if daily is None:
+                        raise ArchiveSelectionError(
+                            "monthly fallback omitted a necessary daily pair",
+                            trace=tuple(trace),
+                        )
+                    daily_zip, daily_checksum = _measure_archive_pair(
+                        daily,
+                        probe=probe,
+                        limits=limits,
+                    )
+                    if daily_zip.status != daily_checksum.status:
+                        reason = ArchiveProbeReason.PAIR_DISAGREEMENT
+                    elif daily_zip.status == 404:
+                        reason = ArchiveProbeReason.DAILY_PAIR_NOT_FOUND
+                    else:
+                        reason = ArchiveProbeReason.DAILY_FALLBACK_SELECTED
+                    disposition = (
+                        ArchiveProbeDisposition.SELECTED
+                        if reason is ArchiveProbeReason.DAILY_FALLBACK_SELECTED
+                        else ArchiveProbeDisposition.EXCLUDED
+                    )
+                    daily_entries = tuple(
+                        _archive_trace_entry(
+                            stream_id=item.stream_id,
+                            logical_period_id=logical_period_id,
+                            request=daily,
+                            resource_kind=resource_kind,
+                            measured=measured,
+                            disposition=disposition,
+                            reason=reason,
+                        )
+                        for resource_kind, measured in (
+                            ("zip", daily_zip),
+                            ("checksum", daily_checksum),
+                        )
+                    )
+                    trace.extend(daily_entries)
+                    if disposition is ArchiveProbeDisposition.EXCLUDED:
+                        raise ArchiveSelectionError(
+                            "necessary daily ZIP/checksum pair is unresolved",
+                            trace=tuple(trace),
+                        )
+                    retain_selected(daily_entries)
+                continue
+            reason = (
+                ArchiveProbeReason.DAILY_PERIOD_SELECTED
+                if zip_probe.status == 200
+                else ArchiveProbeReason.DAILY_PAIR_NOT_FOUND
+            )
+            disposition = (
+                ArchiveProbeDisposition.SELECTED
+                if zip_probe.status == 200
+                else ArchiveProbeDisposition.EXCLUDED
+            )
+            daily_entries = tuple(
+                _archive_trace_entry(
+                    stream_id=item.stream_id,
+                    logical_period_id=logical_period_id,
+                    request=request,
+                    resource_kind=resource_kind,
+                    measured=measured,
+                    disposition=disposition,
+                    reason=reason,
+                )
+                for resource_kind, measured in (
+                    ("zip", zip_probe),
+                    ("checksum", checksum_probe),
+                )
+            )
+            trace.extend(daily_entries)
+            if disposition is ArchiveProbeDisposition.EXCLUDED:
+                raise ArchiveSelectionError(
+                    "logical daily ZIP/checksum pair is unresolved",
+                    trace=tuple(trace),
+                )
+            retain_selected(daily_entries)
+    if not selected:
+        raise ArchiveSelectionError(
+            "provider plan selected no archive sources",
+            trace=tuple(trace),
+        )
+    return tuple(selected), tuple(trace)
+
+
 def _snapshot_window(window: ResolvedWindow) -> ResolvedWindow:
     return ResolvedWindow(
         schema_version=window.schema_version,
@@ -2099,6 +2636,9 @@ class BinanceSpotPublicAdapter:
         archive_preflight_probe: Callable[[str], ArchivePreflightProbe] | None = None,
         current_free_bytes: Callable[[Path], int] | None = None,
         retrieval_clock: Callable[[], str] | None = None,
+        storage_observation_profile: StorageObservationProfile | None = None,
+        expected_actor_evaluations: Callable[[BinancePlan], int] | None = None,
+        simulation_requirements_id: str | None = None,
     ) -> None:
         if type(exchange_info_response) is not RawHttpResponse:
             raise TypeError("exchange_info_response must be exact")
@@ -2156,6 +2696,33 @@ class BinanceSpotPublicAdapter:
             raise TypeError("archive_preflight_probe must be callable or None")
         if retrieval_clock is not None and not callable(retrieval_clock):
             raise TypeError("retrieval_clock must be callable or None")
+        evidence_configuration = (
+            storage_observation_profile,
+            expected_actor_evaluations,
+            simulation_requirements_id,
+        )
+        if any(value is not None for value in evidence_configuration) and not all(
+            value is not None for value in evidence_configuration
+        ):
+            raise ValueError(
+                "evidence preflight configuration must be wholly present or absent"
+            )
+        if storage_observation_profile is None:
+            self._storage_observation_profile = None
+            self._expected_actor_evaluations = None
+            self._simulation_requirements_id = None
+        else:
+            if not callable(expected_actor_evaluations):
+                raise TypeError("expected_actor_evaluations must be callable")
+            require_sha256(
+                simulation_requirements_id,
+                field_name="simulation_requirements_id",
+            )
+            self._storage_observation_profile = _snapshot_storage_observation_profile(
+                storage_observation_profile
+            )
+            self._expected_actor_evaluations = expected_actor_evaluations
+            self._simulation_requirements_id = simulation_requirements_id
         self._head_content_length = head_content_length
         self._archive_preflight_probe = archive_preflight_probe
         self._current_free_bytes = current_free_bytes
@@ -2194,14 +2761,96 @@ class BinanceSpotPublicAdapter:
                 )
         return tuple(targets)
 
+    def preflight_v2(
+        self,
+        plan: BinancePlan,
+        storage_policy: AcquisitionStoragePolicy,
+        *,
+        artifact_store: StagingArtifactStore,
+        profile: StorageObservationProfile,
+        expected_actor_evaluations: int,
+        simulation_requirements_id: str,
+    ) -> BinanceEvidenceBasedDiskPreflightResult:
+        """Select exact provider pairs and apply the generic reviewed formula."""
+
+        if type(storage_policy) is not AcquisitionStoragePolicy:
+            raise TypeError("storage_policy must be exact AcquisitionStoragePolicy")
+        policy_snapshot = AcquisitionStoragePolicy(
+            generation_root=storage_policy.generation_root,
+            acquisition_policy_ref=storage_policy.acquisition_policy_ref,
+            minimum_free_after_bytes=storage_policy.minimum_free_after_bytes,
+        )
+        if type(artifact_store) is not StagingArtifactStore:
+            raise TypeError("artifact_store must be exact")
+        if artifact_store.root != policy_snapshot.generation_root:
+            raise ValueError("artifact store and storage generation root disagree")
+        artifact_store._require_open()
+        profile_snapshot = _snapshot_storage_observation_profile(profile)
+        plan_snapshot = _snapshot_plan(plan)
+        probe = self._archive_preflight_probe
+        if probe is None:
+            length = self._head_content_length
+            if length is None:
+                raise UnknownContentLengthError(
+                    "evidence preflight requires exact HEAD measurements"
+                )
+
+            def probe(url: str) -> ArchivePreflightProbe:
+                return ArchivePreflightProbe(status=200, content_length=length(url))
+
+        selected_sources, selection_trace = _select_archive_preflight_sources(
+            plan_snapshot,
+            probe=probe,
+            limits=self._archive_resource_limits,
+        )
+        expected_rows = 0
+        for item in plan_snapshot.items:
+            if item.resolution_error is not None:
+                raise ArchiveSelectionError(
+                    f"unresolved provider item: {item.stream_id}",
+                    trace=selection_trace,
+                )
+            expected_rows = checked_add_u64(
+                expected_rows,
+                expected_slot_bounds(
+                    start_ns=plan_snapshot.window.start_ns,
+                    end_exclusive_ns=plan_snapshot.window.end_exclusive_ns,
+                    duration_ns=item.duration_ns,
+                ).count,
+            )
+        try:
+            if self._current_free_bytes is not None:
+                free = self._current_free_bytes(artifact_store.capability_path())
+            else:
+                free = artifact_store.free_bytes()
+        except Exception as exc:
+            raise RuntimeError("free disk measurement failed") from exc
+        try:
+            result = run_evidence_based_disk_preflight(
+                selected_sources=selected_sources,
+                expected_normalized_rows=expected_rows,
+                expected_actor_evaluations=expected_actor_evaluations,
+                data_requirements_id=plan_snapshot.data_requirements_id,
+                simulation_requirements_id=simulation_requirements_id,
+                profile=profile_snapshot,
+                current_free_bytes=free,
+                minimum_free_after_bytes=policy_snapshot.minimum_free_after_bytes,
+            )
+        except InsufficientDiskSpaceError as exc:
+            if not isinstance(exc.result, EvidenceBasedDiskPreflightResult):
+                raise
+            bound = _bind_archive_selection_trace(exc.result, selection_trace)
+            raise InsufficientDiskSpaceError(bound) from None
+        return _bind_archive_selection_trace(result, selection_trace)
+
     def preflight(
         self,
         plan: BinancePlan,
         storage_policy: AcquisitionStoragePolicy,
         *,
         artifact_store: StagingArtifactStore,
-    ) -> BinanceDiskPreflightResult | None:
-        """Account for source, staging, final bytes, and the inherited floor."""
+    ) -> BinanceDiskPreflightResult | BinanceEvidenceBasedDiskPreflightResult | None:
+        """Dispatch reviewed v2 estimation or preserve the legacy fixture path."""
 
         if type(storage_policy) is not AcquisitionStoragePolicy:
             raise TypeError("storage_policy must be exact AcquisitionStoragePolicy")
@@ -2211,6 +2860,30 @@ class BinanceSpotPublicAdapter:
             raise ValueError("artifact store and storage generation root disagree")
         artifact_store._require_open()
         plan = _snapshot_plan(plan)
+        if self._storage_observation_profile is not None:
+            policy_snapshot = AcquisitionStoragePolicy(
+                generation_root=storage_policy.generation_root,
+                acquisition_policy_ref=storage_policy.acquisition_policy_ref,
+                minimum_free_after_bytes=storage_policy.minimum_free_after_bytes,
+            )
+            profile_snapshot = _snapshot_storage_observation_profile(
+                self._storage_observation_profile
+            )
+            expected_actor_evaluations = self._expected_actor_evaluations
+            simulation_requirements_id = self._simulation_requirements_id
+            if expected_actor_evaluations is None or simulation_requirements_id is None:
+                raise AssertionError(
+                    "validated evidence preflight configuration was lost"
+                )
+            evaluation_count = expected_actor_evaluations(_snapshot_plan(plan))
+            return self.preflight_v2(
+                plan,
+                policy_snapshot,
+                artifact_store=artifact_store,
+                profile=profile_snapshot,
+                expected_actor_evaluations=evaluation_count,
+                simulation_requirements_id=simulation_requirements_id,
+            )
         targets = self.preflight_targets(plan)
         if not targets:
             return None

@@ -20,6 +20,7 @@ from ntv4.validation.acquisition import (
     StagingArtifactStore,
 )
 from ntv4.validation.outcomes import OutcomeCode
+from ntv4.validation.storage import ExactRatio, StorageObservationProfile
 from ntv4.validation.window import (
     RESOLVED_WINDOW_SCHEMA_VERSION,
     ResolvedWindow,
@@ -28,6 +29,21 @@ from ntv4.validation.window import (
 
 
 FIXTURES = Path(__file__).with_name("fixtures") / "binance"
+
+
+def _storage_profile() -> StorageObservationProfile:
+    return StorageObservationProfile(
+        schema_version="nt-v4-storage-observation-profile/v1",
+        profile_id="fixture-observation-v1",
+        canonical_sha256="a" * 64,
+        evidence=(),
+        retained_bytes_per_row=ExactRatio(211, 1),
+        retained_materialization_count=3,
+        canonical_trace_bytes_per_evaluation=ExactRatio(12, 1),
+        compression_ratio=ExactRatio(1, 2),
+        planning_margin=ExactRatio(13, 10),
+        fixed_evidence_bytes=100,
+    )
 
 
 def _module() -> ModuleType:
@@ -90,6 +106,9 @@ def _adapter(
     current_free_bytes: object | None = None,
     archive_preflight_probe: object | None = None,
     retrieval_clock: object | None = None,
+    storage_observation_profile: object | None = None,
+    expected_actor_evaluations: object | None = None,
+    simulation_requirements_id: object | None = None,
 ) -> object:
     provider = _module()
     optional: dict[str, object] = {}
@@ -99,6 +118,12 @@ def _adapter(
         optional["archive_preflight_probe"] = archive_preflight_probe
     if retrieval_clock is not None:
         optional["retrieval_clock"] = retrieval_clock
+    if storage_observation_profile is not None:
+        optional["storage_observation_profile"] = storage_observation_profile
+    if expected_actor_evaluations is not None:
+        optional["expected_actor_evaluations"] = expected_actor_evaluations
+    if simulation_requirements_id is not None:
+        optional["simulation_requirements_id"] = simulation_requirements_id
     return provider.BinanceSpotPublicAdapter(
         exchange_info_response=provider.RawHttpResponse(
             final_url=provider.BINANCE_SPOT_INFO,
@@ -1767,6 +1792,407 @@ def test_binance_plan_exposes_all_zip_head_targets_before_any_get() -> None:
     assert tuple(target.canonical_url for target in targets) == (
         plan.items[0].archive_requests[0].zip_url,
     )
+
+
+def test_evidence_preflight_selects_complete_monthly_pair_without_probing_daily(
+    tmp_path: Path,
+) -> None:
+    provider = _module()
+    probes: list[str] = []
+
+    def probe(url: str) -> object:
+        probes.append(url)
+        if "/daily/" in url:
+            pytest.fail("selected monthly pair must exclude daily alternatives")
+        return provider.ArchivePreflightProbe(
+            status=200,
+            content_length=100 if url.endswith(".CHECKSUM") else 1_000,
+        )
+
+    adapter = _adapter(
+        lambda _url: pytest.fail("preflight performed GET"),
+        lambda _url, _params: pytest.fail("preflight performed REST GET"),
+        archive_preflight_probe=probe,
+        current_free_bytes=lambda _root: 100_000_000_000,
+    )
+    start = 1_735_689_600_000_000_000  # 2025-01-01T00:00:00Z
+    end = 1_738_368_000_000_000_000  # 2025-02-01T00:00:00Z
+    plan = _plan(adapter, _window(start_ns=start, end_ns=end))
+    with StagingArtifactStore(tmp_path) as store:
+        result = adapter.preflight_v2(
+            plan,
+            _policy(tmp_path),
+            artifact_store=store,
+            profile=_storage_profile(),
+            expected_actor_evaluations=(end - start) // 300_000_000_000,
+            simulation_requirements_id="f" * 64,
+        )
+
+    assert result.exact_source_bytes == 1_100
+    assert len(result.selected_sources) == 2
+    assert probes == [
+        plan.items[0].archive_requests[0].zip_url,
+        plan.items[0].archive_requests[0].checksum_url,
+    ]
+    selected = tuple(
+        item
+        for item in result.archive_selection_trace
+        if item.disposition is provider.ArchiveProbeDisposition.SELECTED
+    )
+    excluded = tuple(
+        item
+        for item in result.archive_selection_trace
+        if item.disposition is provider.ArchiveProbeDisposition.EXCLUDED
+    )
+    assert len(selected) == 2
+    assert len(excluded) == 62
+    assert all(item.status is None for item in excluded)
+    assert all(
+        item.reason is provider.ArchiveProbeReason.MONTHLY_PAIR_SELECTED
+        for item in result.archive_selection_trace
+    )
+
+
+def test_reviewed_adapter_preflight_routes_to_v2_while_legacy_api_remains(
+    tmp_path: Path,
+) -> None:
+    provider = _module()
+
+    def probe(url: str) -> object:
+        return provider.ArchivePreflightProbe(
+            status=200,
+            content_length=10 if url.endswith(".CHECKSUM") else 1_000,
+        )
+
+    adapter = _adapter(
+        lambda _url: pytest.fail("preflight performed GET"),
+        lambda _url, _params: pytest.fail("preflight performed REST GET"),
+        archive_preflight_probe=probe,
+        storage_observation_profile=_storage_profile(),
+        expected_actor_evaluations=lambda _plan: 1,
+        simulation_requirements_id="f" * 64,
+    )
+    start = 1_735_689_600_000_000_000
+    plan = _plan(
+        adapter,
+        _window(start_ns=start, end_ns=start + 300_000_000_000),
+    )
+    with StagingArtifactStore(tmp_path) as store:
+        result = adapter.preflight(
+            plan,
+            _policy(tmp_path),
+            artifact_store=store,
+        )
+
+    assert type(result) is provider.BinanceEvidenceBasedDiskPreflightResult
+    assert result.exact_source_bytes == 1_010
+    assert result.expected_actor_evaluations == 1
+
+
+def test_reviewed_evaluation_callback_cannot_mutate_preflight_inputs(
+    tmp_path: Path,
+) -> None:
+    provider = _module()
+    policy = _policy(tmp_path)
+
+    def probe(url: str) -> object:
+        return provider.ArchivePreflightProbe(
+            status=200,
+            content_length=10 if url.endswith(".CHECKSUM") else 1_000,
+        )
+
+    def evaluations(callback_plan: object) -> int:
+        object.__setattr__(callback_plan, "data_requirements_id", "a" * 64)
+        object.__setattr__(
+            policy,
+            "minimum_free_after_bytes",
+            25_000_000_001,
+        )
+        return 1
+
+    adapter = _adapter(
+        lambda _url: pytest.fail("preflight performed GET"),
+        lambda _url, _params: pytest.fail("preflight performed REST GET"),
+        archive_preflight_probe=probe,
+        storage_observation_profile=_storage_profile(),
+        expected_actor_evaluations=evaluations,
+        simulation_requirements_id="f" * 64,
+    )
+    start = 1_735_689_600_000_000_000
+    plan = _plan(
+        adapter,
+        _window(start_ns=start, end_ns=start + 300_000_000_000),
+    )
+    with StagingArtifactStore(tmp_path) as store:
+        result = adapter.preflight(
+            plan,
+            policy,
+            artifact_store=store,
+        )
+
+    assert result.data_requirements_id == plan.data_requirements_id
+    assert result.minimum_free_after_bytes == 25_000_000_000
+
+
+def test_evidence_preflight_monthly_404_selects_only_necessary_daily_pairs(
+    tmp_path: Path,
+) -> None:
+    provider = _module()
+    probes: list[str] = []
+
+    def probe(url: str) -> object:
+        probes.append(url)
+        if "/monthly/" in url:
+            return provider.ArchivePreflightProbe(status=404, content_length=None)
+        return provider.ArchivePreflightProbe(
+            status=200,
+            content_length=10 if url.endswith(".CHECKSUM") else 1_000,
+        )
+
+    adapter = _adapter(
+        lambda _url: pytest.fail("preflight performed GET"),
+        lambda _url, _params: pytest.fail("preflight performed REST GET"),
+        archive_preflight_probe=probe,
+        current_free_bytes=lambda _root: 100_000_000_000,
+    )
+    start = 1_735_689_600_000_000_000
+    end = 1_738_368_000_000_000_000
+    plan = _plan(adapter, _window(start_ns=start, end_ns=end))
+    with StagingArtifactStore(tmp_path) as store:
+        result = adapter.preflight_v2(
+            plan,
+            _policy(tmp_path),
+            artifact_store=store,
+            profile=_storage_profile(),
+            expected_actor_evaluations=(end - start) // 300_000_000_000,
+            simulation_requirements_id="f" * 64,
+        )
+
+    assert len(probes) == 64
+    assert len(result.selected_sources) == 62
+    assert result.exact_source_bytes == 31 * (1_000 + 10)
+    assert all("/daily/" in item.canonical_url for item in result.selected_sources)
+    monthly = result.archive_selection_trace[:2]
+    assert all(item.status == 404 for item in monthly)
+    assert all(
+        item.reason is provider.ArchiveProbeReason.MONTHLY_PAIR_NOT_FOUND
+        for item in monthly
+    )
+    assert all(
+        item.reason is provider.ArchiveProbeReason.DAILY_FALLBACK_SELECTED
+        for item in result.archive_selection_trace[2:]
+    )
+
+
+def test_evidence_preflight_retry_budget_never_multiplies_retained_source_bytes(
+    tmp_path: Path,
+) -> None:
+    provider = _module()
+    start = 1_735_689_600_000_000_000
+    end = start + 300_000_000_000
+    results: list[object] = []
+    probe_counts: list[int] = []
+
+    for attempts in (1, 7):
+        calls = 0
+
+        def probe(url: str) -> object:
+            nonlocal calls
+            calls += 1
+            return provider.ArchivePreflightProbe(
+                status=200,
+                content_length=10 if url.endswith(".CHECKSUM") else 1_000,
+            )
+
+        adapter = _adapter(
+            lambda _url: pytest.fail("preflight performed GET"),
+            lambda _url, _params: pytest.fail("preflight performed REST GET"),
+            retry_policy=provider.RetryPolicy(attempts, 0, 1),
+            archive_preflight_probe=probe,
+            current_free_bytes=lambda _root: 100_000_000_000,
+        )
+        root = tmp_path / f"attempts-{attempts}"
+        root.mkdir()
+        plan = _plan(adapter, _window(start_ns=start, end_ns=end))
+        with StagingArtifactStore(root) as store:
+            results.append(
+                adapter.preflight_v2(
+                    plan,
+                    _policy(root),
+                    artifact_store=store,
+                    profile=_storage_profile(),
+                    expected_actor_evaluations=1,
+                    simulation_requirements_id="f" * 64,
+                )
+            )
+        probe_counts.append(calls)
+
+    assert probe_counts == [2, 2]
+    assert [result.exact_source_bytes for result in results] == [1_010, 1_010]
+    assert results[0].working_bytes == results[1].working_bytes
+
+
+@pytest.mark.parametrize(
+    ("status", "content_length"),
+    (
+        (500, None),
+        (200, None),
+        (200, 0),
+        (200, -1),
+        (200, True),
+        (200, "10"),
+        (404, 1),
+    ),
+)
+def test_archive_preflight_probe_rejects_unknown_or_unusable_measurements(
+    status: object,
+    content_length: object,
+) -> None:
+    provider = _module()
+
+    with pytest.raises(
+        (TypeError, ValueError, provider.UnknownContentLengthError),
+        match="status|length|positive|absent|unknown",
+    ):
+        provider.ArchivePreflightProbe(  # type: ignore[arg-type]
+            status=status,
+            content_length=content_length,
+        )
+
+
+@pytest.mark.parametrize(
+    ("zip_status", "checksum_status", "message"),
+    (
+        (200, 404, "disagree"),
+        (404, 200, "disagree"),
+        (404, 404, "unresolved"),
+    ),
+)
+def test_evidence_preflight_rejects_incomplete_or_unresolved_daily_pair(
+    tmp_path: Path,
+    zip_status: int,
+    checksum_status: int,
+    message: str,
+) -> None:
+    provider = _module()
+
+    def probe(url: str) -> object:
+        status = checksum_status if url.endswith(".CHECKSUM") else zip_status
+        return provider.ArchivePreflightProbe(
+            status=status,
+            content_length=100 if status == 200 else None,
+        )
+
+    adapter = _adapter(
+        lambda _url: pytest.fail("preflight performed GET"),
+        lambda _url, _params: pytest.fail("preflight performed REST GET"),
+        archive_preflight_probe=probe,
+    )
+    start = 1_735_689_600_000_000_000
+    plan = _plan(
+        adapter,
+        _window(start_ns=start, end_ns=start + 300_000_000_000),
+    )
+    with StagingArtifactStore(tmp_path) as store:
+        with pytest.raises(provider.ArchiveSelectionError, match=message) as error:
+            adapter.preflight_v2(
+                plan,
+                _policy(tmp_path),
+                artifact_store=store,
+                profile=_storage_profile(),
+                expected_actor_evaluations=1,
+                simulation_requirements_id="f" * 64,
+            )
+
+    assert len(error.value.trace) == 2
+    assert all(
+        item.disposition is provider.ArchiveProbeDisposition.EXCLUDED
+        for item in error.value.trace
+    )
+
+
+def test_evidence_preflight_rejects_duplicate_plan_selection_before_probe(
+    tmp_path: Path,
+) -> None:
+    provider = _module()
+    calls = 0
+
+    def probe(_url: str) -> object:
+        nonlocal calls
+        calls += 1
+        return provider.ArchivePreflightProbe(status=200, content_length=100)
+
+    adapter = _adapter(
+        lambda _url: pytest.fail("preflight performed GET"),
+        lambda _url, _params: pytest.fail("preflight performed REST GET"),
+        archive_preflight_probe=probe,
+    )
+    start = 1_735_689_600_000_000_000
+    plan = _plan(
+        adapter,
+        _window(start_ns=start, end_ns=start + 300_000_000_000),
+    )
+    requests = plan.items[0].archive_requests
+    object.__setattr__(plan.items[0], "archive_requests", requests + (requests[0],))
+
+    with StagingArtifactStore(tmp_path) as store:
+        with pytest.raises(provider.ArchiveSelectionError, match="duplicate"):
+            adapter.preflight_v2(
+                plan,
+                _policy(tmp_path),
+                artifact_store=store,
+                profile=_storage_profile(),
+                expected_actor_evaluations=1,
+                simulation_requirements_id="f" * 64,
+            )
+
+    assert calls == 0
+
+
+@pytest.mark.parametrize("oversized_resource", ("zip", "checksum"))
+def test_evidence_preflight_keeps_individual_response_caps_as_rejections(
+    tmp_path: Path,
+    oversized_resource: str,
+) -> None:
+    provider = _module()
+    limits = provider.ArchiveResourceLimits(
+        maximum_compressed_bytes=1_000,
+        maximum_uncompressed_bytes=10_000,
+        maximum_compression_ratio=100,
+        maximum_rows=1_000,
+    )
+
+    def probe(url: str) -> object:
+        checksum = url.endswith(".CHECKSUM")
+        if oversized_resource == "checksum" and checksum:
+            length = provider.MAX_CHECKSUM_RESPONSE_BYTES + 1
+        elif oversized_resource == "zip" and not checksum:
+            length = limits.maximum_compressed_bytes + 1
+        else:
+            length = 100
+        return provider.ArchivePreflightProbe(status=200, content_length=length)
+
+    adapter = _adapter(
+        lambda _url: pytest.fail("preflight performed GET"),
+        lambda _url, _params: pytest.fail("preflight performed REST GET"),
+        archive_preflight_probe=probe,
+        archive_resource_limits=limits,
+    )
+    start = 1_735_689_600_000_000_000
+    plan = _plan(
+        adapter,
+        _window(start_ns=start, end_ns=start + 300_000_000_000),
+    )
+    with StagingArtifactStore(tmp_path) as store:
+        with pytest.raises(provider.ArchiveSelectionError, match="cap"):
+            adapter.preflight_v2(
+                plan,
+                _policy(tmp_path),
+                artifact_store=store,
+                profile=_storage_profile(),
+                expected_actor_evaluations=1,
+                simulation_requirements_id="f" * 64,
+            )
 
 
 def test_preflight_uses_actual_archive_ratio_and_names_every_working_component(

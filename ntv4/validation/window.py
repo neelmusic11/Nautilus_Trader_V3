@@ -110,22 +110,37 @@ def _datetime_to_canonical_utc(value: datetime) -> str:
     return f"{base}Z"
 
 
-def _subtract_calendar_year(timestamp: str) -> str:
+def shift_canonical_utc_calendar_months(timestamp: str, months: int) -> str:
+    """Shift one canonical UTC instant by exact calendar months with EOM clamp."""
+
+    require_canonical_utc_timestamp(timestamp)
+    if type(months) is not int:
+        raise TypeError("calendar month shift must be an exact integer")
     match = _UTC_RE.fullmatch(timestamp)
     if match is None:
         raise AssertionError("validated UTC timestamp did not match internal parser")
     year = int(match.group("year"))
-    if year <= 1:
-        raise ValueError("calendar lookback would predate the supported epoch")
-    previous_year = year - 1
     month = int(match.group("month"))
-    day = min(int(match.group("day")), monthrange(previous_year, month)[1])
+    absolute_month = ((year - 1) * 12) + month - 1 + months
+    if not 0 <= absolute_month < 9999 * 12:
+        raise ValueError("calendar month shift is outside the supported UTC range")
+    shifted_year_zero, shifted_month_zero = divmod(absolute_month, 12)
+    shifted_year = shifted_year_zero + 1
+    shifted_month = shifted_month_zero + 1
+    day = min(
+        int(match.group("day")),
+        monthrange(shifted_year, shifted_month)[1],
+    )
     fraction = match.group("fraction") or ""
     return (
-        f"{previous_year:04d}-{month:02d}-{day:02d}"
+        f"{shifted_year:04d}-{shifted_month:02d}-{day:02d}"
         f"T{match.group('hour')}:{match.group('minute')}:{match.group('second')}"
         f"{fraction}Z"
     )
+
+
+def _subtract_calendar_year(timestamp: str) -> str:
+    return shift_canonical_utc_calendar_months(timestamp, -12)
 
 
 @dataclass(frozen=True)

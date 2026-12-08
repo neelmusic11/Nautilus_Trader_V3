@@ -7,11 +7,21 @@ from dataclasses import dataclass
 from enum import Enum
 
 from .canonical import MAX_U64, require_sha256, require_u64_string, validate_json_count
+from .storage import (
+    ExactRatio,
+    STORAGE_PROFILE_SCHEMA_VERSION,
+    StorageObservationProfile,
+    checked_add_u64,
+    checked_ceil_ratio_u64,
+    checked_mul_u64,
+)
 from .window import ResolvedWindow
 
 
 COVERAGE_RESULT_SCHEMA_VERSION = "nt-v4-validation-coverage-result/v1"
 DISK_PREFLIGHT_SCHEMA_VERSION = "nt-v4-validation-disk-preflight/v1"
+EVIDENCE_DISK_PREFLIGHT_SCHEMA_VERSION = "nt-v4-validation-disk-preflight/v2"
+EVIDENCE_DISK_PREFLIGHT_FORMULA_ID = "nt-v4-evidence-storage-formula/v1"
 INHERITED_MINIMUM_FREE_AFTER_BYTES = 25_000_000_000
 
 
@@ -1328,6 +1338,257 @@ class RemoteArtifactEstimateTarget:
 
 
 @dataclass(frozen=True)
+class ExactSourceArtifact:
+    """One provider-selected object with an exact positive retained length."""
+
+    artifact_id: str
+    canonical_url: str
+    content_length: int
+
+    def __post_init__(self) -> None:
+        _text(self.artifact_id, "artifact_id")
+        _text(self.canonical_url, "canonical_url")
+        _bounded_bytes(self.content_length, "content_length", positive=True)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "artifact_id": self.artifact_id,
+            "canonical_url": self.canonical_url,
+            "content_length": str(self.content_length),
+        }
+
+
+def _checked_sub_u64(left: int, right: int) -> int:
+    left = _bounded_bytes(left, "left operand", positive=False)
+    right = _bounded_bytes(right, "right operand", positive=False)
+    if right > left:
+        raise OverflowError("unsigned 64-bit subtraction underflow")
+    return left - right
+
+
+def _checked_sum_u64(values: Sequence[int]) -> int:
+    total = 0
+    for value in values:
+        total = checked_add_u64(total, value)
+    return total
+
+
+def _checked_trace_bytes(
+    evaluations: int,
+    canonical_bytes_per_evaluation: ExactRatio,
+    compression_ratio: ExactRatio,
+) -> int:
+    numerator = checked_mul_u64(
+        checked_mul_u64(evaluations, canonical_bytes_per_evaluation.numerator),
+        compression_ratio.numerator,
+    )
+    denominator = checked_mul_u64(
+        canonical_bytes_per_evaluation.denominator,
+        compression_ratio.denominator,
+    )
+    quotient, remainder = divmod(numerator, denominator)
+    return checked_add_u64(quotient, int(remainder != 0))
+
+
+@dataclass(frozen=True)
+class EvidenceBasedDiskPreflightResult:
+    """Versioned exact working-set result for the evidence-based formula."""
+
+    schema_version: str
+    formula_id: str
+    data_requirements_id: str
+    simulation_requirements_id: str
+    profile_id: str
+    profile_canonical_sha256: str
+    selected_sources: tuple[ExactSourceArtifact, ...]
+    exact_source_bytes: int
+    expected_normalized_rows: int
+    retained_bytes_per_row: ExactRatio
+    retained_materialization_count: int
+    retained_market_state_bytes: int
+    market_bytes: int
+    expected_actor_evaluations: int
+    canonical_trace_bytes_per_evaluation: ExactRatio
+    trace_compression_ratio: ExactRatio
+    trace_bytes: int
+    fixed_metadata_and_comparison_bytes: int
+    planning_margin: ExactRatio
+    variable_bytes: int
+    margin_adjusted_variable_bytes: int
+    working_bytes: int
+    current_free_bytes: int
+    minimum_free_after_bytes: int
+    required_free_bytes: int
+    projected_free_after_bytes: int
+    status: DiskPreflightStatus
+
+    def __post_init__(self) -> None:
+        if self.schema_version != EVIDENCE_DISK_PREFLIGHT_SCHEMA_VERSION:
+            raise ValueError("invalid evidence disk-preflight schema_version")
+        if self.formula_id != EVIDENCE_DISK_PREFLIGHT_FORMULA_ID:
+            raise ValueError("invalid evidence disk-preflight formula_id")
+        require_sha256(
+            self.data_requirements_id,
+            field_name="data_requirements_id",
+        )
+        require_sha256(
+            self.simulation_requirements_id,
+            field_name="simulation_requirements_id",
+        )
+        _text(self.profile_id, "profile_id")
+        require_sha256(
+            self.profile_canonical_sha256,
+            field_name="profile_canonical_sha256",
+        )
+        if type(self.selected_sources) is not tuple or not self.selected_sources:
+            raise ValueError("selected_sources must be a nonempty exact tuple")
+        if any(type(item) is not ExactSourceArtifact for item in self.selected_sources):
+            raise TypeError("selected_sources must contain exact source artifacts")
+        artifact_ids = tuple(item.artifact_id for item in self.selected_sources)
+        urls = tuple(item.canonical_url for item in self.selected_sources)
+        if len(set(artifact_ids)) != len(artifact_ids) or len(set(urls)) != len(urls):
+            raise ValueError("selected source artifacts must be unique")
+        for field_name in (
+            "exact_source_bytes",
+            "expected_normalized_rows",
+            "retained_materialization_count",
+            "retained_market_state_bytes",
+            "market_bytes",
+            "expected_actor_evaluations",
+            "trace_bytes",
+            "fixed_metadata_and_comparison_bytes",
+            "variable_bytes",
+            "margin_adjusted_variable_bytes",
+            "working_bytes",
+            "current_free_bytes",
+            "minimum_free_after_bytes",
+            "required_free_bytes",
+            "projected_free_after_bytes",
+        ):
+            _bounded_bytes(getattr(self, field_name), field_name, positive=False)
+        if self.expected_normalized_rows == 0:
+            raise ValueError("expected_normalized_rows must be positive")
+        if self.expected_actor_evaluations == 0:
+            raise ValueError("expected_actor_evaluations must be positive")
+        if self.retained_materialization_count == 0:
+            raise ValueError("retained_materialization_count must be positive")
+        if self.minimum_free_after_bytes < INHERITED_MINIMUM_FREE_AFTER_BYTES:
+            raise ValueError(
+                "minimum_free_after_bytes cannot lower the inherited safety floor"
+            )
+        for ratio, field_name in (
+            (self.retained_bytes_per_row, "retained_bytes_per_row"),
+            (
+                self.canonical_trace_bytes_per_evaluation,
+                "canonical_trace_bytes_per_evaluation",
+            ),
+            (self.trace_compression_ratio, "trace_compression_ratio"),
+            (self.planning_margin, "planning_margin"),
+        ):
+            if type(ratio) is not ExactRatio:
+                raise TypeError(f"{field_name} must be an exact ExactRatio")
+        if self.retained_bytes_per_row.denominator != 1:
+            raise ValueError("retained bytes per row must be an exact integer ratio")
+        if self.planning_margin.numerator < self.planning_margin.denominator:
+            raise ValueError("planning margin must be at least one")
+        if type(self.status) is not DiskPreflightStatus:
+            raise TypeError("status must be an exact DiskPreflightStatus")
+
+        expected_source = _checked_sum_u64(
+            tuple(item.content_length for item in self.selected_sources)
+        )
+        retained_rows = checked_mul_u64(
+            self.expected_normalized_rows,
+            self.retained_bytes_per_row.numerator,
+        )
+        expected_retained = checked_mul_u64(
+            retained_rows,
+            self.retained_materialization_count,
+        )
+        expected_market = checked_add_u64(expected_source, expected_retained)
+        expected_trace = _checked_trace_bytes(
+            self.expected_actor_evaluations,
+            self.canonical_trace_bytes_per_evaluation,
+            self.trace_compression_ratio,
+        )
+        expected_variable = checked_add_u64(expected_market, expected_trace)
+        expected_margin = checked_ceil_ratio_u64(
+            expected_variable,
+            self.planning_margin,
+        )
+        expected_working = checked_add_u64(
+            expected_margin,
+            self.fixed_metadata_and_comparison_bytes,
+        )
+        expected_required = checked_add_u64(
+            expected_working,
+            self.minimum_free_after_bytes,
+        )
+        expected_projected = _checked_sub_u64(
+            self.current_free_bytes,
+            expected_working,
+        )
+        expected_values = {
+            "exact_source_bytes": expected_source,
+            "retained_market_state_bytes": expected_retained,
+            "market_bytes": expected_market,
+            "trace_bytes": expected_trace,
+            "variable_bytes": expected_variable,
+            "margin_adjusted_variable_bytes": expected_margin,
+            "working_bytes": expected_working,
+            "required_free_bytes": expected_required,
+            "projected_free_after_bytes": expected_projected,
+        }
+        for field_name, expected in expected_values.items():
+            if getattr(self, field_name) != expected:
+                raise ValueError(f"{field_name} arithmetic is inconsistent")
+        preserves_floor = expected_projected >= self.minimum_free_after_bytes
+        if (self.status is DiskPreflightStatus.PASS) != preserves_floor:
+            raise ValueError("disk preflight status does not match the inherited floor")
+
+    def to_dict(self) -> dict[str, object]:
+        def ratio(value: ExactRatio) -> dict[str, str]:
+            return {
+                "numerator": str(value.numerator),
+                "denominator": str(value.denominator),
+            }
+
+        return {
+            "schema_version": self.schema_version,
+            "formula_id": self.formula_id,
+            "data_requirements_id": self.data_requirements_id,
+            "simulation_requirements_id": self.simulation_requirements_id,
+            "profile_id": self.profile_id,
+            "profile_canonical_sha256": self.profile_canonical_sha256,
+            "selected_sources": [item.to_dict() for item in self.selected_sources],
+            "exact_source_bytes": str(self.exact_source_bytes),
+            "expected_normalized_rows": self.expected_normalized_rows,
+            "retained_bytes_per_row": ratio(self.retained_bytes_per_row),
+            "retained_materialization_count": self.retained_materialization_count,
+            "retained_market_state_bytes": str(self.retained_market_state_bytes),
+            "market_bytes": str(self.market_bytes),
+            "expected_actor_evaluations": self.expected_actor_evaluations,
+            "canonical_trace_bytes_per_evaluation": ratio(
+                self.canonical_trace_bytes_per_evaluation
+            ),
+            "trace_compression_ratio": ratio(self.trace_compression_ratio),
+            "trace_bytes": str(self.trace_bytes),
+            "fixed_metadata_and_comparison_bytes": str(
+                self.fixed_metadata_and_comparison_bytes
+            ),
+            "planning_margin": ratio(self.planning_margin),
+            "variable_bytes": str(self.variable_bytes),
+            "margin_adjusted_variable_bytes": str(self.margin_adjusted_variable_bytes),
+            "working_bytes": str(self.working_bytes),
+            "current_free_bytes": str(self.current_free_bytes),
+            "minimum_free_after_bytes": str(self.minimum_free_after_bytes),
+            "required_free_bytes": str(self.required_free_bytes),
+            "projected_free_after_bytes": str(self.projected_free_after_bytes),
+            "status": self.status.value,
+        }
+
+
+@dataclass(frozen=True)
 class DiskPreflightPolicy:
     source_expansion_numerator: int
     source_expansion_denominator: int
@@ -1527,13 +1788,193 @@ class UnknownContentLengthError(DiskPreflightError):
 
 
 class InsufficientDiskSpaceError(DiskPreflightError):
-    def __init__(self, result: DiskPreflightResult) -> None:
+    def __init__(
+        self,
+        result: DiskPreflightResult | EvidenceBasedDiskPreflightResult,
+    ) -> None:
         self.result = result
-        required = result.simultaneous_peak_bytes + result.minimum_free_after_bytes
+        if isinstance(result, DiskPreflightResult):
+            required = _checked_sum(
+                result.simultaneous_peak_bytes,
+                result.minimum_free_after_bytes,
+            )
+        elif isinstance(result, EvidenceBasedDiskPreflightResult):
+            required = result.required_free_bytes
+        else:
+            raise TypeError("result must be an exact disk preflight result")
         super().__init__(
             "disk preflight cannot preserve the post-run floor: "
             f"free={result.current_free_bytes}, required={required}"
         )
+
+
+def run_evidence_based_disk_preflight(
+    *,
+    selected_sources: Sequence[ExactSourceArtifact],
+    expected_normalized_rows: int,
+    expected_actor_evaluations: int,
+    data_requirements_id: str,
+    simulation_requirements_id: str,
+    profile: StorageObservationProfile,
+    current_free_bytes: int,
+    minimum_free_after_bytes: int,
+) -> EvidenceBasedDiskPreflightResult:
+    """Apply the reviewed exact-source, profile-based working-set formula."""
+
+    if type(selected_sources) not in (tuple, list):
+        raise TypeError("selected_sources must be an exact tuple or list")
+    if not selected_sources:
+        raise ValueError("selected_sources cannot be empty")
+    if any(type(item) is not ExactSourceArtifact for item in selected_sources):
+        raise TypeError("selected_sources must contain exact source artifacts")
+    selected_snapshot = tuple(
+        ExactSourceArtifact(
+            artifact_id=item.artifact_id,
+            canonical_url=item.canonical_url,
+            content_length=item.content_length,
+        )
+        for item in selected_sources
+    )
+    artifact_ids = tuple(item.artifact_id for item in selected_snapshot)
+    urls = tuple(item.canonical_url for item in selected_snapshot)
+    if len(set(artifact_ids)) != len(artifact_ids) or len(set(urls)) != len(urls):
+        raise ValueError("selected source artifacts must be unique")
+    rows = _bounded_bytes(
+        expected_normalized_rows,
+        "expected_normalized_rows",
+        positive=True,
+    )
+    evaluations = _bounded_bytes(
+        expected_actor_evaluations,
+        "expected_actor_evaluations",
+        positive=True,
+    )
+    data_id = require_sha256(
+        data_requirements_id,
+        field_name="data_requirements_id",
+    )
+    simulation_id = require_sha256(
+        simulation_requirements_id,
+        field_name="simulation_requirements_id",
+    )
+    if type(profile) is not StorageObservationProfile:
+        raise TypeError("profile must be an exact StorageObservationProfile")
+    if profile.schema_version != STORAGE_PROFILE_SCHEMA_VERSION:
+        raise ValueError("storage profile schema_version is invalid")
+    profile_id = _text(profile.profile_id, "profile_id")
+    profile_sha256 = require_sha256(
+        profile.canonical_sha256,
+        field_name="profile canonical_sha256",
+    )
+    for ratio, field_name in (
+        (profile.retained_bytes_per_row, "retained_bytes_per_row"),
+        (
+            profile.canonical_trace_bytes_per_evaluation,
+            "canonical_trace_bytes_per_evaluation",
+        ),
+        (profile.compression_ratio, "compression_ratio"),
+        (profile.planning_margin, "planning_margin"),
+    ):
+        if type(ratio) is not ExactRatio:
+            raise TypeError(f"{field_name} must be an exact ExactRatio")
+    retained_ratio = ExactRatio(
+        profile.retained_bytes_per_row.numerator,
+        profile.retained_bytes_per_row.denominator,
+    )
+    if retained_ratio.denominator != 1:
+        raise ValueError("retained bytes per row must be an exact integer ratio")
+    materializations = _bounded_bytes(
+        profile.retained_materialization_count,
+        "retained_materialization_count",
+        positive=True,
+    )
+    canonical_trace_ratio = ExactRatio(
+        profile.canonical_trace_bytes_per_evaluation.numerator,
+        profile.canonical_trace_bytes_per_evaluation.denominator,
+    )
+    compression_ratio = ExactRatio(
+        profile.compression_ratio.numerator,
+        profile.compression_ratio.denominator,
+    )
+    planning_margin = ExactRatio(
+        profile.planning_margin.numerator,
+        profile.planning_margin.denominator,
+    )
+    if planning_margin.numerator < planning_margin.denominator:
+        raise ValueError("planning margin must be at least one")
+    fixed = _bounded_bytes(
+        profile.fixed_evidence_bytes,
+        "fixed_metadata_and_comparison_bytes",
+        positive=False,
+    )
+    measured_free = _bounded_bytes(
+        current_free_bytes,
+        "current_free_bytes",
+        positive=False,
+    )
+    floor = _bounded_bytes(
+        minimum_free_after_bytes,
+        "minimum_free_after_bytes",
+        positive=True,
+    )
+    if floor < INHERITED_MINIMUM_FREE_AFTER_BYTES:
+        raise ValueError(
+            "minimum_free_after_bytes cannot lower the inherited safety floor"
+        )
+
+    source = _checked_sum_u64(tuple(item.content_length for item in selected_snapshot))
+    retained = checked_mul_u64(
+        checked_mul_u64(rows, retained_ratio.numerator),
+        materializations,
+    )
+    market = checked_add_u64(source, retained)
+    trace = _checked_trace_bytes(
+        evaluations,
+        canonical_trace_ratio,
+        compression_ratio,
+    )
+    variable = checked_add_u64(market, trace)
+    margin_adjusted = checked_ceil_ratio_u64(variable, planning_margin)
+    working = checked_add_u64(margin_adjusted, fixed)
+    required = checked_add_u64(working, floor)
+    projected = _checked_sub_u64(measured_free, working)
+    status = (
+        DiskPreflightStatus.PASS
+        if projected >= floor
+        else DiskPreflightStatus.INSUFFICIENT
+    )
+    result = EvidenceBasedDiskPreflightResult(
+        schema_version=EVIDENCE_DISK_PREFLIGHT_SCHEMA_VERSION,
+        formula_id=EVIDENCE_DISK_PREFLIGHT_FORMULA_ID,
+        data_requirements_id=data_id,
+        simulation_requirements_id=simulation_id,
+        profile_id=profile_id,
+        profile_canonical_sha256=profile_sha256,
+        selected_sources=selected_snapshot,
+        exact_source_bytes=source,
+        expected_normalized_rows=rows,
+        retained_bytes_per_row=retained_ratio,
+        retained_materialization_count=materializations,
+        retained_market_state_bytes=retained,
+        market_bytes=market,
+        expected_actor_evaluations=evaluations,
+        canonical_trace_bytes_per_evaluation=canonical_trace_ratio,
+        trace_compression_ratio=compression_ratio,
+        trace_bytes=trace,
+        fixed_metadata_and_comparison_bytes=fixed,
+        planning_margin=planning_margin,
+        variable_bytes=variable,
+        margin_adjusted_variable_bytes=margin_adjusted,
+        working_bytes=working,
+        current_free_bytes=measured_free,
+        minimum_free_after_bytes=floor,
+        required_free_bytes=required,
+        projected_free_after_bytes=projected,
+        status=status,
+    )
+    if status is DiskPreflightStatus.INSUFFICIENT:
+        raise InsufficientDiskSpaceError(result)
+    return result
 
 
 def _ceil_ratio(value: int, numerator: int, denominator: int) -> int:

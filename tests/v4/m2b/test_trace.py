@@ -81,10 +81,7 @@ def _observation(ordinal: int, *, evaluation_ordinal: int = 0) -> ObservationEnv
     )
 
 
-def _artifact():
-    binding = _binding()
-    schemas = trace_schemas_for_binding(binding)
-    builder = TraceBuilder(binding, schemas)
+def _append_fixture_trace(builder) -> None:
     for ordinal in range(2):
         builder.append_actor_stage(
             _observation(ordinal),
@@ -106,6 +103,13 @@ def _artifact():
         event_ordinal=0,
         causal_evaluation_id=evaluation_id,
     )
+
+
+def _artifact():
+    binding = _binding()
+    schemas = trace_schemas_for_binding(binding)
+    builder = TraceBuilder(binding, schemas)
+    _append_fixture_trace(builder)
     return binding, schemas, builder.finalize()
 
 

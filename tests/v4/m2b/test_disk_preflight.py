@@ -1,13 +1,377 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime, timezone
 import importlib
+from pathlib import Path
 from types import ModuleType
 
 import pytest
+import yaml
+
+from ntv4.validation.storage import ExactRatio, StorageObservationProfile
 
 
 INHERITED_MINIMUM_FREE_AFTER_BYTES = 25_000_000_000
+
+
+def _observation_profile() -> StorageObservationProfile:
+    return StorageObservationProfile(
+        schema_version="nt-v4-storage-observation-profile/v1",
+        profile_id="fixture-observation-v1",
+        canonical_sha256="a" * 64,
+        evidence=(),
+        retained_bytes_per_row=ExactRatio(211, 1),
+        retained_materialization_count=3,
+        canonical_trace_bytes_per_evaluation=ExactRatio(12, 1),
+        compression_ratio=ExactRatio(1, 2),
+        planning_margin=ExactRatio(13, 10),
+        fixed_evidence_bytes=100,
+    )
+
+
+def _frozen_observation_profile() -> StorageObservationProfile:
+    return StorageObservationProfile(
+        schema_version="nt-v4-storage-observation-profile/v1",
+        profile_id="ntv3-observed-v1",
+        canonical_sha256="b" * 64,
+        evidence=(),
+        retained_bytes_per_row=ExactRatio(211, 1),
+        retained_materialization_count=3,
+        canonical_trace_bytes_per_evaluation=ExactRatio(76_873, 2),
+        compression_ratio=ExactRatio(4_389, 41_693),
+        planning_margin=ExactRatio(13, 10),
+        fixed_evidence_bytes=50_410,
+    )
+
+
+def _exact_sources(module: ModuleType, second_length: int) -> tuple[object, ...]:
+    return (
+        module.ExactSourceArtifact(
+            artifact_id="period-a:zip",
+            canonical_url="https://public.invalid/a.zip",
+            content_length=100,
+        ),
+        module.ExactSourceArtifact(
+            artifact_id="period-a:checksum",
+            canonical_url="https://public.invalid/a.zip.CHECKSUM",
+            content_length=second_length,
+        ),
+    )
+
+
+def _run_evidence_preflight(module: ModuleType, second_length: int) -> object:
+    return module.run_evidence_based_disk_preflight(
+        selected_sources=_exact_sources(module, second_length),
+        expected_normalized_rows=10,
+        expected_actor_evaluations=20,
+        data_requirements_id="d" * 64,
+        simulation_requirements_id="e" * 64,
+        profile=_observation_profile(),
+        current_free_bytes=INHERITED_MINIMUM_FREE_AFTER_BYTES + 100_000,
+        minimum_free_after_bytes=INHERITED_MINIMUM_FREE_AFTER_BYTES,
+    )
+
+
+def test_evidence_preflight_exact_selected_lengths_change_the_estimate() -> None:
+    module = _coverage_module()
+
+    baseline = _run_evidence_preflight(module, 300)
+    changed = _run_evidence_preflight(module, 350)
+
+    assert baseline.exact_source_bytes == 400
+    assert baseline.retained_market_state_bytes == 6_330
+    assert baseline.market_bytes == 6_730
+    assert baseline.trace_bytes == 120
+    assert baseline.margin_adjusted_variable_bytes == 8_905
+    assert baseline.fixed_metadata_and_comparison_bytes == 100
+    assert baseline.working_bytes == 9_005
+    assert baseline.required_free_bytes == 25_000_009_005
+    assert baseline.projected_free_after_bytes == 25_000_090_995
+    assert changed.exact_source_bytes == 450
+    assert changed.working_bytes == 9_070
+    assert changed.working_bytes > baseline.working_bytes
+
+
+def test_evidence_preflight_reports_versioned_identities_and_exact_components() -> None:
+    module = _coverage_module()
+
+    result = _run_evidence_preflight(module, 300)
+    serialized = result.to_dict()
+
+    assert result.schema_version == "nt-v4-validation-disk-preflight/v2"
+    assert result.formula_id == "nt-v4-evidence-storage-formula/v1"
+    assert result.data_requirements_id == "d" * 64
+    assert result.simulation_requirements_id == "e" * 64
+    assert result.profile_id == "fixture-observation-v1"
+    assert result.profile_canonical_sha256 == "a" * 64
+    assert result.expected_normalized_rows == 10
+    assert result.expected_actor_evaluations == 20
+    assert result.retained_bytes_per_row == ExactRatio(211, 1)
+    assert result.retained_materialization_count == 3
+    assert result.canonical_trace_bytes_per_evaluation == ExactRatio(12, 1)
+    assert result.trace_compression_ratio == ExactRatio(1, 2)
+    assert result.planning_margin == ExactRatio(13, 10)
+    assert result.variable_bytes == result.market_bytes + result.trace_bytes
+    assert result.status is module.DiskPreflightStatus.PASS
+    assert serialized["selected_sources"] == [
+        item.to_dict() for item in result.selected_sources
+    ]
+    assert serialized["working_bytes"] == "9005"
+    assert not hasattr(result, "staging_bytes")
+    assert not hasattr(result, "final_generation_bytes")
+    assert not hasattr(result, "simultaneous_peak_bytes")
+
+    with pytest.raises(ValueError, match="working_bytes"):
+        replace(result, working_bytes=result.working_bytes + 1)
+
+
+def test_evidence_preflight_rejects_lower_floor_underflow_and_overflow() -> None:
+    module = _coverage_module()
+    common = {
+        "expected_normalized_rows": 10,
+        "expected_actor_evaluations": 20,
+        "data_requirements_id": "d" * 64,
+        "simulation_requirements_id": "e" * 64,
+        "profile": _observation_profile(),
+    }
+
+    with pytest.raises(ValueError, match="inherited|floor"):
+        module.run_evidence_based_disk_preflight(
+            selected_sources=_exact_sources(module, 300),
+            current_free_bytes=100_000,
+            minimum_free_after_bytes=INHERITED_MINIMUM_FREE_AFTER_BYTES - 1,
+            **common,
+        )
+    with pytest.raises(OverflowError, match="underflow"):
+        module.run_evidence_based_disk_preflight(
+            selected_sources=_exact_sources(module, 300),
+            current_free_bytes=9_004,
+            minimum_free_after_bytes=INHERITED_MINIMUM_FREE_AFTER_BYTES,
+            **common,
+        )
+    with pytest.raises(OverflowError, match="overflow"):
+        module.run_evidence_based_disk_preflight(
+            selected_sources=(
+                module.ExactSourceArtifact(
+                    artifact_id="a",
+                    canonical_url="https://public.invalid/a",
+                    content_length=module.MAX_U64,
+                ),
+                module.ExactSourceArtifact(
+                    artifact_id="b",
+                    canonical_url="https://public.invalid/b",
+                    content_length=1,
+                ),
+            ),
+            current_free_bytes=module.MAX_U64,
+            minimum_free_after_bytes=INHERITED_MINIMUM_FREE_AFTER_BYTES,
+            **common,
+        )
+
+
+def test_evidence_preflight_passes_only_when_projected_free_preserves_floor() -> None:
+    module = _coverage_module()
+
+    with pytest.raises(module.InsufficientDiskSpaceError) as error:
+        module.run_evidence_based_disk_preflight(
+            selected_sources=_exact_sources(module, 300),
+            expected_normalized_rows=10,
+            expected_actor_evaluations=20,
+            data_requirements_id="d" * 64,
+            simulation_requirements_id="e" * 64,
+            profile=_observation_profile(),
+            current_free_bytes=INHERITED_MINIMUM_FREE_AFTER_BYTES + 9_004,
+            minimum_free_after_bytes=INHERITED_MINIMUM_FREE_AFTER_BYTES,
+        )
+
+    result = error.value.result
+    assert isinstance(result, module.EvidenceBasedDiskPreflightResult)
+    assert result.status is module.DiskPreflightStatus.INSUFFICIENT
+    assert result.working_bytes == 9_005
+    assert result.required_free_bytes == 25_000_009_005
+    assert result.projected_free_after_bytes == 24_999_999_999
+
+
+def test_evidence_preflight_rejects_a_margin_below_one() -> None:
+    module = _coverage_module()
+    profile = replace(_observation_profile(), planning_margin=ExactRatio(1, 2))
+
+    with pytest.raises(ValueError, match="planning margin|at least one"):
+        module.run_evidence_based_disk_preflight(
+            selected_sources=_exact_sources(module, 300),
+            expected_normalized_rows=10,
+            expected_actor_evaluations=20,
+            data_requirements_id="d" * 64,
+            simulation_requirements_id="e" * 64,
+            profile=profile,
+            current_free_bytes=INHERITED_MINIMUM_FREE_AFTER_BYTES + 100_000,
+            minimum_free_after_bytes=INHERITED_MINIMUM_FREE_AFTER_BYTES,
+        )
+
+
+def test_frozen_observation_plan_is_gb_scale_not_the_cap_product() -> None:
+    module = _coverage_module()
+    result = module.run_evidence_based_disk_preflight(
+        selected_sources=(
+            module.ExactSourceArtifact(
+                artifact_id="projected:zip",
+                canonical_url="https://public.invalid/projected.zip",
+                content_length=626_563_000,
+            ),
+            module.ExactSourceArtifact(
+                artifact_id="projected:checksum",
+                canonical_url="https://public.invalid/projected.zip.CHECKSUM",
+                content_length=85,
+            ),
+        ),
+        expected_normalized_rows=17_765_124,
+        expected_actor_evaluations=16_398_564,
+        data_requirements_id="d" * 64,
+        simulation_requirements_id="e" * 64,
+        profile=_frozen_observation_profile(),
+        current_free_bytes=200_000_000_000,
+        minimum_free_after_bytes=INHERITED_MINIMUM_FREE_AFTER_BYTES,
+    )
+
+    assert result.exact_source_bytes == 626_563_085
+    assert result.retained_market_state_bytes == 11_245_323_492
+    assert result.market_bytes == 11_871_886_577
+    assert result.trace_bytes == 66_351_705_211
+    assert result.margin_adjusted_variable_bytes == 101_690_669_325
+    assert result.fixed_metadata_and_comparison_bytes == 50_410
+    assert result.working_bytes == 101_690_719_735
+    assert result.required_free_bytes == 126_690_719_735
+    assert result.working_bytes < 1_000_000_000_000
+    assert result.required_free_bytes != 616_384_854_063_232
+
+
+def _reviewed_s11_adapter() -> object:
+    from ntv4.validation.adapters import build_attested_adapter_registry
+
+    repo = Path(__file__).resolve().parents[3]
+    strategy_root = Path(
+        "/home/neelesh/Nautilus_Strategies/.worktrees/nt-v4-m2b1-observer"
+    )
+    lock = yaml.safe_load(
+        (repo / "config" / "v4" / "fleet.lock.yaml").read_text(encoding="utf-8")
+    )
+    target = lock["validation_targets"]["s11_ns4dca"]
+    source_files = {
+        record["path"]: (strategy_root / record["path"]).read_bytes()
+        for record in target["component_files"].values()
+    }
+    registry = build_attested_adapter_registry(
+        target=target,
+        source_files=source_files,
+    )
+    source_lock = registry.resolve("s11_ns4dca/v1").source_lock
+    adapter = registry.create(
+        "s11_ns4dca/v1",
+        expected_source_lock=source_lock,
+    )
+    adapter.validate_target_contract(target)
+    return adapter
+
+
+def test_six_calendar_month_estimate_is_derived_from_its_exact_utc_endpoints() -> None:
+    module = _coverage_module()
+    adapter = _reviewed_s11_adapter()
+    requirements = adapter.data_requirements()
+    contract_digests = adapter.contract_digests()
+    start = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    end_exclusive = datetime(2025, 7, 1, tzinfo=timezone.utc)
+    assert (end_exclusive.year, end_exclusive.month) == (
+        start.year,
+        start.month + 6,
+    )
+    window = end_exclusive - start
+    window_ns = (
+        window.days * 86_400 + window.seconds
+    ) * 1_000_000_000 + window.microseconds * 1_000
+    assert window_ns == 15_638_400_000_000_000
+
+    stream_priorities = {
+        item["stream_id"]: item["interval_priority"]
+        for item in adapter.input_total_order_contract()["stream_order"]
+    }
+    actor_priority = max(stream_priorities.values())
+    stream_counts = tuple(
+        window_ns // int(stream.duration_ns) for stream in requirements.streams
+    )
+    expected_rows = sum(stream_counts)
+    expected_evaluations = sum(
+        count
+        for stream, count in zip(requirements.streams, stream_counts, strict=True)
+        if stream_priorities[stream.stream_id] == actor_priority
+    )
+    selector_keys = {
+        selector.instrument_key for selector in requirements.instrument_selectors
+    }
+    assert {stream.instrument_key for stream in requirements.streams} == selector_keys
+    assert all(
+        sum(stream.instrument_key == key for stream in requirements.streams) == 2
+        for key in selector_keys
+    )
+    assert len(requirements.streams) == 2 * len(requirements.instrument_selectors)
+    assert sorted(set(stream_counts)) == [4_344, 52_128]
+    assert expected_rows == 8_809_632
+    assert expected_evaluations == 8_131_968
+
+    projected_source_bytes = 313_281_543
+    checksum_bytes = 85
+    source_lengths = (projected_source_bytes - checksum_bytes, checksum_bytes)
+    assert sum(source_lengths) == projected_source_bytes
+
+    market = sum(source_lengths) + expected_rows * 211 * 3
+    trace_numerator = expected_evaluations * 76_873 * 4_389
+    trace_denominator = 2 * 41_693
+    trace = (trace_numerator + trace_denominator - 1) // trace_denominator
+    variable = market + trace
+    margin_adjusted = (variable * 13 + 10 - 1) // 10
+    expected_working = margin_adjusted + 50_410
+    result = module.run_evidence_based_disk_preflight(
+        selected_sources=(
+            module.ExactSourceArtifact(
+                artifact_id="pilot:zip",
+                canonical_url="https://public.invalid/pilot.zip",
+                content_length=source_lengths[0],
+            ),
+            module.ExactSourceArtifact(
+                artifact_id="pilot:checksum",
+                canonical_url="https://public.invalid/pilot.zip.CHECKSUM",
+                content_length=source_lengths[1],
+            ),
+        ),
+        expected_normalized_rows=expected_rows,
+        expected_actor_evaluations=expected_evaluations,
+        data_requirements_id=contract_digests["data_requirements_sha256"],
+        simulation_requirements_id=contract_digests["simulation_requirements_sha256"],
+        profile=_frozen_observation_profile(),
+        current_free_bytes=expected_working + 25_000_000_001,
+        minimum_free_after_bytes=INHERITED_MINIMUM_FREE_AFTER_BYTES,
+    )
+
+    assert result.data_requirements_id == contract_digests["data_requirements_sha256"]
+    assert (
+        result.simulation_requirements_id
+        == contract_digests["simulation_requirements_sha256"]
+    )
+    assert result.expected_normalized_rows == expected_rows
+    assert result.expected_actor_evaluations == expected_evaluations
+    assert result.exact_source_bytes == 313_281_543
+    assert result.retained_market_state_bytes == 5_576_497_056
+    assert result.market_bytes == 5_889_778_599
+    assert result.trace_bytes == trace
+    assert trace == 32_903_487_374
+    assert result.variable_bytes == 38_793_265_973
+    assert result.margin_adjusted_variable_bytes == 50_431_245_765
+    assert result.fixed_metadata_and_comparison_bytes == 50_410
+    assert result.working_bytes == expected_working
+    assert result.working_bytes == 50_431_296_175
+    assert result.required_free_bytes == expected_working + 25_000_000_000
+    assert result.required_free_bytes == 75_431_296_175
+    assert result.projected_free_after_bytes == 25_000_000_001
 
 
 def _coverage_module() -> ModuleType:

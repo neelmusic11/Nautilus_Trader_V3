@@ -78,7 +78,7 @@ def _bar(bar_type: BarType) -> Bar:
     )
 
 
-def _run_once(observation_runtime=None):
+def _run_once(observation_runtime=None, result_writer=None):
     adapter = SyntheticValidationAdapter()
     requirements = adapter.simulation_requirements()
     data_requirements = adapter.data_requirements()
@@ -106,6 +106,7 @@ def _run_once(observation_runtime=None):
         actor_projection=lambda value: {"bars_seen": value.bars_seen},
         strategy_local_accounting=lambda _value: {},
         observation_runtime=observation_runtime,
+        result_writer=result_writer,
     )
     runner.dispose()
     return runner, result
@@ -168,3 +169,20 @@ def test_observation_runtime_brackets_each_input_and_finishes_after_settlement()
         ("finalize",),
     ]
     assert enabled.summary_bytes == disabled.summary_bytes
+
+
+def test_external_result_writer_observes_but_cannot_replace_actor_result() -> None:
+    class _Writer:
+        def __init__(self) -> None:
+            self.results = []
+
+        def write_result(self, result) -> None:
+            self.results.append(result)
+
+    writer = _Writer()
+    _, enabled = _run_once(result_writer=writer)
+    _, disabled = _run_once()
+
+    assert writer.results == [enabled]
+    assert enabled.summary_bytes == disabled.summary_bytes
+    assert enabled.actor_projection == disabled.actor_projection

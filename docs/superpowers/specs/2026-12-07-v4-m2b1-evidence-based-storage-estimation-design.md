@@ -140,6 +140,38 @@ Directly extrapolating that representation across 16,398,564 evaluations would
 produce about 3.414 TB of compressed comparison duplication. That is not a
 market-data requirement and is not retained by this design.
 
+Task 6 froze the final offline calibration with this exact command:
+
+```text
+PYTHONDONTWRITEBYTECODE=1 python3 -B -m pytest -p no:cacheprovider -q tests/v4/m2b/test_storage_profile.py::test_checked_profile_fixture_calibration
+```
+
+The command ran at platform commit
+`de1c7b819c5d6c8f8991af82d744409dd7cef337` on Linux
+`7.0.0-44-generic` x86_64 with glibc 2.39, CPython 3.12.3, PyYAML 6.0.1,
+zlib 1.3, and pytest 9.0.2. Its exact V4 fixture inputs were:
+
+| Fixture input | SHA-256 |
+|---|---|
+| `ntv4/validation/comparison.py` | `a4173a98bf8837beddd3ae534684d946fefaea1e5eb8542158f057b20c5cd4a1` |
+| `tests/v4/m2b/test_deployed_delta_streaming.py` | `9c671abe086a92d765623c740a754876002c8de4f32ad8f82b8c9db4f27fbc62` |
+| `ntv4/validation/publication.py` | `9f299f9ed54ccb956000a209f70e40c8fcd8c2786a167f4033de389d8b506d49` |
+| `tests/v4/m2b/test_publication.py` | `ffa5dafdfae3db85a09b8686963297825edc448003995b932e50787dee2b13b2` |
+| `ntv4/validation/simulation.py` | `eccd3b8c735adbe4a6566fcbf4a7380e91e9b507cfc1b52fdbc4a22f670cbcb3` |
+| `ntv4/validation/trace.py` | `6d3a59925b2021de16eb264ffcada70fe80a436b2921a1450616a266df9b29dd` |
+
+The canonical one-, two-, and eight-segment fixtures each measured 2,359
+baseline-projection bytes, 2,345 deployed-projection bytes, and 36,221 report
+bytes, for 40,925 bytes total and 44 classified report fields. The publication
+fixture's staged generation before `COMMITTED.json` measured 9,994 bytes:
+13 selected-source bytes, 476 retained-market bytes, 20 trace bytes, and a
+9,485-byte fixed metadata/receipt residual. Therefore the frozen combined
+fixed component is:
+
+```text
+C = 40,925 + 9,485 = 50,410 bytes
+```
+
 ## 5. Why the existing estimate is invalid
 
 The current provider preflight reports a requirement of
@@ -206,14 +238,15 @@ The first reviewed profile records:
 - observed deterministic compression numerator and denominator: `4389/41693`;
 - one variable-output planning margin: `13/10`;
 - one combined fixed metadata, receipt, and bounded comparison-projection
-  allowance measured from fixtures; and
+  allowance measured from fixtures: `40,925 + 9,485 = 50,410` bytes; and
 - profile schema, profile ID, creation command, platform commit, dependency
   identity, and canonical SHA-256.
 
-The implementation must calibrate and freeze the final fixed
-metadata/comparison-projection component before claiming the new estimator
-complete. A placeholder used in this design preview is not an acceptance
-constant.
+Task 6 calibrated and froze the fixed metadata/comparison-projection component
+at `50,410` bytes. Its unsigned canonical profile SHA-256 is
+`01abc7c4c92135bb85635f6cfaffc4223511f1d97f04b391cab6e2cdfda9f892`;
+this value and the profile file bytes are separately
+bound by the development overlay.
 
 ## 8. Exact provider source selection
 
@@ -353,27 +386,28 @@ compressed primary trace before margin             66,351,705,211
 
 market + trace before margin                       78,223,591,788
 ceil(variable bytes * 13/10)                      101,690,669,325
-draft combined fixed metadata/receipt/comparison    1,268,435,456
-estimated working bytes                           102,959,104,781
-required free including 25 GB floor               127,959,104,781
+bounded comparison projection                              40,925
+fixed metadata and receipt residual                         9,485
+combined fixed C                                            50,410
+estimated working bytes                           101,690,719,735
+required free including 25 GB floor               126,690,719,735
 ```
 
-The `1,268,435,456`-byte line is a transparent combined draft allowance: 256
-MiB for fixed metadata/receipts plus 1,000,000,000 bytes for the bounded
-comparison projection. The implementation must replace the combined value
-with the fixture-calibrated, source-locked value before the estimator is
-accepted.
+This is exact rational arithmetic for the planning inputs
+`S=626,563,085`, `R=17,765,124`, and `E=16,398,564`. The trace term is
+`ceil(E * (76,873/2) * 4,389/41,693)`, the variable sum receives the single
+`13/10` margin, and `C=50,410` is added exactly once outside that margin.
 
 At the final planning inspection, free space was `33,897,246,720` bytes.
 Therefore:
 
 - estimator/streaming development is locally feasible;
 - Task 13 acquisition remains prohibited;
-- the current preliminary shortfall is about `94,061,858,061` bytes; and
+- the current preliminary shortfall is `92,793,473,015` bytes; and
 - a fresh preflight after implementation, approval, and available-space
   provisioning is still mandatory.
 
-The planning result is about **128 GB free at run start**, not 500-616 TB. It
+The planning result is about **127 GB free at run start**, not 500-616 TB. It
 is also not merely the 9.5 GB NT-V3 retained footprint because the approved V4
 full actor trace is the dominant additional artifact.
 
@@ -401,28 +435,36 @@ the qualification script's `run` or `seal-reviewed` operations, write the
 checked P1Y evidence path, bind a P1Y result into the fleet lock, or claim that
 the named external gate passed.
 
-Using exactly half of the current P1Y planning observations gives a transparent
-preview only; exact selected `HEAD` lengths and exact row/evaluation counts for
-the frozen dates replace these projections before acquisition:
+The explicit fixture window
+`[2025-01-01T00:00:00Z,2025-07-01T00:00:00Z)` gives the following transparent
+preview; exact selected `HEAD` lengths and exact row/evaluation counts for the
+later user-frozen dates replace these planning inputs before acquisition:
 
 ```text
 projected source bytes                                313,281,543
-projected six-month rows                                8,882,562
-3 retained market states * rows                      5,622,661,746
-market before the single margin                      5,935,943,289
-compressed primary trace before margin              33,175,852,606
+projected six-month rows                                8,809,632
+projected six-month actor evaluations                  8,131,968
+3 retained market states * rows                      5,576,497,056
+market before the single margin                      5,889,778,599
+compressed primary trace before margin              32,903,487,374
 
-market + trace before margin                        39,111,795,895
-ceil(variable bytes * 13/10)                        50,845,334,664
-draft combined fixed metadata/receipt/comparison     1,268,435,456
-estimated working bytes                             52,113,770,120
-required free including 25 GB floor                 77,113,770,120
+market + trace before margin                        38,793,265,973
+ceil(variable bytes * 13/10)                        50,431,245,765
+combined fixed C                                            50,410
+estimated working bytes                             50,431,296,175
+required free including 25 GB floor                 75,431,296,175
 ```
 
 Against the recorded `33,897,246,720` free bytes, the preliminary pilot
-shortfall is `43,216,523,400` bytes. Development remains feasible, but the
+shortfall is `41,534,049,455` bytes. Development remains feasible, but the
 pilot itself stays prohibited until a fresh corrected preflight passes and the
 user separately approves its exact dates and public acquisition.
+
+Both calculations are planning previews only. Their projected source-length
+terms are replaced by exact selected `HEAD` lengths in a separately authorized
+preflight, and the six-month row/evaluation terms are replaced by the exact
+frozen-window requirements. Neither preview qualifies or releases anything,
+executes a pilot, or authorizes acquisition.
 
 The pilot produces a `pilot_only` receipt whose schema rejects any
 qualification or release field set to true. It does not produce

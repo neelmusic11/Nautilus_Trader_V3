@@ -25,6 +25,9 @@ from ntv4.validation.canonical import (  # noqa: E402
     validate_json_count,
 )
 from ntv4.validation.outcomes import OutcomeCode  # noqa: E402
+from ntv4.validation.window import (  # noqa: E402
+    shift_canonical_utc_calendar_months,
+)
 
 
 GATE_NAME = "m2b-p1y-qualification"
@@ -134,8 +137,16 @@ def _validate_bound_fields(raw: dict[str, object]) -> None:
     )
     if window["schema_version"] != "nt-v4-validation-resolved-window/v1":
         raise ValueError("invalid resolved-window schema_version")
-    require_canonical_utc_timestamp(_text(window["start_utc"], "window start"))
-    require_canonical_utc_timestamp(_text(window["end_exclusive_utc"], "window end"))
+    start_text = require_canonical_utc_timestamp(
+        _text(window["start_utc"], "window start")
+    )
+    end_text = require_canonical_utc_timestamp(
+        _text(window["end_exclusive_utc"], "window end")
+    )
+    if start_text != shift_canonical_utc_calendar_months(end_text, -12):
+        raise ValueError(
+            "qualification resolved window must be exactly one calendar year"
+        )
     _sha(window["sha256"], "resolved_window.sha256")
 
     universe = _exact_object(raw["universe"], {"sha256", "count"}, "universe")
