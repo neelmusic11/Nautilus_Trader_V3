@@ -2,12 +2,12 @@
 
 ## Handoff status
 
-- Timestamp: `2026-12-09T16:08:56+04:00` (`Asia/Dubai`).
-- Active task: PF0 receipt closeout followed by approved `V4-PF1.1` discovery. PF0.2 and PF0.3 are implemented-verified at `8b70e0f993e2297d245a40ec8a041cd3d0577a2d` with green exact-SHA run `48229861275`; PF0.4 is implemented-verified at `c76b8ee9931450574050b82043e22896a9a0a8de` with green exact-SHA run `48288606377`.
+- Timestamp: `2026-12-10` (`Asia/Dubai`; PF1.1 README documentation-gate amendment approved).
+- Active task: `V4-PF1.1` coordinator closeout and isolated verification. PF0 is implemented-verified; PF1.1's static design candidate has passed local tests plus independent specification and adversarial review, but remains uncommitted and lacks exact-SHA CI.
 - Worktree: `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`.
-- Accepted implementation baseline: `codex/nt-v4-m2b1-validation@c76b8ee9931450574050b82043e22896a9a0a8de`; its feature-upstream relation was `0/0` at acceptance. Any newer coordinator receipt commit is documentation/lock-only.
+- Accepted PF0 implementation baseline: `codex/nt-v4-m2b1-validation@c76b8ee9931450574050b82043e22896a9a0a8de`; documentation/lock-only closeout `c6a58ac6bd37fa18e917a733fcfc81b4bb2a5f5e` is exact-SHA green in run `48300157162`. PF1.1 is currently a working-tree candidate on that HEAD.
 - Remote main at acceptance: `31176d2b5eba2296f90227227a68d0dce847a92f`; `c76b8ee` is 26 commits ahead. `origin/maintenance/v3@e16afce` and `c76b8ee` diverge `11/26`.
-- Owned files for the approved batch are exactly the section-20.6 table plus common coordinator closeout files. No broad staging, cleanup, rebase, amend, force-push or PR merge is permitted.
+- PF1.1's current dirty scope must be exactly its five approved task files (including the documentation-only `README.md` amendment) plus the five common coordinator closeout files. No broad staging, cleanup, rebase, amend, force-push or PR merge is permitted.
 
 ## Current authority and provenance
 
@@ -19,13 +19,16 @@
 - The approved Dec-6 amendment separates `development_complete`, `external_qualification_complete` and `release_eligible`. Task 13 P1Y evidence remains mandatory for external qualification/release; the optional six-month pilot cannot substitute without a policy amendment.
 - The user's subsequent `approved` message authorizes exactly `V4-PF0.2`, `V4-PF0.3`, `V4-PF0.4`, `V4-PF1.1`, `V4-PF1.2` and `V4-PF1.3`, including their exact paths, isolated checks, scoped commits/push and exact-SHA CI. It does not authorize GitHub-setting mutation, PR merge, M2B.2, PF2+, SC1/CO1, image/release/deployment work, Docker startup, database operations, credentials, exchange access or production mutation.
 - The user's later `approved.` message adds exactly `scripts/v4-m2b-validate.py`, `tests/v4/m2b/test_cli.py` and `tests/v4/m2b/test_ci_contract.py` to PF0.3. This is limited to admitting and negatively testing the exact CI-only/runtime-ineligible source record plus replacing three stale CI-workflow assertions; it does not authorize a workflow, verifier, runtime or release change.
-- The user's latest `approved` message adds only `config/v4/fleet.lock.yaml` to PF0.4 so the three new fixture paths can be hash-bound after all fixture/coordinator bytes freeze. No verifier, workflow, source-lock-test, production/runtime, strategy-repository or deployment change is authorized.
+- A later `approved` message adds only `config/v4/fleet.lock.yaml` to PF0.4 so the three new fixture paths can be hash-bound after all fixture/coordinator bytes freeze. No verifier, workflow, source-lock-test, production/runtime, strategy-repository or deployment change is authorized.
+- The latest PF1.1 scope approval adds exactly `.github/workflows/ci.yml` and `config/v4/fleet.lock.yaml` so the new static contract test is conditionally selected in existing non-live CI and the approved files are hash-bound. It does not authorize DDL, database or Docker access, a populated fixture, migration execution, runtime/release behavior or another path.
+- The final PF1.1 closeout approval adds exactly `README.md` solely to link `2026-12-08-v4-pf1-schema-identity-contract.md` and satisfy the committed-document gate. It authorizes no other README, schema, runtime or path change.
 
 ## Implemented versus proposed
 
 - Implemented/verified foundation: M2A `2A.1`–`2A.6` for development-only provenance, patch inventory, validation Compose/CI and handoff. This is not a production graph or core-platform completion.
 - Implemented-verified at pushed `8b70e0f`: PF0.2's reviewed M2A.7 governance/source-lock subset and PF0.3's README/storage-authority/traceability/source-boundary repairs are integrated with retained M2B semantics. Runtime strategy remains `dabda68`; CI-only requirements use `69db9b` with `runtime_eligible: false`; current settings were exported read-only and compared semantically. Local final gates passed complete M2B `1083/1083` and authority/source-lock `169/169`; exact-SHA run `48229861275` is green across all five jobs.
 - Implemented-verified PF0.4 at `c76b8ee`: three test-only paths construct a platform-owned synthetic actor around the real native `BacktestEngine` without adapter/S11/strategy-repository imports. Six tests cover submit-before-settlement, MARKET/BUY/IOC full/partial execution, exact commission/native balance settlement, rejection, non-bypassed cash risk, fresh engines and disposal. Two adversarial reviews approve the hardened test hash `3514260f…`; the repinned complete M2B + source-lock + fixture suite passes `1245/1245`; five-root clean-detached verification returns `DEVELOPMENT_CHECK_OK`, `release_eligible=false`, and `images=not_built`; exact-SHA run `48288606377` completed `success` with all five required jobs green. This is offline native backtest evidence only.
+- Implemented-candidate PF1.1 in the working tree: the design-only contract binds 57 init sources, Alembic 001–018, 597 source-declared identities, 149 ordered callable lifecycle projections and 749 declaration-context scalar records. It covers named nested SQLAlchemy constraints, helper-generated migration SQL, drop/recreate head state, Decimal precision, absolute-instant/duration units, legacy floating compatibility and mutation-resistant authority/init order. `allowed_adoption_states` is empty. No DDL, database, Docker, migration or rehearsal ran; restored-copy catalog/owner/ACL/dependency equivalence and populated adoption remain future gates.
 - Implemented candidate only: M2B.1 offline catalog/acquisition/simulation/validation work. `ntv4.validation` uses native `BacktestEngine`/`ParquetDataCatalog` but has no production import/wiring.
 - Proposed/unapproved: all platform runtime PF2–PF11, external qualification SC1.0, individual compatibility/ports SC1.1–SC1.3, conditional optimization SC1.4, demo/paper SC1.5, release-fleet/cutover CO1, release/deployment and live action.
 - No deployed V4 runtime, V4 NUI, V4 production Compose graph or V4 release exists in the inspected evidence.
@@ -65,6 +68,7 @@
 - The PF0.3 compatibility-repair paths remain exactly `scripts/v4-m2b-validate.py`, `tests/v4/m2b/test_cli.py` and `tests/v4/m2b/test_ci_contract.py`. PF0.4 adds only its three fixture paths plus the approved fleet-lock/status repin. No workflow, verifier, application runtime or broader source change was made.
 - Static V3 and V4 validation Compose rendering and seven script syntax checks passed during the audit. This proves configuration/syntax only, not builds or running behavior.
 - The plan’s structural registry owns exact sets and mapping edges for 23 canonical requirements, FND-001–024, all 41 legacy tasks, all PF/SC/CO definitions, seven gates, six first-batch IDs and table shape. Durable `tests/v4/test_plan_traceability.py` is committed and exact-SHA CI-green at `8b70e0f`.
+- PF1.1 final pre-closeout evidence is 22 contract tests, 91 `VC-SCHEMA-DESIGN` tests and 156 source-lock tests, with Ruff/format/diff/scope/hash checks green. The final spec and code-quality reviews both returned APPROVED. These are local candidate results until the final coordinator repin, commit/push and exact-SHA CI repeat them.
 
 ## Platform-first gates
 
@@ -83,7 +87,7 @@ Dependency order:
 1. `V4-PF0.2` — implemented-verified at `8b70e0f`; no settings mutation occurred.
 2. `V4-PF0.3` — implemented-verified at `8b70e0f`; no Task 13 or pilot occurred.
 3. `V4-PF0.4` — implemented-verified at `c76b8ee`; test-only platform synthetic native order actor independent of S11.
-4. `V4-PF1.1` — design schema/object/adoption/rollback contracts and static fixtures; no DDL.
+4. `V4-PF1.1` — implemented-candidate locally; coordinator closeout, commit/push and exact-SHA CI remain; no DDL/database/rehearsal.
 5. `V4-PF1.2` — design execution lease/fencing/cutover/fallback contracts and fixtures; no credentials/runtime.
 6. `V4-PF1.3` — design lifecycle/remove, restore, durable recovery, RBAC/actuator and health/alert contracts/negative fixtures; no endpoint/control enablement.
 
@@ -91,11 +95,11 @@ The exhaustive editable-path list is section 20.6 of the canonical plan. New pat
 
 ## Exact continuation
 
-1. Commit and push only this PF0 receipt closeout, then require the documentation/lock-only SHA to pass the existing exact-SHA CI without changing the accepted implementation receipt.
-2. Begin `V4-PF1.1` with focused discovery against the approved schema/object/adoption/rollback contract scope and exact section-20.6 paths.
-3. Produce only the design/specification and static fixtures/tests authorized for PF1.1; do not apply DDL, connect to a database or enable runtime behavior.
-4. Run focused tests, adversarial review, isolated verification and coordinator closeout before PF1.2; stop before `PF2+`, external qualification, strategy migration, release, deployment or runtime work.
+1. Freeze the ten approved PF1.1/coordinator files, repin their fleet-lock hashes and rerun the complete static, traceability, source-lock and clean-detached verifier gates.
+2. Stage only those ten files, inspect the cached diff/secrets, commit and push the explicit PF1.1 branch.
+3. Accept PF1.1 only if GitHub Actions reports every required job successful for the exact pushed full SHA; otherwise return to TDD and re-review.
+4. Begin approved `V4-PF1.2` only after PF1.1 is implemented-verified. Stop before DDL/database effects, `PF2+`, external qualification, strategy migration, release, deployment or runtime work.
 
 ## Actions not performed
 
-- PF0.2 was staged narrowly at `c8bf2ea`; PF0.3 was staged narrowly at `8b70e0f`, pushed, and accepted by green exact-SHA run `48229861275`; PF0.4 was staged narrowly at `c76b8ee`, pushed, and accepted by green exact-SHA run `48288606377`. PF0.4 changed only its three approved test paths plus the approved plan/memory/fleet-lock closeout scope. No application/schema/runtime behavior change, GitHub-setting mutation, package/image publication, Docker startup/teardown, database operation, secret read, exchange call, browser flow, deployment, production action, merge/tag/release or cleanup of user artifacts was performed.
+- PF0.2/PF0.3/PF0.4 and the PF0 closeout are pushed and exact-SHA green. PF1.1 has not yet been committed or pushed. Its work changed only the five approved task paths (including the one-link README amendment) plus these five coordinator closeout files; it ran static tests and read-only source inspection only. No DDL, Alembic/database command, application/runtime behavior change, GitHub-setting mutation, package/image publication, Docker startup/teardown, secret read, exchange call, browser flow, deployment, production action, merge/tag/release or cleanup of user artifacts was performed.

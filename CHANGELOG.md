@@ -7,6 +7,41 @@ Dates: UTC
 
 ---
 
+## [Unreleased] — NT V4 PF1.1 static schema identity contract (2026-12-09)
+
+**Status:** implemented-candidate pending commit, push and exact-SHA CI. This is
+a design/static-test milestone only; it does not authorize or apply DDL, stamp
+or migrate a database, run Docker/Compose, rehearse adoption, or change runtime
+behavior.
+
+### Added
+
+- Added the machine-readable PF1.1 schema identity/adoption contract covering
+  all 57 locked init sources, linear Alembic revisions 001–018, 597
+  source-declared identities, 149 ordered callable lifecycle projections and
+  749 declaration-context scalar records.
+- Added source-bound checks for nested named SQLAlchemy constraints,
+  helper-generated migration SQL, function/procedure drop-recreate state,
+  Decimal precision, absolute-instant versus duration units, and legacy
+  non-authoritative floating time fields.
+- Added mutation-resistant denial for adoption/production authority, effects,
+  owner/ACL claims, unknown contract fields and reordered init sources. The
+  contract has no allowed adoption state and treats catalog owner, ACL and full
+  dependency equivalence as a future restored-copy gate.
+- Conditionally included the static contract test in existing non-live CI and
+  bound the approved spec/test/workflow bytes in the development-only fleet
+  lock.
+- Linked the static contract from the top-level README so the committed-document
+  gate remains complete without widening schema or runtime authority.
+
+### Verified locally
+
+- `22` PF1.1 contract tests, `91` schema-design tests and `156` source-lock
+  tests passed; Ruff, formatting, diff, scope and hash checks passed.
+- Independent specification and adversarial code-quality reviewers approved
+  the final candidate. Exact-SHA CI remains required before the task becomes
+  implemented-verified.
+
 ## [Unreleased] — NT V4 M2A non-live foundation (2026-12-02)
 
 **Status:** implementation is limited to approved tasks `V4-2A.1` through

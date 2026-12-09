@@ -1,8 +1,8 @@
 # NT V4 — Implementation and Operations Guide
 
-**Status:** proposed workflow; discovery/design only  
+**Status:** controlled workflow; PF0 verified and PF1.1 static design implemented-candidate; no schema adoption or runtime is implemented
 **Canonical design:** `NT_V4_V3_MODERNISATION_PLAN.md` in this planning workspace  
-**Implementation authority:** none until the user approves an exact task range
+**Implementation authority:** only the exact first-batch tasks, files and non-live checks approved in canonical-plan section 20.6
 
 This guide consolidates the intended user/developer/operator workflow. It contains no live credentials and does not authorize service, database, account or exchange actions. Commands marked **proposed** do not exist until their implementation task is approved and completed.
 
@@ -22,7 +22,7 @@ These are the proposed V4 operating contract. Account exclusivity, S11 Spot, use
 
 At every new session:
 
-1. read repository `AGENTS.md` plus `AGENT_MEMORY.md` and `SESSION_MEMORY.md` **if approved M2A has created them**; until then use the approved planning-workspace record and do not create repository memory files implicitly;
+1. read repository `AGENTS.md`, `AGENT_MEMORY.md` and `SESSION_MEMORY.md`, then reconcile them with the canonical plan and current Git state;
 2. run read-only `git status --short --branch`, `git log -5 --oneline --decorate`, remote-ref verification and `git worktree list`;
 3. compare recorded platform/strategy/fleet-lock commits to current refs;
 4. recover the exact approved task range and exclusions;
@@ -45,7 +45,7 @@ Never reuse production volumes, DSNs, secret files, account keys or host paths i
 
 ## 4. Source and build provenance
 
-The fleet lock (**proposed** `config/v4/fleet.lock.yaml`) binds:
+The development-only fleet lock (`config/v4/fleet.lock.yaml`) binds:
 
 - platform remote/commit/tree;
 - strategy remote/commit/tree;
@@ -166,6 +166,10 @@ Alembic is the proposed forward migration authority for V4. Before applying a mi
 5. define downgrade refusal/compatibility and recovery;
 6. apply only under the approved task/deployment window;
 7. run journal/reconciliation/invariant checks and record evidence.
+
+PF1.1's current authority is the static, machine-readable contract in `docs/superpowers/specs/2026-12-08-v4-pf1-schema-identity-contract.md`. It binds 57 init sources, Alembic 001–018, 597 source-declared identities, 149 ordered callable lifecycles and 749 declaration-context scalar records. It distinguishes absolute instants, durations and legacy non-authoritative floating time fields; it records target owner/ACL profiles without pretending they are measured catalog state. Its `allowed_adoption_states` list is empty. Therefore an operator must **not** use `scripts/init-db.sh`, `02c_alembic_baseline_stamp.sql`, `alembic stamp`, replay of all init SQL, or `alembic upgrade head` as a V4 adoption procedure. SQL 57/58 lack populated upgrade revisions, init/Alembic authority remains split, restored-copy object/owner/ACL/dependency equivalence is unproved and no database rehearsal has run.
+
+The future adoption task must start from a read-only restored-copy preflight and produce an exact catalog/privilege/checksum receipt, one deterministic exclusive apply plan, fresh-versus-every-supported-predecessor equivalence, old/new reader compatibility, populated downgrade refusal, backup/restore evidence and financial reconciliation before any writer is admitted. Its rehearsal requires separate approval and disposable or restored-copy infrastructure; PF1.1 did not contact PostgreSQL, run Docker/Compose or execute a migration.
 
 Never edit journal/source facts. Corrections are append-only compensating/reclassification events with source lineage, requester, reason and methodology version. A reset closes/creates an epoch under a reviewed workflow; it does not delete history.
 

@@ -17,6 +17,8 @@ production, credential, exchange, release, or deployment action.
   audit, architecture, task boundaries, and migration gates.
 - [NT V4 implementation and operations guide](docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md)
   — controlled development, verification, and operational workflow.
+- [NT V4 PF1.1 schema identity contract](docs/superpowers/specs/2026-12-08-v4-pf1-schema-identity-contract.md)
+  — static source/object/adoption design evidence only; no database adoption or DDL authority.
 - [AGENT_MEMORY.md](AGENT_MEMORY.md) and [SESSION_MEMORY.md](SESSION_MEMORY.md) —
   durable constraints and current evidence-backed implementation state.
 

@@ -781,12 +781,16 @@ jobs:
         run: |
           set -euo pipefail
           plan_traceability_test="tests/v4/test_plan_traceability.py"
+          schema_adoption_test="tests/v4/test_schema_adoption_contract.py"
           governance_contracts=(
             tests/v4/test_github_governance.py
             tests/v4/test_source_lock.py
           )
           if [[ -f "$plan_traceability_test" ]]; then
             governance_contracts+=("$plan_traceability_test")
+          fi
+          if [[ -f "$schema_adoption_test" ]]; then
+            governance_contracts+=("$schema_adoption_test")
           fi
           PYTHONDONTWRITEBYTECODE=1 python -m pytest -q \
             "${governance_contracts[@]}"
