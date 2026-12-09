@@ -20,8 +20,14 @@ AUTHORITY_SHA256 = {
     "docs/superpowers/plans/2026-12-06-v4-m2b1-trusted-source-completion-and-github-sync-amendment.md": (
         "0ffdb198ab8736d9c7483d3fb52463e11da83740a237c9c1eb3ede7955359589"
     ),
+    "docs/superpowers/plans/2026-12-07-v4-m2b1-task13-storage-estimation-correction.md": (
+        "f4bb76e983333bb5716086bf5c7d56e4a3a9f2656e565987e350c89ce80952ea"
+    ),
     "docs/superpowers/specs/2026-12-04-v4-m2b-s11-reuse-first-validation-design.md": (
         "e2a661faddfa04e4585add9d2f37aa5411734bab9dcc6965e7796d477bcf9fb5"
+    ),
+    "docs/superpowers/specs/2026-12-07-v4-m2b1-evidence-based-storage-estimation-design.md": (
+        "9429f394979c026c92a60d0f33a93737f5a009a0944eb960d84305e9ddeb3a48"
     ),
     "docs/superpowers/startup/v4-m2b/INITIAL_EXECUTION_CHECKLIST.md": (
         "cd440934f0cd20190152043ea0eae40158c65197cd21cb725d7170bb5a143562"
@@ -113,6 +119,59 @@ def test_authority_semantically_enables_only_b1_development_and_branch_sync() ->
     assert "`external_qualification_complete`" in amendment
     assert "`release_eligible`" in amendment
     assert "does **not** authorize Task 13's external P1Y download" in amendment
+
+
+def test_storage_authority_records_approved_candidate_without_scope_escalation() -> (
+    None
+):
+    documents = _authority_documents()
+    design = _normalized_markdown(
+        documents[
+            "docs/superpowers/specs/2026-12-07-v4-m2b1-evidence-based-storage-estimation-design.md"
+        ]
+    )
+    plan = _normalized_markdown(
+        documents[
+            "docs/superpowers/plans/2026-12-07-v4-m2b1-task13-storage-estimation-correction.md"
+        ]
+    )
+    expected_status = (
+        "**Status:** Approved 2026-12-07 for credential-free/offline "
+        "implementation only; implementation candidate exists at `c05ba85`"
+    )
+    expected_boundary = (
+        "**Authority boundary:** Excludes Task 13 acquisition, the six-month "
+        "pilot, external qualification, release, deployment, production action, "
+        "and V4-2B.2."
+    )
+
+    assert expected_status in design
+    assert expected_status in plan
+    assert expected_boundary in design
+    assert expected_boundary in plan
+    assert (
+        "`implementation_allowed`: **yes**, limited to credential-free/offline "
+        "implementation under the recorded 2026-12-07 approval" in plan
+    )
+    assert "This amendment does **not** authorize Task 13 acquisition." in design
+    assert "do not run Task 13 acquisition;" in plan
+    assert "do not run the six-month external pilot;" in plan
+    assert "`external_p1y_qualified=false`" in plan
+    assert "`release_eligible=false`" in plan
+    assert (
+        "The original plan's Task 13 remains deferred and unchanged as the "
+        "requirement for `external_qualification_complete`." in plan
+    )
+    assert (
+        "Replacing P1Y with the six-month pilot would be a new policy amendment."
+        in plan
+    )
+    assert (
+        "Silence or pilot success does not make that policy decision automatically."
+        in design
+    )
+    assert "development_complete=true" not in design
+    assert "development_complete=true" not in plan
 
 
 def test_authority_loader_rejects_symlink_before_reading(

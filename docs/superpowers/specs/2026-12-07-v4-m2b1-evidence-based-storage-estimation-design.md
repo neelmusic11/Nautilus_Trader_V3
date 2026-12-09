@@ -1,6 +1,9 @@
 # V4-2B.1 Evidence-Based Storage Estimation Design Amendment
 
-**Status:** Draft; explicit user approval required before implementation
+**Status:** Approved 2026-12-07 for credential-free/offline implementation
+only; implementation candidate exists at `c05ba85`
+**Authority boundary:** Excludes Task 13 acquisition, the six-month pilot,
+external qualification, release, deployment, production action, and V4-2B.2.
 **Risk:** Critical, hard-gated, non-live
 **Applies to:** V4-2B.1 Task 13 storage planning and the supporting
 credential-free development only
@@ -25,10 +28,12 @@ evidence-based working-set estimate. The estimator will use:
 6. actual byte measurements replacing projections at each later phase; and
 7. the unchanged `25,000,000,000`-byte post-run free-space floor.
 
-This amendment does **not** authorize Task 13 acquisition. It authorizes only
-the credential-free code, tests, configuration, fixture calibration, and
-offline review described in the companion implementation plan after the user
-approves it.
+This amendment does **not** authorize Task 13 acquisition. The recorded
+2026-12-07 approval authorized only the credential-free code, tests,
+configuration, fixture calibration, and offline review described in the
+companion implementation plan. The candidate recorded at `c05ba85` does not
+establish `development_complete`, external qualification, release eligibility,
+or any runtime state.
 
 If that development is completed and a later session receives separate public
 acquisition authority, the first external exercise will be a six-calendar-month

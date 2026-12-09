@@ -5,8 +5,10 @@
 > implement this plan. Steps use checkbox syntax for tracking; stop at every
 > explicit authority gate.
 
-**Status:** Draft; implementation is not authorized until the user explicitly
-approves this plan
+**Status:** Approved 2026-12-07 for credential-free/offline implementation
+only; implementation candidate exists at `c05ba85`
+**Authority boundary:** Excludes Task 13 acquisition, the six-month pilot,
+external qualification, release, deployment, production action, and V4-2B.2.
 **Goal:** Replace the unusable cap-multiplied Task 13 disk estimate with a
 source-locked empirical estimator and streaming output path while preserving
 the 25 GB floor and all integrity controls, then support a separately
@@ -35,10 +37,12 @@ gzip, SQLite-backed bounded state where needed, pytest, Ruff, Git source locks.
   account, credential, production, or private data
 - `selected_workflow`: evidence freeze -> strict RED/GREEN TDD -> complete
   offline gates -> bounded independent review -> scoped local commit
-- `implementation_allowed`: **no**, until explicit user approval
+- `implementation_allowed`: **yes**, limited to credential-free/offline
+  implementation under the recorded 2026-12-07 approval
 
-Planning-document edits are not runtime development. They remain uncommitted
-until the approval decision is recorded.
+Planning-document edits are not runtime development. The approval decision was
+recorded before implementation; this status reconciliation does not broaden
+the execution boundary below.
 
 ## Non-negotiable execution boundary
 
@@ -66,7 +70,7 @@ This plan authorizes no network operation. Even after implementation approval:
 - Create/update the normal startup/risk/checklist records only if required by
   the repository's governance contract.
 
-- [ ] Record the user's exact approval and its scope: implementation only, no
+- [x] Record the user's exact approval and its scope: implementation only, no
   external acquisition.
 - [ ] Re-read the original design, original plan, 2026-12-06 amendment,
   completion handover, startup record, risk snapshot, checklist, checkpoints,

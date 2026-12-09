@@ -16,7 +16,10 @@ GOLDEN_TREE = "16721f4d11ad7e1a335728f2d1a1e40920cf0778"
 DEPLOYED_COMMIT = "de68aaa86f624798980e9e42e5e6a6764b582ca2"
 DEPLOYED_TREE = "653b92f924fe4be83b07d51599348c62ed0f6500"
 COMPANION_COMMIT = "6459d02e87c91940a77d3e11556e36595e1b28d8"
-COMPANION_PATH = "_companion/Nautilus_Strategies"
+FLEET_STRATEGY_COMMIT = "dabda68f268b997dcb3030ca798c12eb4735370b"
+PRISTINE_COMMIT = "076fe374f769ab65654aa5d472f8970ae47607eb"
+CI_REQUIREMENTS_COMMIT = "69db9b679cea0276ddbf13fb6698cf4cd9ca93fa"
+CI_REQUIREMENTS_TREE = "0ebbf73b986cea75a1b0ce65f458b1af63641dc8"
 
 
 def _workflow() -> dict[str, object]:
@@ -237,34 +240,104 @@ def test_existing_migration_accounting_and_security_lanes_remain_active() -> Non
 
 
 def test_ordinary_lanes_bind_the_exact_public_companion_checkout() -> None:
-    expected_checkout = {
-        "repository": "neelmusic11/Nautilus_Strategies",
-        "ref": COMPANION_COMMIT,
-        "path": COMPANION_PATH,
-        "fetch-depth": "1",
-        "persist-credentials": "false",
+    ordinary_condition = (
+        "${{ needs.baseline-route.result == 'success' && "
+        "needs.lint.result == 'success' && "
+        "needs.baseline-route.outputs.static_route == 'false' && "
+        "needs.baseline-route.outputs.m2a_route != 'true' }}"
+    )
+    migration_checkouts = {
+        "Checkout pinned legacy baseline authority companion source": {
+            "repository": "neelmusic11/Nautilus_Strategies",
+            "ref": COMPANION_COMMIT,
+            "path": "_legacy_baseline/Nautilus_Strategies",
+            "persist-credentials": "false",
+        },
+        "Checkout fleet-locked strategy-main V4 provenance": {
+            "repository": "neelmusic11/Nautilus_Strategies",
+            "ref": FLEET_STRATEGY_COMMIT,
+            "path": "_v4_provenance/Nautilus_Strategies",
+            "persist-credentials": "false",
+        },
+        "Checkout fleet-locked validation strategy overlay": {
+            "repository": "neelmusic11/Nautilus_Strategies",
+            "ref": GOLDEN_COMMIT,
+            "path": "_v4_provenance/validation-strategies",
+            "fetch-depth": "0",
+            "persist-credentials": "false",
+        },
+        "Checkout fleet-locked comparison strategy overlay": {
+            "repository": "neelmusic11/Nautilus_Strategies",
+            "ref": DEPLOYED_COMMIT,
+            "path": "_v4_provenance/comparison-strategies",
+            "fetch-depth": "0",
+            "persist-credentials": "false",
+        },
+        "Checkout pinned pristine Nautilus V4 provenance": {
+            "repository": "nautechsystems/nautilus_trader",
+            "ref": PRISTINE_COMMIT,
+            "path": "_v4_provenance/nautilus_trader",
+            "fetch-depth": "0",
+            "fetch-tags": "true",
+            "persist-credentials": "false",
+        },
     }
-    migration_environment = {
-        "STRATEGIES_COMMIT": COMPANION_COMMIT,
-        "STRATEGIES_REPO": "${{ github.workspace }}/_companion/Nautilus_Strategies",
-    }
-    accounting_environment = migration_environment
-
-    for job_name in ("test", "accounting-contract"):
-        checkout = _job_step(job_name, "Checkout pinned public companion source")
+    migration_names = [step.get("name") for step in _job_steps("test")]
+    for step_name, expected_checkout in migration_checkouts.items():
+        checkout = _job_step("test", step_name)
         assert checkout["uses"] == f"actions/checkout@{CHECKOUT_SHA}"
         assert checkout["with"] == expected_checkout
-        assert "m2a_route != 'true'" in checkout["if"]
+        assert checkout["if"] == ordinary_condition
+
+    relocation_name = "Relocate authority checkouts outside the platform source tree"
+    relocation = _job_step("test", relocation_name)
+    assert relocation["if"] == ordinary_condition
+    assert all(
+        migration_names.index(step_name) < migration_names.index(relocation_name)
+        for step_name in migration_checkouts
+    )
+    relocation_run = relocation["run"]
+    assert type(relocation_run) is str
+    for binding in (
+        'legacy_root="${provenance_root}/legacy-strategies"',
+        'fleet_root="${provenance_root}/fleet-strategies"',
+        'validation_root="${provenance_root}/validation-strategies"',
+        'comparison_root="${provenance_root}/comparison-strategies"',
+        'pristine_root="${provenance_root}/pristine-nautilus"',
+        'mv "$LEGACY_BASELINE_STRATEGIES_REPO" "$legacy_root"',
+        'mv "$NTV4_FLEET_STRATEGY_REPO" "$fleet_root"',
+        "printf 'STRATEGIES_COMMIT=%s\\n' \"$LEGACY_BASELINE_STRATEGIES_COMMIT\"",
+        "printf 'STRATEGIES_REPO=%s\\n' \"$legacy_root\"",
+    ):
+        assert binding in relocation_run
+    assert (
+        'rmdir "${GITHUB_WORKSPACE}/_legacy_baseline" '
+        '"${GITHUB_WORKSPACE}/_v4_provenance"' in relocation_run
+    )
+
+    accounting_checkout = _job_step(
+        "accounting-contract",
+        "Checkout pinned legacy baseline authority companion source",
+    )
+    assert accounting_checkout["uses"] == f"actions/checkout@{CHECKOUT_SHA}"
+    assert accounting_checkout["if"] == ordinary_condition
+    assert (
+        accounting_checkout["with"]
+        == migration_checkouts[
+            "Checkout pinned legacy baseline authority companion source"
+        ]
+    )
 
     migration = _job_step("test", "Run static-only migration tests")
-    assert migration["env"] == migration_environment
+    assert "env" not in migration
     for step_name in (
         "Run the accounting release lane",
         "Run the Phase 2 accounting release lane",
     ):
-        assert _job_step("accounting-contract", step_name)["env"] == (
-            accounting_environment
-        )
+        assert _job_step("accounting-contract", step_name)["env"] == {
+            "STRATEGIES_COMMIT": "${{ env.LEGACY_BASELINE_STRATEGIES_COMMIT }}",
+            "STRATEGIES_REPO": "${{ env.LEGACY_BASELINE_STRATEGIES_REPO }}",
+        }
 
 
 def test_accounting_release_lanes_use_a_private_temporary_root() -> None:
@@ -280,32 +353,77 @@ def test_accounting_release_lanes_use_a_private_temporary_root() -> None:
 
 
 def test_accounting_lane_installs_the_hash_locked_core_runtime() -> None:
-    install = _job_step("accounting-contract", "Install Python test dependencies")[
+    names = [step.get("name") for step in _job_steps("accounting-contract")]
+    checkout = _job_step(
+        "accounting-contract", "Checkout hash-locked strategy CI dependencies"
+    )
+    verify = _job_step(
+        "accounting-contract", "Verify hash-locked strategy CI dependency identity"
+    )
+    ci_install = _job_step("accounting-contract", "Install Python test dependencies")[
         "run"
     ]
-    assert type(install) is str
+    runtime_install = _job_step(
+        "accounting-contract", "Install M2B accounting runtime closure"
+    )["run"]
+
+    assert checkout["uses"] == f"actions/checkout@{CHECKOUT_SHA}"
+    assert checkout["with"] == {
+        "repository": "neelmusic11/Nautilus_Strategies",
+        "ref": CI_REQUIREMENTS_COMMIT,
+        "path": "_ci_dependencies/Nautilus_Strategies",
+        "sparse-checkout": ".github/requirements-ci.txt",
+        "sparse-checkout-cone-mode": "false",
+        "persist-credentials": "false",
+    }
+    verify_run = verify["run"]
+    assert type(verify_run) is str
+    assert CI_REQUIREMENTS_COMMIT in verify_run
+    assert CI_REQUIREMENTS_TREE in verify_run
+    assert 'git -C "$dependency_root" diff --quiet' in verify_run
+    assert 'git -C "$dependency_root" diff --cached --quiet' in verify_run
+    assert (
+        names.index("Checkout hash-locked strategy CI dependencies")
+        < names.index("Verify hash-locked strategy CI dependency identity")
+        < names.index("Install Python test dependencies")
+        < names.index("Install M2B accounting runtime closure")
+    )
+
+    assert type(ci_install) is str
+    assert type(runtime_install) is str
+    assert (
+        "python -m pip install --require-hashes -r "
+        "_ci_dependencies/Nautilus_Strategies/.github/requirements-ci.txt" in ci_install
+    )
+    assert "runner/requirements-ntcore-build.lock" not in ci_install
+    assert "runner/requirements-runtime.lock" not in ci_install
     assert (
         "python -m pip install --require-hashes \\\n"
         "  -r runner/requirements-ntcore-build.lock"
-    ) in install
+    ) in runtime_install
     assert (
         "python -m pip install --require-hashes \\\n"
         "  -r runner/requirements-runtime.lock"
-    ) in install
+    ) in runtime_install
     assert (
         "python -m pip install --no-build-isolation --no-deps ./nautilus_core"
-        in install
+        in runtime_install
     )
-    assert "python -m pip check" in install
+    assert "_ci_dependencies" not in runtime_install
+    assert "python -m pip check" in ci_install
+    assert "python -m pip check" in runtime_install
 
 
 def test_accounting_lane_builds_the_local_manager_fixture_image() -> None:
     steps = _job_steps("accounting-contract")
     names = [step.get("name") for step in steps]
-    build = _job_step("accounting-contract", "Build local manager fixture image")
+    build_name = "Build and verify local manager migration image"
+    build = _job_step("accounting-contract", build_name)
 
-    assert names.index("Build local manager fixture image") < names.index(
-        "Run the accounting release lane"
+    assert (
+        names.index("Install M2B accounting runtime closure")
+        < names.index(build_name)
+        < names.index("Run the accounting release lane")
     )
     assert build["if"] == (
         "${{ needs.baseline-route.result == 'success' && "
@@ -315,12 +433,33 @@ def test_accounting_lane_builds_the_local_manager_fixture_image() -> None:
     )
     run = build["run"]
     assert type(run) is str
+    assert "set -euo pipefail" in run
+    assert 'manager_image="nt-v3-manager:latest"' in run
     assert "docker build" in run
-    assert "--tag nt-v3-manager:latest" in run
-    assert "--file nui/manager/Dockerfile" in run
+    assert '--tag "$manager_image"' in run
+    assert "--file nui/manager/Dockerfile \\\n  ." in run
     assert 'NTV3_BUILD_COMMIT="$GITHUB_SHA"' in run
     assert "NTV3_BUILD_SOURCE=ci-accounting-contract" in run
-    assert run.rstrip().endswith(".")
+    assert "manager_image_id=" in run
+    assert "manager_revision=" in run
+    assert "manager_source=" in run
+    assert '[[ "$manager_image_id" =~ ^sha256:[a-f0-9]{64}$ ]]' in run
+    assert '[[ "$manager_revision" == "$GITHUB_SHA" ]]' in run
+    assert '[[ "$manager_source" == "ci-accounting-contract" ]]' in run
+    assert (
+        "printf 'NTV3_CI_MANAGER_IMAGE_ID=%s\\n' \"$manager_image_id\" "
+        '>> "$GITHUB_ENV"' in run
+    )
+    for step_name in (
+        "Run the accounting release lane",
+        "Run the Phase 2 accounting release lane",
+    ):
+        lane = _job_step("accounting-contract", step_name)["run"]
+        assert type(lane) is str
+        assert (
+            lane.count('[[ "$manager_image_id" == "$NTV3_CI_MANAGER_IMAGE_ID" ]]') == 2
+        )
+        assert lane.count('[[ "$manager_revision" == "$GITHUB_SHA" ]]') == 2
 
 
 def test_broad_v4_branch_trigger_is_not_rerouted_to_only_the_fixture_job() -> None:

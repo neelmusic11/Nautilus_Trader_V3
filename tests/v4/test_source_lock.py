@@ -33,9 +33,7 @@ RELEASE_SIGNER = (
     "https://github.com/example/platform-fixture/"
     ".github/workflows/release.yml@refs/heads/main"
 )
-GOVERNANCE_EVIDENCE_PATH = (
-    ".github/governance/evidence/github-governance-after.json"
-)
+GOVERNANCE_EVIDENCE_PATH = ".github/governance/evidence/github-governance-after.json"
 APPROVED_ACTION_PATTERNS = [
     "actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018",
     "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
@@ -1156,8 +1154,14 @@ def fleet_fixture(tmp_path: Path) -> FleetFixture:
                 },
                 "state": "not_configured",
             },
-            "manifest_signer": {"identity": "not_configured", "state": "not_configured"},
-            "oci_attestation_roots": {"state": "not_configured", "trusted_identities": []},
+            "manifest_signer": {
+                "identity": "not_configured",
+                "state": "not_configured",
+            },
+            "oci_attestation_roots": {
+                "state": "not_configured",
+                "trusted_identities": [],
+            },
             "protected_refs": {
                 "after_evidence": {
                     "path": "unavailable",
@@ -1289,9 +1293,7 @@ def _record_verified_github_governance(
     _write(
         fixture.platform,
         codeowners_path,
-        "".join(
-            f"{path} @{reviewer['login']}\n" for path in REQUIRED_CODEOWNER_PATHS
-        ),
+        "".join(f"{path} @{reviewer['login']}\n" for path in REQUIRED_CODEOWNER_PATHS),
     )
     policy = {
         "actions": copy.deepcopy(APPROVED_ACTION_SETTINGS),
@@ -1661,9 +1663,7 @@ def _repin_governance_evidence(fixture: FleetFixture, data: dict) -> None:
     digest = _sha256(fixture.platform / GOVERNANCE_EVIDENCE_PATH)
     data["trust"]["protected_refs"]["after_evidence"]["sha256"] = digest
     overlay = data["sources"]["platform"]["development_overlay"]["files"]
-    record = next(
-        item for item in overlay if item["path"] == GOVERNANCE_EVIDENCE_PATH
-    )
+    record = next(item for item in overlay if item["path"] == GOVERNANCE_EVIDENCE_PATH)
     record["sha256"] = digest
 
 
@@ -1812,9 +1812,7 @@ def test_real_lock_binds_verified_github_governance_after_evidence() -> None:
 def test_real_lock_separates_runtime_strategy_from_ci_only_dependencies() -> None:
     lock = yaml.safe_load(REAL_LOCK.read_text(encoding="utf-8"))
     runtime = lock["sources"]["strategy"]
-    ci_dependency = lock["sources"]["ci_dependencies"][
-        "strategy_test_requirements"
-    ]
+    ci_dependency = lock["sources"]["ci_dependencies"]["strategy_test_requirements"]
 
     assert runtime["commit"] == RUNTIME_STRATEGY_COMMIT
     assert runtime["tree"] == RUNTIME_STRATEGY_TREE
@@ -1847,6 +1845,27 @@ def test_real_lock_separates_frozen_authority_from_candidate_plan_binding() -> N
     }
     assert metadata["authority_plan_sha256"] == AUTHORITY_PLAN_SHA256
     assert metadata["candidate_plan_sha256"] == plan_binding["sha256"]
+
+
+def test_real_lock_binds_pf03_traceability_and_storage_authorities() -> None:
+    lock = yaml.safe_load(REAL_LOCK.read_text(encoding="utf-8"))
+    overlay = {
+        record["path"]: record["sha256"]
+        for record in lock["sources"]["platform"]["development_overlay"]["files"]
+    }
+    required_paths = {
+        "README.md",
+        "docs/superpowers/plans/2026-12-07-v4-m2b1-task13-storage-estimation-correction.md",
+        "docs/superpowers/specs/2026-12-07-v4-m2b1-evidence-based-storage-estimation-design.md",
+        "tests/v4/m2b/test_planning_authority.py",
+        "tests/v4/test_plan_traceability.py",
+        "tests/v4/test_source_lock.py",
+    }
+
+    assert required_paths <= overlay.keys()
+    assert {path: overlay[path] for path in required_paths} == {
+        path: _sha256(REPO / path) for path in required_paths
+    }
 
 
 def test_candidate_plan_hash_is_not_a_hardcoded_authority(
@@ -1882,9 +1901,7 @@ def test_ci_only_dependency_rejects_runtime_escalation(
 ) -> None:
     data = copy.deepcopy(fleet_fixture.data)
     runtime = data["sources"]["strategy"]
-    ci_dependency = data["sources"]["ci_dependencies"][
-        "strategy_test_requirements"
-    ]
+    ci_dependency = data["sources"]["ci_dependencies"]["strategy_test_requirements"]
     if mutation == "runtime_eligible":
         ci_dependency["runtime_eligible"] = True
     elif mutation == "runtime_role":
@@ -2711,9 +2728,9 @@ def test_github_governance_rejects_reviewer_without_effective_write_permission(
 ) -> None:
     data = copy.deepcopy(fleet_fixture.data)
     evidence = _record_verified_github_governance(fleet_fixture, data)
-    evidence["identities"]["required_reviewer"][
-        "effective_repository_permission"
-    ] = "read"
+    evidence["identities"]["required_reviewer"]["effective_repository_permission"] = (
+        "read"
+    )
     _canonical_json_write(
         fleet_fixture.platform / GOVERNANCE_EVIDENCE_PATH,
         evidence,

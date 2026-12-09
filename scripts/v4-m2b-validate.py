@@ -22,6 +22,7 @@ import stat
 import sys
 from types import MappingProxyType
 from typing import TextIO, TypeVar
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -565,6 +566,7 @@ def load_bound_manifest(
     if not isinstance(manifest_path, Path) or not isinstance(fleet_lock_path, Path):
         raise TypeError("manifest and fleet-lock paths must be pathlib.Path values")
     fleet = _load_yaml_mapping(fleet_lock_path, "fleet lock")
+    _validated_sources(fleet)
     target = _validated_target(fleet)
     upstream_body = UPSTREAM_LOCK.read_bytes()
     upstream_sha256 = _verify_overlay_source(
@@ -765,6 +767,170 @@ def _exact_object(
             f"unknown={sorted(actual - fields)}, missing={sorted(fields - actual)}"
         )
     return value
+
+
+def _git_object_id(value: object, label: str) -> str:
+    if (
+        type(value) is not str
+        or len(value) != 40
+        or any(character not in "0123456789abcdef" for character in value)
+    ):
+        raise ValueError(
+            f"{label} must be a lowercase 40-character hexadecimal identifier"
+        )
+    return value
+
+
+def _canonical_source_path(value: object, label: str) -> str:
+    if type(value) is not str:
+        raise TypeError(f"{label} must be an exact string")
+    relative = PurePosixPath(value)
+    if (
+        not value
+        or relative.is_absolute()
+        or relative.as_posix() != value
+        or any(part in ("", ".", "..") for part in relative.parts)
+        or "\\" in value
+    ):
+        raise ValueError(f"{label} must be a canonical relative path")
+    return value
+
+
+def _canonical_remote(value: object, label: str) -> str:
+    if type(value) is not str:
+        raise TypeError(f"{label} must be an exact string")
+    if not value.isascii() or any(
+        ord(character) < 0x21 or ord(character) == 0x7F for character in value
+    ):
+        raise ValueError(f"{label} must be a canonical HTTPS repository remote")
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError(
+            f"{label} must be a canonical HTTPS repository remote"
+        ) from exc
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname is None
+        or parsed.username is not None
+        or parsed.password is not None
+        or port is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError(f"{label} must be a canonical HTTPS repository remote")
+    hostname = parsed.hostname
+    hostname_labels = hostname.split(".")
+    allowed_hostname_characters = frozenset(
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
+    )
+    if len(hostname) > 253 or any(
+        not hostname_label
+        or len(hostname_label) > 63
+        or hostname_label.startswith("-")
+        or hostname_label.endswith("-")
+        or any(
+            character not in allowed_hostname_characters for character in hostname_label
+        )
+        for hostname_label in hostname_labels
+    ):
+        raise ValueError(f"{label} must be a canonical HTTPS repository remote")
+    path = parsed.path.rstrip("/")
+    if path.endswith(".git"):
+        path = path[:-4]
+    segments = path.removeprefix("/").split("/")
+    allowed_segment_characters = frozenset(
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
+    )
+    if (
+        not path.startswith("/")
+        or len(segments) != 2
+        or any(
+            segment in {"", ".", ".."}
+            or any(character not in allowed_segment_characters for character in segment)
+            for segment in segments
+        )
+    ):
+        raise ValueError(f"{label} must be a canonical HTTPS repository remote")
+    normalized = f"https://{hostname.lower()}{path}"
+    if value != normalized:
+        raise ValueError(f"{label} must be a canonical HTTPS repository remote")
+    return normalized
+
+
+def _validate_ci_only_dependency(sources: Mapping[str, object]) -> None:
+    ci_dependencies = _exact_object(
+        sources["ci_dependencies"],
+        {"strategy_test_requirements"},
+        "fleet CI dependencies",
+    )
+    requirements = _exact_object(
+        ci_dependencies["strategy_test_requirements"],
+        {"commit", "path", "remote", "role", "runtime_eligible", "tree"},
+        "strategy test requirements",
+    )
+    commit = _git_object_id(requirements["commit"], "CI dependency commit")
+    tree = _git_object_id(requirements["tree"], "CI dependency tree")
+    path = _canonical_source_path(requirements["path"], "CI dependency path")
+    remote = _canonical_remote(requirements["remote"], "CI dependency remote")
+    if requirements["role"] != "ci_only_test_dependency":
+        raise ValueError("CI dependency role must remain ci_only_test_dependency")
+    if requirements["runtime_eligible"] is not False:
+        raise ValueError("CI dependency runtime_eligible must remain false")
+
+    strategy = sources["strategy"]
+    if type(strategy) is not dict:
+        raise TypeError("fleet strategy source must be an exact object")
+    strategy_commit = _git_object_id(
+        strategy.get("commit"),
+        "runtime strategy commit",
+    )
+    strategy_tree = _git_object_id(
+        strategy.get("tree"),
+        "runtime strategy tree",
+    )
+    strategy_remote = _canonical_remote(
+        strategy.get("remote"),
+        "runtime strategy remote",
+    )
+    runtime_paths = strategy.get("runtime_paths")
+    if type(runtime_paths) is not list or any(
+        type(runtime_path) is not str for runtime_path in runtime_paths
+    ):
+        raise TypeError("runtime strategy paths must be an exact string list")
+    if not runtime_paths:
+        raise ValueError("runtime strategy paths must be nonempty")
+    canonical_runtime_paths = tuple(
+        _canonical_source_path(runtime_path, "runtime strategy path")
+        for runtime_path in runtime_paths
+    )
+    if len(set(canonical_runtime_paths)) != len(canonical_runtime_paths):
+        raise ValueError("runtime strategy paths must be unique")
+    if list(canonical_runtime_paths) != sorted(canonical_runtime_paths):
+        raise ValueError("runtime strategy paths must be sorted")
+    if (
+        remote != strategy_remote
+        or commit == strategy_commit
+        or tree == strategy_tree
+        or any(
+            path == runtime_path
+            or path.startswith(f"{runtime_path}/")
+            or runtime_path.startswith(f"{path}/")
+            for runtime_path in canonical_runtime_paths
+        )
+    ):
+        raise ValueError("CI dependency must not resolve to the runtime source")
+
+
+def _validated_sources(fleet: Mapping[str, object]) -> dict[str, object]:
+    sources = _exact_object(
+        fleet.get("sources"),
+        {"ci_dependencies", "platform", "strategy"},
+        "sources",
+    )
+    _validate_ci_only_dependency(sources)
+    return sources
 
 
 def _sha_field(value: object, label: str) -> str:
@@ -1450,7 +1616,7 @@ def _load_expected_stage_receipt(
 
 def _load_bound_storage_profile(context: StageContext) -> StorageObservationProfile:
     fleet = _load_yaml_mapping(context.fleet_lock_path, "fleet lock")
-    sources = _exact_object(fleet.get("sources"), {"platform", "strategy"}, "sources")
+    sources = _validated_sources(fleet)
     platform = sources["platform"]
     if type(platform) is not dict:
         raise TypeError("fleet platform source must be an exact object")

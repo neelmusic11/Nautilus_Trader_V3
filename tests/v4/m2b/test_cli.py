@@ -697,7 +697,9 @@ def test_checked_s11_manifest_is_the_exact_reviewed_operator_shape() -> None:
     }
 
 
-def test_checked_manifest_resolves_only_reviewed_source_locked_ids() -> None:
+def test_checked_manifest_resolves_only_reviewed_source_locked_ids(
+    tmp_path: Path,
+) -> None:
     module = _load_script()
 
     bound = module.load_bound_manifest(MANIFEST, fleet_lock_path=FLEET_LOCK)
@@ -711,6 +713,320 @@ def test_checked_manifest_resolves_only_reviewed_source_locked_ids() -> None:
         for value in bound.source_locks.values()
     )
     assert len(bound.binding_sha256) == 64
+
+    fleet = yaml.safe_load(FLEET_LOCK.read_text(encoding="utf-8"))
+    assert type(fleet) is dict
+    serial = 0
+
+    def write_fleet(raw: dict[str, object]) -> Path:
+        nonlocal serial
+        serial += 1
+        path = tmp_path / f"fleet-{serial}.lock.yaml"
+        path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+        return path
+
+    def load_profile(raw: dict[str, object]) -> object:
+        path = write_fleet(raw)
+        return module._load_bound_storage_profile(SimpleNamespace(fleet_lock_path=path))
+
+    def assert_rejected(raw: dict[str, object], pattern: str) -> None:
+        path = write_fleet(raw)
+        with pytest.raises((TypeError, ValueError), match=pattern):
+            module.load_bound_manifest(MANIFEST, fleet_lock_path=path)
+
+    profile = load_profile(fleet)
+    assert profile.profile_id == "ntv3-observed-v1"
+    assert profile.canonical_sha256 == (
+        "01abc7c4c92135bb85635f6cfaffc4223511f1d97f04b391cab6e2cdfda9f892"
+    )
+
+    alternate_ci_identity = copy.deepcopy(fleet)
+    alternate_ci_identity["sources"]["ci_dependencies"][  # type: ignore[index]
+        "strategy_test_requirements"
+    ].update(
+        {
+            "commit": "1" * 40,
+            "path": ".github/alternate-requirements-ci.txt",
+            "tree": "2" * 40,
+        }
+    )
+    alternate_profile = load_profile(alternate_ci_identity)
+    assert alternate_profile == profile
+
+    missing_section = copy.deepcopy(fleet)
+    del missing_section["sources"]["ci_dependencies"]  # type: ignore[index]
+    assert_rejected(missing_section, r"sources field shape mismatch.*ci_dependencies")
+
+    unknown_section = copy.deepcopy(fleet)
+    unknown_section["sources"]["runtime"] = {}  # type: ignore[index]
+    assert_rejected(unknown_section, r"sources field shape mismatch.*runtime")
+
+    missing_record = copy.deepcopy(fleet)
+    missing_record["sources"]["ci_dependencies"] = {}  # type: ignore[index]
+    assert_rejected(
+        missing_record,
+        r"fleet CI dependencies field shape mismatch.*strategy_test_requirements",
+    )
+
+    unknown_record = copy.deepcopy(fleet)
+    unknown_record["sources"]["ci_dependencies"]["other"] = {}  # type: ignore[index]
+    assert_rejected(
+        unknown_record,
+        r"fleet CI dependencies field shape mismatch.*other",
+    )
+
+    for field_name in (
+        "commit",
+        "path",
+        "remote",
+        "role",
+        "runtime_eligible",
+        "tree",
+    ):
+        missing_field = copy.deepcopy(fleet)
+        del missing_field["sources"]["ci_dependencies"][  # type: ignore[index]
+            "strategy_test_requirements"
+        ][field_name]
+        assert_rejected(
+            missing_field,
+            rf"strategy test requirements field shape mismatch.*{field_name}",
+        )
+
+    unknown_field = copy.deepcopy(fleet)
+    unknown_field["sources"]["ci_dependencies"][  # type: ignore[index]
+        "strategy_test_requirements"
+    ]["runtime_source"] = "strategy"
+    assert_rejected(
+        unknown_field,
+        r"strategy test requirements field shape mismatch.*runtime_source",
+    )
+
+    malformed_values = (
+        ("commit", "f" * 39, r"CI dependency commit.*40-character"),
+        ("tree", "not-a-tree", r"CI dependency tree.*40-character"),
+        ("path", "/tmp/requirements.txt", r"CI dependency path.*relative"),
+        ("path", "../requirements.txt", r"CI dependency path.*relative"),
+    )
+    for field_name, value, pattern in malformed_values:
+        malformed = copy.deepcopy(fleet)
+        malformed["sources"]["ci_dependencies"][  # type: ignore[index]
+            "strategy_test_requirements"
+        ][field_name] = value
+        assert_rejected(malformed, pattern)
+
+    for noncanonical_remote in (
+        "http://github.com/neelmusic11/Nautilus_Strategies",
+        "https://GitHub.com/neelmusic11/Nautilus_Strategies",
+        "https://github.com/neelmusic11/Nautilus_Strategies.git",
+        "https://github.com/neelmusic11/Nautilus_Strategies/",
+    ):
+        malformed_remote = copy.deepcopy(fleet)
+        malformed_remote["sources"]["strategy"]["remote"] = (  # type: ignore[index]
+            noncanonical_remote
+        )
+        malformed_remote["sources"]["ci_dependencies"][  # type: ignore[index]
+            "strategy_test_requirements"
+        ]["remote"] = noncanonical_remote
+        assert_rejected(malformed_remote, r"CI dependency remote.*canonical")
+
+    non_ci_role = copy.deepcopy(fleet)
+    non_ci_role["sources"]["ci_dependencies"][  # type: ignore[index]
+        "strategy_test_requirements"
+    ]["role"] = "runtime_strategy"
+    assert_rejected(non_ci_role, r"CI dependency.*role.*ci_only_test_dependency")
+
+    runtime_eligible = copy.deepcopy(fleet)
+    runtime_eligible["sources"]["ci_dependencies"][  # type: ignore[index]
+        "strategy_test_requirements"
+    ]["runtime_eligible"] = True
+    assert_rejected(runtime_eligible, r"CI dependency.*runtime_eligible.*false")
+
+    runtime = fleet["sources"]["strategy"]  # type: ignore[index]
+    escalation_values = (
+        ("commit", runtime["commit"]),
+        ("tree", runtime["tree"]),
+        ("path", "strategies/shared/requirements-ci.txt"),
+        ("remote", "https://github.com/example/runtime-escalation"),
+    )
+    for field_name, value in escalation_values:
+        escalation = copy.deepcopy(fleet)
+        escalation["sources"]["ci_dependencies"][  # type: ignore[index]
+            "strategy_test_requirements"
+        ][field_name] = value
+        assert_rejected(escalation, r"CI dependency.*runtime source")
+
+
+@pytest.mark.parametrize(
+    ("mutation", "expected_error"),
+    [
+        ("empty", r"runtime strategy paths.*nonempty"),
+        ("duplicate", r"runtime strategy paths.*unique"),
+        ("unsorted", r"runtime strategy paths.*sorted"),
+    ],
+)
+def test_bound_manifest_rejects_noncanonical_runtime_path_inventory(
+    tmp_path: Path,
+    mutation: str,
+    expected_error: str,
+) -> None:
+    module = _load_script()
+    fleet = yaml.safe_load(FLEET_LOCK.read_text(encoding="utf-8"))
+    assert type(fleet) is dict
+    strategy = fleet["sources"]["strategy"]  # type: ignore[index]
+    runtime_paths = list(strategy["runtime_paths"])
+
+    if mutation == "empty":
+        strategy["runtime_paths"] = []
+        fleet["sources"]["ci_dependencies"][  # type: ignore[index]
+            "strategy_test_requirements"
+        ]["path"] = "strategies/shared"
+    elif mutation == "duplicate":
+        strategy["runtime_paths"] = [*runtime_paths, runtime_paths[-1]]
+    else:
+        strategy["runtime_paths"] = list(reversed(runtime_paths))
+
+    fleet_path = tmp_path / f"fleet-{mutation}-runtime-paths.lock.yaml"
+    fleet_path.write_text(yaml.safe_dump(fleet, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=expected_error):
+        module.load_bound_manifest(MANIFEST, fleet_lock_path=fleet_path)
+
+
+@pytest.mark.parametrize(
+    "ci_path",
+    [
+        "strategies/shared",
+        "strategies/shared/requirements-ci.txt",
+        "strategies",
+    ],
+)
+def test_bound_manifest_rejects_ci_runtime_path_overlap_in_either_direction(
+    tmp_path: Path,
+    ci_path: str,
+) -> None:
+    module = _load_script()
+    fleet = yaml.safe_load(FLEET_LOCK.read_text(encoding="utf-8"))
+    assert type(fleet) is dict
+    fleet["sources"]["ci_dependencies"][  # type: ignore[index]
+        "strategy_test_requirements"
+    ]["path"] = ci_path
+    fleet_path = tmp_path / "fleet-overlapping-ci-path.lock.yaml"
+    fleet_path.write_text(yaml.safe_dump(fleet, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=r"CI dependency.*runtime source"):
+        module.load_bound_manifest(MANIFEST, fleet_lock_path=fleet_path)
+
+
+@pytest.mark.parametrize(
+    "remote",
+    [
+        "https://github.com/neelmusic11/..",
+        "https://github.com/./Nautilus_Strategies",
+        "https://github.com/%2e/Nautilus_Strategies",
+        "https://github.com/neelmusic11/Nautilus%2FStrategies",
+        "https://github.com/neelmusic11/Nautilus_Strategies\x01",
+        "https://github.com/n\N{LATIN SMALL LETTER E WITH ACUTE}elmusic11/Nautilus_Strategies",
+    ],
+)
+def test_bound_manifest_rejects_ambiguous_repository_remote_segments(
+    tmp_path: Path,
+    remote: str,
+) -> None:
+    module = _load_script()
+    fleet = yaml.safe_load(FLEET_LOCK.read_text(encoding="utf-8"))
+    assert type(fleet) is dict
+    fleet["sources"]["strategy"]["remote"] = remote  # type: ignore[index]
+    fleet["sources"]["ci_dependencies"][  # type: ignore[index]
+        "strategy_test_requirements"
+    ]["remote"] = remote
+    fleet_path = tmp_path / "fleet-ambiguous-remote.lock.yaml"
+    fleet_path.write_text(yaml.safe_dump(fleet, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=r"canonical HTTPS repository remote"):
+        module.load_bound_manifest(MANIFEST, fleet_lock_path=fleet_path)
+
+
+@pytest.mark.parametrize(
+    "remote",
+    [
+        "https://github%2ecom/neelmusic11/Nautilus_Strategies",
+        "https://./neelmusic11/Nautilus_Strategies",
+        "https://../neelmusic11/Nautilus_Strategies",
+        "https://.github.com/neelmusic11/Nautilus_Strategies",
+        "https://github.com./neelmusic11/Nautilus_Strategies",
+        "https://github..com/neelmusic11/Nautilus_Strategies",
+        "https://-github.com/neelmusic11/Nautilus_Strategies",
+        "https://github-.com/neelmusic11/Nautilus_Strategies",
+        "https://github.-com/neelmusic11/Nautilus_Strategies",
+        "https://github.com-/neelmusic11/Nautilus_Strategies",
+        "https://git_hub.com/neelmusic11/Nautilus_Strategies",
+        "https://git\x01hub.com/neelmusic11/Nautilus_Strategies",
+        "https://g\N{LATIN SMALL LETTER I WITH ACUTE}thub.com/neelmusic11/Nautilus_Strategies",
+    ],
+)
+def test_bound_manifest_rejects_ambiguous_repository_remote_hostnames(
+    tmp_path: Path,
+    remote: str,
+) -> None:
+    module = _load_script()
+    fleet = yaml.safe_load(FLEET_LOCK.read_text(encoding="utf-8"))
+    assert type(fleet) is dict
+    fleet["sources"]["strategy"]["remote"] = remote  # type: ignore[index]
+    fleet["sources"]["ci_dependencies"][  # type: ignore[index]
+        "strategy_test_requirements"
+    ]["remote"] = remote
+    fleet_path = tmp_path / "fleet-ambiguous-remote-hostname.lock.yaml"
+    fleet_path.write_text(yaml.safe_dump(fleet, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=r"canonical HTTPS repository remote"):
+        module.load_bound_manifest(MANIFEST, fleet_lock_path=fleet_path)
+
+
+def test_qualify_rejects_runtime_eligible_ci_dependency_before_service_dispatch(
+    tmp_path: Path,
+) -> None:
+    module = _load_script()
+    generation_root = (tmp_path / "external-generation").resolve()
+    payload = _valid_service_payload(module, "qualify", tmp_path)
+    request = _write_request(
+        module,
+        tmp_path,
+        command="qualify",
+        generation_root=generation_root,
+        payload=payload,
+    )
+    fleet = yaml.safe_load(FLEET_LOCK.read_text(encoding="utf-8"))
+    assert type(fleet) is dict
+    fleet["sources"]["ci_dependencies"][  # type: ignore[index]
+        "strategy_test_requirements"
+    ]["runtime_eligible"] = True
+    fleet_path = tmp_path / "fleet-runtime-eligible.lock.yaml"
+    fleet_path.write_text(yaml.safe_dump(fleet, sort_keys=False), encoding="utf-8")
+    recording = _RecordingServices()
+    output = io.StringIO()
+    error = io.StringIO()
+
+    code = module.main(
+        [
+            "--manifest",
+            str(MANIFEST),
+            "--fleet-lock",
+            str(fleet_path),
+            "--generation-root",
+            str(generation_root),
+            "qualify",
+            "--input",
+            str(request),
+        ],
+        stdout=output,
+        stderr=error,
+        stage_services=_services(module, recording),
+    )
+
+    assert code == int(module.OutcomeCode.INVALID_CONFIGURATION)
+    assert output.getvalue() == ""
+    assert "runtime_eligible must remain false" in error.getvalue()
+    assert recording.calls == []
 
 
 @pytest.mark.parametrize(

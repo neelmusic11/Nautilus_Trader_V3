@@ -207,7 +207,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: 952450c434b1d7c5c25ad42021172c649130509f8d05c01a9896bb6cf0ecc33a
+  candidate_plan_sha256: 3840b44de28693d427a83a598debdf9610dc095d47600f402fe4117783d0bb47
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -275,13 +275,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: 916140f574051bcf7c9edb72b1d40877fd6ae08a96c91536614006b2c8b28e57
+        sha256: ec943c86d7a7009c013c6b02b609d9715634b85d1405506aca4768a02ea13c6b
       - path: CHANGELOG.md
         sha256: 831885a13a96d8b43cd2b2e6d8a358a35366e523f73f093c5418f0e68ec0aded
       - path: README.md
-        sha256: 6958201155cd20a9e822376ebfab1ae977b2f1ee278d80fc170a072577d6bb01
+        sha256: 8dffbb474d100b8f808f4907c665dec867393e74a41b31ae13c79428d4d96cce
       - path: SESSION_MEMORY.md
-        sha256: 05ab9ea839931630c34d68025b6e63aa78351512c60cd38f02beeb40bf8017bf
+        sha256: ce38003e175a30caefd31964ddcb59b0612e85fb9f1e68fd3d0898ef21780a54
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -299,7 +299,7 @@ sources:
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
         sha256: f2373c7c7d504b8578332ffeaf02781b7b220816ac87473c8a741bdbc60ccf59
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: 952450c434b1d7c5c25ad42021172c649130509f8d05c01a9896bb6cf0ecc33a
+        sha256: 3840b44de28693d427a83a598debdf9610dc095d47600f402fe4117783d0bb47
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -309,11 +309,11 @@ sources:
       - path: docs/superpowers/plans/2026-12-06-v4-m2b1-trusted-source-completion-and-github-sync-amendment.md
         sha256: 0ffdb198ab8736d9c7483d3fb52463e11da83740a237c9c1eb3ede7955359589
       - path: docs/superpowers/plans/2026-12-07-v4-m2b1-task13-storage-estimation-correction.md
-        sha256: 6c92613fe526508f76b45ca978189c469cbaa2bde00221decfa6be0109645426
+        sha256: f4bb76e983333bb5716086bf5c7d56e4a3a9f2656e565987e350c89ce80952ea
       - path: docs/superpowers/specs/2026-12-04-v4-m2b-s11-reuse-first-validation-design.md
         sha256: e2a661faddfa04e4585add9d2f37aa5411734bab9dcc6965e7796d477bcf9fb5
       - path: docs/superpowers/specs/2026-12-07-v4-m2b1-evidence-based-storage-estimation-design.md
-        sha256: de8a4f17662074dcaa856d742d1c19a2f06329463c392460775449276849174f
+        sha256: 9429f394979c026c92a60d0f33a93737f5a009a0944eb960d84305e9ddeb3a48
       - path: docs/superpowers/startup/v4-m2b/INITIAL_EXECUTION_CHECKLIST.md
         sha256: cd440934f0cd20190152043ea0eae40158c65197cd21cb725d7170bb5a143562
       - path: docs/superpowers/startup/v4-m2b/PROJECT_STARTUP_RECORD.md
@@ -413,7 +413,7 @@ sources:
       - path: scripts/v4-m2b-p1y-qualification.py
         sha256: 35b0648651ed1666a18a0d8bf6c90249283491dabcb86c5a37524d0eb6bcf66a
       - path: scripts/v4-m2b-validate.py
-        sha256: 10d20b711ea9c863a8cad30e4f2c64aa6e53b9655951c3299665b4c12e8da006
+        sha256: cd85cbef8904738f73eeee82547c25dbbbb4f3d0fb5261bd4168eebd08f05950
       - path: scripts/verify-v4-source-lock.py
         sha256: 62e4cf53e80354c5c7987ecd16e1daba3cec9614ac5410b721661e56cb8958bf
       - path: tests/accounting/test_release_lane.py
@@ -457,9 +457,9 @@ sources:
       - path: tests/v4/m2b/test_catalog.py
         sha256: 1fa933b14f38d57f350fb5ad7d7f607b90b1397e211ea79cf2f0619fa58b6045
       - path: tests/v4/m2b/test_ci_contract.py
-        sha256: c7df70a6b329077cc6c7b51b1f8651aeb08109f20234f4a188a7c629b44f10d6
+        sha256: f78e637c23bb3f267f4cda8b0b44e584a4658a8c4b8aa2cdf9a0023471a68151
       - path: tests/v4/m2b/test_cli.py
-        sha256: 27520d84fc4bb925cbb6871ac105ef379cd51ca514b4ba2f0b0043e8388f6f07
+        sha256: 06dc3ed21510745b185e6148b31ed1f2ed0c3094d5e72625278aa703014650c3
       - path: tests/v4/m2b/test_config.py
         sha256: 6b189b4496feb6ead701f7bd9680d14c52da309320ce45f016e340747e4b1a2a
       - path: tests/v4/m2b/test_contracts.py
@@ -489,7 +489,7 @@ sources:
       - path: tests/v4/m2b/test_outcomes.py
         sha256: 69ec90feb30fa9c4066ec86e28be7d8bc65f9d8e4c518cf112613cc2c4fc16b0
       - path: tests/v4/m2b/test_planning_authority.py
-        sha256: d5c93a06ac152ba90efa714d97d30929a496337be4335d6495d1ca1436c2d881
+        sha256: d48b1974411af7670788b9f70d3feaf112102c9693f604cab19b089ad8ef654d
       - path: tests/v4/m2b/test_provider_contract.py
         sha256: 03024e0e5ffe8dc60b7883a0e887c8591abe6a7cb2ff4a502e1dd68b729b2496
       - path: tests/v4/m2b/test_publication.py
@@ -526,8 +526,10 @@ sources:
         sha256: a46e0a39e678dd48eb5b7258d6ab21a9637145c47b3432b896a81a5e2e46cabc
       - path: tests/v4/test_nautilus_patch_audit.py
         sha256: 162fb6abc9ba4962782fcb3655609fb785229a91ab8302336de26632f7edb357
+      - path: tests/v4/test_plan_traceability.py
+        sha256: 80e1ef4e150f22a1526be5048a979c4ec3ed55ffc2455a2df16f9c6c325b99c6
       - path: tests/v4/test_source_lock.py
-        sha256: 1f60c1c3f13952f7899fbbcf2678f1075c01069f89a7a9f6497f4543b7d65813
+        sha256: a4133ed60a2d378a4e9a73a2672318f36350c6d5c056be92ea91d89e6e214caa
       self_lock_path: config/v4/fleet.lock.yaml
       storage_profile:
         canonical_sha256: 01abc7c4c92135bb85635f6cfaffc4223511f1d97f04b391cab6e2cdfda9f892
