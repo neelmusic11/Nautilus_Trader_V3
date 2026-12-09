@@ -9,8 +9,9 @@ Dates: UTC
 
 ## [Unreleased] — NT V4 PF1.1 static schema identity contract (2026-12-09)
 
-**Status:** implemented-candidate pending commit, push and exact-SHA CI. This is
-a design/static-test milestone only; it does not authorize or apply DDL, stamp
+**Status:** implemented-verified at `ea530bd3db4223d2374f287180ce8b9823a800cf`;
+exact-head-SHA run `48422330849` completed `success` across all five required
+jobs. This is a design/static-test milestone only; it does not authorize or apply DDL, stamp
 or migrate a database, run Docker/Compose, rehearse adoption, or change runtime
 behavior.
 
@@ -34,13 +35,13 @@ behavior.
 - Linked the static contract from the top-level README so the committed-document
   gate remains complete without widening schema or runtime authority.
 
-### Verified locally
+### Verified
 
 - `22` PF1.1 contract tests, `91` schema-design tests and `156` source-lock
   tests passed; Ruff, formatting, diff, scope and hash checks passed.
 - Independent specification and adversarial code-quality reviewers approved
-  the final candidate. Exact-SHA CI remains required before the task becomes
-  implemented-verified.
+  the final bytes. Exact-head-SHA run `48422330849` succeeded for classification,
+  fixture-contract, lint/Compose, accounting-release and migration jobs.
 
 ## [Unreleased] — NT V4 M2A non-live foundation (2026-12-02)
 

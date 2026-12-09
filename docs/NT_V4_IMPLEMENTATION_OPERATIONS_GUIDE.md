@@ -1,6 +1,6 @@
 # NT V4 — Implementation and Operations Guide
 
-**Status:** controlled workflow; PF0 verified and PF1.1 static design implemented-candidate; no schema adoption or runtime is implemented
+**Status:** controlled workflow; PF0 and the bounded PF1.1 static design contract are implemented-verified; no schema adoption or runtime is implemented
 **Canonical design:** `NT_V4_V3_MODERNISATION_PLAN.md` in this planning workspace  
 **Implementation authority:** only the exact first-batch tasks, files and non-live checks approved in canonical-plan section 20.6
 
@@ -167,7 +167,7 @@ Alembic is the proposed forward migration authority for V4. Before applying a mi
 6. apply only under the approved task/deployment window;
 7. run journal/reconciliation/invariant checks and record evidence.
 
-PF1.1's current authority is the static, machine-readable contract in `docs/superpowers/specs/2026-12-08-v4-pf1-schema-identity-contract.md`. It binds 57 init sources, Alembic 001–018, 597 source-declared identities, 149 ordered callable lifecycles and 749 declaration-context scalar records. It distinguishes absolute instants, durations and legacy non-authoritative floating time fields; it records target owner/ACL profiles without pretending they are measured catalog state. Its `allowed_adoption_states` list is empty. Therefore an operator must **not** use `scripts/init-db.sh`, `02c_alembic_baseline_stamp.sql`, `alembic stamp`, replay of all init SQL, or `alembic upgrade head` as a V4 adoption procedure. SQL 57/58 lack populated upgrade revisions, init/Alembic authority remains split, restored-copy object/owner/ACL/dependency equivalence is unproved and no database rehearsal has run.
+PF1.1's current authority is the static, machine-readable contract in `docs/superpowers/specs/2026-12-08-v4-pf1-schema-identity-contract.md`, implemented at `ea530bd3db4223d2374f287180ce8b9823a800cf` and accepted by exact-head-SHA run `48422330849`. It binds 57 init sources, Alembic 001–018, 597 source-declared identities, 149 ordered callable lifecycles and 749 declaration-context scalar records. It distinguishes absolute instants, durations and legacy non-authoritative floating time fields; it records target owner/ACL profiles without pretending they are measured catalog state. Its `allowed_adoption_states` list is empty. Therefore an operator must **not** use `scripts/init-db.sh`, `02c_alembic_baseline_stamp.sql`, `alembic stamp`, replay of all init SQL, or `alembic upgrade head` as a V4 adoption procedure. SQL 57/58 lack populated upgrade revisions, init/Alembic authority remains split, restored-copy object/owner/ACL/dependency equivalence is unproved and no database rehearsal has run.
 
 The future adoption task must start from a read-only restored-copy preflight and produce an exact catalog/privilege/checksum receipt, one deterministic exclusive apply plan, fresh-versus-every-supported-predecessor equivalence, old/new reader compatibility, populated downgrade refusal, backup/restore evidence and financial reconciliation before any writer is admitted. Its rehearsal requires separate approval and disposable or restored-copy infrastructure; PF1.1 did not contact PostgreSQL, run Docker/Compose or execute a migration.
 
