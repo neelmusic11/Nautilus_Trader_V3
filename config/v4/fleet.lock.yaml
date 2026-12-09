@@ -207,7 +207,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: 3840b44de28693d427a83a598debdf9610dc095d47600f402fe4117783d0bb47
+  candidate_plan_sha256: 303d2d5a78bd0d45702d305ab28740b4456dcb45e30de3d9f3f250cd515040d7
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -275,13 +275,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: ec943c86d7a7009c013c6b02b609d9715634b85d1405506aca4768a02ea13c6b
+        sha256: 194c72c7b6758f55d91b75011770cc14c3f6a5a3ce9f4d56a730f92448a9542c
       - path: CHANGELOG.md
         sha256: 831885a13a96d8b43cd2b2e6d8a358a35366e523f73f093c5418f0e68ec0aded
       - path: README.md
         sha256: 8dffbb474d100b8f808f4907c665dec867393e74a41b31ae13c79428d4d96cce
       - path: SESSION_MEMORY.md
-        sha256: ce38003e175a30caefd31964ddcb59b0612e85fb9f1e68fd3d0898ef21780a54
+        sha256: 3c107d69f7a6696c6cd396a2f2c6c599c00f215515a048d51501c92bdc5f73d7
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -299,7 +299,7 @@ sources:
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
         sha256: f2373c7c7d504b8578332ffeaf02781b7b220816ac87473c8a741bdbc60ccf59
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: 3840b44de28693d427a83a598debdf9610dc095d47600f402fe4117783d0bb47
+        sha256: 303d2d5a78bd0d45702d305ab28740b4456dcb45e30de3d9f3f250cd515040d7
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -520,6 +520,12 @@ sources:
         sha256: fabcdf45b4971509f45feb51fa7b053c1e9bf485566c011c822ed053bdd1b55a
       - path: tests/v4/m2b/test_window.py
         sha256: 1f939ac8e8a182bd55fcac68aba1344695bd050312f3a0e21488675696854b12
+      - path: tests/v4/platform/fixtures/__init__.py
+        sha256: 9f07d6334103dae076ab1352bc2d453c128d391b4fe3e6fb086cd07e53d6b8b1
+      - path: tests/v4/platform/fixtures/synthetic_order_actor.py
+        sha256: 29d31e802f439ed26b3db1c9f997c650565c1e3edf7051177e92dd3550b5d5db
+      - path: tests/v4/platform/test_synthetic_native_execution.py
+        sha256: 3514260feb19672bd55d566c4ef491469ffd8767334ac7ad1614e55fd2b21d81
       - path: tests/v4/test_compose_safety.py
         sha256: 257e465586030b69b97ddecc12e73b3e2da6ac5179043dbff0f5afa5527862f2
       - path: tests/v4/test_github_governance.py
