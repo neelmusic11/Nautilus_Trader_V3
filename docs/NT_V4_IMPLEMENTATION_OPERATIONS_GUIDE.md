@@ -1,6 +1,6 @@
 # NT V4 — Implementation and Operations Guide
 
-**Status:** controlled workflow; PF0, PF1.1 and PF1.2 static design contracts are implemented-verified, PF1.3 is an implementation-candidate with focused `8/8` green and approved workflow/lock/README scope; independent review, final freeze, commit/push and exact-SHA CI remain before implemented-verified status; no schema adoption or runtime is implemented
+**Status:** controlled workflow; PF0, PF1.1, PF1.2 and PF1.3 static design contracts are implemented-verified, with PF1.3 accepted at `4b38ca2f89248364b186a625144a1d297a98ddb7` and exact-head push run `48490691371` plus PR run `48490697635` green across all five required jobs; no schema adoption or runtime is implemented
 **Canonical design:** `NT_V4_V3_MODERNISATION_PLAN.md` in this planning workspace  
 **Implementation authority:** only the exact first-batch tasks, files and non-live checks approved in canonical-plan section 20.6
 
@@ -202,16 +202,20 @@ The documentation/lock-only receipt closeout is pushed at
 `48474791999` and push run `48474785874` completed `success` across all five
 required jobs. PF1.3 discovery proved the need for an exact amendment for
 `.github/workflows/ci.yml`, `config/v4/fleet.lock.yaml` and `README.md`; the
-user approved those three paths. The PF1.3 static contract/test candidate now
-has focused `8/8` tests passing; review, final lock repin, commit/push and
-exact-SHA CI remain pending. No PF1.3 runtime, endpoint, database, credential,
-exchange, deployment or cutover effect exists. The PF1.3 candidate now has
-semantic assertions for all 42 cases, lifecycle state semantics, complete
-restore writers and venue-delta components, RBAC role/scope/action matrices,
-freshness/operational thresholds and alert delivery windows. Independent
-adversarial review approved the current moving bytes; final coordinator freeze,
-scoped commit/push and exact-head-SHA CI remain before implemented-verified
-status. This remains static design evidence only.
+user approved those three paths. PF1.3 is implemented-verified at
+`4b38ca2f89248364b186a625144a1d297a98ddb7`: focused tests pass `8/8`, the
+broader non-live regression passes `77`, source-lock passes `156`, and the
+independent adversarial review approved the frozen bytes. Exact-head push run
+`48490691371` and PR run `48490697635` completed `success` across all five
+required jobs. The contract remains static design evidence only: it enables no
+runtime, endpoint, database, credential, exchange, deployment or cutover
+effect.
+
+The separate PF1.1 push run `48433893354`
+(`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/48433893354`)
+failed only while installing Playwright OS/font packages on a changed Ubuntu
+runner image; the complete PR workflow for the same SHA passed. It is retained
+as an external runner-only incident and was not hidden by a CI change.
 
 Never edit journal/source facts. Corrections are append-only compensating/reclassification events with source lineage, requester, reason and methodology version. A reset closes/creates an epoch under a reviewed workflow; it does not delete history.
 

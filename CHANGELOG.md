@@ -7,10 +7,12 @@ Dates: UTC
 
 ## [Unreleased] — NT V4 PF1.3 static operational-control contract (2026-12-10)
 
-**Status:** implementation-candidate; focused static tests pass `8/8`, and
-independent adversarial review approves the current moving bytes; final
-fleet-lock repin, commit/push and exact-head-SHA CI remain pending. This
-milestone is design-only and does not enable lifecycle
+**Status:** implemented-verified at `4b38ca2f89248364b186a625144a1d297a98ddb7`;
+focused static tests pass `8/8`, broader non-live regression passes `77`,
+source-lock passes `156`, and independent adversarial review approves the
+frozen bytes. Exact-head push run `48490691371` and PR run `48490697635`
+completed `success` across all five required jobs. This milestone is design-only
+and does not enable lifecycle
 controls, restore, recovery, RBAC actuators, credentials, venue access,
 database operations, deployment, release or cutover.
 
@@ -31,6 +33,19 @@ database operations, deployment, release or cutover.
   separate RED artifact is claimed.
 - Focused GREEN: the five PF1.3 test files pass `8 passed` after the
   specification was added. No runtime or external state was contacted.
+- Broader non-live regression passed `77`; the full source-lock suite passed
+  `156`; JSON, Ruff, formatting, conflict, secret-shaped, workflow-selection,
+  YAML and diff checks passed.
+- Exact-head push run `48490691371` and PR run `48490697635` both matched
+  `4b38ca2f89248364b186a625144a1d297a98ddb7` and completed successfully across
+  classification, fixture-contract, lint/Compose, migration and
+  accounting-release jobs.
+- The separate PF1.1 push run `48433893354`
+  (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/48433893354`)
+  failed only during Playwright OS/font package installation on a changed
+  Ubuntu runner image; the complete PR workflow for the same SHA passed. The
+  runner-only incident is retained transparently and CI was not changed to
+  conceal it.
 
 ## [Unreleased] — NT V4 PF1.2 static execution-authority contract (2026-12-10)
 
@@ -69,9 +84,10 @@ or cutover.
 - Documentation/lock-only receipt closeout is pushed at
   `8462488d4b6cc37ca0a0b51841bcca22f35ddf70`; its exact-head PR run
   `48474791999` and push run `48474785874` are retained as receipt evidence.
-  PF1.3 is now the approved implementation-candidate with semantic assertions
-  for all 42 cases; independent review approved the current moving bytes, while
-  final byte freeze, commit/push and exact-head-SHA CI remain pending.
+  PF1.3 is now implemented-verified at
+  `4b38ca2f89248364b186a625144a1d297a98ddb7`; its exact-head push run
+  `48490691371` and PR run `48490697635` are green across all five required
+  jobs.
 
 ---
 
