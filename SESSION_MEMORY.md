@@ -2,10 +2,10 @@
 
 ## Handoff status
 
-- Timestamp: `2026-12-10T08:40:45+04:00` (`Asia/Dubai`; PF1.2 accepted and coordinator closeout in progress).
-- Active task: `V4-PF1.2` static execution-authority contract and offline adversarial fixture. PF1.1's static design contract is implemented-verified at `ea530bd3db4223d2374f287180ce8b9823a800cf`; exact-head-SHA run `48422330849` completed `success` across all five required jobs. PF1.2 implementation commit `1ad574244c85fd0a574d32e5f625b99ed17608c6` is pushed; exact-head-SHA PR run `48466398700` and independent push run `48466392358` both completed `success` across all five required jobs. Focused GREEN is `8 passed`; the broader non-live governance/document/source-lock regression is `229 passed`; final adversarial review approved the corrected CAS/identity evidence. No credential, database, lease, runtime, exchange, deployment or cutover effect is implemented.
+- Timestamp: `2026-12-10T09:03:25+04:00` (`Asia/Dubai`; PF1.2 implementation accepted, receipt CI pending, PF1.3 scope discovery complete).
+- Active task: `V4-PF1.2` receipt closeout and read-only `V4-PF1.3` scope audit. PF1.1's static design contract is implemented-verified at `ea530bd3db4223d2374f287180ce8b9823a800cf`; exact-head-SHA run `48422330849` completed `success` across all five required jobs. PF1.2 implementation commit `1ad574244c85fd0a574d32e5f625b99ed17608c6` is accepted; exact-head-SHA PR run `48466398700` and independent push run `48466392358` completed `success` across all five required jobs. Focused GREEN is `8 passed`; the broader non-live governance/document/source-lock regression is `229 passed`; final adversarial review approved the corrected CAS/identity evidence. Receipt closeout `8462488d4b6cc37ca0a0b51841bcca22f35ddf70` is pushed with exact-head PR run `48474791999` and push run `48474785874` still in progress. No credential, database, lease, runtime, exchange, deployment or cutover effect is implemented.
 - Worktree: `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`.
-- Branch/HEAD: `codex/nt-v4-m2b1-validation@1ad574244c85fd0a574d32e5f625b99ed17608c6`; local/remote implementation commit match, `origin/main...HEAD=0/32`, `origin/maintenance/v3...HEAD=11/32`. Coordinator closeout paths are moving; PF1.2 task paths are unchanged after the accepted implementation commit.
+- Branch/HEAD: `codex/nt-v4-m2b1-validation@8462488d4b6cc37ca0a0b51841bcca22f35ddf70`; local/remote receipt commit match, `origin/main...HEAD=0/33`, `origin/maintenance/v3...HEAD=11/33`. The worktree is clean apart from preserved ignored cache/runtime artifacts.
 - Accepted PF0 implementation baseline: `codex/nt-v4-m2b1-validation@c76b8ee9931450574050b82043e22896a9a0a8de`; documentation/lock-only closeout `c6a58ac6bd37fa18e917a733fcfc81b4bb2a5f5e` is exact-SHA green in run `48300157162`. Accepted PF1.1 implementation baseline: `ea530bd3db4223d2374f287180ce8b9823a800cf`, exact-SHA green in run `48422330849`.
 - Remote main at acceptance: `31176d2b5eba2296f90227227a68d0dce847a92f`; `c76b8ee` is 26 commits ahead. `origin/maintenance/v3@e16afce` and `c76b8ee` diverge `11/26`.
 - PF1.2 may change exactly its three task-owned paths, the approved `.github/workflows/ci.yml`, `config/v4/fleet.lock.yaml`, `README.md`, and the five common coordinator closeout files. No broad staging, cleanup, rebase, amend, force-push or PR merge is permitted.
@@ -24,6 +24,7 @@
 - The latest PF1.1 scope approval adds exactly `.github/workflows/ci.yml` and `config/v4/fleet.lock.yaml` so the new static contract test is conditionally selected in existing non-live CI and the approved files are hash-bound. It does not authorize DDL, database or Docker access, a populated fixture, migration execution, runtime/release behavior or another path.
 - The final PF1.1 closeout approval adds exactly `README.md` solely to link `2026-12-08-v4-pf1-schema-identity-contract.md` and satisfy the committed-document gate. It authorizes no other README, schema, runtime or path change.
 - The PF1.2 scope approval adds exactly `.github/workflows/ci.yml`, `config/v4/fleet.lock.yaml` and `README.md`: CI selection for the effect-free test, source-lock hashes for approved PF1.2/coordinator bytes, and one canonical README link. It authorizes no credential, lease, database, runtime, exchange, deployment, release or cutover action.
+- PF1.3 read-only discovery proved that its six new contract/test files require an exact amendment adding only `.github/workflows/ci.yml` for non-live test selection, `config/v4/fleet.lock.yaml` for their hashes and coordinator closeout hashes, and `README.md` for one canonical specification link. This amendment is requested but not approved; no PF1.3 implementation bytes exist.
 
 ## Implemented versus proposed
 
@@ -93,18 +94,19 @@ Dependency order:
 2. `V4-PF0.3` — implemented-verified at `8b70e0f`; no Task 13 or pilot occurred.
 3. `V4-PF0.4` — implemented-verified at `c76b8ee`; test-only platform synthetic native order actor independent of S11.
 4. `V4-PF1.1` — implemented-verified at `ea530bd3` / run `48422330849`; no DDL/database/rehearsal.
-5. `V4-PF1.2` — implemented-verified at `1ad574244c85fd0a574d32e5f625b99ed17608c6` / exact-head-SHA PR run `48466398700`; no credentials/runtime.
-6. `V4-PF1.3` — approved next task: design lifecycle/remove, restore, durable recovery, RBAC/actuator and health/alert contracts/negative fixtures; no endpoint/control enablement.
+5. `V4-PF1.2` — implementation verified at `1ad574244c85fd0a574d32e5f625b99ed17608c6` / exact-head-SHA PR run `48466398700`; receipt closeout `8462488d4b6cc37ca0a0b51841bcca22f35ddf70` is awaiting runs `48474791999` and `48474785874`; no credentials/runtime.
+6. `V4-PF1.3` — approved next task; read-only discovery complete, implementation awaits the exact three-path amendment; no endpoint/control enablement.
 
 The exhaustive editable-path list is section 20.6 of the canonical plan. New paths or actions require an approval amendment. Explicit exclusions include GitHub-setting mutation, merge, image build/pull/push, Compose `up`, DB migration/restore, secrets/credentials, exchange/demo/paper/live access, production mutation, mutating NUI controls, Task 13/pilot, M2B.2, PF2+, SC1 and CO1.
 
 ## Exact continuation
 
-1. Freeze the PF1.2 acceptance closeout documentation/lock bytes, rerun final local gates and commit/push the receipt-only coordinator update.
-2. Begin read-only discovery for approved `V4-PF1.3`, prove any CI/fleet-lock/README scope need, then TDD its exact owned contract/test paths.
+1. Accept receipt runs `48474791999` and `48474785874` only if both exact full-SHA runs complete successfully with all five required jobs green; preserve any runner-only incident.
+2. Obtain approval for exactly `.github/workflows/ci.yml`, `config/v4/fleet.lock.yaml` and `README.md` as the PF1.3 scope amendment; then TDD and review the six approved PF1.3 contract/test paths plus those three additions.
 3. Accept PF1.3 only if its exact pushed full SHA has all five required CI jobs green; then mark `G-CONTRACT` satisfied.
 4. Present the smallest exact PF2 application-code batch for a new approval. Stop before `PF2+`, external qualification, strategy migration, release, deployment, runtime, credentials, exchange or cutover actions.
 
 ## Actions not performed
 
 - PF0.2/PF0.3/PF0.4, the PF0 closeout and PF1.1 are pushed and exact-SHA green. PF1.1 changed only the five approved task paths (including the one-link README amendment) plus five coordinator closeout files; it ran static tests and read-only source inspection only. No DDL, Alembic/database command, application/runtime behavior change, GitHub-setting mutation, package/image publication, Docker startup/teardown, secret read, exchange call, browser flow, deployment, production action, merge/tag/release or cleanup of user artifacts was performed.
+- PF1.2 remains static/design-only; the receipt closeout CI is pending. PF1.3 has had read-only discovery only; no contract/test file, workflow, fleet-lock, README, runtime, database, credential, exchange, deployment, release or cutover change was performed.

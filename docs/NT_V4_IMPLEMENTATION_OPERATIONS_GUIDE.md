@@ -1,6 +1,6 @@
 # NT V4 — Implementation and Operations Guide
 
-**Status:** controlled workflow; PF0, PF1.1 and PF1.2 static design contracts are implemented-verified and PF1.3 is the approved next contract task; no schema adoption or runtime is implemented
+**Status:** controlled workflow; PF0, PF1.1 and PF1.2 static design contracts are implemented-verified, PF1.3 read-only discovery is complete and awaits an exact three-path scope amendment; no schema adoption or runtime is implemented
 **Canonical design:** `NT_V4_V3_MODERNISATION_PLAN.md` in this planning workspace  
 **Implementation authority:** only the exact first-batch tasks, files and non-live checks approved in canonical-plan section 20.6
 
@@ -196,6 +196,14 @@ head-SHA PR run `48466398700` completed `success` across all five required jobs.
 No credential, database, lease, runtime, exchange, deployment or cutover action
 has occurred. The independent push run `48466392358` for the same SHA also
 completed `success` across all five required jobs.
+
+The documentation/lock-only receipt closeout is pushed at
+`8462488d4b6cc37ca0a0b51841bcca22f35ddf70`. Its exact-head PR run
+`48474791999` and push run `48474785874` remain in progress; classification,
+lint and migration are green on both while fixture/accounting jobs remain
+active. PF1.3 discovery proved that implementation additionally needs an exact
+amendment for `.github/workflows/ci.yml`, `config/v4/fleet.lock.yaml` and
+`README.md`; no PF1.3 bytes have been created.
 
 Never edit journal/source facts. Corrections are append-only compensating/reclassification events with source lineage, requester, reason and methodology version. A reset closes/creates an epoch under a reviewed workflow; it does not delete history.
 

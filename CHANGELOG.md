@@ -39,6 +39,12 @@ or cutover.
   credential-shaped scans passed. Independent final review approved the corrected
   bytes. Same-SHA PR run `48466398700` and push run `48466392358` both completed
   `success` across all five required jobs.
+- Documentation/lock-only receipt closeout is pushed at
+  `8462488d4b6cc37ca0a0b51841bcca22f35ddf70`; exact-head PR run `48474791999`
+  and push run `48474785874` remain in progress. PF1.3 read-only discovery
+  proved that `.github/workflows/ci.yml`, `config/v4/fleet.lock.yaml` and
+  `README.md` require an exact scope amendment; no PF1.3 implementation bytes
+  have been created.
 
 ---
 
