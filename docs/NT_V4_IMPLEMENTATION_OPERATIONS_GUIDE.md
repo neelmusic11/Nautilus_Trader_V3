@@ -1,6 +1,6 @@
 # NT V4 — Implementation and Operations Guide
 
-**Status:** controlled workflow; PF0, PF1.1 and PF1.2 static design contracts are implemented or in bounded verification; no schema adoption or runtime is implemented
+**Status:** controlled workflow; PF0, PF1.1 and PF1.2 static design contracts are implemented-verified and PF1.3 is the approved next contract task; no schema adoption or runtime is implemented
 **Canonical design:** `NT_V4_V3_MODERNISATION_PLAN.md` in this planning workspace  
 **Implementation authority:** only the exact first-batch tasks, files and non-live checks approved in canonical-plan section 20.6
 
@@ -189,8 +189,13 @@ credential rotation drift, incomplete reconciliation, open protection and an
 unqualified fallback all deny entries and leave the scope stopped or
 `REDUCING` according to the contract. Cutover is ordered and fallback
 preserves venue/journal deltas; V3 and V4 never share execution authority.
-PF1.2 is design-only: no credential, database, lease, runtime, exchange,
-deployment or cutover action has occurred.
+PF1.2 is implemented-verified as a static/design-only contract at
+`1ad574244c85fd0a574d32e5f625b99ed17608c6`; focused tests pass `8/8`, the
+scoped governance/document/source-lock regression passes `229/229`, and exact
+head-SHA PR run `48466398700` completed `success` across all five required jobs.
+No credential, database, lease, runtime, exchange, deployment or cutover action
+has occurred. The independent push run `48466392358` for the same SHA also
+completed `success` across all five required jobs.
 
 Never edit journal/source facts. Corrections are append-only compensating/reclassification events with source lineage, requester, reason and methodology version. A reset closes/creates an epoch under a reviewed workflow; it does not delete history.
 

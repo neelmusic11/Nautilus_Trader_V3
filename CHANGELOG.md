@@ -7,10 +7,11 @@ Dates: UTC
 
 ## [Unreleased] — NT V4 PF1.2 static execution-authority contract (2026-12-10)
 
-**Status:** approved implementation candidate with bounded review corrections
-pending final receipt commit/push and exact-head-SHA CI. This is a static/design-only
-milestone; it does not create leases, contact credentials/databases/exchanges,
-start runtime, or authorize deployment, release or cutover.
+**Status:** implemented-verified at `1ad574244c85fd0a574d32e5f625b99ed17608c6`;
+exact-head-SHA PR run `48466398700` completed `success` across all five required
+jobs. This is a static/design-only milestone; it does not create leases, contact
+credentials/databases/exchanges, start runtime, or authorize deployment, release
+or cutover.
 
 ### Added
 
@@ -26,10 +27,18 @@ start runtime, or authorize deployment, release or cutover.
 - Independent review first approved the static boundary, then found and drove
   correction of expiry CAS coverage, field-by-field identity fixtures, Git
   object-ID semantics and duplicate case-count enforcement.
+- The corrected fixture now carries operation-linked expected-version/CAS
+  evidence for acquire, renew, revoke, expire and supersede, plus concrete
+  durable-versus-presented mismatch evidence for all 15 identity fields across
+  18 unique failure cases.
 
 ### Verified so far
 
-- Focused PF1.2 contract gate: `7 passed`.
+- Focused PF1.2 contract gate: `8 passed`; scoped governance/document/source-lock
+  regression: `229 passed`; JSON, Ruff, formatting, diff, conflict and
+  credential-shaped scans passed. Independent final review approved the corrected
+  bytes. Same-SHA PR run `48466398700` and push run `48466392358` both completed
+  `success` across all five required jobs.
 
 ---
 
