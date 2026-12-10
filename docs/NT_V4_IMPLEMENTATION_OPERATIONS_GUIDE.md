@@ -1,6 +1,6 @@
 # NT V4 — Implementation and Operations Guide
 
-**Status:** controlled workflow; PF0, PF1.1, PF1.2 and PF1.3 static design contracts are implemented-verified, with PF1.3 accepted at `4b38ca2f89248364b186a625144a1d297a98ddb7` and exact-head push run `48490691371` plus PR run `48490697635` green across all five required jobs; no schema adoption or runtime is implemented
+**Status:** controlled workflow; PF0, PF1.1, PF1.2 and PF1.3 static design contracts are implemented-verified. PF1.3 implementation is accepted at `4b38ca2f89248364b186a625144a1d297a98ddb7`, and coordinator receipt `80f3d4641ba237a0af4000d1b1802fe73a90d722` has exact-head push run `48502290036` plus PR run `48502298297` green across all five required jobs; no schema adoption or runtime is implemented
 **Canonical design:** `NT_V4_V3_MODERNISATION_PLAN.md` in this planning workspace  
 **Implementation authority:** only the exact first-batch tasks, files and non-live checks approved in canonical-plan section 20.6
 
@@ -207,6 +207,9 @@ user approved those three paths. PF1.3 is implemented-verified at
 broader non-live regression passes `77`, source-lock passes `156`, and the
 independent adversarial review approved the frozen bytes. Exact-head push run
 `48490691371` and PR run `48490697635` completed `success` across all five
+required jobs. The coordinator receipt commit
+`80f3d4641ba237a0af4000d1b1802fe73a90d722` also has exact-head push run
+`48502290036` and PR run `48502298297` completed `success` across all five
 required jobs. The contract remains static design evidence only: it enables no
 runtime, endpoint, database, credential, exchange, deployment or cutover
 effect.

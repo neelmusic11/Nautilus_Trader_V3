@@ -7,11 +7,12 @@ Dates: UTC
 
 ## [Unreleased] — NT V4 PF1.3 static operational-control contract (2026-12-10)
 
-**Status:** implemented-verified at `4b38ca2f89248364b186a625144a1d297a98ddb7`;
+**Status:** implemented-verified at implementation `4b38ca2f89248364b186a625144a1d297a98ddb7` and coordinator receipt `80f3d4641ba237a0af4000d1b1802fe73a90d722`;
 focused static tests pass `8/8`, broader non-live regression passes `77`,
 source-lock passes `156`, and independent adversarial review approves the
-frozen bytes. Exact-head push run `48490691371` and PR run `48490697635`
-completed `success` across all five required jobs. This milestone is design-only
+frozen bytes. Implementation exact-head push run `48490691371` and PR run
+`48490697635`, followed by receipt exact-head push run `48502290036` and PR run
+`48502298297`, completed `success` across all five required jobs. This milestone is design-only
 and does not enable lifecycle
 controls, restore, recovery, RBAC actuators, credentials, venue access,
 database operations, deployment, release or cutover.
