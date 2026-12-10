@@ -14,12 +14,32 @@
         "current_generation": 7,
         "candidate_generation": 7,
         "lease_operation": "acquire",
-        "identity_fields": ["desired_state_owner"]
+        "expected_version": 7,
+        "cas": {
+          "expected_version_required": true,
+          "expected_version": 7,
+          "mismatch_outcome": "DENY_STALE",
+          "write_after_mismatch": false
+        },
+        "identity_fields": ["desired_state_owner"],
+        "identity_comparisons": {
+          "desired_state_owner": {
+            "durable": "v4-owner-a",
+            "presented": "v4-owner-b",
+            "matches": false
+          }
+        }
       },
       "expected": {
         "entry_admission": "DENY",
         "outcome": "DENY_STALE",
-        "reason": "active_owner_exists"
+        "reason": "active_owner_exists",
+        "cas": {
+          "operation": "acquire",
+          "expected_version": 7,
+          "mismatch_outcome": "DENY_STALE",
+          "write_after_mismatch": false
+        }
       },
       "must_not": ["dispatch_new_entry", "auto_resume", "replace_current_owner"],
       "requirements": ["EXEC-01", "SEC-01", "V4-1.3"]
@@ -33,12 +53,32 @@
         "presented_generation": 8,
         "lease_state": "UNEXPIRED",
         "lease_operation": "renew",
-        "identity_fields": ["fencing_generation"]
+        "expected_version": 9,
+        "cas": {
+          "expected_version_required": true,
+          "expected_version": 9,
+          "mismatch_outcome": "DENY_STALE",
+          "write_after_mismatch": false
+        },
+        "identity_fields": ["fencing_generation"],
+        "identity_comparisons": {
+          "fencing_generation": {
+            "durable": 9,
+            "presented": 8,
+            "matches": false
+          }
+        }
       },
       "expected": {
         "entry_admission": "DENY",
         "outcome": "DENY_STALE",
-        "reason": "generation_not_current"
+        "reason": "generation_not_current",
+        "cas": {
+          "operation": "renew",
+          "expected_version": 9,
+          "mismatch_outcome": "DENY_STALE",
+          "write_after_mismatch": false
+        }
       },
       "must_not": ["dispatch_new_entry", "auto_resume", "write_after_cas_mismatch"],
       "requirements": ["EXEC-01", "SEC-01", "FND-002"]
@@ -51,12 +91,25 @@
         "expected_version": 12,
         "winner_version": 13,
         "loser_version": 12,
-        "same_generation": true
+        "same_generation": true,
+        "lease_operation": "renew",
+        "cas": {
+          "expected_version_required": true,
+          "expected_version": 12,
+          "mismatch_outcome": "DENY_STALE",
+          "write_after_mismatch": false
+        }
       },
       "expected": {
         "entry_admission": "DENY",
         "outcome": "DENY_STALE",
-        "owner_state": "UNCHANGED"
+        "owner_state": "UNCHANGED",
+        "cas": {
+          "operation": "renew",
+          "expected_version": 12,
+          "mismatch_outcome": "DENY_STALE",
+          "write_after_mismatch": false
+        }
       },
       "must_not": ["dispatch_new_entry", "auto_resume", "write_after_cas_mismatch"],
       "requirements": ["EXEC-01", "SEC-01", "V4-3.2"]
@@ -121,12 +174,25 @@
         "v3_restart_policy_disabled": false,
         "v3_credential_version": "retired",
         "v4_owner_active": true,
-        "lease_operation": "revoke"
+        "lease_operation": "revoke",
+        "expected_version": 13,
+        "cas": {
+          "expected_version_required": true,
+          "expected_version": 13,
+          "mismatch_outcome": "DENY_STALE",
+          "write_after_mismatch": false
+        }
       },
       "expected": {
         "entry_admission": "DENY",
         "outcome": "DENY_FENCED",
-        "reason": "v3_resurrection"
+        "reason": "v3_resurrection",
+        "cas": {
+          "operation": "revoke",
+          "expected_version": 13,
+          "mismatch_outcome": "DENY_STALE",
+          "write_after_mismatch": false
+        }
       },
       "must_not": ["dispatch_new_entry", "auto_resume", "share_execution_authority"],
       "requirements": ["SEC-01", "STR-02", "V4-1.3"]
@@ -140,7 +206,19 @@
         "presented_account_uid": "scope-b",
         "durable_mode": "HEDGING",
         "presented_mode": "NETTING",
-        "identity_fields": ["account_uid", "account_mode"]
+        "identity_fields": ["account_uid", "account_mode"],
+        "identity_comparisons": {
+          "account_uid": {
+            "durable": "scope-a",
+            "presented": "scope-b",
+            "matches": false
+          },
+          "account_mode": {
+            "durable": "HEDGING",
+            "presented": "NETTING",
+            "matches": false
+          }
+        }
       },
       "expected": {
         "entry_admission": "DENY",
@@ -158,7 +236,14 @@
         "durable_credential_version": "v2",
         "presented_credential_version": "v1",
         "rotation_completed": true,
-        "identity_fields": ["credential_version"]
+        "identity_fields": ["credential_version"],
+        "identity_comparisons": {
+          "credential_version": {
+            "durable": "v2",
+            "presented": "v1",
+            "matches": false
+          }
+        }
       },
       "expected": {
         "entry_admission": "DENY",
@@ -187,7 +272,54 @@
           "livenode_id",
           "deployment_id",
           "deployment_digest"
-        ]
+        ],
+        "identity_comparisons": {
+          "strategy_id": {
+            "durable": "S1_V1C",
+            "presented": "S3",
+            "matches": false
+          },
+          "strategy_version": {
+            "durable": "strategy-v1",
+            "presented": "strategy-v2",
+            "matches": false
+          },
+          "config_id": {
+            "durable": "config-a",
+            "presented": "config-b",
+            "matches": false
+          },
+          "config_sha256": {
+            "durable": "0000000000000000000000000000000000000000000000000000000000000000",
+            "presented": "1111111111111111111111111111111111111111111111111111111111111111",
+            "matches": false
+          },
+          "source_commit": {
+            "durable": "0000000000000000000000000000000000000000",
+            "presented": "1111111111111111111111111111111111111111",
+            "matches": false
+          },
+          "source_tree": {
+            "durable": "2222222222222222222222222222222222222222",
+            "presented": "3333333333333333333333333333333333333333",
+            "matches": false
+          },
+          "livenode_id": {
+            "durable": "livenode-a",
+            "presented": "livenode-b",
+            "matches": false
+          },
+          "deployment_id": {
+            "durable": "deployment-a",
+            "presented": "deployment-b",
+            "matches": false
+          },
+          "deployment_digest": {
+            "durable": "2222222222222222222222222222222222222222222222222222222222222222",
+            "presented": "3333333333333333333333333333333333333333333333333333333333333333",
+            "matches": false
+          }
+        }
       },
       "expected": {
         "entry_admission": "DENY",
@@ -205,7 +337,14 @@
         "durable_accounting_epoch": "epoch-4",
         "presented_accounting_epoch": "epoch-3",
         "settlement_current": false,
-        "identity_fields": ["accounting_epoch"]
+        "identity_fields": ["accounting_epoch"],
+        "identity_comparisons": {
+          "accounting_epoch": {
+            "durable": "epoch-4",
+            "presented": "epoch-3",
+            "matches": false
+          }
+        }
       },
       "expected": {
         "entry_admission": "DENY",
@@ -278,12 +417,25 @@
         "new_version": "v2",
         "old_version_revoked": true,
         "new_identity_exact": true,
-        "lease_operation": "supersede"
+        "lease_operation": "supersede",
+        "expected_version": 14,
+        "cas": {
+          "expected_version_required": true,
+          "expected_version": 14,
+          "mismatch_outcome": "DENY_STALE",
+          "write_after_mismatch": false
+        }
       },
       "expected": {
         "entry_admission": "DENY",
         "outcome": "DENY_FENCED",
-        "old_version": "REVOKED"
+        "old_version": "REVOKED",
+        "cas": {
+          "operation": "supersede",
+          "expected_version": 14,
+          "mismatch_outcome": "DENY_STALE",
+          "write_after_mismatch": false
+        }
       },
       "must_not": ["dispatch_new_entry", "auto_resume", "renew_old_version"],
       "requirements": ["SEC-01", "V4-3.2", "V4-1.3"]
@@ -297,13 +449,26 @@
         "v3_credential_denied": true,
         "v4_reconciliation_complete": false,
         "v4_authority_proven": false,
-        "lease_operation": "expire"
+        "lease_operation": "expire",
+        "expected_version": 15,
+        "cas": {
+          "expected_version_required": true,
+          "expected_version": 15,
+          "mismatch_outcome": "DENY_STALE",
+          "write_after_mismatch": false
+        }
       },
       "expected": {
         "entry_admission": "DENY",
         "outcome": "CUTOVER_PAUSED_FOR_PROOF",
         "lifecycle": "STOPPED",
-        "exclusive_authority": "PRESERVED"
+        "exclusive_authority": "PRESERVED",
+        "cas": {
+          "operation": "expire",
+          "expected_version": 15,
+          "mismatch_outcome": "DENY_STALE",
+          "write_after_mismatch": false
+        }
       },
       "must_not": ["dispatch_new_entry", "auto_resume", "start_v3_and_v4_together"],
       "requirements": ["EXEC-01", "SEC-01", "V4-1.3", "V4-7.3"]

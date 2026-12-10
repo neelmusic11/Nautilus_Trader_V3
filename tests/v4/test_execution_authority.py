@@ -312,6 +312,12 @@ def test_adversarial_fixture_covers_required_failure_modes() -> None:
         "entry_admission": "DENY",
         "outcome": "DENY_STALE",
         "owner_state": "UNCHANGED",
+        "cas": {
+            "operation": "renew",
+            "expected_version": 12,
+            "mismatch_outcome": "DENY_STALE",
+            "write_after_mismatch": False,
+        },
     }
     assert by_id["crash_before_persistence_no_dispatch"]["expected"]["outcome"] == (
         "NO_DISPATCH"
@@ -338,17 +344,50 @@ def test_adversarial_fixture_covers_required_failure_modes() -> None:
 
 def test_fixture_covers_lease_operations_and_identity_fields() -> None:
     cases = _cases()
-    lease_operations = {
-        case["input"].get("lease_operation")
-        for case in cases
-        if case["input"].get("lease_operation") is not None
-    }
-    assert lease_operations == {"acquire", "renew", "revoke", "expire", "supersede"}
+    cas_evidence_by_operation: dict[str, dict[str, Any]] = {}
+    identity_evidence: dict[str, dict[str, Any]] = {}
 
-    identity_fields = {
-        field for case in cases for field in case["input"].get("identity_fields", [])
+    for case in cases:
+        input_data = case["input"]
+        declared_identity_fields = set(input_data.get("identity_fields", []))
+        comparisons = input_data.get("identity_comparisons", {})
+        assert set(comparisons) == declared_identity_fields
+        for field, comparison in comparisons.items():
+            assert field in IDENTITY_FIELDS
+            assert set(comparison) == {"durable", "presented", "matches"}
+            assert comparison["matches"] is False
+            assert comparison["durable"] != comparison["presented"]
+            identity_evidence[field] = comparison
+
+        lease_operation = input_data.get("lease_operation")
+        if lease_operation is None:
+            continue
+
+        assert lease_operation in {"acquire", "renew", "revoke", "expire", "supersede"}
+        assert isinstance(input_data.get("expected_version"), int)
+        cas = input_data.get("cas")
+        assert cas == {
+            "expected_version_required": True,
+            "expected_version": input_data["expected_version"],
+            "mismatch_outcome": "DENY_STALE",
+            "write_after_mismatch": False,
+        }
+        assert case["expected"]["cas"] == {
+            "operation": lease_operation,
+            "expected_version": input_data["expected_version"],
+            "mismatch_outcome": "DENY_STALE",
+            "write_after_mismatch": False,
+        }
+        cas_evidence_by_operation[lease_operation] = cas
+
+    assert set(cas_evidence_by_operation) == {
+        "acquire",
+        "renew",
+        "revoke",
+        "expire",
+        "supersede",
     }
-    assert identity_fields == set(IDENTITY_FIELDS)
+    assert set(identity_evidence) == set(IDENTITY_FIELDS)
 
 
 def test_contract_test_has_no_runtime_or_external_effect_imports() -> None:

@@ -281,7 +281,7 @@ sources:
       - path: README.md
         sha256: 03ddfe133bebea444af1cc6757c7ff0d72c975a0b5d28c4fb196a73209d842be
       - path: SESSION_MEMORY.md
-        sha256: 945654533f0c27b089c2a4441affec71a40592b0671e37b88f73ec893110ff79
+        sha256: 4b47451603a180b6c955693b46c0b032a97d4156abc74ae47e54645da5cc59bd
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -437,7 +437,7 @@ sources:
       - path: tests/ui/manager_db_fixture_server.py
         sha256: 1049fd5323a8c08ccb12b12322707eb847f84e6e3d86aff99797c0ed63f8db45
       - path: tests/v4/fixtures/execution_authority_cases.json
-        sha256: 658396720290bbd5e5fb64a1eb04cca106bf3be2b34eab751e54ec6e97c52ec7
+        sha256: 4907840a9784a3f435a06d94835b2a383ed031210c8bcb9ccca95a0320146cad
       - path: tests/v4/m2b/fixtures/binance/BTCUSDT-5m-2025-01-01.zip.CHECKSUM
         sha256: 896472166febb2292ac72ff163d37dd81b8abde62b1cfeec81992cabbddd91df
       - path: tests/v4/m2b/fixtures/binance/BTCUSDT-5m-2025-01-01.zip.b64
@@ -535,7 +535,7 @@ sources:
       - path: tests/v4/test_compose_safety.py
         sha256: 257e465586030b69b97ddecc12e73b3e2da6ac5179043dbff0f5afa5527862f2
       - path: tests/v4/test_execution_authority.py
-        sha256: cc3dfce89f3c833cb619a440ca398de7f0a9ae8138ea432ba74f6e545019e755
+        sha256: e4c240565e229097cb19292bdbc1b792be9dfbb7d09a17dbd8fc82b0d9e9f526
       - path: tests/v4/test_github_governance.py
         sha256: a46e0a39e678dd48eb5b7258d6ab21a9637145c47b3432b896a81a5e2e46cabc
       - path: tests/v4/test_nautilus_patch_audit.py
