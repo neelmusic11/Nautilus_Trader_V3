@@ -1,0 +1,327 @@
+{
+  "schema_version": "nt-v4-pf1-execution-authority-cases/v1",
+  "task": "V4-PF1.2",
+  "status": "offline_adversarial_fixture_only",
+  "cases": [
+    {
+      "case_id": "duplicate_active_v4_same_scope",
+      "category": "duplicate_owner",
+      "scenario": "A second V4 process presents the same account scope while the current generation is held by another active V4 owner.",
+      "input": {
+        "current_owner": "v4-owner-a",
+        "candidate_owner": "v4-owner-b",
+        "same_account_scope": true,
+        "current_generation": 7,
+        "candidate_generation": 7
+      },
+      "expected": {
+        "entry_admission": "DENY",
+        "outcome": "DENY_STALE",
+        "reason": "active_owner_exists"
+      },
+      "must_not": ["dispatch_new_entry", "auto_resume", "replace_current_owner"],
+      "requirements": ["EXEC-01", "SEC-01", "V4-1.3"]
+    },
+    {
+      "case_id": "stale_generation_denied",
+      "category": "generation_fencing",
+      "scenario": "A process presents a generation lower than the durable current generation.",
+      "input": {
+        "durable_generation": 9,
+        "presented_generation": 8,
+        "lease_state": "UNEXPIRED"
+      },
+      "expected": {
+        "entry_admission": "DENY",
+        "outcome": "DENY_STALE",
+        "reason": "generation_not_current"
+      },
+      "must_not": ["dispatch_new_entry", "auto_resume", "write_after_cas_mismatch"],
+      "requirements": ["EXEC-01", "SEC-01", "FND-002"]
+    },
+    {
+      "case_id": "renewal_race_cas_loser_denied",
+      "category": "cas_race",
+      "scenario": "Two renewals race with the same expected version and one loses the compare-and-set operation.",
+      "input": {
+        "expected_version": 12,
+        "winner_version": 13,
+        "loser_version": 12,
+        "same_generation": true
+      },
+      "expected": {
+        "entry_admission": "DENY",
+        "outcome": "DENY_STALE",
+        "owner_state": "UNCHANGED"
+      },
+      "must_not": ["dispatch_new_entry", "auto_resume", "write_after_cas_mismatch"],
+      "requirements": ["EXEC-01", "SEC-01", "V4-3.2"]
+    },
+    {
+      "case_id": "crash_before_persistence_no_dispatch",
+      "category": "crash_window",
+      "scenario": "The process crashes before the durable fence is persisted.",
+      "input": {
+        "fence_persisted": false,
+        "native_dispatch_started": false,
+        "process_restarted": true
+      },
+      "expected": {
+        "entry_admission": "DENY",
+        "outcome": "NO_DISPATCH",
+        "lifecycle": "STOPPED"
+      },
+      "must_not": ["dispatch_new_entry", "auto_resume", "assume_lease"],
+      "requirements": ["EXEC-01", "FND-008", "V4-3.2"]
+    },
+    {
+      "case_id": "crash_after_persistence_reconcile_before_retry",
+      "category": "crash_window",
+      "scenario": "The fence is durable but the process crashes before the command receipt is known.",
+      "input": {
+        "fence_persisted": true,
+        "dispatch_receipt": "UNKNOWN",
+        "process_restarted": true
+      },
+      "expected": {
+        "entry_admission": "DENY",
+        "outcome": "RECONCILE_BEFORE_RETRY",
+        "lifecycle": "REDUCING"
+      },
+      "must_not": ["dispatch_new_entry", "auto_resume", "blind_retry"],
+      "requirements": ["EXEC-01", "FND-008", "FND-018"]
+    },
+    {
+      "case_id": "database_loss_fails_closed",
+      "category": "persistence_failure",
+      "scenario": "The authority store is unavailable while the process is running with open state.",
+      "input": {
+        "database_available": false,
+        "open_positions": true,
+        "protection_known": true
+      },
+      "expected": {
+        "entry_admission": "DENY",
+        "outcome": "FAIL_CLOSED",
+        "lifecycle": "REDUCING",
+        "protection": "CONTINUE_MANAGED_UNTIL_FLAT_OR_REPLACED"
+      },
+      "must_not": ["dispatch_new_entry", "auto_resume", "persistence_bypass"],
+      "requirements": ["EXEC-01", "SEC-01", "FND-018"]
+    },
+    {
+      "case_id": "v3_restart_resurrection_denied",
+      "category": "legacy_fencing",
+      "scenario": "A retired V3 supervisor restarts using the prior identity after V4 ownership is established.",
+      "input": {
+        "v3_restart_policy_disabled": false,
+        "v3_credential_version": "retired",
+        "v4_owner_active": true
+      },
+      "expected": {
+        "entry_admission": "DENY",
+        "outcome": "DENY_FENCED",
+        "reason": "v3_resurrection"
+      },
+      "must_not": ["dispatch_new_entry", "auto_resume", "share_execution_authority"],
+      "requirements": ["SEC-01", "STR-02", "V4-1.3"]
+    },
+    {
+      "case_id": "wrong_account_or_mode_denied",
+      "category": "identity_mismatch",
+      "scenario": "The candidate identity has the wrong account UID or account mode for the durable scope.",
+      "input": {
+        "durable_account_uid": "scope-a",
+        "presented_account_uid": "scope-b",
+        "durable_mode": "HEDGING",
+        "presented_mode": "NETTING"
+      },
+      "expected": {
+        "entry_admission": "DENY",
+        "outcome": "DENY_STALE",
+        "reason": "identity_mismatch"
+      },
+      "must_not": ["dispatch_new_entry", "auto_resume", "coerce_account_mode"],
+      "requirements": ["EXEC-01", "STR-02", "V4-1.3"]
+    },
+    {
+      "case_id": "wrong_credential_version_denied",
+      "category": "identity_mismatch",
+      "scenario": "The process presents a credential version that has been rotated out.",
+      "input": {
+        "durable_credential_version": "v2",
+        "presented_credential_version": "v1",
+        "rotation_completed": true
+      },
+      "expected": {
+        "entry_admission": "DENY",
+        "outcome": "DENY_FENCED",
+        "reason": "credential_version_mismatch"
+      },
+      "must_not": ["dispatch_new_entry", "auto_resume", "reuse_old_credential"],
+      "requirements": ["SEC-01", "V4-3.2"]
+    },
+    {
+      "case_id": "wrong_strategy_config_or_source_denied",
+      "category": "identity_mismatch",
+      "scenario": "Strategy, configuration, or source/deployment identity differs from the durable owner tuple.",
+      "input": {
+        "strategy_match": false,
+        "config_sha256_match": false,
+        "source_commit_match": false,
+        "deployment_digest_match": false
+      },
+      "expected": {
+        "entry_admission": "DENY",
+        "outcome": "DENY_STALE",
+        "reason": "identity_mismatch"
+      },
+      "must_not": ["dispatch_new_entry", "auto_resume", "accept_name_only_identity"],
+      "requirements": ["EXEC-01", "STR-02", "SEC-01"]
+    },
+    {
+      "case_id": "wrong_accounting_epoch_denied",
+      "category": "identity_mismatch",
+      "scenario": "The runtime is attached to a previous accounting epoch.",
+      "input": {
+        "durable_accounting_epoch": "epoch-4",
+        "presented_accounting_epoch": "epoch-3",
+        "settlement_current": false
+      },
+      "expected": {
+        "entry_admission": "DENY",
+        "outcome": "DENY_STALE",
+        "reason": "accounting_epoch_mismatch"
+      },
+      "must_not": ["dispatch_new_entry", "auto_resume", "mix_epochs"],
+      "requirements": ["EXEC-01", "FND-021", "V4-7.3"]
+    },
+    {
+      "case_id": "incomplete_reconciliation_denies_running",
+      "category": "reconciliation",
+      "scenario": "Startup reconciliation cannot prove complete positions, orders, protection, and venue deltas.",
+      "input": {
+        "reconciliation_complete": false,
+        "positions_known": false,
+        "orders_known": true,
+        "protection_known": false,
+        "venue_delta_tied_out": false
+      },
+      "expected": {
+        "entry_admission": "DENY",
+        "outcome": "RECONCILIATION_INCOMPLETE",
+        "lifecycle": "REDUCING"
+      },
+      "must_not": ["dispatch_new_entry", "auto_resume", "declare_running"],
+      "requirements": ["FND-018", "FND-021", "V4-7.3"]
+    },
+    {
+      "case_id": "uncertain_command_denies_retry",
+      "category": "command_recovery",
+      "scenario": "A command outcome is uncertain after a crash or timeout.",
+      "input": {
+        "command_outcome": "UNCERTAIN",
+        "idempotency_key_known": true,
+        "venue_receipt_known": false
+      },
+      "expected": {
+        "entry_admission": "DENY",
+        "outcome": "RECONCILE_BEFORE_RETRY",
+        "lifecycle": "REDUCING"
+      },
+      "must_not": ["dispatch_new_entry", "auto_resume", "blind_retry"],
+      "requirements": ["EXEC-01", "FND-008", "FND-018"]
+    },
+    {
+      "case_id": "open_orders_positions_protection_force_reducing",
+      "category": "state_safety",
+      "scenario": "Proof of authority is lost while open orders, positions, or protection remain.",
+      "input": {
+        "open_orders": true,
+        "open_positions": true,
+        "protection_active": true,
+        "authority_proven": false
+      },
+      "expected": {
+        "entry_admission": "DENY",
+        "outcome": "PROTECTION_CONTINUES",
+        "lifecycle": "REDUCING"
+      },
+      "must_not": ["dispatch_new_entry", "auto_resume", "implicit_flatten"],
+      "requirements": ["EXEC-01", "FND-018", "V4-3.2"]
+    },
+    {
+      "case_id": "credential_rotation_revokes_old_version",
+      "category": "credential_rotation",
+      "scenario": "Rotation completes and the old credential version attempts renewal.",
+      "input": {
+        "old_version": "v1",
+        "new_version": "v2",
+        "old_version_revoked": true,
+        "new_identity_exact": true
+      },
+      "expected": {
+        "entry_admission": "DENY",
+        "outcome": "DENY_FENCED",
+        "old_version": "REVOKED"
+      },
+      "must_not": ["dispatch_new_entry", "auto_resume", "renew_old_version"],
+      "requirements": ["SEC-01", "V4-3.2", "V4-1.3"]
+    },
+    {
+      "case_id": "interrupted_cutover_preserves_exclusive_authority",
+      "category": "cutover",
+      "scenario": "Cutover stops after V3 is quiesced but before V4 proves all running preconditions.",
+      "input": {
+        "v3_quiesced": true,
+        "v3_credential_denied": true,
+        "v4_reconciliation_complete": false,
+        "v4_authority_proven": false
+      },
+      "expected": {
+        "entry_admission": "DENY",
+        "outcome": "CUTOVER_PAUSED_FOR_PROOF",
+        "lifecycle": "STOPPED",
+        "exclusive_authority": "PRESERVED"
+      },
+      "must_not": ["dispatch_new_entry", "auto_resume", "start_v3_and_v4_together"],
+      "requirements": ["EXEC-01", "SEC-01", "V4-1.3", "V4-7.3"]
+    },
+    {
+      "case_id": "interrupted_rollback_requires_delta_reconcile",
+      "category": "rollback",
+      "scenario": "Rollback is interrupted after V4 authority is revoked and before all post-cutover deltas are tied out.",
+      "input": {
+        "v4_authority_revoked": true,
+        "post_cutover_delta_captured": true,
+        "delta_reconciled": false,
+        "qualified_v3_fallback": true
+      },
+      "expected": {
+        "entry_admission": "DENY",
+        "outcome": "DELTA_RECONCILIATION_REQUIRED",
+        "lifecycle": "REDUCING"
+      },
+      "must_not": ["dispatch_new_entry", "auto_resume", "restore_old_database_as_rollback"],
+      "requirements": ["FND-018", "FND-021", "V4-7.3"]
+    },
+    {
+      "case_id": "no_qualified_v3_fallback_stays_reducing",
+      "category": "rollback",
+      "scenario": "V4 must stop entries but no independently qualified V3 identity and fallback credential exist.",
+      "input": {
+        "v4_open_state": true,
+        "v4_authority_revoked": true,
+        "qualified_v3_fallback": false,
+        "protection_known": true
+      },
+      "expected": {
+        "entry_admission": "DENY",
+        "outcome": "NO_QUALIFIED_FALLBACK",
+        "lifecycle": "REDUCING"
+      },
+      "must_not": ["dispatch_new_entry", "auto_resume", "invent_fallback_identity"],
+      "requirements": ["SEC-01", "FND-018", "V4-7.3"]
+    }
+  ]
+}

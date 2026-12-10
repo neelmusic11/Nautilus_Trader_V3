@@ -782,6 +782,7 @@ jobs:
           set -euo pipefail
           plan_traceability_test="tests/v4/test_plan_traceability.py"
           schema_adoption_test="tests/v4/test_schema_adoption_contract.py"
+          execution_authority_test="tests/v4/test_execution_authority.py"
           governance_contracts=(
             tests/v4/test_github_governance.py
             tests/v4/test_source_lock.py
@@ -791,6 +792,9 @@ jobs:
           fi
           if [[ -f "$schema_adoption_test" ]]; then
             governance_contracts+=("$schema_adoption_test")
+          fi
+          if [[ -f "$execution_authority_test" ]]; then
+            governance_contracts+=("$execution_authority_test")
           fi
           PYTHONDONTWRITEBYTECODE=1 python -m pytest -q \
             "${governance_contracts[@]}"

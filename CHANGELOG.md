@@ -5,6 +5,32 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 PF1.2 static execution-authority contract (2026-12-10)
+
+**Status:** approved implementation candidate pending scoped receipt commit/push
+and exact-head-SHA CI. This is a static/design-only
+milestone; it does not create leases, contact credentials/databases/exchanges,
+start runtime, or authorize deployment, release or cutover.
+
+### Added
+
+- Added the machine-readable PF1.2 account identity, exclusive scope,
+  monotonic generation/CAS, fail-closed fencing, restart-policy, credential
+  rotation, ordered cutover and delta-preserving fallback contract.
+- Added an offline adversarial fixture matrix for duplicate owners, stale and
+  racing generations, crash windows, database loss, V3 resurrection, identity
+  drift, reconciliation/uncertain-command safety, protection, rotation and
+  interrupted cutover/rollback.
+- Added the PF1.2 specification to the repository entry point and selected its
+  effect-free contract test in the existing non-live governance CI lane.
+- Independent adversarial review approved the static evidence after clarifying
+  PF4-deferred positive admission, expiry/CAS linearization, V3 pre-stop
+  fencing, unknown-evidence gates, schema attestation and restart latches.
+
+### Verified so far
+
+- Focused PF1.2 contract gate: `7 passed`.
+
 ---
 
 ## [Unreleased] — NT V4 PF1.1 static schema identity contract (2026-12-09)
