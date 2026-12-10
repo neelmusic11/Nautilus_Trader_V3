@@ -1,0 +1,219 @@
+"""PF2.1 tests for the strategy-neutral native NautilusTrader host seam."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+import importlib
+import inspect
+
+import pytest
+
+try:
+    native_host = importlib.import_module("ntv4.runtime.native_host")
+except ModuleNotFoundError:
+    native_host = None
+
+
+requires_native_host = pytest.mark.skipif(
+    native_host is None,
+    reason="PF2.1 native host seam is not implemented yet",
+)
+
+
+def _symbols():
+    assert native_host is not None
+    return native_host
+
+
+def test_native_host_module_exists() -> None:
+    assert native_host is not None, "PF2.1 native host seam is not implemented"
+
+
+def _identity():
+    return _symbols().NativeSourceIdentity(
+        strategy_id="S1_V1C",
+        strategy_version="1.0.0",
+        strategy_path="strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py",
+        strategy_import_path="VisionDonchianV1C_NT:VisionDonchianV1C_NTStrategy",
+        config_id="S1_V1C_CONFIG",
+        config_path="strategies/S1/S1_VisionDonchian_Binance/s1_vd_nt_config.yaml",
+        config_import_path="VisionDonchianV1C_NT:VisionDonchianV1C_NTConfig",
+        config_sha256="1" * 64,
+        source_commit="2" * 40,
+        source_tree="3" * 40,
+        source_sha256="4" * 64,
+    )
+
+
+def _config(
+    *,
+    mode=None,
+    account_mode=None,
+    account_type: str = "USDT_FUTURES",
+    enable_live: bool = False,
+    credential_ref: str | None = None,
+    native_risk_bypass: bool = False,
+    strategy_config: dict[str, object] | None = None,
+):
+    symbols = _symbols()
+    mode = symbols.HostMode.LIVE if mode is None else mode
+    account_mode = symbols.AccountMode.HEDGING if account_mode is None else account_mode
+    return symbols.NativeHostConfig(
+        identity=_identity(),
+        account_uid="binance-s1-v1c",
+        account_mode=account_mode,
+        account_type=account_type,
+        credential_version="binance-s1-v1c-2026-12-10",
+        livenode_id="NTV4-S1-V1C-001",
+        deployment_id="ntv4-s1-v1c-host",
+        deployment_digest="5" * 64,
+        accounting_epoch="2026-12-10T00:00:00Z",
+        desired_state_owner="ntv4-manager",
+        fencing_generation=1,
+        mode=mode,
+        instrument_ids=("BTCUSDT-PERP.BINANCE",),
+        strategy_config=strategy_config or {"strategy_id": "S1_V1C"},
+        credential_ref=credential_ref,
+        enable_live=enable_live,
+        native_risk_bypass=native_risk_bypass,
+    )
+
+
+@requires_native_host
+def test_native_host_binds_the_frozen_native_engine_and_source_identity() -> None:
+    config = _config()
+
+    assert config.native_risk_bypass is False
+    assert config.identity.strategy_path.endswith("VisionDonchianV1C_NT.py")
+    assert config.identity.config_path.endswith("s1_vd_nt_config.yaml")
+    assert config.identity.source_commit == "2" * 40
+    assert config.identity.source_tree == "3" * 40
+    assert config.identity.config_sha256 == "1" * 64
+    assert config.identity.source_sha256 == "4" * 64
+    assert _symbols().NATIVE_NAUTILUS_VERSION == "1.224.0"
+    assert (
+        _symbols().NATIVE_NAUTILUS_COMMIT == "076fe374f769ab65654aa5d472f8970ae47607eb"
+    )
+
+
+@requires_native_host
+def test_native_host_rejects_risk_bypass_and_identity_drift() -> None:
+    with pytest.raises(ValueError, match="native_risk_bypass"):
+        _config(native_risk_bypass=True)
+
+    with pytest.raises(ValueError, match="source_commit"):
+        replace(_identity(), source_commit="not-a-git-object-id")
+
+    drifted = replace(_identity(), config_sha256="f" * 64)
+    assert drifted != _identity()
+
+
+@requires_native_host
+def test_disabled_live_boot_is_credential_free_and_does_not_build_a_node() -> None:
+    receipt = _symbols().NativeHost(_config()).boot()
+
+    assert receipt.status == "DISABLED"
+    assert receipt.reason == "live_activation_disabled"
+    assert receipt.credentials_contacted is False
+    assert receipt.venue_io_started is False
+    assert receipt.native_risk_bypass is False
+
+    with pytest.raises(_symbols().NativeHostDisabled, match="disabled"):
+        _symbols().NativeHost(_config()).build_live_node()
+
+
+@requires_native_host
+def test_backtest_and_live_paths_are_explicitly_separate() -> None:
+    backtest = (
+        _symbols()
+        .NativeHost(
+            _config(
+                mode=_symbols().HostMode.BACKTEST,
+                account_mode=_symbols().AccountMode.NETTING,
+                account_type="SPOT",
+            )
+        )
+        .backtest_plan()
+    )
+
+    assert backtest.mode is _symbols().HostMode.BACKTEST
+    assert backtest.engine_path == "nautilus_trader.backtest.engine:BacktestEngine"
+    assert backtest.risk_engine_path == "nautilus_trader.risk.engine:RiskEngine"
+    assert backtest.native_risk_bypass is False
+    assert backtest.venue_io_started is False
+
+    with pytest.raises(ValueError, match="BACKTEST"):
+        _symbols().NativeHost(_config()).backtest_plan()
+
+
+@requires_native_host
+def test_enabled_live_config_uses_import_identity_and_account_mode() -> None:
+    config = _config(
+        enable_live=True,
+        credential_ref="secret://binance/s1-v1c/current",
+    )
+
+    node_config = _symbols().NativeHost(config).build_live_node_config()
+    strategy = node_config.strategies[0]
+
+    assert strategy.strategy_path == config.identity.strategy_import_path
+    assert strategy.config_path == config.identity.config_import_path
+    assert strategy.config["oms_type"] == _symbols().AccountMode.HEDGING.value
+    assert node_config.data_clients["BINANCE"].account_type.value == "USDT_FUTURES"
+    assert node_config.exec_clients["BINANCE"].account_type.value == "USDT_FUTURES"
+
+
+@requires_native_host
+def test_live_assembly_is_native_only_and_never_owns_order_submission() -> None:
+    source = inspect.getsource(native_host)
+
+    for required in (
+        "TradingNode",
+        "TradingNodeConfig",
+        "LiveExecEngineConfig",
+        "BinanceLiveDataClientFactory",
+        "BinanceLiveExecClientFactory",
+        "RiskEngine",
+    ):
+        assert required in source
+
+    for forbidden in (
+        "nui",
+        "requests",
+        "httpx",
+        "ccxt",
+        "submit_order",
+        "create_order",
+    ):
+        assert forbidden not in source.lower()
+
+    host = _symbols().NativeHost(_config())
+    assert not hasattr(host, "submit_order")
+    assert not hasattr(host, "create_order")
+
+
+@requires_native_host
+def test_enabled_live_assembly_requires_a_secret_reference_but_never_contains_secret_bytes() -> (
+    None
+):
+    with pytest.raises(ValueError, match="credential_ref"):
+        replace(_config(), enable_live=True)
+
+    config = _config(
+        enable_live=True,
+        credential_ref="secret://binance/s1-v1c/current",
+    )
+    assert config.credential_ref == "secret://binance/s1-v1c/current"
+    assert "binance/s1-v1c/current" in config.credential_ref
+
+
+@requires_native_host
+def test_strategy_config_cannot_carry_credential_material() -> None:
+    with pytest.raises(ValueError, match="credential material"):
+        _config(strategy_config={"strategy_id": "S1_V1C", "api_secret": "raw"})
+
+
+@requires_native_host
+def test_unsupported_binance_account_mode_pair_is_rejected() -> None:
+    with pytest.raises(ValueError, match="account_type/account_mode"):
+        _config(account_mode=_symbols().AccountMode.NETTING)

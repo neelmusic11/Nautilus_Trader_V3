@@ -271,7 +271,7 @@ sources:
       - path: .github/workflow-dependencies.json
         sha256: 0ae1c7089a54b538204fc83f55e654905461ddde4374d35658839e8aa22c61a2
       - path: .github/workflows/ci.yml
-        sha256: 7ca0101fc07c358e78459d6b7c2a1d430695a9383c4019df6b33f7b12d3b3ca2
+        sha256: 8606c0196c4d9dfb70e32d58b8d4af1f03566c5494356c4f35b12bee58fa0606
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
@@ -350,6 +350,10 @@ sources:
         sha256: 380f4e4bf5de237d3f8e8a898cc8ddbd748392cc77cc8d36be138ba9bde04c16
       - path: ntv4/marketdata/binance_public.py
         sha256: be8a98868ba8a30c1fec6237b2e8287aee733c168f7154683b3097957cd39857
+      - path: ntv4/runtime/__init__.py
+        sha256: 735739633fb6d0c731197aa0317fbbdf6da16048a29c65262f23c2b5ec9f2b0c
+      - path: ntv4/runtime/native_host.py
+        sha256: f8896d9947eb377be33c6d33a56c2f2b7eeb4dc96140fb02e703176d55c2f179
       - path: ntv4/validation/__init__.py
         sha256: d2f73f0e13353c58659680ff25f87f18b478e62d1864c161f3351dc9c486a791
       - path: ntv4/validation/acquisition.py
@@ -548,6 +552,8 @@ sources:
         sha256: adcc867847741603d23e2999419d24170811defb5d22f3184d331f5f495bf9e8
       - path: tests/v4/test_nautilus_patch_audit.py
         sha256: 162fb6abc9ba4962782fcb3655609fb785229a91ab8302336de26632f7edb357
+      - path: tests/v4/test_pf2_native_host.py
+        sha256: cdf1b9ef1f84043fafc5b66c8f9c9da6245417b005a869f17b2b9d43c65af5f3
       - path: tests/v4/test_plan_traceability.py
         sha256: 80e1ef4e150f22a1526be5048a979c4ec3ed55ffc2455a2df16f9c6c325b99c6
       - path: tests/v4/test_rbac_contract.py

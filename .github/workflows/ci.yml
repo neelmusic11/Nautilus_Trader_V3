@@ -783,6 +783,7 @@ jobs:
           plan_traceability_test="tests/v4/test_plan_traceability.py"
           schema_adoption_test="tests/v4/test_schema_adoption_contract.py"
           execution_authority_test="tests/v4/test_execution_authority.py"
+          native_host_test="tests/v4/test_pf2_native_host.py"
           lifecycle_contract_test="tests/v4/test_lifecycle_contract.py"
           restore_reconciliation_contract_test="tests/v4/test_restore_reconciliation_contract.py"
           rbac_contract_test="tests/v4/test_rbac_contract.py"
@@ -800,6 +801,9 @@ jobs:
           fi
           if [[ -f "$execution_authority_test" ]]; then
             governance_contracts+=("$execution_authority_test")
+          fi
+          if [[ -f "$native_host_test" ]]; then
+            governance_contracts+=("$native_host_test")
           fi
           if [[ -f "$lifecycle_contract_test" ]]; then
             governance_contracts+=("$lifecycle_contract_test")
