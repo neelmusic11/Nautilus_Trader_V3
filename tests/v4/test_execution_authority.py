@@ -144,9 +144,13 @@ def test_identity_scope_and_lease_transitions_are_explicit() -> None:
     assert identity["sha256_fields"] == [
         "config_sha256",
         "deployment_digest",
-        "source_commit",
-        "source_tree",
     ]
+    assert identity["git_object_id_fields"] == ["source_commit", "source_tree"]
+    assert identity["source_binding"] == {
+        "format": "40_lower_hex_git_object_id",
+        "source_of_truth": "config/v4/fleet.lock.yaml",
+        "not_sha256": True,
+    }
     assert scope["modes"] == ["HEDGING", "NETTING"]
     assert scope["launch_bindings"] == [
         {
@@ -177,7 +181,20 @@ def test_identity_scope_and_lease_transitions_are_explicit() -> None:
     assert lease["cas"] == {
         "expected_version_required": True,
         "mismatch_outcome": "DENY_STALE",
-        "mutating_operations": ["acquire", "renew", "revoke", "supersede"],
+        "mutating_operations": [
+            "acquire",
+            "renew",
+            "revoke",
+            "expire",
+            "supersede",
+        ],
+        "expected_version_required_operations": [
+            "acquire",
+            "renew",
+            "revoke",
+            "expire",
+            "supersede",
+        ],
         "write_after_mismatch": False,
     }
     assert lease["durability"]["persist_fence_before_dispatch"] is True
@@ -272,6 +289,7 @@ def test_cutover_and_delta_preserving_fallback_are_ordered() -> None:
 
 def test_adversarial_fixture_covers_required_failure_modes() -> None:
     cases = _cases()
+    assert len(cases) == len(EXPECTED_CASE_IDS)
     assert {case["case_id"] for case in cases} == EXPECTED_CASE_IDS
 
     for case in cases:
@@ -316,6 +334,21 @@ def test_adversarial_fixture_covers_required_failure_modes() -> None:
         by_id["no_qualified_v3_fallback_stays_reducing"]["expected"]["lifecycle"]
         == "REDUCING"
     )
+
+
+def test_fixture_covers_lease_operations_and_identity_fields() -> None:
+    cases = _cases()
+    lease_operations = {
+        case["input"].get("lease_operation")
+        for case in cases
+        if case["input"].get("lease_operation") is not None
+    }
+    assert lease_operations == {"acquire", "renew", "revoke", "expire", "supersede"}
+
+    identity_fields = {
+        field for case in cases for field in case["input"].get("identity_fields", [])
+    }
+    assert identity_fields == set(IDENTITY_FIELDS)
 
 
 def test_contract_test_has_no_runtime_or_external_effect_imports() -> None:

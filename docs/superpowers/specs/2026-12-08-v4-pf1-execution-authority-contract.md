@@ -88,10 +88,14 @@ access.
     "match_policy": "exact_all_fields",
     "sha256_fields": [
       "config_sha256",
-      "deployment_digest",
-      "source_commit",
-      "source_tree"
+      "deployment_digest"
     ],
+    "git_object_id_fields": ["source_commit", "source_tree"],
+    "source_binding": {
+      "format": "40_lower_hex_git_object_id",
+      "source_of_truth": "config/v4/fleet.lock.yaml",
+      "not_sha256": true
+    },
     "secret_material_allowed": false,
     "attestation": {
       "source_and_deployment_are_immutable_inputs": true,
@@ -130,7 +134,14 @@ access.
     "cas": {
       "expected_version_required": true,
       "mismatch_outcome": "DENY_STALE",
-      "mutating_operations": ["acquire", "renew", "revoke", "supersede"],
+      "mutating_operations": ["acquire", "renew", "revoke", "expire", "supersede"],
+      "expected_version_required_operations": [
+        "acquire",
+        "renew",
+        "revoke",
+        "expire",
+        "supersede"
+      ],
       "write_after_mismatch": false
     },
     "durability": {
@@ -283,13 +294,17 @@ access.
 
 The account UID and mode are the ownership scope. Credential version,
 strategy/config/source, LiveNode, deployment, accounting epoch, desired-state
-owner, and fencing generation complete the identity. Hash fields are compared
-as exact SHA-256 values; names alone are not sufficient. No contract,
-fixture, log, or receipt may contain secret material.
+owner, and fencing generation complete the identity. Configuration and
+deployment digests are exact SHA-256 values; `source_commit` and `source_tree`
+are exact 40-character lower-case Git object IDs resolved from the fleet lock,
+not SHA-256 encodings. Names alone are not sufficient. No contract, fixture,
+log, or receipt may contain secret material.
 
-Acquisition, renewal, revocation, and supersession require an expected
+Acquisition, renewal, revocation, expiry, and supersession require an expected
 version. A CAS mismatch returns `DENY_STALE` without writing. Acquisition,
-credential rotation, and supersession advance the generation; renewal does not.
+credential rotation, and supersession advance the generation; renewal and
+expiry do not. Expiry is a durable CAS transition, not an implicit local
+timeout.
 The durable fence is written before a future native dispatch. If a process
 crashes before that write, it must not dispatch. If it crashes after the write
 but before a receipt is known, the next action is reconciliation, not a blind

@@ -180,6 +180,10 @@ LiveNode/deployment identity, accounting epoch, desired-state owner and
 monotonic fencing generation. Acquire/renew/revoke/expire/supersede are
 expected-version CAS operations; the fence is persisted before any future
 native dispatch and an uncertain result requires reconciliation before retry.
+`source_commit` and `source_tree` are exact 40-character lower-case Git object
+IDs resolved from `config/v4/fleet.lock.yaml`; only configuration and
+deployment digests are SHA-256 values. Expiry is also a durable expected-version
+CAS transition, never an implicit local timeout.
 Database loss, stale or duplicate identity, V3 restart resurrection,
 credential rotation drift, incomplete reconciliation, open protection and an
 unqualified fallback all deny entries and leave the scope stopped or

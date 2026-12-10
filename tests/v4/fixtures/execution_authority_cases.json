@@ -12,7 +12,9 @@
         "candidate_owner": "v4-owner-b",
         "same_account_scope": true,
         "current_generation": 7,
-        "candidate_generation": 7
+        "candidate_generation": 7,
+        "lease_operation": "acquire",
+        "identity_fields": ["desired_state_owner"]
       },
       "expected": {
         "entry_admission": "DENY",
@@ -29,7 +31,9 @@
       "input": {
         "durable_generation": 9,
         "presented_generation": 8,
-        "lease_state": "UNEXPIRED"
+        "lease_state": "UNEXPIRED",
+        "lease_operation": "renew",
+        "identity_fields": ["fencing_generation"]
       },
       "expected": {
         "entry_admission": "DENY",
@@ -116,7 +120,8 @@
       "input": {
         "v3_restart_policy_disabled": false,
         "v3_credential_version": "retired",
-        "v4_owner_active": true
+        "v4_owner_active": true,
+        "lease_operation": "revoke"
       },
       "expected": {
         "entry_admission": "DENY",
@@ -134,7 +139,8 @@
         "durable_account_uid": "scope-a",
         "presented_account_uid": "scope-b",
         "durable_mode": "HEDGING",
-        "presented_mode": "NETTING"
+        "presented_mode": "NETTING",
+        "identity_fields": ["account_uid", "account_mode"]
       },
       "expected": {
         "entry_admission": "DENY",
@@ -151,7 +157,8 @@
       "input": {
         "durable_credential_version": "v2",
         "presented_credential_version": "v1",
-        "rotation_completed": true
+        "rotation_completed": true,
+        "identity_fields": ["credential_version"]
       },
       "expected": {
         "entry_admission": "DENY",
@@ -169,7 +176,18 @@
         "strategy_match": false,
         "config_sha256_match": false,
         "source_commit_match": false,
-        "deployment_digest_match": false
+        "deployment_digest_match": false,
+        "identity_fields": [
+          "strategy_id",
+          "strategy_version",
+          "config_id",
+          "config_sha256",
+          "source_commit",
+          "source_tree",
+          "livenode_id",
+          "deployment_id",
+          "deployment_digest"
+        ]
       },
       "expected": {
         "entry_admission": "DENY",
@@ -186,7 +204,8 @@
       "input": {
         "durable_accounting_epoch": "epoch-4",
         "presented_accounting_epoch": "epoch-3",
-        "settlement_current": false
+        "settlement_current": false,
+        "identity_fields": ["accounting_epoch"]
       },
       "expected": {
         "entry_admission": "DENY",
@@ -258,7 +277,8 @@
         "old_version": "v1",
         "new_version": "v2",
         "old_version_revoked": true,
-        "new_identity_exact": true
+        "new_identity_exact": true,
+        "lease_operation": "supersede"
       },
       "expected": {
         "entry_admission": "DENY",
@@ -276,7 +296,8 @@
         "v3_quiesced": true,
         "v3_credential_denied": true,
         "v4_reconciliation_complete": false,
-        "v4_authority_proven": false
+        "v4_authority_proven": false,
+        "lease_operation": "expire"
       },
       "expected": {
         "entry_admission": "DENY",

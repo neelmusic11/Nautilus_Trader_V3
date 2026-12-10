@@ -7,8 +7,8 @@ Dates: UTC
 
 ## [Unreleased] — NT V4 PF1.2 static execution-authority contract (2026-12-10)
 
-**Status:** approved implementation candidate pending scoped receipt commit/push
-and exact-head-SHA CI. This is a static/design-only
+**Status:** approved implementation candidate with bounded review corrections
+pending final receipt commit/push and exact-head-SHA CI. This is a static/design-only
 milestone; it does not create leases, contact credentials/databases/exchanges,
 start runtime, or authorize deployment, release or cutover.
 
@@ -23,9 +23,9 @@ start runtime, or authorize deployment, release or cutover.
   interrupted cutover/rollback.
 - Added the PF1.2 specification to the repository entry point and selected its
   effect-free contract test in the existing non-live governance CI lane.
-- Independent adversarial review approved the static evidence after clarifying
-  PF4-deferred positive admission, expiry/CAS linearization, V3 pre-stop
-  fencing, unknown-evidence gates, schema attestation and restart latches.
+- Independent review first approved the static boundary, then found and drove
+  correction of expiry CAS coverage, field-by-field identity fixtures, Git
+  object-ID semantics and duplicate case-count enforcement.
 
 ### Verified so far
 
