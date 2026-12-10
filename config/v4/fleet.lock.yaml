@@ -553,7 +553,7 @@ sources:
       - path: tests/v4/test_nautilus_patch_audit.py
         sha256: 162fb6abc9ba4962782fcb3655609fb785229a91ab8302336de26632f7edb357
       - path: tests/v4/test_pf2_native_host.py
-        sha256: cdf1b9ef1f84043fafc5b66c8f9c9da6245417b005a869f17b2b9d43c65af5f3
+        sha256: 1b66bb0197cc197caddd9a12f84677517a9aed6282155a25cb321edabbba339e
       - path: tests/v4/test_plan_traceability.py
         sha256: 80e1ef4e150f22a1526be5048a979c4ec3ed55ffc2455a2df16f9c6c325b99c6
       - path: tests/v4/test_rbac_contract.py

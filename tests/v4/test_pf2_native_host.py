@@ -148,6 +148,10 @@ def test_backtest_and_live_paths_are_explicitly_separate() -> None:
 
 @requires_native_host
 def test_enabled_live_config_uses_import_identity_and_account_mode() -> None:
+    pytest.importorskip(
+        "nautilus_trader",
+        reason="native config assembly requires the optional Nautilus package",
+    )
     config = _config(
         enable_live=True,
         credential_ref="secret://binance/s1-v1c/current",
