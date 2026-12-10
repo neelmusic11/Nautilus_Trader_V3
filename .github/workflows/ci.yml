@@ -783,6 +783,11 @@ jobs:
           plan_traceability_test="tests/v4/test_plan_traceability.py"
           schema_adoption_test="tests/v4/test_schema_adoption_contract.py"
           execution_authority_test="tests/v4/test_execution_authority.py"
+          lifecycle_contract_test="tests/v4/test_lifecycle_contract.py"
+          restore_reconciliation_contract_test="tests/v4/test_restore_reconciliation_contract.py"
+          rbac_contract_test="tests/v4/test_rbac_contract.py"
+          health_contract_test="tests/v4/test_health_contract.py"
+          alert_contract_test="tests/v4/test_alert_contract.py"
           governance_contracts=(
             tests/v4/test_github_governance.py
             tests/v4/test_source_lock.py
@@ -795,6 +800,21 @@ jobs:
           fi
           if [[ -f "$execution_authority_test" ]]; then
             governance_contracts+=("$execution_authority_test")
+          fi
+          if [[ -f "$lifecycle_contract_test" ]]; then
+            governance_contracts+=("$lifecycle_contract_test")
+          fi
+          if [[ -f "$restore_reconciliation_contract_test" ]]; then
+            governance_contracts+=("$restore_reconciliation_contract_test")
+          fi
+          if [[ -f "$rbac_contract_test" ]]; then
+            governance_contracts+=("$rbac_contract_test")
+          fi
+          if [[ -f "$health_contract_test" ]]; then
+            governance_contracts+=("$health_contract_test")
+          fi
+          if [[ -f "$alert_contract_test" ]]; then
+            governance_contracts+=("$alert_contract_test")
           fi
           PYTHONDONTWRITEBYTECODE=1 python -m pytest -q \
             "${governance_contracts[@]}"

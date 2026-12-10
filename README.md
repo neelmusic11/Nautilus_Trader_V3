@@ -21,6 +21,8 @@ production, credential, exchange, release, or deployment action.
   — static source/object/adoption design evidence only; no database adoption or DDL authority.
 - [NT V4 PF1.2 execution authority contract](docs/superpowers/specs/2026-12-08-v4-pf1-execution-authority-contract.md)
   — static identity/fencing/cutover/fallback design evidence only; no credentials, leases, runtime or exchange authority.
+- [NT V4 PF1.3 operational control contract](docs/superpowers/specs/2026-12-08-v4-pf1-operational-control-contract.md)
+  — static lifecycle/restore/recovery/RBAC/health/alert design evidence only; no runtime controls or venue mutation.
 - [AGENT_MEMORY.md](AGENT_MEMORY.md) and [SESSION_MEMORY.md](SESSION_MEMORY.md) —
   durable constraints and current evidence-backed implementation state.
 

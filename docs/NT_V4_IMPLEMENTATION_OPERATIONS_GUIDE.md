@@ -1,6 +1,6 @@
 # NT V4 — Implementation and Operations Guide
 
-**Status:** controlled workflow; PF0, PF1.1 and PF1.2 static design contracts are implemented-verified, PF1.3 read-only discovery is complete and awaits an exact three-path scope amendment; no schema adoption or runtime is implemented
+**Status:** controlled workflow; PF0, PF1.1 and PF1.2 static design contracts are implemented-verified, PF1.3 is an implementation-candidate with focused `8/8` green and approved workflow/lock/README scope; independent review, final freeze, commit/push and exact-SHA CI remain before implemented-verified status; no schema adoption or runtime is implemented
 **Canonical design:** `NT_V4_V3_MODERNISATION_PLAN.md` in this planning workspace  
 **Implementation authority:** only the exact first-batch tasks, files and non-live checks approved in canonical-plan section 20.6
 
@@ -199,11 +199,19 @@ completed `success` across all five required jobs.
 
 The documentation/lock-only receipt closeout is pushed at
 `8462488d4b6cc37ca0a0b51841bcca22f35ddf70`. Its exact-head PR run
-`48474791999` and push run `48474785874` remain in progress; classification,
-lint and migration are green on both while fixture/accounting jobs remain
-active. PF1.3 discovery proved that implementation additionally needs an exact
-amendment for `.github/workflows/ci.yml`, `config/v4/fleet.lock.yaml` and
-`README.md`; no PF1.3 bytes have been created.
+`48474791999` and push run `48474785874` completed `success` across all five
+required jobs. PF1.3 discovery proved the need for an exact amendment for
+`.github/workflows/ci.yml`, `config/v4/fleet.lock.yaml` and `README.md`; the
+user approved those three paths. The PF1.3 static contract/test candidate now
+has focused `8/8` tests passing; review, final lock repin, commit/push and
+exact-SHA CI remain pending. No PF1.3 runtime, endpoint, database, credential,
+exchange, deployment or cutover effect exists. The PF1.3 candidate now has
+semantic assertions for all 42 cases, lifecycle state semantics, complete
+restore writers and venue-delta components, RBAC role/scope/action matrices,
+freshness/operational thresholds and alert delivery windows. Independent
+adversarial review approved the current moving bytes; final coordinator freeze,
+scoped commit/push and exact-head-SHA CI remain before implemented-verified
+status. This remains static design evidence only.
 
 Never edit journal/source facts. Corrections are append-only compensating/reclassification events with source lineage, requester, reason and methodology version. A reset closes/creates an epoch under a reviewed workflow; it does not delete history.
 

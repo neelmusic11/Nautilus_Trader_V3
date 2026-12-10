@@ -5,6 +5,33 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 PF1.3 static operational-control contract (2026-12-10)
+
+**Status:** implementation-candidate; focused static tests pass `8/8`, and
+independent adversarial review approves the current moving bytes; final
+fleet-lock repin, commit/push and exact-head-SHA CI remain pending. This
+milestone is design-only and does not enable lifecycle
+controls, restore, recovery, RBAC actuators, credentials, venue access,
+database operations, deployment, release or cutover.
+
+### Added
+
+- Added the machine-readable PF1.3 lifecycle, remove/undeploy, restore and
+  post-backup reconciliation, durable recovery, RBAC/actuator, health and
+  alert contract.
+- Added five static contract tests covering `42` non-mutating,
+  non-auto-remediating adversarial cases.
+- Added the approved conditional selection of those five tests to the existing
+  non-live governance lane and one canonical README specification link.
+
+### Verified so far
+
+- TDD RED: the five new test files produced `6 failed` in the terminal because
+  the PF1.3 specification was absent; this was observed during the task and no
+  separate RED artifact is claimed.
+- Focused GREEN: the five PF1.3 test files pass `8 passed` after the
+  specification was added. No runtime or external state was contacted.
+
 ## [Unreleased] — NT V4 PF1.2 static execution-authority contract (2026-12-10)
 
 **Status:** implemented-verified at `1ad574244c85fd0a574d32e5f625b99ed17608c6`;
@@ -40,11 +67,11 @@ or cutover.
   bytes. Same-SHA PR run `48466398700` and push run `48466392358` both completed
   `success` across all five required jobs.
 - Documentation/lock-only receipt closeout is pushed at
-  `8462488d4b6cc37ca0a0b51841bcca22f35ddf70`; exact-head PR run `48474791999`
-  and push run `48474785874` remain in progress. PF1.3 read-only discovery
-  proved that `.github/workflows/ci.yml`, `config/v4/fleet.lock.yaml` and
-  `README.md` require an exact scope amendment; no PF1.3 implementation bytes
-  have been created.
+  `8462488d4b6cc37ca0a0b51841bcca22f35ddf70`; its exact-head PR run
+  `48474791999` and push run `48474785874` are retained as receipt evidence.
+  PF1.3 is now the approved implementation-candidate with semantic assertions
+  for all 42 cases; independent review approved the current moving bytes, while
+  final byte freeze, commit/push and exact-head-SHA CI remain pending.
 
 ---
 
