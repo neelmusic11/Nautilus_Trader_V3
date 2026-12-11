@@ -5,6 +5,42 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 PF3.1 native execution-event journal (2026-12-11)
+
+**Status:** implemented-candidate; local acceptance is green and exact-head
+platform CI is pending. Strategy bridge commit
+`bb498649f9ecee152c397d2d7f8a731496609905` is pushed. This is static/non-live
+evidence only: it does not create a database journal, lease, credential,
+venue, runtime, deployment, release or cutover state.
+
+### Added
+
+- Added the native `event.id` execution-event identity/fingerprint seam over
+  the existing `events` table with replay, conflict and unavailable outcomes.
+- Added partial/final fill, order/position/protection and explicit external or
+  unknown attribution fixtures and tests.
+- Routed the strategy MessageBus bridge through the canonical platform writer;
+  native Nautilus execution remains the sole order/position authority.
+
+### Verified locally
+
+- PF3.1 execution-event/spec/fixture/provenance focused suite: `14 passed`;
+  platform writer/native regression remains `55 passed`; strategy bridge safety
+  and isolation suite: `24 passed`; six bounded adversarial source checks passed.
+- Ruff lint, JSON, compilation and diff checks pass for the PF3.1 platform
+  files; format checking passes for the new module and focused test. The
+  legacy writer retains pre-existing whole-file formatter drift because its
+  PF3.1 delta is exactly 10 lines and was not reformatted. Existing unrelated
+  strategy `E402` findings and two baseline tests are retained without scope
+  expansion.
+- The approved provenance-test amendment updated only the stale runtime
+  strategy commit/tree assertions and their existing fleet-lock hashes;
+  the lock-sensitive subset passed `4`; the full bounded PF3.1, governance,
+  traceability and documentation suite passed `199`.
+- Independent adversarial review approved the corrected candidate after
+  fail-closed fill-state, aggregate/type, strict JSON/schema, foreign-event
+  ordering, payload immutability and provider-marker findings were resolved.
+
 ## [Unreleased] — NT V4 PF2.2 offline data-readiness seam (2026-12-11)
 
 **Status:** implemented-verified at PF2.2 implementation

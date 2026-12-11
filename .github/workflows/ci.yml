@@ -565,7 +565,7 @@ jobs:
       NTV4_M2A_ROUTE: ${{ needs.baseline-route.outputs.m2a_route }}
       LEGACY_BASELINE_STRATEGIES_COMMIT: 6459d02e87c91940a77d3e11556e36595e1b28d8
       LEGACY_BASELINE_STRATEGIES_REPO: ${{ github.workspace }}/_legacy_baseline/Nautilus_Strategies
-      NTV4_FLEET_STRATEGY_COMMIT: dabda68f268b997dcb3030ca798c12eb4735370b
+      NTV4_FLEET_STRATEGY_COMMIT: bb498649f9ecee152c397d2d7f8a731496609905
       NTV4_FLEET_STRATEGY_REPO: ${{ github.workspace }}/_v4_provenance/Nautilus_Strategies
     steps:
       - name: Validate baseline route dependency
@@ -616,7 +616,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: neelmusic11/Nautilus_Strategies
-          ref: dabda68f268b997dcb3030ca798c12eb4735370b
+          ref: bb498649f9ecee152c397d2d7f8a731496609905
           path: _v4_provenance/Nautilus_Strategies
           persist-credentials: false
 
@@ -790,6 +790,7 @@ jobs:
           rbac_contract_test="tests/v4/test_rbac_contract.py"
           health_contract_test="tests/v4/test_health_contract.py"
           alert_contract_test="tests/v4/test_alert_contract.py"
+          execution_event_journal_test="tests/v4/test_pf3_execution_events.py"
           governance_contracts=(
             tests/v4/test_github_governance.py
             tests/v4/test_source_lock.py
@@ -823,6 +824,9 @@ jobs:
           fi
           if [[ -f "$alert_contract_test" ]]; then
             governance_contracts+=("$alert_contract_test")
+          fi
+          if [[ -f "$execution_event_journal_test" ]]; then
+            governance_contracts+=("$execution_event_journal_test")
           fi
           PYTHONDONTWRITEBYTECODE=1 python -m pytest -q \
             "${governance_contracts[@]}"

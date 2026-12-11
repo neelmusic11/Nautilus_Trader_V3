@@ -23,6 +23,8 @@ production, credential, exchange, release, or deployment action.
   — static identity/fencing/cutover/fallback design evidence only; no credentials, leases, runtime or exchange authority.
 - [NT V4 PF1.3 operational control contract](docs/superpowers/specs/2026-12-08-v4-pf1-operational-control-contract.md)
   — static lifecycle/restore/recovery/RBAC/health/alert design evidence only; no runtime controls or venue mutation.
+- [NT V4 PF3.1 execution-event journal contract](docs/superpowers/specs/2026-12-11-v4-pf3-execution-event-journal-contract.md)
+  — native event identity, replay/conflict, position/protection state and explicit external attribution; non-live evidence only.
 - [AGENT_MEMORY.md](AGENT_MEMORY.md) and [SESSION_MEMORY.md](SESSION_MEMORY.md) —
   durable constraints and current evidence-backed implementation state.
 
