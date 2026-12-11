@@ -7,8 +7,9 @@ Dates: UTC
 
 ## [Unreleased] — NT V4 PF3.2 lifecycle command contract (2026-12-11)
 
-**Status:** implemented-candidate, static/non-live only. The user approved the
-exact PF3.2 path amendment after PF3.1 acceptance. The candidate adds a pure
+**Status:** implemented-verified at `29c99d1d9ac859836c972ff9c5363fb0e1634f1d`,
+static/non-live only. The user approved the exact PF3.2 path amendment after
+PF3.1 acceptance. The accepted bytes add a pure
 queued/claimed/dispatched/uncertain/verified/failed state graph, expected-version
 CAS transition helper, supervisor-owned lifecycle evaluator, machine-readable
 fixtures, focused tests and governance selection. The existing `nui_commands`
@@ -25,8 +26,18 @@ control, credential, venue, deployment, release or cutover effect is included.
   runtime behavior. Ruff check/format and the minimal `python3 -S` loader pass.
   The fleet lock was repinned to the corrected test bytes. The legacy
   `nui/manager/commands.py` retains pre-existing whole-file formatter drift,
-  so it was not reformatted. The complete approved static gate passes `298`
-  in `104.55s`; exact-head CI and final receipt remain pending.
+  so it was not reformatted. The complete approved static gate passes `298` in
+  `109.48s`; the lock-sensitive documentation/source subset passes `180` in
+  `103.51s` after final hash repinning. Exact-head push run `48830169276` and
+  pull-request run `48830182428` both match the full implementation SHA and
+  completed `success` across `Classify baseline v2 CI route`,
+  `m2b-fixture-contract`, `Lint scripts + compose`, `Migration test suite` and
+  `Accounting release contract`.
+- Superseded push run `48818447403` at prior candidate SHA
+  `9b7584f1b41c76cc43612bfd1f642cc7cd2e2b4d` is retained as terminal failure in
+  the migration governance step; its available CLI failure log was
+  empty/unavailable. The corrective test-only loader was kept dependency-light;
+  no CI policy change was made.
 
 ## [Unreleased] — NT V4 PF3.1 native execution-event journal (2026-12-11)
 
