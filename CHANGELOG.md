@@ -5,6 +5,27 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 PF3.2 lifecycle command contract (2026-12-11)
+
+**Status:** implemented-candidate, static/non-live only. The user approved the
+exact PF3.2 path amendment after PF3.1 acceptance. The candidate adds a pure
+queued/claimed/dispatched/uncertain/verified/failed state graph, expected-version
+CAS transition helper, supervisor-owned lifecycle evaluator, machine-readable
+fixtures, focused tests and governance selection. The existing `nui_commands`
+schema does not accept three of the new states, so no database write, process
+control, credential, venue, deployment, release or cutover effect is included.
+
+### Verified locally
+
+- TDD RED reproduced `10 failed` with no collection errors before the PF3.2
+  helper existed; focused GREEN is `12 passed` after the pure implementation,
+  fixture and specification were added.
+- Ruff check passes for the PF3.2 Python paths; the two new focused tests pass
+  Ruff format checking. The legacy `nui/manager/commands.py` retains
+  pre-existing whole-file formatter drift, so it was not reformatted; the
+  PF3.2 delta remains isolated. `git diff --check` is clean. Exact-head CI
+  and final receipt remain pending.
+
 ## [Unreleased] — NT V4 PF3.1 native execution-event journal (2026-12-11)
 
 **Status:** implemented-verified at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78`;

@@ -2,20 +2,20 @@
 
 ## Handoff status
 
-- Timestamp: `2026-12-11T17:52:42+04:00` (`Asia/Dubai`; PF3.1 coordinator receipt exact-SHA acceptance green, final handover synchronization).
-- Active task/phase: `V4-PF3.1`, final handover after implementation and coordinator receipt acceptance. PF1.1, PF1.2, PF1.3, PF2.1, PF2.2 and PF3.1 are accepted bounded static/non-live milestones; PF3.2+ remains unapproved.
+- Timestamp: `2026-12-11T18:20:00+04:00` (`Asia/Dubai`; PF3.2 implementation candidate after focused GREEN; final freeze and exact-SHA acceptance pending).
+- Active task/phase: `V4-PF3.2`, implementation/review in progress. PF1.1, PF1.2, PF1.3, PF2.1, PF2.2 and PF3.1 are accepted bounded static/non-live milestones; PF3.3+ and PF4+ remain unapproved.
 - Platform worktree: `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`.
-- Platform branch/HEAD at the accepted coordinator receipt: `codex/nt-v4-m2b1-validation@fdb32acbfaf1d6f807ab79181f6bf04b94e7f901`; local and remote matched after the receipt push. Strategy branch/HEAD: `codex/nui-single-journal-pnl-capital@bb498649f9ecee152c397d2d7f8a731496609905`, tree `d852a6f088b948f7a81fe723c66f95c962cf7f85`; local and remote match after the corrected scoped bridge push.
+- Platform branch/HEAD at task start: `codex/nt-v4-m2b1-validation@a01f7b23d24d491521f46b635b9b065a9fda4e7a`; PF3.2 bytes are moving in the approved paths. Strategy branch/HEAD: `codex/nui-single-journal-pnl-capital@bb498649f9ecee152c397d2d7f8a731496609905`, tree `d852a6f088b948f7a81fe723c66f95c962cf7f85`; local and remote match after the corrected scoped bridge push.
 - Platform upstream relation at the accepted implementation: `origin/codex/nt-v4-m2b1-validation...HEAD = 0/0`; origin/main is `31176d2b5eba2296f90227227a68d0dce847a92f`; origin/maintenance/v3 is `e16afce4d9010f7a17404e0555cfd38a9bf7d486`.
-- Worktree state for this final synchronization is moving only in the approved coordinator documentation paths: `docs/NT_V4_V3_MODERNISATION_PLAN.md`, `docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md`, `AGENT_MEMORY.md`, `SESSION_MEMORY.md` and `CHANGELOG.md`; the implementation/fixture correction paths and receipt commit are frozen. The strategy worktree is clean after its commit. Pre-existing ignored artifacts were inventoried and not deleted.
-- Ignored inventory baseline remains approximately `1,186` files with hash `1d1255007151d1d8e2f95fa3e04986a7702c837d6f63d983ce4b7f99efbf5787`; ignored runtime bytecode is not cleanup scope.
+- Worktree state is moving only in the approved PF3.2 paths: `.github/workflows/ci.yml`, `README.md`, `nui/manager/commands.py`, the PF3.2 spec/fixture/tests and common coordinator documentation; no unapproved path is dirty. The strategy worktree is clean after its commit. Pre-existing ignored artifacts were inventoried and not deleted.
+- Ignored inventory baseline for this task is `1191` files with hash `b089a83038ea6b05b1c0e4473fd701c9a9f9557bc8ec9873d3f694b3b1b11b1d`; ignored runtime bytecode is not cleanup scope.
 
 ## Authority and exact scope
 
 - Root requirements: `/home/neelesh/Downloads/NT_V4_Codex_Master_Prompt(1).txt`, SHA-256 `62fe66fc74eaa99ff0c90b5a3e5950f673a671176eb66660f352f0e44908cb81`.
-- Canonical plan: `docs/NT_V4_V3_MODERNISATION_PLAN.md`; PF3.1 is recorded in section 20.8 as the current approved static/non-live batch. Exact owned paths are `nui/sdk/execution_events.py`, `nui/sdk/pg_trade_writer.py`, `tests/v4/test_pf3_execution_events.py`, `tests/v4/fixtures/execution_event_cases.json`, `docs/superpowers/specs/2026-12-11-v4-pf3-execution-event-journal-contract.md`, `/home/neelesh/Nautilus_Strategies/strategies/shared/nui_bridge_actor.py`, `.github/workflows/ci.yml`, `config/v4/fleet.lock.yaml`, `README.md` and common coordinator closeout files.
+- Canonical plan: `docs/NT_V4_V3_MODERNISATION_PLAN.md`; PF3.2 is recorded in section 20.9 as the current approved static/non-live batch. Exact owned paths are `nui/manager/commands.py`, `tests/v4/platform/test_lifecycle_commands.py`, `tests/v4/platform/test_restart_state.py`, `tests/v4/fixtures/lifecycle_command_cases.json`, `docs/superpowers/specs/2026-12-11-v4-pf3-lifecycle-command-contract.md`, `.github/workflows/ci.yml`, `config/v4/fleet.lock.yaml`, `README.md` and common coordinator closeout files.
 - PF3.1 uses the existing generic PostgreSQL `events` table with `category='execution'`; no Alembic revision, init SQL, DDL, database execution, credential, lease, venue, Docker, deployment, release or cutover action is in scope.
-- PF3.2+, PF2.3+, M2B.2, Task 13/pilot, SC1, CO1 and all runtime/external/release/cutover paths remain unapproved.
+- PF3.3+, PF2.3+, M2B.2, Task 13/pilot, SC1, CO1 and all runtime/external/release/cutover paths remain unapproved.
 - The approved closeout amendment additionally names only `tests/v4/test_source_lock.py` and `tests/v4/test_github_governance.py` for stale strategy provenance assertions and their existing fleet-lock records.
 
 ## Work completed and verification
@@ -35,9 +35,12 @@
 
 ## Review, freeze and remaining actions
 
+- PF3.2 TDD RED reproduced `10 failed in 0.27s` with no collection errors for the missing helper/fixture/spec, then the bounded correction RED reproduced `5 failed, 10 passed` for ownership/evidence/gate/fixture gaps. After the pure helper, fixture and specification corrections, the focused suite returned `15 passed in 0.28s`; Ruff check, focused-test format check and `git diff --check` are green. The suite deliberately does not write the database, control a process, use credentials or contact a venue.
+- PF3.2 review state: the first independent adversarial review found five bounded findings; all five were corrected and the corrected bounded regression returned `298 passed`. The legacy commands module was restored to its pre-existing bytes outside the PF3.2 block. Final source-lock repin, commit/push and exact-head CI are pending. The current schema's lifecycle CHECK omits `dispatched`, `uncertain` and `verified`; no DDL or persistence wiring was attempted.
+
 - Review state: final independent adversarial/spec/code review approved the corrected frozen PF3.1 bytes with no unresolved bounded-scope finding. It verified fail-closed fill classification, aggregate/type compatibility, strict JSON/schema checks, foreign-event journaling order, deep payload immutability, canonical SDK markers, existing `events` columns, workflow/lock strategy bindings and absence of new authority/credential/order-action/deployment behavior.
 - The PF3.1 implementation/fixture bytes are frozen and accepted at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78`; coordinator receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is also exact-head CI-green. This final synchronization reruns the lock, docs/reference, plan traceability, source-lock, YAML/JSON, Ruff, conflict/secret-shaped and diff gates after the receipt edits.
-- Exact next authorized task after this closeout: present `V4-PF3.2` as a new approval batch. Do not infer PF3.2 authority from PF3.1 acceptance.
+- Exact next action after this candidate is accepted: present the smallest exact `V4-PF3.3` or next platform batch for separate approval. Do not infer PF3.3+ authority from PF3.2 acceptance.
 
 ## Gate state
 

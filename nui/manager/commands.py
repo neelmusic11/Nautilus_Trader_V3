@@ -155,6 +155,296 @@ TERMINAL_LIFECYCLE_STATES = frozenset({
 })
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# V4-PF3.2 — static/non-live lifecycle control contract.
+#
+# This model is deliberately pure.  The existing ``nui_commands`` schema does
+# not yet admit the PF3.2 states ``dispatched``, ``uncertain`` and ``verified``;
+# a future database task must add that vocabulary before any writer persists
+# them.  Keeping the candidate state machine here makes the safety semantics
+# executable without applying DDL, opening a database, or dispatching a venue
+# command during this bounded phase.
+# ─────────────────────────────────────────────────────────────────────────────
+
+PF32_LIFECYCLE_STATES = (
+    "queued",
+    "claimed",
+    "dispatched",
+    "uncertain",
+    "verified",
+    "failed",
+)
+PF32_OBSERVED_STATES = frozenset(
+    {"offline", "running", "paused", "stopped", "reducing", "killed"}
+)
+PF32_TERMINAL_LIFECYCLE_STATES = frozenset({"verified", "failed"})
+PF32_ALLOWED_LIFECYCLE_TRANSITIONS = {
+    "queued": {"claimed", "failed"},
+    "claimed": {"dispatched", "failed"},
+    "dispatched": {"uncertain", "verified", "failed"},
+    "uncertain": {"verified", "failed"},
+    "verified": set(),
+    "failed": set(),
+}
+
+
+class LifecycleCASConflict(RuntimeError):
+    """The caller tried to update a lifecycle row from a stale version."""
+
+
+class LifecycleClaimantConflict(PermissionError):
+    """A lifecycle transition was attempted by a different claimant."""
+
+
+class InvalidLifecycleTransition(ValueError):
+    """The requested lifecycle transition is not permitted by PF3.2."""
+
+
+def transition_lifecycle(
+    record: dict,
+    target_state: str,
+    *,
+    expected_version: int,
+    claimant: str | None = None,
+    verification_evidence: dict | None = None,
+) -> dict:
+    """Return a CAS-advanced lifecycle record without mutating the input.
+
+    This is the in-process contract used by PF3.2 tests and future persistence
+    adapters.  The immutable input/output shape makes a stale claimant
+    observable and prevents a terminal state from being replayed or silently
+    downgraded.  It performs no database or venue I/O.
+    """
+    if not isinstance(record, dict):
+        raise TypeError("lifecycle record must be a mapping")
+    actual_version = record.get("version")
+    if isinstance(actual_version, bool) or not isinstance(actual_version, int):
+        raise ValueError("lifecycle record version must be an integer")
+    if isinstance(expected_version, bool) or not isinstance(expected_version, int):
+        raise ValueError("expected_version must be an integer")
+    if actual_version != expected_version:
+        raise LifecycleCASConflict(
+            f"stale lifecycle version: expected {expected_version}, "
+            f"actual {actual_version}"
+        )
+
+    current_state = str(record.get("lifecycle_state") or "").strip().lower()
+    target = str(target_state or "").strip().lower()
+    if current_state not in PF32_ALLOWED_LIFECYCLE_TRANSITIONS:
+        raise InvalidLifecycleTransition(f"unknown lifecycle state: {current_state!r}")
+    if target not in PF32_LIFECYCLE_STATES:
+        raise InvalidLifecycleTransition(f"unknown lifecycle target: {target!r}")
+    if target not in PF32_ALLOWED_LIFECYCLE_TRANSITIONS[current_state]:
+        raise InvalidLifecycleTransition(
+            f"cannot transition lifecycle {current_state!r} -> {target!r}"
+        )
+    existing_claimant = str(record.get("claimant") or "").strip()
+    requested_claimant = str(claimant or "").strip()
+    if target == "claimed":
+        if not requested_claimant:
+            raise ValueError("claimant is required when claiming a lifecycle record")
+        if existing_claimant and requested_claimant != existing_claimant:
+            raise LifecycleClaimantConflict("lifecycle claimant cannot be replaced")
+    elif current_state != "queued":
+        if not existing_claimant:
+            raise ValueError("claimed lifecycle record is missing its claimant")
+        if requested_claimant != existing_claimant:
+            raise LifecycleClaimantConflict(
+                "lifecycle transition requires the current claimant"
+            )
+
+    if target == "verified":
+        if not isinstance(verification_evidence, dict):
+            raise ValueError("verification evidence is required for verified state")
+        if (
+            verification_evidence.get("evidence_type") != "reconciliation"
+            or verification_evidence.get("complete") is not True
+            or verification_evidence.get("uncertain_commands") != 0
+            or not str(verification_evidence.get("generation") or "").strip()
+        ):
+            raise ValueError("verification evidence is incomplete")
+
+    next_record = dict(record)
+    next_record["lifecycle_state"] = target
+    next_record["version"] = actual_version + 1
+    if target == "claimed":
+        next_record["claimant"] = requested_claimant
+    return next_record
+
+
+def evaluate_lifecycle_control(
+    action: str,
+    *,
+    observed_state: str,
+    persistence_succeeded: bool = True,
+    gates_current: bool = True,
+    reconciliation_complete: bool = True,
+    uncertain_commands: int = 0,
+    open_orders: tuple[str, ...] = (),
+    open_positions: tuple[str, ...] = (),
+    protection: tuple[str, ...] = (),
+    restart_policy: str = "unless-stopped",
+    supervisor_owned: bool = True,
+) -> dict:
+    """Evaluate PF3.2 lifecycle intent without mutating runtime state.
+
+    The result is a typed, fail-closed decision for the manager/SDK/supervisor
+    adapters.  It intentionally reports intent and evidence only: it never
+    starts a process, changes a restart policy, submits/cancels an order, or
+    performs reconciliation against a venue.
+    """
+    normalized_action = normalize_command(action)
+    normalized_observed = str(observed_state or "").strip().lower()
+    if normalized_observed not in PF32_OBSERVED_STATES:
+        return {
+            "outcome": "failed",
+            "reason": "invalid_observed_state",
+            "entry_ready": False,
+        }
+    if isinstance(uncertain_commands, bool) or not isinstance(uncertain_commands, int):
+        return {
+            "outcome": "failed",
+            "reason": "invalid_uncertain_command_count",
+            "entry_ready": False,
+        }
+
+    if normalized_action == "start":
+        if not supervisor_owned:
+            return {
+                "outcome": "failed",
+                "desired_state": "RUNNING",
+                "reason": "supervisor_required",
+                "entry_ready": False,
+            }
+        if not persistence_succeeded:
+            return {
+                "outcome": "failed",
+                "desired_state": "RUNNING",
+                "reason": "desired_state_persistence_failed",
+                "entry_ready": False,
+            }
+        dispatch = (
+            "start_offline_runner"
+            if normalized_observed == "offline"
+            else "start_stopped_runner"
+        )
+        return {
+            "outcome": "queued",
+            "desired_state": "RUNNING",
+            "dispatch_owner": "supervisor",
+            "dispatch": dispatch,
+            "entry_ready": False,
+        }
+
+    if normalized_action == "stop":
+        if not persistence_succeeded:
+            return {
+                "outcome": "failed",
+                "desired_state": "STOPPED",
+                "reason": "desired_state_persistence_failed",
+                "entry_ready": False,
+            }
+        return {
+            "outcome": "queued",
+            "desired_state": "STOPPED",
+            "restart_fenced": True,
+            "auto_restart_allowed": False,
+            "flatten": False,
+            "history_deleted": False,
+        }
+
+    if normalized_action == "pause":
+        if not persistence_succeeded:
+            return {
+                "outcome": "failed",
+                "acknowledged": False,
+                "desired_state": "PAUSED",
+                "entry_admission": "blocked",
+                "reason": "desired_state_persistence_failed",
+            }
+        return {
+            "outcome": "queued",
+            "acknowledged": False,
+            "desired_state": "PAUSED",
+            "entry_admission": "blocked",
+            "protection": "managed_until_flat_or_replaced",
+            "flatten": False,
+        }
+
+    if normalized_action == "resume":
+        if not gates_current:
+            return {
+                "outcome": "failed",
+                "reason": "fresh_gates_required",
+                "entry_ready": False,
+            }
+        if not reconciliation_complete:
+            return {
+                "outcome": "failed",
+                "reason": "reconciliation_incomplete",
+                "entry_ready": False,
+            }
+        if uncertain_commands:
+            return {
+                "outcome": "failed",
+                "reason": "uncertain_commands_present",
+                "entry_ready": False,
+            }
+        return {
+            "outcome": "queued",
+            "desired_state": "RUNNING",
+            "entry_ready": True,
+            "reconcile_before_entries": True,
+        }
+
+    if normalized_action == "restart":
+        if not gates_current:
+            return {
+                "outcome": "failed",
+                "reason": "fresh_gates_required",
+                "entry_ready": False,
+            }
+        if not reconciliation_complete:
+            return {
+                "outcome": "failed",
+                "reason": "reconciliation_incomplete",
+                "entry_ready": False,
+            }
+        if uncertain_commands:
+            return {
+                "outcome": "failed",
+                "reason": "uncertain_commands_present",
+                "entry_ready": False,
+            }
+        return {
+            "outcome": "queued",
+            "desired_state": "RUNNING",
+            "dispatch": "restart_after_reconciliation",
+            "entry_ready": True,
+            "reconcile_before_entries": True,
+        }
+
+    if normalized_action == "reconcile":
+        complete = bool(reconciliation_complete) and uncertain_commands == 0
+        return {
+            "outcome": "verified" if complete else "uncertain",
+            "evidence_type": "reconciliation",
+            "complete": complete,
+            "uncertain_commands": uncertain_commands,
+            "open_orders": list(open_orders),
+            "open_positions": list(open_positions),
+            "protection": list(protection),
+            "entry_ready": complete,
+            "venue_mutation": False,
+        }
+
+    return {
+        "outcome": "failed",
+        "reason": "unsupported_lifecycle_action",
+        "entry_ready": False,
+    }
+
+
 def normalize_command(command: str) -> str:
     """Map any producer's verb (any case / alias) to the canonical lowercase verb."""
     raw = str(command or "").strip()

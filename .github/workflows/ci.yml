@@ -791,6 +791,8 @@ jobs:
           health_contract_test="tests/v4/test_health_contract.py"
           alert_contract_test="tests/v4/test_alert_contract.py"
           execution_event_journal_test="tests/v4/test_pf3_execution_events.py"
+          lifecycle_command_test="tests/v4/platform/test_lifecycle_commands.py"
+          restart_state_test="tests/v4/platform/test_restart_state.py"
           governance_contracts=(
             tests/v4/test_github_governance.py
             tests/v4/test_source_lock.py
@@ -827,6 +829,12 @@ jobs:
           fi
           if [[ -f "$execution_event_journal_test" ]]; then
             governance_contracts+=("$execution_event_journal_test")
+          fi
+          if [[ -f "$lifecycle_command_test" ]]; then
+            governance_contracts+=("$lifecycle_command_test")
+          fi
+          if [[ -f "$restart_state_test" ]]; then
+            governance_contracts+=("$restart_state_test")
           fi
           PYTHONDONTWRITEBYTECODE=1 python -m pytest -q \
             "${governance_contracts[@]}"

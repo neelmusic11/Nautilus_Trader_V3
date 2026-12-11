@@ -25,6 +25,8 @@ production, credential, exchange, release, or deployment action.
   — static lifecycle/restore/recovery/RBAC/health/alert design evidence only; no runtime controls or venue mutation.
 - [NT V4 PF3.1 execution-event journal contract](docs/superpowers/specs/2026-12-11-v4-pf3-execution-event-journal-contract.md)
   — native event identity, replay/conflict, position/protection state and explicit external attribution; non-live evidence only.
+- [NT V4 PF3.2 lifecycle command contract](docs/superpowers/specs/2026-12-11-v4-pf3-lifecycle-command-contract.md)
+  — static desired/observed state, CAS command lifecycle, supervisor ownership and typed reconciliation evidence; no runtime or venue effect.
 - [AGENT_MEMORY.md](AGENT_MEMORY.md) and [SESSION_MEMORY.md](SESSION_MEMORY.md) —
   durable constraints and current evidence-backed implementation state.
 

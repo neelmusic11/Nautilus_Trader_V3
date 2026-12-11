@@ -1,6 +1,6 @@
 # NT V4 — Implementation and Operations Guide
 
-**Status:** controlled workflow; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2 and PF3.1 static/non-live contracts are implemented-verified. PF3.1 is accepted at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` by exact-head push run `48777190720`; coordinator receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is exact-head green in push run `48788405456`, across all five required jobs; no schema adoption, database journal write or production runtime is implemented
+**Status:** controlled workflow; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2 and PF3.1 static/non-live contracts are implemented-verified. PF3.1 is accepted at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` by exact-head push run `48777190720`; coordinator receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is exact-head green in push run `48788405456`, across all five required jobs. PF3.2 is the user-approved static/non-live implementation candidate; it has no schema adoption, database write, process-control, venue, credential or production-runtime effect.
 **Canonical design:** `NT_V4_V3_MODERNISATION_PLAN.md` in this planning workspace  
 **Implementation authority:** only the exact first-batch tasks, files and non-live checks approved in canonical-plan section 20.6
 
@@ -251,6 +251,24 @@ All commands return a durable command ID and lifecycle state. Queued/HTTP succes
 - Protective orders remain managed until flat or replaced by verified venue-native protection.
 
 The UI and logs show requester, reason, target, identity, state transitions, dispatch/ack/uncertainty, final verification and actionable failure.
+
+### 9.1 PF3.2 static/non-live lifecycle candidate
+
+PF3.2 makes the command lifecycle explicit: `queued` → `claimed` →
+`dispatched` → `uncertain`/`verified`/`failed`, with stale expected-version
+claims denied and terminal replay denied. A queued, claimed or dispatched command
+is not a successful trading outcome; `uncertain` remains stopped or `REDUCING`
+until fresh evidence verifies it and is never a blind-retry signal.
+
+The pure candidate evaluates the approved control semantics without opening a
+database or controlling a process: offline Start is supervisor-owned; Stop
+persists STOPPED intent and fences automatic restart without flattening or
+deleting history; pause persistence failure is a failed command; Resume and
+Restart require current gates and complete reconciliation; Reconcile returns
+typed order/position/protection evidence and never mutates a venue. The current
+`nui_commands` schema does not admit `dispatched`, `uncertain` or `verified`, so
+this batch deliberately does not persist the new vocabulary. Persistence,
+supervisor wiring and runtime activation require a later approved task.
 
 ## 10. Reconciliation and recovery workflow
 
