@@ -18,13 +18,15 @@ control, credential, venue, deployment, release or cutover effect is included.
 ### Verified locally
 
 - TDD RED reproduced `10 failed` with no collection errors before the PF3.2
-  helper existed; focused GREEN is `12 passed` after the pure implementation,
-  fixture and specification were added.
-- Ruff check passes for the PF3.2 Python paths; the two new focused tests pass
-  Ruff format checking. The legacy `nui/manager/commands.py` retains
-  pre-existing whole-file formatter drift, so it was not reformatted; the
-  PF3.2 delta remains isolated. `git diff --check` is clean. Exact-head CI
-  and final receipt remain pending.
+  helper existed; the corrected focused GREEN is `15 passed` after the pure
+  implementation, fixture, specification and adversarial findings were closed.
+- The focused tests load the pure seam with test-local FastAPI/database stubs;
+  this keeps the static governance lane dependency-light without changing
+  runtime behavior. Ruff check/format and the minimal `python3 -S` loader pass.
+  The fleet lock was repinned to the corrected test bytes. The legacy
+  `nui/manager/commands.py` retains pre-existing whole-file formatter drift,
+  so it was not reformatted. The complete approved static gate passes `298`
+  in `104.55s`; exact-head CI and final receipt remain pending.
 
 ## [Unreleased] — NT V4 PF3.1 native execution-event journal (2026-12-11)
 

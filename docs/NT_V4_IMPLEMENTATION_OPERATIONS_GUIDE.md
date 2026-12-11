@@ -1,8 +1,8 @@
 # NT V4 — Implementation and Operations Guide
 
-**Status:** controlled workflow; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2 and PF3.1 static/non-live contracts are implemented-verified. PF3.1 is accepted at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` by exact-head push run `48777190720`; coordinator receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is exact-head green in push run `48788405456`, across all five required jobs. PF3.2 is the user-approved static/non-live implementation candidate; it has no schema adoption, database write, process-control, venue, credential or production-runtime effect.
+**Status:** controlled workflow; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2 and PF3.1 static/non-live contracts are implemented-verified. PF3.1 is accepted at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` by exact-head push run `48777190720`; coordinator receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is exact-head green in push run `48788405456`, across all five required jobs. PF3.2 is the user-approved static/non-live implementation candidate; its focused tests use local stubs only for runtime-only FastAPI/database imports, and it has no schema adoption, database write, process-control, venue, credential or production-runtime effect.
 **Canonical design:** `NT_V4_V3_MODERNISATION_PLAN.md` in this planning workspace  
-**Implementation authority:** only the exact first-batch tasks, files and non-live checks approved in canonical-plan section 20.6
+**Implementation authority:** only the exact approved tasks, files and non-live checks recorded in canonical-plan sections 20.6–20.9
 
 This guide consolidates the intended user/developer/operator workflow. It contains no live credentials and does not authorize service, database, account or exchange actions. Commands marked **proposed** do not exist until their implementation task is approved and completed.
 
@@ -269,6 +269,9 @@ typed order/position/protection evidence and never mutates a venue. The current
 `nui_commands` schema does not admit `dispatched`, `uncertain` or `verified`, so
 this batch deliberately does not persist the new vocabulary. Persistence,
 supervisor wiring and runtime activation require a later approved task.
+The focused tests load the pure seam from `commands.py` with stubbed FastAPI and
+database modules so this static contract remains runnable in the dependency-light
+governance lane; the stubs are test-only and do not alter runtime behavior.
 
 ## 10. Reconciliation and recovery workflow
 

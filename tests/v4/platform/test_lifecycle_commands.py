@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import json
+import importlib.util
 from pathlib import Path
 import re
+import sys
+import types
 
 import pytest
 
-from nui.manager import commands
-
 REPO = Path(__file__).resolve().parents[3]
+COMMANDS_SOURCE = REPO / "nui/manager/commands.py"
 FIXTURE = REPO / "tests/v4/fixtures/lifecycle_command_cases.json"
 SPEC = REPO / "docs/superpowers/specs/2026-12-11-v4-pf3-lifecycle-command-contract.md"
 CONTRACT_MARKER = "NT_V4_PF32_LIFECYCLE_COMMAND_CONTRACT_V1"
@@ -25,6 +27,43 @@ EXPECTED_CASE_IDS = {
     "lifecycle.restart.reconcile_before_entries",
     "lifecycle.reconcile.typed_evidence",
 }
+
+
+def _load_static_commands():
+    """Load the PF3.2 pure seam without requiring the runtime dependency graph."""
+    module_name = "nui.manager._pf32_static_commands"
+    fastapi_stub = types.ModuleType("fastapi")
+
+    class HTTPException(Exception):
+        def __init__(self, status_code=None, detail=None):
+            self.status_code = status_code
+            self.detail = detail
+            super().__init__(detail)
+
+    fastapi_stub.HTTPException = HTTPException
+    db_stub = types.ModuleType("nui.manager.db")
+    db_stub.get_db = lambda: None
+    previous = {
+        key: sys.modules.get(key) for key in ("fastapi", "nui.manager.db", module_name)
+    }
+    sys.modules["fastapi"] = fastapi_stub
+    sys.modules["nui.manager.db"] = db_stub
+    try:
+        spec = importlib.util.spec_from_file_location(module_name, COMMANDS_SOURCE)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[module_name] = module
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                sys.modules.pop(key, None)
+            else:
+                sys.modules[key] = value
+
+
+commands = _load_static_commands()
 
 
 def _strict_json_loads(text: str):
