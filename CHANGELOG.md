@@ -5,6 +5,40 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 PF2.2 offline data-readiness seam (2026-12-11)
+
+**Status:** implemented-verified at PF2.2 implementation
+`1ac2d420af8baa9c06c5a16f2ff0844fbdddbf96`; exact-head push run
+`48695576505` and pull-request run `48695581919` both completed `success`
+across all five required jobs. PF2.1 remains implemented-verified at
+`d6de36952eb6fd902c56c6434bfc86abcc6369a6` in runs `48542314267` and
+`48542323756`. This is offline/static evidence only and does not enable data
+acquisition, credentials, database/lease state, Docker, exchange access,
+deployment, release or cutover.
+
+### Added
+
+- Added a pure, immutable `ntv4.marketdata.readiness` evaluator for dependency
+  and subscription identity, warm-up/finality/cursors, integrity, coverage and
+  backfill, availability/staleness, retention and storage evidence.
+- Added a machine-readable 23-case fixture and selected the PF2.2 test in the
+  existing non-live governance lane; no new committed specification or README
+  link was required.
+- Preserved the PF2.1 disabled native-host seam and its exact source/account/risk
+  identity boundary.
+
+### Verified
+
+- TDD RED: `1 failed, 5 skipped` before the readiness module existed; focused
+  GREEN: `30 passed`; optimized focused run: `30 passed` with only the expected
+  pytest assertion-warning.
+- Final M2B/PF2.1/PF2.2 regression: `1123 passed`; source-lock/plan/PF2 gate:
+  `204 passed`. Ruff, format, JSON, diff, conflict and secret-shaped checks
+  passed. Independent adversarial review approved the frozen bytes.
+- The exact push/PR CI receipts matched the full implementation SHA and all
+  five required jobs were green in each event. The PF1.1 Ubuntu runner-image
+  Playwright package incident remains retained as a separate historical receipt.
+
 ## [Unreleased] — NT V4 PF1.3 static operational-control contract (2026-12-10)
 
 **Status:** implemented-verified at implementation `4b38ca2f89248364b186a625144a1d297a98ddb7` and coordinator receipt `80f3d4641ba237a0af4000d1b1802fe73a90d722`;

@@ -207,7 +207,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: 416138524da5822f30e32bdd31e57c8b34b408aea86c45a1347e43047bd1db9a
+  candidate_plan_sha256: deb4310ee2565d8ae3c4f528f66e36c11f7a5f88855a416bc9cd4b78af9b4717
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -275,13 +275,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: 0dbbfa492e7fb6882f6ec1a475791ae41318ea0851614366f57d0d369af58155
+        sha256: 58299748df6f47bb5d60407efed460f6e6d6a16cc0101f2ba3063cbeeff838b0
       - path: CHANGELOG.md
-        sha256: fddd2e28a6439e62fd0c41fdde5359e30f0fff9dc905d2b54b1109e96260961c
+        sha256: 7ecdf8b95db4b6aa87ad7c6acba10c05de5da686622c70ed1f3fb0d0f4a8f0d0
       - path: README.md
         sha256: fe41d027f983ec5f43c9284b931c6e1a6e4736b98a764d18a5161fac15011220
       - path: SESSION_MEMORY.md
-        sha256: e699dfc06f5188f99bfa0e4b3f50a23d8869628a02f366d3249976484bc285fe
+        sha256: 9ebbc9b8f012fefbbd82ccede994be1383d8c6c56136dd69427fd4400e978ba7
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -299,7 +299,7 @@ sources:
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
         sha256: e151a5b0463b2d0efe8ade42473a9de46b2dbae6a4b1b404d25e39fe8a510d48
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: 416138524da5822f30e32bdd31e57c8b34b408aea86c45a1347e43047bd1db9a
+        sha256: deb4310ee2565d8ae3c4f528f66e36c11f7a5f88855a416bc9cd4b78af9b4717
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
