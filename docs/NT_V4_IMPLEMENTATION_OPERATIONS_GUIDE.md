@@ -1,6 +1,6 @@
 # NT V4 — Implementation and Operations Guide
 
-**Status:** controlled workflow; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2 and PF3.1 static/non-live contracts are implemented-verified. PF3.1 is accepted at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` by exact-head push run `48777190720`, green across all five required jobs; no schema adoption, database journal write or production runtime is implemented
+**Status:** controlled workflow; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2 and PF3.1 static/non-live contracts are implemented-verified. PF3.1 is accepted at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` by exact-head push run `48777190720`; coordinator receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is exact-head green in push run `48788405456`, across all five required jobs; no schema adoption, database journal write or production runtime is implemented
 **Canonical design:** `NT_V4_V3_MODERNISATION_PLAN.md` in this planning workspace  
 **Implementation authority:** only the exact first-batch tasks, files and non-live checks approved in canonical-plan section 20.6
 
@@ -223,7 +223,9 @@ and explicit external attribution through the existing `events` table. The
 strategy bridge remains a projection/journal adapter and never submits venue
 orders or becomes an execution authority. Database-level uniqueness,
 fail-closed admission, recovery, restore, runtime deployment, release and
-cutover remain later, separately authorized work; PF3.2+ is not authorized.
+cutover remain later, separately authorized work; PF3.2+ is not authorized. The
+coordinator receipt is documentation/lock evidence only and does not change the
+static/non-live boundary.
 
 The separate PF1.1 push run `48433893354`
 (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/48433893354`)

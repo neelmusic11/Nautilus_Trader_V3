@@ -12,7 +12,9 @@ exact-head push run `48777190720` completed `success` across all five required
 jobs. Strategy bridge commit `bb498649f9ecee152c397d2d7f8a731496609905` is
 pushed. This is static/non-live evidence only: it does not create a database
 journal, lease, credential, venue, runtime, deployment, release or cutover
-state.
+state. Coordinator documentation receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901`
+was accepted by exact-head push run `48788405456`, with all five required jobs
+green.
 
 ### Added
 
