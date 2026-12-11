@@ -2,10 +2,10 @@
 
 ## Handoff status
 
-- Timestamp: `2026-12-11T21:48:35+04:00` (`Asia/Dubai`; PF3.2 implementation and exact-head push/PR CI accepted; coordinator documentation/lock receipt closeout in progress).
-- Active task/phase: `V4-PF3.2` coordinator receipt closeout. PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1 and PF3.2 are accepted bounded static/non-live milestones; PF3.3+ and PF4+ remain unapproved.
+- Timestamp: `2026-12-11T22:58:19+04:00` (`Asia/Dubai`; PF3.2 implementation and coordinator receipt exact-head push/PR CI accepted; handover ready).
+- Active task/phase: `V4-PF3.2` accepted coordinator receipt and handover. PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1 and PF3.2 are accepted bounded static/non-live milestones; PF3.3+ and PF4+ remain unapproved.
 - Platform worktree: `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`.
-- Platform implementation SHA: `codex/nt-v4-m2b1-validation@29c99d1d9ac859836c972ff9c5363fb0e1634f1d`; the current receipt edits are documentation/lock-only. Strategy branch/HEAD: `codex/nui-single-journal-pnl-capital@bb498649f9ecee152c397d2d7f8a731496609905`, tree `d852a6f088b948f7a81fe723c66f95c962cf7f85`; local and remote match after the corrected scoped bridge push.
+- Platform implementation SHA: `codex/nt-v4-m2b1-validation@29c99d1d9ac859836c972ff9c5363fb0e1634f1d`; coordinator receipt SHA: `2bf22f5ec817916a623aa5e34a117480790d7009`, documentation/lock-only. Strategy branch/HEAD: `codex/nui-single-journal-pnl-capital@bb498649f9ecee152c397d2d7f8a731496609905`, tree `d852a6f088b948f7a81fe723c66f95c962cf7f85`; local and remote match after the corrected scoped bridge push.
 - Platform upstream relation at implementation acceptance: `origin/codex/nt-v4-m2b1-validation...HEAD = 0/0`; current branch relation after fetch is `origin/main...HEAD = 0/51` and `origin/maintenance/v3...HEAD = 11/51`; origin/main is `31176d2b5eba2296f90227227a68d0dce847a92f`; origin/maintenance/v3 is `e16afce4d9010f7a17404e0555cfd38a9bf7d486`.
 - Final receipt scope is confined to six approved coordinator paths: `AGENT_MEMORY.md`, `CHANGELOG.md`, `SESSION_MEMORY.md`, `config/v4/fleet.lock.yaml`, `docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md` and `docs/NT_V4_V3_MODERNISATION_PLAN.md`; the PF3.2 task-owned bytes are frozen at the accepted implementation SHA and no unapproved path is dirty. The strategy worktree is clean after its commit. Pre-existing ignored artifacts were inventoried and not deleted.
 - Bounded ignored inventory at closeout start is `1194` files with hash `dec1b778d1c9ac0aab0a6f600e52cc09c531a51ba8ba39dc90932b5cc21c647e`; ignored runtime bytecode is not cleanup scope.
@@ -42,7 +42,7 @@
 
 - Review state: the first independent PF3.2 adversarial review found five bounded findings; all five were corrected. A follow-up independent review approved the two coordinator-pointer corrections after verifying the implementation/lock state and no unresolved bounded-scope finding. The review snapshot was moving only before the receipt edits; final verification is rerun after bytes freeze.
 - PF3.2 implementation/fixture bytes are frozen and accepted at `29c99d1d9ac859836c972ff9c5363fb0e1634f1d`; exact-head push/PR runs `48830169276`/`48830182428` are green. The coordinator receipt edits update only durable plan/operations/memory/changelog state and fleet-lock hashes; they do not add runtime behavior.
-- Final receipt gate reruns lock, docs/reference, plan traceability, source-lock, YAML/JSON, Ruff, conflict/secret-shaped and diff checks after the receipt edits. Exact next action after the receipt is accepted: present the smallest exact `V4-PF3.3` or next platform batch for separate approval. Do not infer PF3.3+ authority from PF3.2 acceptance.
+- Final receipt gate reran lock, docs/reference, plan traceability, source-lock, YAML/JSON, Ruff, conflict/secret-shaped and diff checks after the receipt edits: `180 passed in 104.23s`, focused PF3.2 `15 passed`, and exact-head push/PR CI for receipt `2bf22f5ec817916a623aa5e34a117480790d7009` is terminal-success in runs `48841649386`/`48841659877`, all five jobs green. Exact next action: present the smallest exact `V4-PF3.3` or next platform batch for separate approval. Do not infer PF3.3+ authority from PF3.2 acceptance.
 
 ## Gate state
 

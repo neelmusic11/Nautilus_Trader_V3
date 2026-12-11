@@ -38,6 +38,10 @@ control, credential, venue, deployment, release or cutover effect is included.
   the migration governance step; its available CLI failure log was
   empty/unavailable. The corrective test-only loader was kept dependency-light;
   no CI policy change was made.
+- Coordinator receipt commit `2bf22f5ec817916a623aa5e34a117480790d7009` is
+  documentation/lock-only. Its exact-head push run `48841649386` and
+  pull-request run `48841659877` both completed `success` across all five
+  required jobs.
 
 ## [Unreleased] — NT V4 PF3.1 native execution-event journal (2026-12-11)
 
