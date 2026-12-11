@@ -416,6 +416,8 @@ sources:
         sha256: abd27cceb21cb27ca644181090b6e4b8b8f80b47d805c4aad4a961033264e576
       - path: nui/manager/static/v3/dist/v3_ext.js
         sha256: ae751e3758f82c8a63a08809ce34234338b59f45c541acb3edfd023191121855
+      - path: nui/sdk/__init__.py
+        sha256: 9157b5ec25985a6d9b357b33bbc9b96f2432e669d9acf49743b99025dc1e75f9
       - path: nui/sdk/execution_events.py
         sha256: cabe64019ea0aec8f404c7b868869d18241a31e259aeb1f4656278dcc0893933
       - path: nui/sdk/pg_trade_writer.py
