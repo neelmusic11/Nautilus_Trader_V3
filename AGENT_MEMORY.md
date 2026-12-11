@@ -11,7 +11,7 @@
 ## Current source state
 
 - Worktree: `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`.
-- Current branch/HEAD after PF2.2 coordinator receipt acceptance: `codex/nt-v4-m2b1-validation@7576e9a832d4fa29efdd8883ebe5dfe11c75cac0`; local and remote match. PF2.2 implementation push/PR runs `48695576505`/`48695581919` and coordinator receipt push/PR runs `48704330567`/`48704336961` all completed `success` across the five required jobs. The receipt is documentation/lock-only and adds no product/runtime effect.
+- Current branch/HEAD after PF2.2 coordinator receipt acceptance: `codex/nt-v4-m2b1-validation@47d4571ead03467250461815145bd294c54c5822`; local and remote match. PF2.2 implementation push/PR runs `48695576505`/`48695581919`, prior coordinator receipt push/PR runs `48704330567`/`48704336961`, and final coordinator receipt push/PR runs `48712164302`/`48712169493` all completed `success` across the five required jobs. The receipts are documentation/lock-only and add no product/runtime effect.
 - Accepted PF0 implementation baseline: `codex/nt-v4-m2b1-validation@c76b8ee9931450574050b82043e22896a9a0a8de`; receipt closeout `c6a58ac6bd37fa18e917a733fcfc81b4bb2a5f5e` is documentation/lock-only and exact-SHA green. PF1.1's implementation baseline is `ea530bd3db4223d2374f287180ce8b9823a800cf`; use Git itself for any later receipt-only SHA.
 - Current remote main at acceptance: `31176d2b5eba2296f90227227a68d0dce847a92f`; `c76b8ee` is 26 commits ahead. `origin/maintenance/v3@e16afce` and `c76b8ee` diverge `11/26`.
 - M2A `V4-2A.1`–`2A.6` is implemented/merged/exact-SHA CI-green. M2A.7 is implemented/CI-green on `maintenance/v3` but absent from current main/M2B; its authorization was contextual rather than a literal task-ID instruction.
