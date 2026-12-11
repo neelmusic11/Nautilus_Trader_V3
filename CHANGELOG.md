@@ -42,6 +42,10 @@ control, credential, venue, deployment, release or cutover effect is included.
   documentation/lock-only. Its exact-head push run `48841649386` and
   pull-request run `48841659877` both completed `success` across all five
   required jobs.
+- Final coordinator documentation/lock reconciliation commit
+  `2819deebb8e827c189632a35f7f150ef7d9104e1` is also documentation-only. Its
+  exact-head push run `48853996053` and pull-request run `48854007884` both
+  completed `success` across all five required jobs.
 
 ## [Unreleased] — NT V4 PF3.1 native execution-event journal (2026-12-11)
 

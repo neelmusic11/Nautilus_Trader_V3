@@ -1,6 +1,6 @@
 # NT V4 — Implementation and Operations Guide
 
-**Status:** controlled workflow; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1 and PF3.2 static/non-live contracts are implemented-verified. PF3.1 is accepted at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` by exact-head push run `48777190720`; coordinator receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is exact-head green in push run `48788405456`, across all five required jobs. PF3.2 is accepted at `29c99d1d9ac859836c972ff9c5363fb0e1634f1d` by exact-head push run `48830169276` and pull-request run `48830182428`, both green across all five required jobs. Coordinator receipt `2bf22f5ec817916a623aa5e34a117480790d7009` is documentation/lock-only and its exact-head push run `48841649386` and pull-request run `48841659877` are also green across all five required jobs. Its focused tests use local stubs only for runtime-only FastAPI/database imports, and it has no schema adoption, database write, process-control, venue, credential or production-runtime effect.
+**Status:** controlled workflow; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1 and PF3.2 static/non-live contracts are implemented-verified. PF3.1 is accepted at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` by exact-head push run `48777190720`; coordinator receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is exact-head green in push run `48788405456`, across all five required jobs. PF3.2 is accepted at `29c99d1d9ac859836c972ff9c5363fb0e1634f1d` by exact-head push run `48830169276` and pull-request run `48830182428`, both green across all five required jobs. Coordinator receipt `2bf22f5ec817916a623aa5e34a117480790d7009` is documentation/lock-only and its exact-head push run `48841649386` and pull-request run `48841659877` are also green across all five required jobs. Final coordinator documentation/lock reconciliation `2819deebb8e827c189632a35f7f150ef7d9104e1` is exact-head green in push run `48853996053` and pull-request run `48854007884`, across all five required jobs. Its focused tests use local stubs only for runtime-only FastAPI/database imports, and it has no schema adoption, database write, process-control, venue, credential or production-runtime effect.
 **Canonical design:** `NT_V4_V3_MODERNISATION_PLAN.md` in this planning workspace  
 **Implementation authority:** only the exact approved tasks, files and non-live checks recorded in canonical-plan sections 20.6–20.9
 
@@ -223,7 +223,8 @@ and explicit external attribution through the existing `events` table. The
 strategy bridge remains a projection/journal adapter and never submits venue
 orders or becomes an execution authority. Database-level uniqueness,
 fail-closed admission, recovery, restore, runtime deployment, release and
-cutover remain later, separately authorized work; PF3.2+ is not authorized. The
+cutover remain later, separately authorized work; PF3.2 is accepted static
+evidence, while PF3.3+ remains unapproved. The
 coordinator receipt is documentation/lock evidence only and does not change the
 static/non-live boundary.
 
