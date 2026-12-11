@@ -271,7 +271,7 @@ sources:
       - path: .github/workflow-dependencies.json
         sha256: 0ae1c7089a54b538204fc83f55e654905461ddde4374d35658839e8aa22c61a2
       - path: .github/workflows/ci.yml
-        sha256: 8606c0196c4d9dfb70e32d58b8d4af1f03566c5494356c4f35b12bee58fa0606
+        sha256: db7dc52b475109c9fb7274ca7eb382bb0d840789ad6c67a6fb03cc0835b93f5d
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
@@ -350,6 +350,8 @@ sources:
         sha256: 380f4e4bf5de237d3f8e8a898cc8ddbd748392cc77cc8d36be138ba9bde04c16
       - path: ntv4/marketdata/binance_public.py
         sha256: be8a98868ba8a30c1fec6237b2e8287aee733c168f7154683b3097957cd39857
+      - path: ntv4/marketdata/readiness.py
+        sha256: 4410c3718ff7714866d65b873617430c0cda44889b3a349aa198fdeac693621e
       - path: ntv4/runtime/__init__.py
         sha256: 735739633fb6d0c731197aa0317fbbdf6da16048a29c65262f23c2b5ec9f2b0c
       - path: ntv4/runtime/native_host.py
@@ -442,6 +444,8 @@ sources:
         sha256: cfc09649071e54c56c4be7238336c385ac6c94856008141e1baf400c00d1f843
       - path: tests/ui/manager_db_fixture_server.py
         sha256: 1049fd5323a8c08ccb12b12322707eb847f84e6e3d86aff99797c0ed63f8db45
+      - path: tests/v4/fixtures/data_readiness_cases.json
+        sha256: fccfb06464014b6622060cd03a48a4e95a58a2759d8e8107b116633066d75f3f
       - path: tests/v4/fixtures/execution_authority_cases.json
         sha256: 4907840a9784a3f435a06d94835b2a383ed031210c8bcb9ccca95a0320146cad
       - path: tests/v4/m2b/fixtures/binance/BTCUSDT-5m-2025-01-01.zip.CHECKSUM
@@ -552,6 +556,8 @@ sources:
         sha256: adcc867847741603d23e2999419d24170811defb5d22f3184d331f5f495bf9e8
       - path: tests/v4/test_nautilus_patch_audit.py
         sha256: 162fb6abc9ba4962782fcb3655609fb785229a91ab8302336de26632f7edb357
+      - path: tests/v4/test_pf2_data_readiness.py
+        sha256: ed64bfc846d2c704d46af5d09caf5b797c22445b2d3e752c59730d8af41afcac
       - path: tests/v4/test_pf2_native_host.py
         sha256: 1b66bb0197cc197caddd9a12f84677517a9aed6282155a25cb321edabbba339e
       - path: tests/v4/test_plan_traceability.py
