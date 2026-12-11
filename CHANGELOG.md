@@ -7,11 +7,12 @@ Dates: UTC
 
 ## [Unreleased] — NT V4 PF3.1 native execution-event journal (2026-12-11)
 
-**Status:** implemented-candidate; local acceptance is green and exact-head
-platform CI is pending. Strategy bridge commit
-`bb498649f9ecee152c397d2d7f8a731496609905` is pushed. This is static/non-live
-evidence only: it does not create a database journal, lease, credential,
-venue, runtime, deployment, release or cutover state.
+**Status:** implemented-verified at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78`;
+exact-head push run `48777190720` completed `success` across all five required
+jobs. Strategy bridge commit `bb498649f9ecee152c397d2d7f8a731496609905` is
+pushed. This is static/non-live evidence only: it does not create a database
+journal, lease, credential, venue, runtime, deployment, release or cutover
+state.
 
 ### Added
 
@@ -36,10 +37,16 @@ venue, runtime, deployment, release or cutover state.
 - The approved provenance-test amendment updated only the stale runtime
   strategy commit/tree assertions and their existing fleet-lock hashes;
   the lock-sensitive subset passed `4`; the full bounded PF3.1, governance,
-  traceability and documentation suite passed `199`.
+  traceability and documentation suite passed `199` before the final fixture
+  repin; the final bounded suite including the corrected CI-contract test
+  passed `212`, and the complete local `tests/v4/m2b` fixture suite passed
+  `1083`.
 - Independent adversarial review approved the corrected candidate after
   fail-closed fill-state, aggregate/type, strict JSON/schema, foreign-event
   ordering, payload immutability and provider-marker findings were resolved.
+- The final CI-contract correction changed only the stale fleet strategy
+  expectation from `dabda68f…` to the locked bridge commit `bb498649…`; its
+  existing fleet-lock hash was repinned before the exact-head CI acceptance.
 
 ## [Unreleased] — NT V4 PF2.2 offline data-readiness seam (2026-12-11)
 
