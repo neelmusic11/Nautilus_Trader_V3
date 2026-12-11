@@ -53,6 +53,108 @@ ORDER_TAG_TO_STRATEGY_ID = {
 }
 
 
+# V4-PF3.3 — the native order lifecycle is evidence, not a replacement book.
+PF33_NATIVE_ORDER_PHASES = frozenset({
+    "intent_recorded",
+    "submitted",
+    "acknowledged",
+    "partially_filled",
+    "filled",
+    "cancel_pending",
+    "cancelled",
+    "protection_pending",
+    "protected",
+})
+PF33_ACTIVE_PROTECTION_STATUSES = frozenset(
+    {"ACTIVE", "ACCEPTED", "OPEN", "PROTECTED", "WORKING"}
+)
+
+
+def _native_evidence_rows(
+    rows: Iterable[Mapping[str, Any]],
+    *,
+    include_phase: bool = False,
+    include_position_id: bool = False,
+) -> list[dict[str, str]]:
+    normalized: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for raw in rows or ():
+        if not isinstance(raw, Mapping):
+            raise ValueError("native state rows must be mappings")
+        native_id = str(raw.get("native_id") or "").strip()
+        status = str(raw.get("status") or "").strip().upper()
+        if not native_id or not status:
+            raise ValueError("native state rows require native_id and status")
+        if native_id in seen:
+            raise ValueError(f"duplicate native state id: {native_id}")
+        seen.add(native_id)
+        item = {"native_id": native_id, "status": status}
+        if include_phase and raw.get("phase") is not None:
+            phase = str(raw["phase"]).strip().lower()
+            if phase not in PF33_NATIVE_ORDER_PHASES:
+                raise ValueError(f"unknown_order_phase: {phase!r}")
+            item["phase"] = phase
+        if include_position_id and raw.get("position_native_id") is not None:
+            position_native_id = str(raw["position_native_id"]).strip()
+            if not position_native_id:
+                raise ValueError("protection position_native_id cannot be empty")
+            item["position_native_id"] = position_native_id
+        normalized.append(item)
+    return normalized
+
+
+def build_native_state_evidence(
+    *,
+    order_phase: str,
+    native_orders: Iterable[Mapping[str, Any]],
+    native_positions: Iterable[Mapping[str, Any]],
+    native_protection: Iterable[Mapping[str, Any]],
+    pending_commands: Iterable[Mapping[str, Any]],
+    reconciliation_complete: bool,
+    generation: str,
+) -> dict[str, Any]:
+    """Build immutable, native-only restart evidence without venue/database I/O.
+
+    The output intentionally carries native identifiers and statuses only.  It
+    does not expose quantities, prices, PnL or a derived position book; those
+    remain NautilusTrader/native projections and later accounting authorities.
+    """
+    phase = str(order_phase or "").strip().lower()
+    if phase not in PF33_NATIVE_ORDER_PHASES:
+        raise ValueError(f"unknown_order_phase: {phase!r}")
+    if not isinstance(reconciliation_complete, bool):
+        raise ValueError("reconciliation_complete must be boolean")
+    normalized_generation = str(generation or "").strip()
+    if not normalized_generation:
+        raise ValueError("generation is required")
+
+    orders = _native_evidence_rows(native_orders, include_phase=True)
+    positions = _native_evidence_rows(native_positions)
+    protection = _native_evidence_rows(
+        native_protection,
+        include_position_id=True,
+    )
+    commands = _native_evidence_rows(pending_commands)
+    uncertain_statuses = {"PENDING", "DISPATCHED", "UNCERTAIN"}
+    uncertain_commands = sum(
+        row["status"] in uncertain_statuses for row in commands
+    )
+    return {
+        "authority": "nautilus_trader",
+        "position_authority": "nautilus_trader",
+        "protection_authority": "nautilus_trader",
+        "order_phase": phase,
+        "generation": normalized_generation,
+        "orders": orders,
+        "positions": positions,
+        "protection": protection,
+        "pending_commands": commands,
+        "uncertain_commands": uncertain_commands,
+        "reconciliation_complete": reconciliation_complete,
+        "complete": reconciliation_complete,
+    }
+
+
 def _truthy(value: Any) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "y"}
 

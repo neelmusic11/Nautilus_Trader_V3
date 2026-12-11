@@ -5,6 +5,30 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 PF3.3 native state and restart contract (2026-12-12)
+
+**Status:** implemented-candidate, static/non-live only. The user approved the
+exact PF3.3 amendment after PF3.2 acceptance. The candidate adds a pure native
+order/position/protection evidence normalizer and a supervisor-owned,
+fail-closed restart/resume evaluator. It preserves native identifiers,
+statuses, order phases and explicit protection-to-position identity without
+creating a parallel position book; it performs no database, credential,
+venue, Docker, deployment, release or cutover action.
+
+### Verified locally
+
+- TDD RED reproduced `18 failed, 6 passed` before the PF3.3 seams existed; the
+  focused GREEN is now `27 passed` after adversarial protection-correlation,
+  inactive-protection and malformed-uncertainty cases were added.
+- Native state is rejected for unknown phases or missing generation. Restart
+  and resume fail closed for incomplete reconciliation, uncertain commands,
+  wrong authority, supervisor bypass and uncorrelated/inactive protection;
+  operator stops remain fenced `STOPPED`, and risk stops remain `REDUCING`.
+- The existing governance lane already selects the focused restart test. The
+  new specification requires a README link, proven by the documentation gate
+  against a temporary index. Fleet-lock repinning, final independent review,
+  scoped commit/push and exact-head CI remain pending.
+
 ## [Unreleased] — NT V4 PF3.2 lifecycle command contract (2026-12-11)
 
 **Status:** implemented-verified at `29c99d1d9ac859836c972ff9c5363fb0e1634f1d`,

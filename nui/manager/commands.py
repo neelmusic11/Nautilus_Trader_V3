@@ -187,6 +187,21 @@ PF32_ALLOWED_LIFECYCLE_TRANSITIONS = {
     "failed": set(),
 }
 
+PF33_NATIVE_ORDER_PHASES = frozenset({
+    "intent_recorded",
+    "submitted",
+    "acknowledged",
+    "partially_filled",
+    "filled",
+    "cancel_pending",
+    "cancelled",
+    "protection_pending",
+    "protected",
+})
+PF33_ACTIVE_PROTECTION_STATUSES = frozenset(
+    {"ACTIVE", "ACCEPTED", "OPEN", "PROTECTED", "WORKING"}
+)
+
 
 class LifecycleCASConflict(RuntimeError):
     """The caller tried to update a lifecycle row from a stale version."""
@@ -442,6 +457,188 @@ def evaluate_lifecycle_control(
         "outcome": "failed",
         "reason": "unsupported_lifecycle_action",
         "entry_ready": False,
+    }
+
+
+def evaluate_native_restart_control(
+    action: str,
+    *,
+    observed_state: str,
+    desired_state: str,
+    native_state: dict,
+    operator_stop: bool = False,
+    risk_stop: bool = False,
+    supervisor_owned: bool = True,
+) -> dict:
+    """Evaluate restart/resume against native state evidence only.
+
+    This is a PF3.3 static seam.  It returns a fail-closed decision and never
+    persists state, starts a process, reconciles a venue or mutates an order.
+    """
+    normalized_action = normalize_command(action)
+    normalized_observed = str(observed_state or "").strip().lower()
+    normalized_desired = str(desired_state or "").strip().upper()
+    if normalized_action not in {"restart", "resume"}:
+        return {"outcome": "failed", "reason": "unsupported_restart_action", "entry_ready": False}
+    if normalized_observed not in PF32_OBSERVED_STATES:
+        return {
+            "outcome": "failed",
+            "reason": "invalid_observed_state",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+    if normalized_desired != "RUNNING":
+        return {
+            "outcome": "failed",
+            "reason": "running_desired_state_required",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+    if not supervisor_owned:
+        return {
+            "outcome": "failed",
+            "reason": "supervisor_required",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+    if not isinstance(native_state, dict):
+        return {
+            "outcome": "failed",
+            "reason": "native_state_evidence_required",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+
+    if operator_stop:
+        return {
+            "outcome": "blocked",
+            "reason": "operator_stop_persisted",
+            "desired_state": "STOPPED",
+            "restart_fenced": True,
+            "entry_ready": False,
+            "venue_mutation": False,
+        }
+    if risk_stop:
+        return {
+            "outcome": "blocked",
+            "reason": "risk_stop_persisted",
+            "desired_state": "REDUCING",
+            "entry_ready": False,
+            "protection": "managed_until_flat_or_replaced",
+            "venue_mutation": False,
+        }
+
+    if (
+        native_state.get("authority") != "nautilus_trader"
+        or native_state.get("position_authority") != "nautilus_trader"
+        or native_state.get("protection_authority") != "nautilus_trader"
+    ):
+        return {
+            "outcome": "failed",
+            "reason": "native_authority_required",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+    phase = str(native_state.get("order_phase") or "").strip().lower()
+    if phase not in PF33_NATIVE_ORDER_PHASES:
+        return {
+            "outcome": "failed",
+            "reason": "unknown_native_order_phase",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+    if not str(native_state.get("generation") or "").strip():
+        return {
+            "outcome": "failed",
+            "reason": "fresh_reconciliation_generation_required",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+    if native_state.get("reconciliation_complete") is not True or native_state.get("complete") is not True:
+        return {
+            "outcome": "failed",
+            "reason": "reconciliation_incomplete",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+    uncertain_commands = native_state.get("uncertain_commands", 0)
+    if (
+        isinstance(uncertain_commands, bool)
+        or not isinstance(uncertain_commands, int)
+        or uncertain_commands < 0
+    ):
+        return {
+            "outcome": "failed",
+            "reason": "invalid_uncertain_command_evidence",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+    if uncertain_commands > 0:
+        return {
+            "outcome": "failed",
+            "reason": "uncertain_native_command",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+
+    def _native_ids(value: object) -> list[str] | None:
+        if not isinstance(value, (list, tuple)):
+            return None
+        ids: list[str] = []
+        for row in value:
+            if not isinstance(row, dict):
+                return None
+            native_id = str(row.get("native_id") or "").strip()
+            if not native_id:
+                return None
+            ids.append(native_id)
+        return ids
+
+    order_ids = _native_ids(native_state.get("orders") or [])
+    position_ids = _native_ids(native_state.get("positions") or [])
+    protection_ids = _native_ids(native_state.get("protection") or [])
+    if order_ids is None or position_ids is None or protection_ids is None:
+        return {
+            "outcome": "failed",
+            "reason": "invalid_native_state_evidence",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+    positions = native_state.get("positions") or []
+    protection = native_state.get("protection") or []
+    protected_position_ids = {
+        str(row.get("position_native_id") or "").strip()
+        for row in protection
+        if (
+            isinstance(row, dict)
+            and str(row.get("status") or "").strip().upper()
+            in PF33_ACTIVE_PROTECTION_STATUSES
+        )
+    }
+    if positions and not all(
+        position_id in protected_position_ids for position_id in position_ids
+    ):
+        return {
+            "outcome": "blocked",
+            "reason": "protection_not_attested",
+            "desired_state": "REDUCING",
+            "entry_ready": False,
+            "venue_mutation": False,
+        }
+
+    return {
+        "outcome": "queued",
+        "desired_state": "RUNNING",
+        "dispatch": "restart_after_native_state_reconciliation",
+        "entry_ready": True,
+        "reconcile_before_entries": True,
+        "native_state_preserved": True,
+        "preserved_native_ids": {
+            "orders": order_ids,
+            "positions": position_ids,
+            "protection": protection_ids,
+        },
+        "venue_mutation": False,
     }
 
 
