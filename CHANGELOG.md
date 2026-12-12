@@ -7,8 +7,8 @@ Dates: UTC
 
 ## [Unreleased] — NT V4 PF3.3 native state and restart contract (2026-12-12)
 
-**Status:** implemented-candidate, static/non-live only. The user approved the
-exact PF3.3 amendment after PF3.2 acceptance. The candidate adds a pure native
+**Status:** implemented-verified, static/non-live only. The user approved the
+exact PF3.3 amendment after PF3.2 acceptance. The accepted batch adds a pure native
 order/position/protection evidence normalizer and a supervisor-owned,
 fail-closed restart/resume evaluator. It preserves native identifiers,
 statuses, order phases and explicit protection-to-position identity without
@@ -26,8 +26,13 @@ venue, Docker, deployment, release or cutover action.
   operator stops remain fenced `STOPPED`, and risk stops remain `REDUCING`.
 - The existing governance lane already selects the focused restart test. The
   new specification requires a README link, proven by the documentation gate
-  against a temporary index. Fleet-lock repinning, final independent review,
-  scoped commit/push and exact-head CI remain pending.
+  against a temporary index. The frozen implementation commit is
+  `d5714031d3fca85c7ba75f09aaccb18e852f264b`; exact-head push run `48900788908`
+  and pull-request run `48900797619` are terminal-success across all five
+  required jobs.
+- Final independent review approved the frozen snapshot. The bounded local
+  gate returned `273 passed`; fleet-lock repinning and coordinator closeout are
+  documentation-only and do not create runtime state.
 
 ## [Unreleased] — NT V4 PF3.2 lifecycle command contract (2026-12-11)
 

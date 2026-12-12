@@ -14,7 +14,7 @@
 ## Current PF3.3 task state
 
 - The user-approved PF3.3 amendment is limited to the pure native-state evidence/restart seams in `nui/manager/order_reconciler.py` and `nui/manager/commands.py`, `tests/v4/platform/test_restart_state.py`, `tests/v4/fixtures/native_state_restart_cases.json`, `docs/superpowers/specs/2026-12-12-v4-pf3-native-state-restart-contract.md`, and proven README/fleet-lock/common coordinator closeout paths. It has no database, credential, venue, Docker, deployment, release or cutover authority.
-- PF3.3 is an implementation candidate: focused GREEN is `27 passed`; independent review has required explicit position-linked active protection and malformed-uncertainty fail-closed handling, both now represented in the candidate tests. Final review, byte freeze, lock repin, commit/push and exact-head CI are pending.
+- PF3.3 is implemented-verified static/non-live at `d5714031d3fca85c7ba75f09aaccb18e852f264b`; exact-head push run `48900788908` and pull-request run `48900797619` completed `success` across all five required jobs. Focused GREEN is `27 passed`, the final bounded static gate is `273 passed`, and independent adversarial review approved the frozen snapshot. The pure seams preserve native identifiers/protection correlation and fail closed on incomplete, uncertain, wrong-authority or unsafe restart evidence; no runtime, database, credential, venue, Docker, deployment, release or cutover effect exists.
 
 ## Current source state
 
@@ -59,7 +59,7 @@
 ## Gates and next work
 
 - `G-SOURCE`: accept PF0 on one exact SHA with locks/governance/docs/tests and exact-SHA CI.
-- `G-CONTRACT`: PF1.1, PF1.2, PF1.3 and the accepted PF3.2 static lifecycle evidence are accepted; this gate authorizes no effects.
+- `G-CONTRACT`: PF1.1, PF1.2, PF1.3, PF3.2 and PF3.3 static evidence are accepted; exact-head PF3.3 push/PR runs `48900788908`/`48900797619` are green; this gate authorizes no effects.
 - `G-CORE`: PF0–PF11 pass end to end on one signed immutable isolated platform using the platform-owned synthetic strategy.
 - `G-EXTERNAL`: separately authorized M2B Task 13 P1Y evidence passes. The six-month pilot is optional and non-substituting unless policy is amended.
 - `G-STRATEGY`: every exact strategy/version/config/account binding passes parity, lifecycle, data, risk, accounting, recovery and ownership checks.
@@ -71,4 +71,4 @@
 - Snapshot HEAD/upstream/divergence, all worktrees and tracked/untracked/ignored state before every task. Treat concurrent/dirty work as owned by others; never clean, reset, rebase, amend, force-push or broadly stage.
 - Use exact owned paths, focused discovery, minimal implementation, tests, independent adversarial review, isolated verification, documentation and handover. Stop if a needed path/action is outside approval.
 - Accept CI only when `headSha` equals the pushed full SHA and every required job succeeds. V3 remains the operational fallback until final cutover and observation are explicitly accepted.
-- PF0 is accepted through PF0.4 and `G-SOURCE` is satisfied for the bounded offline source foundation. PF1.1, PF1.2, PF1.3, PF3.2 and the current PF3.3 candidate are bounded static contracts; `G-CONTRACT` includes only accepted evidence and authorizes no effects. PF2.1 and PF2.2 are implemented-verified only for their disabled native-host and offline data-readiness seams; they do not satisfy `G-CORE` or authorize runtime effects. PF3.1 is implemented-verified only for its static execution-event seam, and PF3.2 is implemented-verified only for its pure lifecycle seam; neither satisfies `G-CORE`. PF2.3+, PF3.4+, PF4+ and all runtime/external/release/cutover work remain unapproved.
+- PF0 is accepted through PF0.4 and `G-SOURCE` is satisfied for the bounded offline source foundation. PF1.1, PF1.2, PF1.3, PF3.2 and PF3.3 are bounded static contracts; `G-CONTRACT` includes only accepted evidence and authorizes no effects. PF2.1 and PF2.2 are implemented-verified only for their disabled native-host and offline data-readiness seams; they do not satisfy `G-CORE` or authorize runtime effects. PF3.1 is implemented-verified only for its static execution-event seam, and PF3.2/PF3.3 are implemented-verified only for their pure lifecycle/native-state seams; none satisfy `G-CORE`. PF2.3+, PF3.4+, PF4+ and all runtime/external/release/cutover work remain unapproved.

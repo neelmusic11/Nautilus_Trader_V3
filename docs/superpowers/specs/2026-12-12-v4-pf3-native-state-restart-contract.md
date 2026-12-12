@@ -1,6 +1,6 @@
 # V4-PF3.3 Native State and Restart Contract
 
-Status: implementation candidate, static/non-live only.
+Status: implemented-verified, static/non-live only.
 
 This contract binds restart and resume decisions to evidence from NautilusTrader's
 native order, position and protection state. It does not create a position book,
@@ -14,7 +14,7 @@ portfolio and native-risk authority.
 {
   "schema_version": "nt-v4-native-state-restart-contract/v1",
   "task": "V4-PF3.3",
-  "status": "implementation_candidate_non_live",
+  "status": "implemented_verified_non_live",
   "authority": {
     "orders": "nautilus_trader",
     "positions": "nautilus_trader",

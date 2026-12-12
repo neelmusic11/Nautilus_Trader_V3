@@ -1,11 +1,13 @@
 # NT V4 — Implementation and Operations Guide
 
-**Status:** controlled workflow; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1 and PF3.2 static/non-live contracts are implemented-verified. PF3.1 is accepted at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` by exact-head push run `48777190720`; coordinator receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is exact-head green in push run `48788405456`, across all five required jobs. PF3.2 is accepted at `29c99d1d9ac859836c972ff9c5363fb0e1634f1d` by exact-head push run `48830169276` and pull-request run `48830182428`, both green across all five required jobs. Coordinator receipt `2bf22f5ec817916a623aa5e34a117480790d7009` is documentation/lock-only and its exact-head push run `48841649386` and pull-request run `48841659877` are also green across all five required jobs. Final coordinator documentation/lock reconciliation `2819deebb8e827c189632a35f7f150ef7d9104e1` is exact-head green in push run `48853996053` and pull-request run `48854007884`, across all five required jobs. Its focused tests use local stubs only for runtime-only FastAPI/database imports, and it has no schema adoption, database write, process-control, venue, credential or production-runtime effect.
+**Status:** controlled workflow; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2 and PF3.3 static/non-live contracts are implemented-verified. PF3.1 is accepted at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` by exact-head push run `48777190720`; coordinator receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is exact-head green in push run `48788405456`, across all five required jobs. PF3.2 is accepted at `29c99d1d9ac859836c972ff9c5363fb0e1634f1d` by exact-head push run `48830169276` and pull-request run `48830182428`, both green across all five required jobs. PF3.3 is accepted at `d5714031d3fca85c7ba75f09aaccb18e852f264b` by exact-head push run `48900788908` and pull-request run `48900797619`, both green across all five required jobs. The coordinator closeout remains documentation/lock-only and has no schema adoption, database write, process-control, venue, credential or production-runtime effect.
 **Canonical design:** `NT_V4_V3_MODERNISATION_PLAN.md` in this planning workspace  
 **Implementation authority:** only the exact approved tasks, files and non-live checks recorded in canonical-plan sections 20.6–20.10
 
-PF3.3 is approved and in progress as a static/non-live batch only. Exact-head
-CI acceptance is still required before it is implemented-verified.
+PF3.3 is implemented-verified as a static/non-live batch at
+`d5714031d3fca85c7ba75f09aaccb18e852f264b`; exact-head push run `48900788908`
+and pull-request run `48900797619` are terminal-success across all five
+required jobs. It has no runtime effect.
 
 This guide consolidates the intended user/developer/operator workflow. It contains no live credentials and does not authorize service, database, account or exchange actions. Commands marked **proposed** do not exist until their implementation task is approved and completed.
 
@@ -226,9 +228,8 @@ and explicit external attribution through the existing `events` table. The
 strategy bridge remains a projection/journal adapter and never submits venue
 orders or becomes an execution authority. Database-level uniqueness,
 fail-closed admission, recovery, restore, runtime deployment, release and
-cutover remain later, separately authorized work; PF3.2 is accepted static
-evidence, while PF3.3 is limited to the exact static/non-live batch in section
-20.10 and PF3.4+ remains unapproved. The
+cutover remain later, separately authorized work; PF3.2 and PF3.3 are accepted
+static evidence, while PF3.4+ remains unapproved. The
 coordinator receipt is documentation/lock evidence only and does not change the
 static/non-live boundary.
 
@@ -298,10 +299,11 @@ wrong authority and direct manager dispatch fail closed. Persisted operator
 stops remain `STOPPED` and fence restart; risk stops remain `REDUCING` while
 protection is managed until flat or verifiably replaced.
 
-The focused suite is currently `27 passed`; exact-head CI, final lock repinning
-and the independent review remain required for implemented-verified status. This
-batch has no database, credential, venue, Docker, deployment, release or
-cutover effect.
+The focused suite is `27 passed`; the final bounded static gate is `273 passed`,
+the independent adversarial review approved the frozen snapshot, and exact-head
+push/PR CI runs `48900788908`/`48900797619` are green across all five required
+jobs. This batch has no database, credential, venue, Docker, deployment,
+release or cutover effect.
 
 ## 10. Reconciliation and recovery workflow
 
