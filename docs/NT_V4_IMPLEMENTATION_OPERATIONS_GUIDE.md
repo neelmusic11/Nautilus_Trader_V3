@@ -1,8 +1,13 @@
 # NT V4 — Implementation and Operations Guide
 
-**Status:** proposed workflow; discovery/design only  
+**Status:** controlled workflow; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2 and PF3.3 static/non-live contracts are implemented-verified. PF3.1 is accepted at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` by exact-head push run `48777190720`; coordinator receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is exact-head green in push run `48788405456`, across all five required jobs. PF3.2 is accepted at `29c99d1d9ac859836c972ff9c5363fb0e1634f1d` by exact-head push run `48830169276` and pull-request run `48830182428`, both green across all five required jobs. PF3.3 is accepted at `d5714031d3fca85c7ba75f09aaccb18e852f264b` by exact-head push run `48900788908` and pull-request run `48900797619`, both green across all five required jobs. The coordinator closeout remains documentation/lock-only and has no schema adoption, database write, process-control, venue, credential or production-runtime effect.
 **Canonical design:** `NT_V4_V3_MODERNISATION_PLAN.md` in this planning workspace  
-**Implementation authority:** none until the user approves an exact task range
+**Implementation authority:** only the exact approved tasks, files and non-live checks recorded in canonical-plan sections 20.6–20.10
+
+PF3.3 is implemented-verified as a static/non-live batch at
+`d5714031d3fca85c7ba75f09aaccb18e852f264b`; exact-head push run `48900788908`
+and pull-request run `48900797619` are terminal-success across all five
+required jobs. It has no runtime effect.
 
 This guide consolidates the intended user/developer/operator workflow. It contains no live credentials and does not authorize service, database, account or exchange actions. Commands marked **proposed** do not exist until their implementation task is approved and completed.
 
@@ -22,7 +27,7 @@ These are the proposed V4 operating contract. Account exclusivity, S11 Spot, use
 
 At every new session:
 
-1. read repository `AGENTS.md` plus `AGENT_MEMORY.md` and `SESSION_MEMORY.md` **if approved M2A has created them**; until then use the approved planning-workspace record and do not create repository memory files implicitly;
+1. read repository `AGENTS.md`, `AGENT_MEMORY.md` and `SESSION_MEMORY.md`, then reconcile them with the canonical plan and current Git state;
 2. run read-only `git status --short --branch`, `git log -5 --oneline --decorate`, remote-ref verification and `git worktree list`;
 3. compare recorded platform/strategy/fleet-lock commits to current refs;
 4. recover the exact approved task range and exclusions;
@@ -45,7 +50,7 @@ Never reuse production volumes, DSNs, secret files, account keys or host paths i
 
 ## 4. Source and build provenance
 
-The fleet lock (**proposed** `config/v4/fleet.lock.yaml`) binds:
+The development-only fleet lock (`config/v4/fleet.lock.yaml`) binds:
 
 - platform remote/commit/tree;
 - strategy remote/commit/tree;
@@ -167,6 +172,73 @@ Alembic is the proposed forward migration authority for V4. Before applying a mi
 6. apply only under the approved task/deployment window;
 7. run journal/reconciliation/invariant checks and record evidence.
 
+PF1.1's current authority is the static, machine-readable contract in `docs/superpowers/specs/2026-12-08-v4-pf1-schema-identity-contract.md`, implemented at `ea530bd3db4223d2374f287180ce8b9823a800cf` and accepted by exact-head-SHA run `48422330849`. It binds 57 init sources, Alembic 001–018, 597 source-declared identities, 149 ordered callable lifecycles and 749 declaration-context scalar records. It distinguishes absolute instants, durations and legacy non-authoritative floating time fields; it records target owner/ACL profiles without pretending they are measured catalog state. Its `allowed_adoption_states` list is empty. Therefore an operator must **not** use `scripts/init-db.sh`, `02c_alembic_baseline_stamp.sql`, `alembic stamp`, replay of all init SQL, or `alembic upgrade head` as a V4 adoption procedure. SQL 57/58 lack populated upgrade revisions, init/Alembic authority remains split, restored-copy object/owner/ACL/dependency equivalence is unproved and no database rehearsal has run.
+
+The future adoption task must start from a read-only restored-copy preflight and produce an exact catalog/privilege/checksum receipt, one deterministic exclusive apply plan, fresh-versus-every-supported-predecessor equivalence, old/new reader compatibility, populated downgrade refusal, backup/restore evidence and financial reconciliation before any writer is admitted. Its rehearsal requires separate approval and disposable or restored-copy infrastructure; PF1.1 did not contact PostgreSQL, run Docker/Compose or execute a migration.
+
+PF1.2 is the static execution-authority contract in
+`docs/superpowers/specs/2026-12-08-v4-pf1-execution-authority-contract.md` with
+offline adversarial cases in
+`tests/v4/fixtures/execution_authority_cases.json`. It binds the exact account
+and mode, credential version reference, strategy/config/source identity,
+LiveNode/deployment identity, accounting epoch, desired-state owner and
+monotonic fencing generation. Acquire/renew/revoke/expire/supersede are
+expected-version CAS operations; the fence is persisted before any future
+native dispatch and an uncertain result requires reconciliation before retry.
+`source_commit` and `source_tree` are exact 40-character lower-case Git object
+IDs resolved from `config/v4/fleet.lock.yaml`; only configuration and
+deployment digests are SHA-256 values. Expiry is also a durable expected-version
+CAS transition, never an implicit local timeout.
+Database loss, stale or duplicate identity, V3 restart resurrection,
+credential rotation drift, incomplete reconciliation, open protection and an
+unqualified fallback all deny entries and leave the scope stopped or
+`REDUCING` according to the contract. Cutover is ordered and fallback
+preserves venue/journal deltas; V3 and V4 never share execution authority.
+PF1.2 is implemented-verified as a static/design-only contract at
+`1ad574244c85fd0a574d32e5f625b99ed17608c6`; focused tests pass `8/8`, the
+scoped governance/document/source-lock regression passes `229/229`, and exact
+head-SHA PR run `48466398700` completed `success` across all five required jobs.
+No credential, database, lease, runtime, exchange, deployment or cutover action
+has occurred. The independent push run `48466392358` for the same SHA also
+completed `success` across all five required jobs.
+
+The documentation/lock-only receipt closeout is pushed at
+`8462488d4b6cc37ca0a0b51841bcca22f35ddf70`. Its exact-head PR run
+`48474791999` and push run `48474785874` completed `success` across all five
+required jobs. PF1.3 discovery proved the need for an exact amendment for
+`.github/workflows/ci.yml`, `config/v4/fleet.lock.yaml` and `README.md`; the
+user approved those three paths. PF1.3 is implemented-verified at
+`4b38ca2f89248364b186a625144a1d297a98ddb7`: focused tests pass `8/8`, the
+broader non-live regression passes `77`, source-lock passes `156`, and the
+independent adversarial review approved the frozen bytes. Exact-head push run
+`48490691371` and PR run `48490697635` completed `success` across all five
+required jobs. The coordinator receipt commit
+`80f3d4641ba237a0af4000d1b1802fe73a90d722` also has exact-head push run
+`48502290036` and PR run `48502298297` completed `success` across all five
+required jobs. The contract remains static design evidence only: it enables no
+runtime, endpoint, database, credential, exchange, deployment or cutover
+effect.
+
+PF3.1 is implemented-verified as static/non-live evidence at
+`4ca57a2149c9d22ad5ba67c3b5144867edd20e78`; exact-head push run `48777190720`
+completed `success` across classification, fixture-contract, lint/Compose,
+migration and accounting-release jobs. It binds native `event.id` identity,
+canonical replay fingerprints, partial/final fills, position/protection state
+and explicit external attribution through the existing `events` table. The
+strategy bridge remains a projection/journal adapter and never submits venue
+orders or becomes an execution authority. Database-level uniqueness,
+fail-closed admission, recovery, restore, runtime deployment, release and
+cutover remain later, separately authorized work; PF3.2 and PF3.3 are accepted
+static evidence, while PF3.4+ remains unapproved. The
+coordinator receipt is documentation/lock evidence only and does not change the
+static/non-live boundary.
+
+The separate PF1.1 push run `48433893354`
+(`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/48433893354`)
+failed only while installing Playwright OS/font packages on a changed Ubuntu
+runner image; the complete PR workflow for the same SHA passed. It is retained
+as an external runner-only incident and was not hidden by a CI change.
+
 Never edit journal/source facts. Corrections are append-only compensating/reclassification events with source lineage, requester, reason and methodology version. A reset closes/creates an epoch under a reviewed workflow; it does not delete history.
 
 Daily checks include observer single-writer lock, signed identity/modes, source coverage/pagination, ingestion watermark progress, journal conflicts, wallet/equity reconciliation, unknown/suspense events, valuation freshness and backup status. The on-duty operator owns a signed daily evidence record retained with operational audit data; a risk/accounting owner reviews exceptions. Proposed—not yet accepted—targets are one record per 24 hours, critical delivery within 5 minutes and acknowledgement within 15 minutes. Until owners, delivery path and SLOs are approved/tested, production readiness remains blocked.
@@ -185,6 +257,53 @@ All commands return a durable command ID and lifecycle state. Queued/HTTP succes
 - Protective orders remain managed until flat or replaced by verified venue-native protection.
 
 The UI and logs show requester, reason, target, identity, state transitions, dispatch/ack/uncertainty, final verification and actionable failure.
+
+### 9.1 PF3.2 static/non-live lifecycle evidence
+
+PF3.2 makes the command lifecycle explicit: `queued` → `claimed` →
+`dispatched` → `uncertain`/`verified`/`failed`, with stale expected-version
+claims denied and terminal replay denied. A queued, claimed or dispatched command
+is not a successful trading outcome; `uncertain` remains stopped or `REDUCING`
+until fresh evidence verifies it and is never a blind-retry signal.
+
+The accepted pure seam evaluates the approved control semantics without opening a
+database or controlling a process: offline Start is supervisor-owned; Stop
+persists STOPPED intent and fences automatic restart without flattening or
+deleting history; pause persistence failure is a failed command; Resume and
+Restart require current gates and complete reconciliation; Reconcile returns
+typed order/position/protection evidence and never mutates a venue. The current
+`nui_commands` schema does not admit `dispatched`, `uncertain` or `verified`, so
+this batch deliberately does not persist the new vocabulary. Persistence,
+supervisor wiring and runtime activation require a later approved task. The
+focused suite is `15 passed`; the complete approved local static gate is
+`298 passed`, and exact-head push/PR CI is green at the implementation SHA
+`29c99d1d9ac859836c972ff9c5363fb0e1634f1d`.
+The focused tests load the pure seam from `commands.py` with stubbed FastAPI and
+database modules so this static contract remains runnable in the dependency-light
+governance lane; the stubs are test-only and do not alter runtime behavior.
+
+### 9.2 PF3.3 static/non-live native state and restart evidence
+
+PF3.3 binds restart/resume decisions to native NautilusTrader order, position
+and protection evidence. The pure normalizer preserves native identifiers,
+statuses, order phase and explicit protection-to-position identity; it does not
+calculate quantities/PnL or create a parallel position book. The pure evaluator
+is supervisor-owned and never persists state, starts a process, reads a
+database, contacts a venue or mutates an order.
+
+Every listed order phase is tested. Restart/resume is entry-ready only after a
+fresh complete reconciliation with no uncertain native commands, the correct
+native authority and active/attested protection explicitly correlated to every
+open position. Incomplete or malformed evidence, unrelated/inactive protection,
+wrong authority and direct manager dispatch fail closed. Persisted operator
+stops remain `STOPPED` and fence restart; risk stops remain `REDUCING` while
+protection is managed until flat or verifiably replaced.
+
+The focused suite is `27 passed`; the final bounded static gate is `273 passed`,
+the independent adversarial review approved the frozen snapshot, and exact-head
+push/PR CI runs `48900788908`/`48900797619` are green across all five required
+jobs. This batch has no database, credential, venue, Docker, deployment,
+release or cutover effect.
 
 ## 10. Reconciliation and recovery workflow
 

@@ -5,7 +5,278 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 PF3.3 native state and restart contract (2026-12-12)
+
+**Status:** implemented-verified, static/non-live only. The user approved the
+exact PF3.3 amendment after PF3.2 acceptance. The accepted batch adds a pure native
+order/position/protection evidence normalizer and a supervisor-owned,
+fail-closed restart/resume evaluator. It preserves native identifiers,
+statuses, order phases and explicit protection-to-position identity without
+creating a parallel position book; it performs no database, credential,
+venue, Docker, deployment, release or cutover action.
+
+### Verified locally
+
+- TDD RED reproduced `18 failed, 6 passed` before the PF3.3 seams existed; the
+  focused GREEN is now `27 passed` after adversarial protection-correlation,
+  inactive-protection and malformed-uncertainty cases were added.
+- Native state is rejected for unknown phases or missing generation. Restart
+  and resume fail closed for incomplete reconciliation, uncertain commands,
+  wrong authority, supervisor bypass and uncorrelated/inactive protection;
+  operator stops remain fenced `STOPPED`, and risk stops remain `REDUCING`.
+- The existing governance lane already selects the focused restart test. The
+  new specification requires a README link, proven by the documentation gate
+  against a temporary index. The frozen implementation commit is
+  `d5714031d3fca85c7ba75f09aaccb18e852f264b`; exact-head push run `48900788908`
+  and pull-request run `48900797619` are terminal-success across all five
+  required jobs.
+- Final independent review approved the frozen snapshot. The bounded local
+  gate returned `273 passed`; fleet-lock repinning and coordinator closeout are
+  documentation-only and do not create runtime state.
+
+## [Unreleased] — NT V4 PF3.2 lifecycle command contract (2026-12-11)
+
+**Status:** implemented-verified at `29c99d1d9ac859836c972ff9c5363fb0e1634f1d`,
+static/non-live only. The user approved the exact PF3.2 path amendment after
+PF3.1 acceptance. The accepted bytes add a pure
+queued/claimed/dispatched/uncertain/verified/failed state graph, expected-version
+CAS transition helper, supervisor-owned lifecycle evaluator, machine-readable
+fixtures, focused tests and governance selection. The existing `nui_commands`
+schema does not accept three of the new states, so no database write, process
+control, credential, venue, deployment, release or cutover effect is included.
+
+### Verified locally
+
+- TDD RED reproduced `10 failed` with no collection errors before the PF3.2
+  helper existed; the corrected focused GREEN is `15 passed` after the pure
+  implementation, fixture, specification and adversarial findings were closed.
+- The focused tests load the pure seam with test-local FastAPI/database stubs;
+  this keeps the static governance lane dependency-light without changing
+  runtime behavior. Ruff check/format and the minimal `python3 -S` loader pass.
+  The fleet lock was repinned to the corrected test bytes. The legacy
+  `nui/manager/commands.py` retains pre-existing whole-file formatter drift,
+  so it was not reformatted. The complete approved static gate passes `298` in
+  `109.48s`; the lock-sensitive documentation/source subset passes `180` in
+  `103.51s` after final hash repinning. Exact-head push run `48830169276` and
+  pull-request run `48830182428` both match the full implementation SHA and
+  completed `success` across `Classify baseline v2 CI route`,
+  `m2b-fixture-contract`, `Lint scripts + compose`, `Migration test suite` and
+  `Accounting release contract`.
+- Superseded push run `48818447403` at prior candidate SHA
+  `9b7584f1b41c76cc43612bfd1f642cc7cd2e2b4d` is retained as terminal failure in
+  the migration governance step; its available CLI failure log was
+  empty/unavailable. The corrective test-only loader was kept dependency-light;
+  no CI policy change was made.
+- Coordinator receipt commit `2bf22f5ec817916a623aa5e34a117480790d7009` is
+  documentation/lock-only. Its exact-head push run `48841649386` and
+  pull-request run `48841659877` both completed `success` across all five
+  required jobs.
+- Final coordinator documentation/lock reconciliation commit
+  `2819deebb8e827c189632a35f7f150ef7d9104e1` is also documentation-only. Its
+  exact-head push run `48853996053` and pull-request run `48854007884` both
+  completed `success` across all five required jobs.
+
+## [Unreleased] — NT V4 PF3.1 native execution-event journal (2026-12-11)
+
+**Status:** implemented-verified at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78`;
+exact-head push run `48777190720` completed `success` across all five required
+jobs. Strategy bridge commit `bb498649f9ecee152c397d2d7f8a731496609905` is
+pushed. This is static/non-live evidence only: it does not create a database
+journal, lease, credential, venue, runtime, deployment, release or cutover
+state. Coordinator documentation receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901`
+was accepted by exact-head push run `48788405456`, with all five required jobs
+green.
+
+### Added
+
+- Added the native `event.id` execution-event identity/fingerprint seam over
+  the existing `events` table with replay, conflict and unavailable outcomes.
+- Added partial/final fill, order/position/protection and explicit external or
+  unknown attribution fixtures and tests.
+- Routed the strategy MessageBus bridge through the canonical platform writer;
+  native Nautilus execution remains the sole order/position authority.
+
+### Verified locally
+
+- PF3.1 execution-event/spec/fixture/provenance focused suite: `14 passed`;
+  platform writer/native regression remains `55 passed`; strategy bridge safety
+  and isolation suite: `24 passed`; six bounded adversarial source checks passed.
+- Ruff lint, JSON, compilation and diff checks pass for the PF3.1 platform
+  files; format checking passes for the new module and focused test. The
+  legacy writer retains pre-existing whole-file formatter drift because its
+  PF3.1 delta is exactly 10 lines and was not reformatted. Existing unrelated
+  strategy `E402` findings and two baseline tests are retained without scope
+  expansion.
+- The approved provenance-test amendment updated only the stale runtime
+  strategy commit/tree assertions and their existing fleet-lock hashes;
+  the lock-sensitive subset passed `4`; the full bounded PF3.1, governance,
+  traceability and documentation suite passed `199` before the final fixture
+  repin; the final bounded suite including the corrected CI-contract test
+  passed `212`, and the complete local `tests/v4/m2b` fixture suite passed
+  `1083`.
+- Independent adversarial review approved the corrected candidate after
+  fail-closed fill-state, aggregate/type, strict JSON/schema, foreign-event
+  ordering, payload immutability and provider-marker findings were resolved.
+- The final CI-contract correction changed only the stale fleet strategy
+  expectation from `dabda68f…` to the locked bridge commit `bb498649…`; its
+  existing fleet-lock hash was repinned before the exact-head CI acceptance.
+
+## [Unreleased] — NT V4 PF2.2 offline data-readiness seam (2026-12-11)
+
+**Status:** implemented-verified at PF2.2 implementation
+`1ac2d420af8baa9c06c5a16f2ff0844fbdddbf96`; exact-head push run
+`48695576505` and pull-request run `48695581919` both completed `success`
+across all five required jobs. PF2.1 remains implemented-verified at
+`d6de36952eb6fd902c56c6434bfc86abcc6369a6` in runs `48542314267` and
+`48542323756`. This is offline/static evidence only and does not enable data
+acquisition, credentials, database/lease state, Docker, exchange access,
+deployment, release or cutover.
+
+### Added
+
+- Added a pure, immutable `ntv4.marketdata.readiness` evaluator for dependency
+  and subscription identity, warm-up/finality/cursors, integrity, coverage and
+  backfill, availability/staleness, retention and storage evidence.
+- Added a machine-readable 23-case fixture and selected the PF2.2 test in the
+  existing non-live governance lane; no new committed specification or README
+  link was required.
+- Preserved the PF2.1 disabled native-host seam and its exact source/account/risk
+  identity boundary.
+
+### Verified
+
+- TDD RED: `1 failed, 5 skipped` before the readiness module existed; focused
+  GREEN: `30 passed`; optimized focused run: `30 passed` with only the expected
+  pytest assertion-warning.
+- Final M2B/PF2.1/PF2.2 regression: `1123 passed`; source-lock/plan/PF2 gate:
+  `204 passed`. Ruff, format, JSON, diff, conflict and secret-shaped checks
+  passed. Independent adversarial review approved the frozen bytes.
+- The exact push/PR CI receipts matched the full implementation SHA and all
+  five required jobs were green in each event. The PF1.1 Ubuntu runner-image
+  Playwright package incident remains retained as a separate historical receipt.
+
+## [Unreleased] — NT V4 PF1.3 static operational-control contract (2026-12-10)
+
+**Status:** implemented-verified at implementation `4b38ca2f89248364b186a625144a1d297a98ddb7` and coordinator receipt `80f3d4641ba237a0af4000d1b1802fe73a90d722`;
+focused static tests pass `8/8`, broader non-live regression passes `77`,
+source-lock passes `156`, and independent adversarial review approves the
+frozen bytes. Implementation exact-head push run `48490691371` and PR run
+`48490697635`, followed by receipt exact-head push run `48502290036` and PR run
+`48502298297`, completed `success` across all five required jobs. This milestone is design-only
+and does not enable lifecycle
+controls, restore, recovery, RBAC actuators, credentials, venue access,
+database operations, deployment, release or cutover.
+
+### Added
+
+- Added the machine-readable PF1.3 lifecycle, remove/undeploy, restore and
+  post-backup reconciliation, durable recovery, RBAC/actuator, health and
+  alert contract.
+- Added five static contract tests covering `42` non-mutating,
+  non-auto-remediating adversarial cases.
+- Added the approved conditional selection of those five tests to the existing
+  non-live governance lane and one canonical README specification link.
+
+### Verified so far
+
+- TDD RED: the five new test files produced `6 failed` in the terminal because
+  the PF1.3 specification was absent; this was observed during the task and no
+  separate RED artifact is claimed.
+- Focused GREEN: the five PF1.3 test files pass `8 passed` after the
+  specification was added. No runtime or external state was contacted.
+- Broader non-live regression passed `77`; the full source-lock suite passed
+  `156`; JSON, Ruff, formatting, conflict, secret-shaped, workflow-selection,
+  YAML and diff checks passed.
+- Exact-head push run `48490691371` and PR run `48490697635` both matched
+  `4b38ca2f89248364b186a625144a1d297a98ddb7` and completed successfully across
+  classification, fixture-contract, lint/Compose, migration and
+  accounting-release jobs.
+- The separate PF1.1 push run `48433893354`
+  (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/48433893354`)
+  failed only during Playwright OS/font package installation on a changed
+  Ubuntu runner image; the complete PR workflow for the same SHA passed. The
+  runner-only incident is retained transparently and CI was not changed to
+  conceal it.
+
+## [Unreleased] — NT V4 PF1.2 static execution-authority contract (2026-12-10)
+
+**Status:** implemented-verified at `1ad574244c85fd0a574d32e5f625b99ed17608c6`;
+exact-head-SHA PR run `48466398700` completed `success` across all five required
+jobs. This is a static/design-only milestone; it does not create leases, contact
+credentials/databases/exchanges, start runtime, or authorize deployment, release
+or cutover.
+
+### Added
+
+- Added the machine-readable PF1.2 account identity, exclusive scope,
+  monotonic generation/CAS, fail-closed fencing, restart-policy, credential
+  rotation, ordered cutover and delta-preserving fallback contract.
+- Added an offline adversarial fixture matrix for duplicate owners, stale and
+  racing generations, crash windows, database loss, V3 resurrection, identity
+  drift, reconciliation/uncertain-command safety, protection, rotation and
+  interrupted cutover/rollback.
+- Added the PF1.2 specification to the repository entry point and selected its
+  effect-free contract test in the existing non-live governance CI lane.
+- Independent review first approved the static boundary, then found and drove
+  correction of expiry CAS coverage, field-by-field identity fixtures, Git
+  object-ID semantics and duplicate case-count enforcement.
+- The corrected fixture now carries operation-linked expected-version/CAS
+  evidence for acquire, renew, revoke, expire and supersede, plus concrete
+  durable-versus-presented mismatch evidence for all 15 identity fields across
+  18 unique failure cases.
+
+### Verified so far
+
+- Focused PF1.2 contract gate: `8 passed`; scoped governance/document/source-lock
+  regression: `229 passed`; JSON, Ruff, formatting, diff, conflict and
+  credential-shaped scans passed. Independent final review approved the corrected
+  bytes. Same-SHA PR run `48466398700` and push run `48466392358` both completed
+  `success` across all five required jobs.
+- Documentation/lock-only receipt closeout is pushed at
+  `8462488d4b6cc37ca0a0b51841bcca22f35ddf70`; its exact-head PR run
+  `48474791999` and push run `48474785874` are retained as receipt evidence.
+  PF1.3 is now implemented-verified at
+  `4b38ca2f89248364b186a625144a1d297a98ddb7`; its exact-head push run
+  `48490691371` and PR run `48490697635` are green across all five required
+  jobs.
+
 ---
+
+## [Unreleased] — NT V4 PF1.1 static schema identity contract (2026-12-09)
+
+**Status:** implemented-verified at `ea530bd3db4223d2374f287180ce8b9823a800cf`;
+exact-head-SHA run `48422330849` completed `success` across all five required
+jobs. This is a design/static-test milestone only; it does not authorize or apply DDL, stamp
+or migrate a database, run Docker/Compose, rehearse adoption, or change runtime
+behavior.
+
+### Added
+
+- Added the machine-readable PF1.1 schema identity/adoption contract covering
+  all 57 locked init sources, linear Alembic revisions 001–018, 597
+  source-declared identities, 149 ordered callable lifecycle projections and
+  749 declaration-context scalar records.
+- Added source-bound checks for nested named SQLAlchemy constraints,
+  helper-generated migration SQL, function/procedure drop-recreate state,
+  Decimal precision, absolute-instant versus duration units, and legacy
+  non-authoritative floating time fields.
+- Added mutation-resistant denial for adoption/production authority, effects,
+  owner/ACL claims, unknown contract fields and reordered init sources. The
+  contract has no allowed adoption state and treats catalog owner, ACL and full
+  dependency equivalence as a future restored-copy gate.
+- Conditionally included the static contract test in existing non-live CI and
+  bound the approved spec/test/workflow bytes in the development-only fleet
+  lock.
+- Linked the static contract from the top-level README so the committed-document
+  gate remains complete without widening schema or runtime authority.
+
+### Verified
+
+- `22` PF1.1 contract tests, `91` schema-design tests and `156` source-lock
+  tests passed; Ruff, formatting, diff, scope and hash checks passed.
+- Independent specification and adversarial code-quality reviewers approved
+  the final bytes. Exact-head-SHA run `48422330849` succeeded for classification,
+  fixture-contract, lint/Compose, accounting-release and migration jobs.
 
 ## [Unreleased] — NT V4 M2A non-live foundation (2026-12-02)
 

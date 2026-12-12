@@ -1,0 +1,142 @@
+{
+  "schema_version": "nt-v4-lifecycle-command-cases/v1",
+  "task": "V4-PF3.2",
+  "states": {
+    "queued": ["claimed", "failed"],
+    "claimed": ["dispatched", "failed"],
+    "dispatched": ["uncertain", "verified", "failed"],
+    "uncertain": ["verified", "failed"],
+    "verified": [],
+    "failed": []
+  },
+  "cases": [
+    {
+      "id": "command.queued_claimed_dispatched_verified",
+      "action": "transition",
+      "inputs": {
+        "path": ["queued", "claimed", "dispatched", "verified"],
+        "claimant": "supervisor-a"
+      },
+      "expected": {
+        "terminal": "verified",
+        "success": true
+      }
+    },
+    {
+      "id": "command.dispatched_uncertain_is_not_success",
+      "action": "transition",
+      "inputs": {
+        "path": ["queued", "claimed", "dispatched", "uncertain"],
+        "claimant": "supervisor-a"
+      },
+      "expected": {
+        "terminal": "uncertain",
+        "success": false,
+        "blind_retry": false
+      }
+    },
+    {
+      "id": "command.stale_cas_denied",
+      "action": "compare_and_set",
+      "inputs": {
+        "lifecycle_state": "queued",
+        "version": 7,
+        "expected_version": 6,
+        "claimant": "supervisor-b"
+      },
+      "expected": {
+        "outcome": "failed",
+        "reason": "stale_lifecycle_version"
+      }
+    },
+    {
+      "id": "lifecycle.start.offline.supervisor_owned",
+      "action": "start",
+      "inputs": {
+        "observed_state": "offline",
+        "supervisor_owned": true
+      },
+      "expected": {
+        "outcome": "queued",
+        "desired_state": "RUNNING",
+        "dispatch_owner": "supervisor",
+        "entry_ready": false
+      }
+    },
+    {
+      "id": "lifecycle.stop.restart_policy_fenced",
+      "action": "stop",
+      "inputs": {
+        "observed_state": "running",
+        "restart_policy": "unless-stopped"
+      },
+      "expected": {
+        "outcome": "queued",
+        "desired_state": "STOPPED",
+        "restart_fenced": true,
+        "auto_restart_allowed": false,
+        "flatten": false
+      }
+    },
+    {
+      "id": "lifecycle.pause.persistence_failure",
+      "action": "pause",
+      "inputs": {
+        "observed_state": "running",
+        "persistence_succeeded": false
+      },
+      "expected": {
+        "outcome": "failed",
+        "acknowledged": false,
+        "reason": "desired_state_persistence_failed"
+      }
+    },
+    {
+      "id": "lifecycle.resume.reconciliation_gate",
+      "action": "resume",
+      "inputs": {
+        "observed_state": "paused",
+        "reconciliation_complete": false,
+        "gates_current": true
+      },
+      "expected": {
+        "outcome": "failed",
+        "reason": "reconciliation_incomplete",
+        "entry_ready": false
+      }
+    },
+    {
+      "id": "lifecycle.restart.reconcile_before_entries",
+      "action": "restart",
+      "inputs": {
+        "observed_state": "stopped",
+        "reconciliation_complete": true,
+        "uncertain_commands": 0
+      },
+      "expected": {
+        "outcome": "queued",
+        "desired_state": "RUNNING",
+        "reconcile_before_entries": true,
+        "entry_ready": true
+      }
+    },
+    {
+      "id": "lifecycle.reconcile.typed_evidence",
+      "action": "reconcile",
+      "inputs": {
+        "observed_state": "paused",
+        "reconciliation_complete": true,
+        "uncertain_commands": 0,
+        "open_orders": ["order-1"],
+        "open_positions": ["position-1"],
+        "protection": ["stop-1"]
+      },
+      "expected": {
+        "outcome": "verified",
+        "evidence_type": "reconciliation",
+        "complete": true,
+        "venue_mutation": false
+      }
+    }
+  ]
+}

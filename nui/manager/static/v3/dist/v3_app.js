@@ -3317,8 +3317,17 @@ function _accountingExecutionAction(preview, prior) {
     _accountingAction: "execute",
     _accountingPoolId: prior._accountingPoolId,
     _accountingReason: prior._accountingReason,
+    _accountingTargets: prior._accountingTargets,
+    _accountingStrategyIds: prior._accountingStrategyIds,
     _accountingPreview: preview
   };
+}
+
+function _accountingTargetsFromAction(action) {
+  return (action._accountingStrategyIds || []).map((strategyId) => ({
+    strategy_id: strategyId,
+    target_realized_wallet: String((action.values || {})["target:" + strategyId] || "")
+  }));
 }
 
 function _capitalAdjustmentTargetsFromAction(action) {
@@ -3371,9 +3380,14 @@ function _dispatchAction(action) {
     // Accounting reset actions are intentionally identified by a private,
     // explicit discriminator.  Never infer a financial mutation from title text.
     if (action._accountingAction === "preview") {
+      const reason = String((action.values || {}).reason || "");
+      const targets = _accountingTargetsFromAction(action);
+      action._accountingReason = reason;
+      action._accountingTargets = targets;
       return NTBus.previewAccountingReset(
         action._accountingPoolId,
-        action._accountingReason
+        action._accountingReason,
+        action._accountingTargets
       );
     }
     if (action._accountingAction === "execute") {
@@ -3751,7 +3765,8 @@ function App() {
         if (error && error.status === 409) {
           return NTBus.previewAccountingReset(
             action._accountingPoolId,
-            action._accountingReason
+            action._accountingReason,
+            action._accountingTargets
           ).then((preview) => {
             NTBus.toast("Accounting preview refreshed", "Signed evidence changed; review the replacement preview", "warn");
             setPending(_accountingExecutionAction(preview, action));

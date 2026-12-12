@@ -531,6 +531,7 @@ def test_phase4_task45_manifest_records_every_changed_input(repo_root: Path) -> 
         "tests/test_p1_05_role_separation_grants.py",
         "tests/test_sdk_settings.py",
         "tests/ui/accounting_strategy_wallets_manager.spec.js",
+        "tests/ui/accounting_reset_manager.spec.js",
         "tests/ui/manager_db_fixture_server.py",
     ):
         digest = hashlib.sha256((repo_root / relative).read_bytes()).hexdigest()
@@ -1567,6 +1568,7 @@ def test_phase4_manifest_names_every_explicit_later_task_artifact(
         "nui/manager/static/v3/dist/v3_ext.js",
         "tests/test_frontend_build.py",
         "tests/test_capital_summary_core_projection.py",
+        "tests/ui/accounting_reset_manager.spec.js",
         "tests/ui/manager_db_fixture_server.py",
         "ops/telegram-relay/queries.py",
         "ops/telegram-relay/bot_handler.py",
@@ -3476,6 +3478,7 @@ def _fast_lane_env(
         ACCOUNTING_EVIDENCE_ROOT=str(tmp_path / "evidence"),
         ACCOUNTING_RELEASE_INJECT_FAIL_SECTION="vendored-core-build",
         PATH=f"{bin_dir}:{env['PATH']}",
+        STRATEGIES_COMMIT=_git_head(strategies_repo),
         STRATEGIES_REPO=str(strategies_repo),
         STRATEGY_TEST_EXIT_STATUS=str(strategy_exit_status),
     )

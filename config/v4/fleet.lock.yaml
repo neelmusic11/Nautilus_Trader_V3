@@ -1,9 +1,8 @@
 eligibility:
   blocking_reasons:
-  - lock_authorities_not_configured
+  - annotated_tag_signature_not_verified
   - oci_images_not_built
   - oci_sbom_attestation_roots_not_configured
-  - protected_refs_not_verified
   - release_manifest_signer_not_configured
   declared: development_only
 images:
@@ -207,9 +206,10 @@ materials:
       sha256: 256a24b439970b2eabf568fba15b8adfde8f13e69f1e8b1b5f76d0bbcf7104e6
     root: postgres/init
 metadata:
+  authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
+  candidate_plan_sha256: 959352883b190cdf21a1df4ef5f17526f45900c7479bcc28dcebf1d5ea9daa81
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
-  plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  task: V4-2A.3+V4-2A.4
+  task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
   audit_script:
     path: scripts/audit-nautilus-patches.py
@@ -238,43 +238,437 @@ selected_strategy:
   strategy_id: S1
   variant: V1C
 sources:
+  ci_dependencies:
+    strategy_test_requirements:
+      commit: 69db9b679cea0276ddbf13fb6698cf4cd9ca93fa
+      path: .github/requirements-ci.txt
+      remote: https://github.com/neelmusic11/Nautilus_Strategies
+      role: ci_only_test_dependency
+      runtime_eligible: false
+      tree: 0ebbf73b986cea75a1b0ce65f458b1af63641dc8
   platform:
     commit: b73eb8a54ec4bf3be64b240f77292366b5d72886
     development_overlay:
       files:
+      - path: .dockerignore
+        sha256: 6599a7519b7f500a5016c9d641ff79d81940248934a46b0db56b7f2ce1241498
+      - path: .github/CODEOWNERS
+        sha256: 440a22e89af524beea252b3683df1e86c3ef1bcb2010ae51b3a02c5e6d20576e
+      - path: .github/governance/branch-ruleset-bootstrap.json
+        sha256: cec528b1b453699ab047cf4724cf72070142024f16f55f90fee322b07de6028b
+      - path: .github/governance/branch-ruleset.json
+        sha256: 8dde1e34e835ae5d60279b749cd6a49482b59be4684016fa63eca55634bbf9a6
+      - path: .github/governance/evidence/github-governance-after.json
+        sha256: d12113c79cb93c416f847297bab613b8b8a2f8ff470036b8410afe5f4595f2f3
+      - path: .github/governance/governance-bootstrap.json
+        sha256: f6361a1f394fe9c2f6da34c473a5a88088c946e10983b2f672278bb8b5ec0fdb
+      - path: .github/governance/platform-policy.json
+        sha256: 14bf9332ad087d0d16ccf7b6d51c37ac6d718a5126e5b89ad321874d949392b0
+      - path: .github/governance/tag-creation-ruleset.json
+        sha256: d6517f9a119e5b0c7add87881a03f519735b35fa9fa272da7eb4d93e79bc137e
+      - path: .github/governance/tag-immutability-ruleset.json
+        sha256: d64998e7357613c1dfaef6c32ccf4332243168ef288c2dadbba61081e0c28b25
+      - path: .github/workflow-dependencies.json
+        sha256: 0ae1c7089a54b538204fc83f55e654905461ddde4374d35658839e8aa22c61a2
       - path: .github/workflows/ci.yml
-        sha256: 71b02fea20469eb87736d9d37a67efb6a3c778646f57eb17b418980de6016ff3
+        sha256: a1cac75e09f9b69e92d74cc22d0178672d4e927c011d13107a7315eea84ed7d0
+      - path: .github/workflows/release.yml
+        sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: 693f1ff8a2dba34ef391611438ac8a683445cb71e0945aaffa43866abc332d14
+        sha256: c29fe6c8716e4003c1af871d7d6a7a4bc0a6b860073daa4f114e96358ccc1fad
       - path: CHANGELOG.md
-        sha256: 831885a13a96d8b43cd2b2e6d8a358a35366e523f73f093c5418f0e68ec0aded
+        sha256: cee441e6e180e24275372e627bafbd4cdcb1401355efb7ad78a7258210bfb8ca
       - path: README.md
-        sha256: c3564ff7610a4e08871f197dcc3281e805de07bff8ff8dbdcaf5509ded393505
+        sha256: cc6414692637709469cfe4b2dd93babc4c517d2e23d8c1d49c7f22f78c7aede1
       - path: SESSION_MEMORY.md
-        sha256: 8ba5f171a0cfc23f0839e26e5a79f604eb5c1939b0766a34333de11c60c72480
+        sha256: 27d78b00ac9fbd3faaa29f021cd2a3daad3cafa1eb6aaa88e783c30f6da4f443
+      - path: config/v4/validation/s11.yaml
+        sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
+      - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
+        sha256: e20a5cbb6893962f0c654b25c1b009a1ff114d1390bb4a4cf0011bc68c42a8fb
+      - path: config/v4/validation/storage/ntv3-observed-v1.yaml
+        sha256: f075cc02611ab04c053993aa7e5e9a227a40e6ceab643c11933d344e592e484e
+      - path: config/v4/validation/upstream/binance-public.lock.json
+        sha256: a04c1eb65cf5f77870e8e2a38869cad3af30d5bb4adff574ab654e36fe514763
       - path: deploy/v4/compose.dev.yml
         sha256: efb8d9ea7190d7548b0bb4d38c1966e4fd1442bd704902849fbcc973fcece8fd
       - path: deploy/v4/env/validation.env
         sha256: 8aa5ba918a27e50e7bd20bf466c7ef21b6258593466ef4573722a14c614f54fd
+      - path: docker-compose.yml
+        sha256: 6831b96f2ed109221a0c4e5cf6f99be3f02b37fc89c55d59962b951d97cd2aef
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
-        sha256: f2373c7c7d504b8578332ffeaf02781b7b220816ac87473c8a741bdbc60ccf59
+        sha256: 24d1d2a6e06e8c2e5a61a43c45b9b24706b4dd85c5f306715ff57d5cd8c1272c
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
+        sha256: 959352883b190cdf21a1df4ef5f17526f45900c7479bcc28dcebf1d5ea9daa81
+      - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
+        sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
+      - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
+        sha256: 601b0256cbfef0a9dc8d16666aa9a9a4362f0a247d297645f148262384ed5c81
+      - path: docs/superpowers/plans/2026-12-04-v4-m2b2-modular-restart-readiness.md
+        sha256: d309f102b7d39803cde4eea46a4764166d3c687bbe4d3a729d9219b9c4326ae1
+      - path: docs/superpowers/plans/2026-12-06-v4-m2b1-trusted-source-completion-and-github-sync-amendment.md
+        sha256: 0ffdb198ab8736d9c7483d3fb52463e11da83740a237c9c1eb3ede7955359589
+      - path: docs/superpowers/plans/2026-12-07-v4-m2b1-task13-storage-estimation-correction.md
+        sha256: f4bb76e983333bb5716086bf5c7d56e4a3a9f2656e565987e350c89ce80952ea
+      - path: docs/superpowers/specs/2026-12-04-v4-m2b-s11-reuse-first-validation-design.md
+        sha256: e2a661faddfa04e4585add9d2f37aa5411734bab9dcc6965e7796d477bcf9fb5
+      - path: docs/superpowers/specs/2026-12-07-v4-m2b1-evidence-based-storage-estimation-design.md
+        sha256: 9429f394979c026c92a60d0f33a93737f5a009a0944eb960d84305e9ddeb3a48
+      - path: docs/superpowers/specs/2026-12-08-v4-pf1-execution-authority-contract.md
+        sha256: 4456e1dbc29ec79346a66481b924a1fd9b7b2d0553dc589a49ddd6c3f20efff2
+      - path: docs/superpowers/specs/2026-12-08-v4-pf1-operational-control-contract.md
+        sha256: efbdf6f048a76e4b40a50f64e4ed88f097fcb0f49920c8cc2c22fbd79cc5bcd4
+      - path: docs/superpowers/specs/2026-12-08-v4-pf1-schema-identity-contract.md
+        sha256: 4b60bec47ce1fa0d12623a8627d8eb7450adac556d73cca430cc19770e099fef
+      - path: docs/superpowers/specs/2026-12-11-v4-pf3-execution-event-journal-contract.md
+        sha256: 3efb2633571653100b17feaef25fb26ba3af73ec2c54125b3b1f2743bdcb33c9
+      - path: docs/superpowers/specs/2026-12-11-v4-pf3-lifecycle-command-contract.md
+        sha256: a89e52d4301c610b680f7e381b3ab1cde516b49d2fe96d6861eb81e65548da4b
+      - path: docs/superpowers/specs/2026-12-12-v4-pf3-native-state-restart-contract.md
+        sha256: adb1f6b411df99e4666fb15c301a692324535bb8bfce3c22a5e16e436b91b871
+      - path: docs/superpowers/startup/v4-m2b/INITIAL_EXECUTION_CHECKLIST.md
+        sha256: cd440934f0cd20190152043ea0eae40158c65197cd21cb725d7170bb5a143562
+      - path: docs/superpowers/startup/v4-m2b/PROJECT_STARTUP_RECORD.md
+        sha256: 1c8c5d8e137ba035718466db30ffed9e3f951beb5d3fd8d12a9565603e3a600c
+      - path: docs/superpowers/startup/v4-m2b/RISK_SNAPSHOT.md
+        sha256: 6aab19eccdccfe14c8d21642b74d14a063e1b0f7f5f6d242a9185b81c4b6d043
+      - path: docs/sys_docs/DATA_DOMAINS_P2.md
+        sha256: fcacb1afec213212f2e4d4b9ec2f06692c37cc1e3b82e4de22e4232638165993
+      - path: docs/sys_docs/STORAGE_TIERING.md
+        sha256: d192ad9c7610558fc945c67f2843a75ec82c69b85bc07727056debf77132ed06
+      - path: docs/sys_docs/_evidence/2026-12-02-v4-2a7/github-governance-before.json
+        sha256: 9b1eb0e3b2c05600343aa33ffa479da8ec1e14283764050bf2754fb1d1059934
+      - path: docs/sys_docs/_evidence/2026-12-03-v4-2a7/github-governance-bootstrap-after.json
+        sha256: 5c4673a3d1ec0699a71fc98d42b401be889560523dea71efc6a851aa1f8f97c6
+      - path: docs/sys_docs/_evidence/2026-12-03-v4-2a7/github-governance-final-after.json
+        sha256: 814c146630117f2d311520f9f2f956a0a58719cf74d61b8bcf0b45dd7740fe42
+      - path: docs/sys_docs/_evidence/2026-12-03-v4-2a7/strategy-github-governance-after.json
+        sha256: fddfea026d2ecc02be0f9010cdc5f798e7375121b50321a36e2178cb5de1d53a
+      - path: docs/sys_docs/_evidence/2026-12-08-v4-pf0.2/github-governance-current.json
+        sha256: 1726c74471f6e34255c2a24203cfad81203a25aa38ecfcc5f3b0673f00649db5
+      - path: docs/sys_docs/_evidence/2026-12-08-v4-pf0.2/strategy-github-governance-current.json
+        sha256: 7db24ad5e2a9d7ca0fb01c0cbedfdfd987d8ff9935a9742220b4e940a2df07f6
       - path: nautilus_core/PATCH_REGISTER.md
         sha256: 00655e0756ee39eeddd716daab5991a719e5ef75d707c6deea2277075f45001e
+      - path: ntv4/__init__.py
+        sha256: 16cabb47214b6ab37c9af513ac94f81148c35f941cb512bf69858a9a25f563ad
+      - path: ntv4/marketdata/__init__.py
+        sha256: 380f4e4bf5de237d3f8e8a898cc8ddbd748392cc77cc8d36be138ba9bde04c16
+      - path: ntv4/marketdata/binance_public.py
+        sha256: be8a98868ba8a30c1fec6237b2e8287aee733c168f7154683b3097957cd39857
+      - path: ntv4/marketdata/readiness.py
+        sha256: 4410c3718ff7714866d65b873617430c0cda44889b3a349aa198fdeac693621e
+      - path: ntv4/runtime/__init__.py
+        sha256: 735739633fb6d0c731197aa0317fbbdf6da16048a29c65262f23c2b5ec9f2b0c
+      - path: ntv4/runtime/native_host.py
+        sha256: f8896d9947eb377be33c6d33a56c2f2b7eeb4dc96140fb02e703176d55c2f179
+      - path: ntv4/validation/__init__.py
+        sha256: d2f73f0e13353c58659680ff25f87f18b478e62d1864c161f3351dc9c486a791
+      - path: ntv4/validation/acquisition.py
+        sha256: 760971a13986fd96cffe1330a54a199fb6f238ac3f63d7e224fbb7ac82ec03a9
+      - path: ntv4/validation/adapters/__init__.py
+        sha256: 118c4e33ade0a5271c1e07de53b95060a33a3d4ea339a1a11b5f4a9c815ca3c8
+      - path: ntv4/validation/adapters/s11_ns4dca.py
+        sha256: 15003bafc855110fd0ce2d1fd45713dc4d4e1d7021c684c36d89d0f39a8092fd
+      - path: ntv4/validation/adapters/synthetic.py
+        sha256: 87689213fd27e00ae23fcfe2f8850b4193df1dca965d663d66cc298a0f6672d4
+      - path: ntv4/validation/canonical.py
+        sha256: 1dacf413d1fc707ea8cce978add01bd9b56c6988694765b9f60427b9527813fc
+      - path: ntv4/validation/catalog.py
+        sha256: b8ecb68828eca4432bfb1c67c5f11c56862bd94516391afe733eac0f43a66276
+      - path: ntv4/validation/comparison.py
+        sha256: a4173a98bf8837beddd3ae534684d946fefaea1e5eb8542158f057b20c5cd4a1
+      - path: ntv4/validation/config.py
+        sha256: c604aa9c274d90f572949573ff2b20be15c7ff932d09e409d9d4ae765a34287e
+      - path: ntv4/validation/contracts.py
+        sha256: e982f155b5f1a1b48315612361b79e08cd7956f5364e7f63c7b61bda1c32a19b
+      - path: ntv4/validation/coverage.py
+        sha256: 871b4fff8c4ddfaf98ca842c526dc1a7f05d5ddddf6d38fbd25747937fa95547
+      - path: ntv4/validation/dataset.py
+        sha256: 3f0e79d6bae4d7c6aaae20cc37c179eaccb16716d651c1c12915c5c5913d3657
+      - path: ntv4/validation/normalization.py
+        sha256: ed6a2de07482c761e58dd241fb297e88f298a6a917523fcea65261d20ebf81c2
+      - path: ntv4/validation/observer.py
+        sha256: ab4a150153dda33bf2de916cf185327327c4b078dd435cf947963ac0c68ac50f
+      - path: ntv4/validation/outcomes.py
+        sha256: 0f7359c4ffb7c28c7011ecd70cb10ea75127ddfcecfe97d334d432b7a744ef2c
+      - path: ntv4/validation/providers/__init__.py
+        sha256: 9c7dabc146cf0e7591a92985cfc3071bb272b86f086b3432b704ca07b1708f94
+      - path: ntv4/validation/providers/binance_spot_public.py
+        sha256: 0baebbf259f08c39a7abefcf65f1fcd3db6d8b790573027be7d26a27acb0d798
+      - path: ntv4/validation/providers/fixture_public.py
+        sha256: 8fc679f9defeee3b3dee3a984b9d923cd01f467090ad314a03974b5c1ebaee25
+      - path: ntv4/validation/publication.py
+        sha256: 9f299f9ed54ccb956000a209f70e40c8fcd8c2786a167f4033de389d8b506d49
+      - path: ntv4/validation/registry.py
+        sha256: 68b565e293b2a5a6902d89ea38cc3148288f164d5eaebdbe97e08b02e74771db
+      - path: ntv4/validation/simulation.py
+        sha256: eccd3b8c735adbe4a6566fcbf4a7380e91e9b507cfc1b52fdbc4a22f670cbcb3
+      - path: ntv4/validation/storage.py
+        sha256: 6fccc9bb71d1ce4aaf2d88aff089a3d4eebd0d2cd3bbd8e2fa5569439042dc18
+      - path: ntv4/validation/trace.py
+        sha256: 6d3a59925b2021de16eb264ffcada70fe80a436b2921a1450616a266df9b29dd
+      - path: ntv4/validation/window.py
+        sha256: 79fae1308a364c5a848e3cd1399ddb801f7884857fe26ca1eb839da6d8d2b4a8
+      - path: nui/manager/commands.py
+        sha256: 1021b64b26130e88b75bf708de404edaf3dc2410cd0e99729282522314152b2c
+      - path: nui/manager/order_reconciler.py
+        sha256: c4a5f320e6c099b674fb44ff2fb1df6a74042537e65936473c74d5d3760a7696
+      - path: nui/manager/static/v3/components/v3_app.jsx
+        sha256: 92c7b8925b0c610aa0ea53bee8a066ccddd765ecd2a84044413fed24d68d4287
+      - path: nui/manager/static/v3/components/v3_ext.jsx
+        sha256: 72243280d0a493473251505a79f2b378b2c8ad5ec9446a6653ecb9501ef6e80b
+      - path: nui/manager/static/v3/data/nt_data.js
+        sha256: d438d0abffb7df7f679713e3fe349c4d2eb247b77aaa1651ccfe09f74ed40a3d
+      - path: nui/manager/static/v3/dist/v3_app.js
+        sha256: abd27cceb21cb27ca644181090b6e4b8b8f80b47d805c4aad4a961033264e576
+      - path: nui/manager/static/v3/dist/v3_ext.js
+        sha256: ae751e3758f82c8a63a08809ce34234338b59f45c541acb3edfd023191121855
+      - path: nui/sdk/__init__.py
+        sha256: 9157b5ec25985a6d9b357b33bbc9b96f2432e669d9acf49743b99025dc1e75f9
+      - path: nui/sdk/execution_events.py
+        sha256: cabe64019ea0aec8f404c7b868869d18241a31e259aeb1f4656278dcc0893933
+      - path: nui/sdk/pg_trade_writer.py
+        sha256: e33bd06661dd215ca70141b88f15e68b19f899c4b4b0394f2af7bda2353f349b
+      - path: ops/binance-data-updater/Dockerfile
+        sha256: 3ded813ba9b0907f1f4725170fbd00007c8897c57be8db3e62bec6d1e5dd09ac
+      - path: ops/binance-data-updater/scripts/binance_fetcher.py
+        sha256: 5e0d906e471dff70af5857190f1d08b8cc79359ed8af827315aa903e4809683c
       - path: scripts/audit-nautilus-patches.py
         sha256: 4a3407f46dfd7b2ce1a743d2a08b1e5c1d48b41a581e8e654790080bec428bcb
+      - path: scripts/test-accounting-release.sh
+        sha256: 6648ffc7ef03a3fac24ddec82f952b3b7d397731319aed77f0e783dd47c5b111
+      - path: scripts/v4-m2b-p1y-qualification.py
+        sha256: 35b0648651ed1666a18a0d8bf6c90249283491dabcb86c5a37524d0eb6bcf66a
+      - path: scripts/v4-m2b-validate.py
+        sha256: cd85cbef8904738f73eeee82547c25dbbbb4f3d0fb5261bd4168eebd08f05950
       - path: scripts/verify-v4-source-lock.py
-        sha256: 675d255c871afac2bd1b5d1b652ea0ff4f7af6a1c693231028a6cb5c6a08847c
+        sha256: 62e4cf53e80354c5c7987ecd16e1daba3cec9614ac5410b721661e56cb8958bf
+      - path: tests/accounting/test_release_lane.py
+        sha256: 52e71d8a9d846b849a6332faab9c185fd1ed8fcdaa37c19143709f25f03b8e86
+      - path: tests/test_b3_s2_build_anywhere.py
+        sha256: b3ca24d114180683a3dddb285a824d42119c36c9caf4c294baeeaa83332b9f3d
       - path: tests/test_build_provenance.py
         sha256: 5817242a9916f01e8c9fd06dc28d161acdbe9dba994bdeeae39461609b53d48d
+      - path: tests/test_frontend_build.py
+        sha256: 916fa70b78994d35e11bbd5bee4ed33475b0d1e0d8d1f039610bf4007d72f1fa
+      - path: tests/test_l_release_pipeline.py
+        sha256: fe3d152aea7642412ecfbcc2e770e890c0ae2b1dfc250776be0c3827975601c8
+      - path: tests/test_subaccount_baseline_v2_governance.py
+        sha256: 541bcc047bc12c8efce2e510a759c2a96fed56fe870534ac3ff8d4c92b843cb8
+      - path: tests/ui/accounting_reset_manager.spec.js
+        sha256: cfc09649071e54c56c4be7238336c385ac6c94856008141e1baf400c00d1f843
+      - path: tests/ui/manager_db_fixture_server.py
+        sha256: 1049fd5323a8c08ccb12b12322707eb847f84e6e3d86aff99797c0ed63f8db45
+      - path: tests/v4/fixtures/data_readiness_cases.json
+        sha256: fccfb06464014b6622060cd03a48a4e95a58a2759d8e8107b116633066d75f3f
+      - path: tests/v4/fixtures/execution_authority_cases.json
+        sha256: 4907840a9784a3f435a06d94835b2a383ed031210c8bcb9ccca95a0320146cad
+      - path: tests/v4/fixtures/execution_event_cases.json
+        sha256: aba2c59329714ffc9ee01bf607ffaa9ed032173e3786b5bf05e3617e736bb841
+      - path: tests/v4/fixtures/lifecycle_command_cases.json
+        sha256: 498c4c7bfa35a3dc61541cdc93d0736076ee738d259061ff15de06af1aa06bb1
+      - path: tests/v4/fixtures/native_state_restart_cases.json
+        sha256: 31feed67cf137c4de18d9ff9fabefe15c24c926021096440b0ace065ccb68011
+      - path: tests/v4/m2b/fixtures/binance/BTCUSDT-5m-2025-01-01.zip.CHECKSUM
+        sha256: 896472166febb2292ac72ff163d37dd81b8abde62b1cfeec81992cabbddd91df
+      - path: tests/v4/m2b/fixtures/binance/BTCUSDT-5m-2025-01-01.zip.b64
+        sha256: 0907045e48dd526f00ede1d940a246e9b6d77674faec2977bc8a700282434a70
+      - path: tests/v4/m2b/fixtures/binance/BTCUSDT-5m-2026-01-01.zip.CHECKSUM
+        sha256: fcbb068bc0e8881fcff1d741c02dfa488d28bc566c0e882a49ec4e6feae3d8c6
+      - path: tests/v4/m2b/fixtures/binance/BTCUSDT-5m-2026-01-01.zip.b64
+        sha256: 30c1d76b68f8445b8e5398220306f0603798fd133f7b73316f74e2801565262b
+      - path: tests/v4/m2b/fixtures/binance/exchange-info.json
+        sha256: 5a6cbface57ed70fc3057547f742ba52d13aced4420ada4458dab040b2896c06
+      - path: tests/v4/m2b/fixtures/binance/rest-klines-page.json
+        sha256: 491cec755df57be5b47aca430044108d7065d8ef75334c1188d4c00f7baa1179
+      - path: tests/v4/m2b/fixtures/s11_positive_hashes.json
+        sha256: b71cabefc35983d83f914dff882a928fd08fb3bcd86a31222ecd6d24f72e111f
+      - path: tests/v4/m2b/test_acquisition.py
+        sha256: cb4e2157c1db6a7cffb26b5065256d7e5dd9a8e5a70cfc0e0b403af5a82c2c9f
+      - path: tests/v4/m2b/test_binance_archive.py
+        sha256: d710dff6a31ede6be284f00401d132cc8a925bff68d49f3595a551b79e1debf4
+      - path: tests/v4/m2b/test_binance_public_client.py
+        sha256: e43dc30c5b585b47debb409e275d4a0b21ad744b05f8fe576f4ff0f788e15ae8
+      - path: tests/v4/m2b/test_canonical.py
+        sha256: 936fbbf70a9de961d0a3442ccb65902c521578563c54b86dd092631fc8937fc2
+      - path: tests/v4/m2b/test_catalog.py
+        sha256: 1fa933b14f38d57f350fb5ad7d7f607b90b1397e211ea79cf2f0619fa58b6045
+      - path: tests/v4/m2b/test_ci_contract.py
+        sha256: a251ad5dd36cebce238355180ee121a5d3457aafea0bf4ede77b113c8c1974a6
+      - path: tests/v4/m2b/test_cli.py
+        sha256: 06dc3ed21510745b185e6148b31ed1f2ed0c3094d5e72625278aa703014650c3
+      - path: tests/v4/m2b/test_config.py
+        sha256: 6b189b4496feb6ead701f7bd9680d14c52da309320ce45f016e340747e4b1a2a
+      - path: tests/v4/m2b/test_contracts.py
+        sha256: 586ab731820a954a6ca322529fe972cbd75ed43a27f27d224202ad57f89e32a0
+      - path: tests/v4/m2b/test_coverage.py
+        sha256: edb22ab1135a9f909832ac63d5528ec729655ee015896bdd8384b6965f019a6b
+      - path: tests/v4/m2b/test_dataset_identity.py
+        sha256: 19bc70491d5815407cb6c586bc2d7896eaab20ffebb994222edeee449d58425b
+      - path: tests/v4/m2b/test_deployed_delta_report.py
+        sha256: d4d4618f4a7cab4b72f7384b6a9935a6bfbdd0054ddd8aa49193280e55009817
+      - path: tests/v4/m2b/test_deployed_delta_streaming.py
+        sha256: 9c671abe086a92d765623c740a754876002c8de4f32ad8f82b8c9db4f27fbc62
+      - path: tests/v4/m2b/test_disk_preflight.py
+        sha256: 490145c22e0650512d63ee4cf8c35aff325616c16f0b70d943afcb73b479e31b
+      - path: tests/v4/m2b/test_existing_updater_compatibility.py
+        sha256: 0fa45a7b1c3782b34164b77ec820132cfa70409537658c16059acf32568ce58c
+      - path: tests/v4/m2b/test_external_qualification_contract.py
+        sha256: 7846409cf580a90fd6416456f1d3fb7a7acd81cddffc91d71d271a2c629e9314
+      - path: tests/v4/m2b/test_import_boundaries.py
+        sha256: 473fb7bce5d18a3c8412c92cfe4acba2b621107145962ba2a593855ff23eb04f
+      - path: tests/v4/m2b/test_instrument_set.py
+        sha256: 62f5ba17356d346ad35090ee5f5c98af1f8bb0700ec8374dd4c7a5894c2df3a8
+      - path: tests/v4/m2b/test_normalization.py
+        sha256: e40fe4cc2e53fda239125de260a5cd9f72dfe31c1d19075b0b6726690f421f1f
+      - path: tests/v4/m2b/test_observer.py
+        sha256: 2647d694dcd32c9130eafda7cde8f97ce436ccfe6c9e87b42094aa3b6be742c1
+      - path: tests/v4/m2b/test_outcomes.py
+        sha256: 69ec90feb30fa9c4066ec86e28be7d8bc65f9d8e4c518cf112613cc2c4fc16b0
+      - path: tests/v4/m2b/test_planning_authority.py
+        sha256: d48b1974411af7670788b9f70d3feaf112102c9693f604cab19b089ad8ef654d
+      - path: tests/v4/m2b/test_provider_contract.py
+        sha256: 03024e0e5ffe8dc60b7883a0e887c8591abe6a7cb2ff4a502e1dd68b729b2496
+      - path: tests/v4/m2b/test_publication.py
+        sha256: ffa5dafdfae3db85a09b8686963297825edc448003995b932e50787dee2b13b2
+      - path: tests/v4/m2b/test_registry.py
+        sha256: 85d06856a78796b7bb21428516cdb89cc57fe5394228eb394d0edca2117ca8e0
+      - path: tests/v4/m2b/test_rest_repair.py
+        sha256: 8fb59e74528d2e5961dac02309b41d4bf257728f96121cb7dac49a00735f1292
+      - path: tests/v4/m2b/test_s11_adapter.py
+        sha256: 4d9a9f32db8d7ace122a504d01ef48747e74a9351d4cbb071ff977aadbd33506
+      - path: tests/v4/m2b/test_simulation_account_semantics.py
+        sha256: 691ba70d45273b88b9ecdf47bba0dd70a7e00bb05f6782e1b98476c99109f76e
+      - path: tests/v4/m2b/test_simulation_fill_semantics.py
+        sha256: dff973b9a8817fe18c4a398079cdd94c4bc17ea73a26bbc0e7823e3077cacfd8
+      - path: tests/v4/m2b/test_simulation_s11.py
+        sha256: 8e07d7675319bd97b07b57b417de04f4a6e2d674f538174f2fa0c002425ca7a5
+      - path: tests/v4/m2b/test_simulation_synthetic.py
+        sha256: 5d122774b9200bec083b7f59c1fffb8a65c2cf81a6a9b424c0f42863a46ec94f
+      - path: tests/v4/m2b/test_storage_profile.py
+        sha256: 2ae7611da03e978561ea12c2dfd036898b5a295b7b5325e559d3a628f8ff9b92
+      - path: tests/v4/m2b/test_synthetic_adapter.py
+        sha256: 33345a8f55defd5051cd91e5c565616df3b3734818efb9270d633ff3ee51f1c0
+      - path: tests/v4/m2b/test_trace.py
+        sha256: 85dea452ebeea6a3b32a2fc0ba5be6652d20a4f8dcee22e872729ff713da513c
+      - path: tests/v4/m2b/test_trace_streaming.py
+        sha256: 7be90a1d478a34aa5c087c5c19fbba12b0f02c4e82131b19f906c003eef358ff
+      - path: tests/v4/m2b/test_upstream_binding.py
+        sha256: fabcdf45b4971509f45feb51fa7b053c1e9bf485566c011c822ed053bdd1b55a
+      - path: tests/v4/m2b/test_window.py
+        sha256: 1f939ac8e8a182bd55fcac68aba1344695bd050312f3a0e21488675696854b12
+      - path: tests/v4/platform/fixtures/__init__.py
+        sha256: 9f07d6334103dae076ab1352bc2d453c128d391b4fe3e6fb086cd07e53d6b8b1
+      - path: tests/v4/platform/fixtures/synthetic_order_actor.py
+        sha256: 29d31e802f439ed26b3db1c9f997c650565c1e3edf7051177e92dd3550b5d5db
+      - path: tests/v4/platform/test_lifecycle_commands.py
+        sha256: 19c08ddddbb9d8fea6bb797c18642b06051866f59e4f4be27d9c9ba7c2b9db6e
+      - path: tests/v4/platform/test_restart_state.py
+        sha256: b3db787f186f2a7a9a71fa24e0e704027880fe5ac6e387eca8d98c1c9798432c
+      - path: tests/v4/platform/test_synthetic_native_execution.py
+        sha256: 3514260feb19672bd55d566c4ef491469ffd8767334ac7ad1614e55fd2b21d81
+      - path: tests/v4/test_alert_contract.py
+        sha256: 008ecf2639ff72fe79d12ff362c2d5c14158ce553e61f60e6534e6adcad3fbc0
       - path: tests/v4/test_compose_safety.py
-        sha256: 4ad55dbd1108e1d6eb77ea87252e833deaf33fe0fde738e08bf356d985c9a04c
+        sha256: 257e465586030b69b97ddecc12e73b3e2da6ac5179043dbff0f5afa5527862f2
+      - path: tests/v4/test_execution_authority.py
+        sha256: e4c240565e229097cb19292bdbc1b792be9dfbb7d09a17dbd8fc82b0d9e9f526
+      - path: tests/v4/test_github_governance.py
+        sha256: 7806c5c3500f42e474496e02c3b9c55aaebefb30a917bddfe1ffc59c218d4710
+      - path: tests/v4/test_health_contract.py
+        sha256: 624d6abbc89343970f66a45f29610f8aeec7a9ef76ad9e5b5972d043e23a04d8
+      - path: tests/v4/test_lifecycle_contract.py
+        sha256: adcc867847741603d23e2999419d24170811defb5d22f3184d331f5f495bf9e8
       - path: tests/v4/test_nautilus_patch_audit.py
         sha256: 162fb6abc9ba4962782fcb3655609fb785229a91ab8302336de26632f7edb357
+      - path: tests/v4/test_pf2_data_readiness.py
+        sha256: ed64bfc846d2c704d46af5d09caf5b797c22445b2d3e752c59730d8af41afcac
+      - path: tests/v4/test_pf2_native_host.py
+        sha256: 1b66bb0197cc197caddd9a12f84677517a9aed6282155a25cb321edabbba339e
+      - path: tests/v4/test_pf3_execution_events.py
+        sha256: eb4345550e08e479523b9ea52c2535f3ecc8bdd8083c5cdfd91fac73de9fac35
+      - path: tests/v4/test_plan_traceability.py
+        sha256: 80e1ef4e150f22a1526be5048a979c4ec3ed55ffc2455a2df16f9c6c325b99c6
+      - path: tests/v4/test_rbac_contract.py
+        sha256: 285d81115e4d11c309be0609abaeea17666c2ca8ac180889499eb43861573df2
+      - path: tests/v4/test_restore_reconciliation_contract.py
+        sha256: ef04f7a0528193ab201cd23773096514b2fd18deaada46a6ed466834755e1c33
+      - path: tests/v4/test_schema_adoption_contract.py
+        sha256: 1e9372bd195a18bee32b13c5fbfeec7d30039fb64dbf6169761415e4459ca62b
       - path: tests/v4/test_source_lock.py
-        sha256: b8ac4d393a757dbeeca4b35ea26250e307cf43b283dd8824679f6abe5f66ea5e
+        sha256: 32ed4f43804eedee9a43841d365bb07502b057727cef3d011470f72d3356e64b
       self_lock_path: config/v4/fleet.lock.yaml
+      storage_profile:
+        canonical_sha256: 01abc7c4c92135bb85635f6cfaffc4223511f1d97f04b391cab6e2cdfda9f892
+        evidence:
+        - path: .git/baseline-v2-evidence/20261123T053022Z-fbc45ab2e81c/storage.txt
+          provenance:
+            kind: tracked_copy
+            original_kind: git_common_dir
+            tracked_path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
+          sha256: e20a5cbb6893962f0c654b25c1b009a1ff114d1390bb4a4cf0011bc68c42a8fb
+        - path: config/v4/validation/s11.yaml
+          provenance:
+            kind: working_tree
+          sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
+        - path: docs/QUICKSTART.md
+          provenance:
+            blob: 2a3545cf3dcccf5242d7d0fbcf11be7ee4c19e0d
+            commit: ab257673ce8a1e9d59b5617430ba4cd96fd82145
+            kind: git_blob
+          sha256: c09c94a8ad298470609d9c40aea699c1e40eddd4d7a0116fcc6bf2dd0625e81c
+        - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
+          provenance:
+            kind: working_tree
+          sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
+        - path: docs/sys_docs/DATA_DOMAINS_P2.md
+          provenance:
+            kind: working_tree
+          sha256: fcacb1afec213212f2e4d4b9ec2f06692c37cc1e3b82e4de22e4232638165993
+        - path: docs/sys_docs/STORAGE_TIERING.md
+          provenance:
+            kind: working_tree
+          sha256: d192ad9c7610558fc945c67f2843a75ec82c69b85bc07727056debf77132ed06
+        - path: ntv4/validation/comparison.py
+          provenance:
+            kind: working_tree
+          sha256: a4173a98bf8837beddd3ae534684d946fefaea1e5eb8542158f057b20c5cd4a1
+        - path: ntv4/validation/publication.py
+          provenance:
+            kind: working_tree
+          sha256: 9f299f9ed54ccb956000a209f70e40c8fcd8c2786a167f4033de389d8b506d49
+        - path: ntv4/validation/simulation.py
+          provenance:
+            kind: working_tree
+          sha256: eccd3b8c735adbe4a6566fcbf4a7380e91e9b507cfc1b52fdbc4a22f670cbcb3
+        - path: ntv4/validation/trace.py
+          provenance:
+            kind: working_tree
+          sha256: 6d3a59925b2021de16eb264ffcada70fe80a436b2921a1450616a266df9b29dd
+        - path: tests/v4/m2b/fixtures/s11_positive_hashes.json
+          provenance:
+            kind: working_tree
+          sha256: b71cabefc35983d83f914dff882a928fd08fb3bcd86a31222ecd6d24f72e111f
+        - path: tests/v4/m2b/test_deployed_delta_report.py
+          provenance:
+            kind: working_tree
+          sha256: d4d4618f4a7cab4b72f7384b6a9935a6bfbdd0054ddd8aa49193280e55009817
+        - path: tests/v4/m2b/test_deployed_delta_streaming.py
+          provenance:
+            kind: working_tree
+          sha256: 9c671abe086a92d765623c740a754876002c8de4f32ad8f82b8c9db4f27fbc62
+        - path: tests/v4/m2b/test_publication.py
+          provenance:
+            kind: working_tree
+          sha256: ffa5dafdfae3db85a09b8686963297825edc448003995b932e50787dee2b13b2
+        - path: tests/v4/m2b/test_simulation_s11.py
+          provenance:
+            kind: working_tree
+          sha256: 8e07d7675319bd97b07b57b417de04f4a6e2d674f538174f2fa0c002425ca7a5
+        path: config/v4/validation/storage/ntv3-observed-v1.yaml
+        profile_id: ntv3-observed-v1
+        sha256: f075cc02611ab04c053993aa7e5e9a227a40e6ceab643c11933d344e592e484e
     remote: https://github.com/neelmusic11/Nautilus_Trader_V3
     runtime_paths:
     - alembic
@@ -285,19 +679,23 @@ sources:
     - runner
     tree: e3fba877c83ca3158aafb6c7f1339ca89b372816
   strategy:
-    commit: dabda68f268b997dcb3030ca798c12eb4735370b
+    commit: bb498649f9ecee152c397d2d7f8a731496609905
     remote: https://github.com/neelmusic11/Nautilus_Strategies
     runtime_paths:
     - strategies/S1/S1_VisionDonchian_Binance/VisionDonchianV1C_NT.py
     - strategies/S1/S1_VisionDonchian_Binance/s1_vd_nt_config.yaml
     - strategies/run.py
     - strategies/shared
-    tree: 9ca210fad5f876f314a84600bb3aed5dab64a85e
+    tree: d852a6f088b948f7a81fe723c66f95c962cf7f85
 trust:
   lock_authorities:
-    designated_deployer: not_configured
-    required_reviewer: not_configured
-    state: not_configured
+    designated_deployer:
+      database_id: 212898828
+      login: neelmusic11
+    required_reviewer:
+      database_id: 360517431
+      login: msaineelesh
+    state: configured
   manifest_signer:
     identity: not_configured
     state: not_configured
@@ -305,5 +703,435 @@ trust:
     state: not_configured
     trusted_identities: []
   protected_refs:
-    ruleset_evidence: unavailable
-    state: unverified
+    after_evidence:
+      path: .github/governance/evidence/github-governance-after.json
+      sha256: d12113c79cb93c416f847297bab613b8b8a2f8ff470036b8410afe5f4595f2f3
+    repository_id: 1220550993
+    state: verified
+validation_comparisons:
+  s11_ns4dca:
+    allowed_overlay_diff:
+    - base_sha256: 0aa3308e5e8178ea71c40573a05f83de074f7a4ddbe64a07c9ad6f7825048000
+      overlay_sha256: 84e4ddeee4b4cb2171b6b357d9a7b5e33c03c1010afabf0d5a7142e30e2de39b
+      path: strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py
+      status: modified
+    - base_sha256: null
+      overlay_sha256: cdd6b68feb1d0d8a3c71c4109d4731d9791cfbd5190f543745aca267e42afc1c
+      path: strategies/shared/validation_observer.py
+      status: added
+    - base_sha256: null
+      overlay_sha256: 2d7b72eb513e2199a6e20463f0ee00e0c0601ffc3910942e3a45abf3ed3eb6f3
+      path: tests/test_s11_validation_observer_deployed_delta.py
+      status: added
+    behavior_base:
+      commit: 0aa85dae7a3764c57eda2b80b9249b105c8dabec
+      tree: 2a350f7351397bdc22f96a7e935d3c5fdb703f2a
+    binding_role: comparison_only
+    component_files:
+      catalog_utils:
+        path: strategies/shared/catalog_utils.py
+        sha256: 092332f658d7b79afafa0c74801212e50a3084d72d887cd754d5eb826a7341da
+      core_config:
+        path: strategies/S11/S11_ns4dca_Binance/core/config.py
+        sha256: dbec659dc45d0231429898095115eafc2e51fe4c102978c6813f452c95328939
+      indicators:
+        path: strategies/S11/S11_ns4dca_Binance/core/indicators.py
+        sha256: f67f3a120525512abd5665a617849cd090f425e7afbdd257a5e99b960bcfb9b6
+      order_sizing:
+        path: strategies/shared/order_sizing.py
+        sha256: e041bd3ee2d8c42f9f5a3c069b43d85c38550823e9d2264fbd89ed8e0d43274c
+      signals:
+        path: strategies/S11/S11_ns4dca_Binance/core/signals.py
+        sha256: 0df22fde79b40ee6c3aa42c79fb7ee87d0492c111c74f982e843235d856b2b08
+      strategy_actor:
+        path: strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py
+        sha256: 84e4ddeee4b4cb2171b6b357d9a7b5e33c03c1010afabf0d5a7142e30e2de39b
+      strategy_config:
+        path: strategies/S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml
+        sha256: fd6f8c71eb5e87b23ea251dbd25f117d239b2d8b359f04456e9a18e482c117df
+      validation_observer:
+        path: strategies/shared/validation_observer.py
+        sha256: cdd6b68feb1d0d8a3c71c4109d4731d9791cfbd5190f543745aca267e42afc1c
+      validation_observer_tests:
+        path: tests/test_s11_validation_observer_deployed_delta.py
+        sha256: 2d7b72eb513e2199a6e20463f0ee00e0c0601ffc3910942e3a45abf3ed3eb6f3
+    config_binding:
+      fee: '0.001'
+      g1_enabled: false
+      g9_enabled: true
+      initial_equity: '400'
+      max_open_trades: 10
+    config_binding_sha256: 3005c38a9bad802bd03fa329f954e8b4d5b9811e0a9498979b82afa8c7163637
+    contract_schema:
+      descriptor_schema_versions:
+        data_requirements: nt-v4-validation-data-requirements/v1
+        entry_gate: nt-v4-entry-gate-pipeline/v1
+        indicator: nt-v4-indicator-pipeline/v1
+        observation: nt-v4-validation-observation-binding/v1
+        signal: nt-v4-signal-pipeline/v1
+        simulation_requirements: nt-v4-simulation-requirements/v1
+      trace_schemas:
+      - payload_schema_version: s11-gate-outcome/v1
+        record_type: gate
+        record_variant: actor_stage
+      - payload_schema_version: s11-gate-outcome/v1
+        record_type: readiness
+        record_variant: actor_stage
+      - payload_schema_version: s11-feature-output/v1
+        record_type: indicator
+        record_variant: actor_stage
+      - payload_schema_version: s11-signal-output/v1
+        record_type: signal
+        record_variant: actor_stage
+      - payload_schema_version: s11-gate-outcome/v1
+        record_type: sizing
+        record_variant: actor_stage
+      - payload_schema_version: s11-entry-decision/v1
+        record_type: decision
+        record_variant: actor_stage
+      - payload_schema_version: nt-v4-configuration-event/v1
+        record_type: configuration
+        record_variant: lifecycle_event
+      - payload_schema_version: nt-v4-subscription-event/v1
+        record_type: subscription
+        record_variant: lifecycle_event
+      - payload_schema_version: nt-v4-order-event/v1
+        record_type: order
+        record_variant: lifecycle_event
+      - payload_schema_version: nt-v4-fill-event/v1
+        record_type: fill
+        record_variant: lifecycle_event
+      - payload_schema_version: nt-v4-position-event/v1
+        record_type: position
+        record_variant: lifecycle_event
+      - payload_schema_version: nt-v4-accounting-event/v1
+        record_type: accounting
+        record_variant: lifecycle_event
+      - payload_schema_version: nt-v4-recovery-event/v1
+        record_type: recovery
+        record_variant: lifecycle_event
+    contract_schema_sha256: 6a8b89ad29be27be41dffa2585bef17737ba72369a776a7b6bdb07a9e126caac
+    deterministic_engine_contract_sha256: e95c704bc18583536c4d9259d8e755e11309a380ac52edad7126cebcaabab2a1
+    observation_overlay:
+      commit: de68aaa86f624798980e9e42e5e6a6764b582ca2
+      tree: 653b92f924fe4be83b07d51599348c62ed0f6500
+    remote: https://github.com/neelmusic11/Nautilus_Strategies
+    source_binding_id: s11-ns4dca-deployed-comparison/v1
+    strategy_adapter_id: s11_ns4dca/v1
+validation_targets:
+  s11_ns4dca:
+    adapter_files:
+    - path: ntv4/validation/adapters/__init__.py
+      sha256: 118c4e33ade0a5271c1e07de53b95060a33a3d4ea339a1a11b5f4a9c815ca3c8
+    - path: ntv4/validation/adapters/s11_ns4dca.py
+      sha256: 15003bafc855110fd0ce2d1fd45713dc4d4e1d7021c684c36d89d0f39a8092fd
+    - path: ntv4/validation/adapters/synthetic.py
+      sha256: 87689213fd27e00ae23fcfe2f8850b4193df1dca965d663d66cc298a0f6672d4
+    - path: ntv4/validation/registry.py
+      sha256: 68b565e293b2a5a6902d89ea38cc3148288f164d5eaebdbe97e08b02e74771db
+    adapter_id: s11_ns4dca/v1
+    allowed_overlay_diff:
+    - base_sha256: a76e41cbf0119e6477cbfad58c6bc2dc63edc903ccb162ccd9f1f34b849d823e
+      overlay_sha256: f92d4ac8a27d1712ee0c3e8b53b95da00e303075c8f0fd6101c0f44671ebd3dc
+      path: strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py
+      status: modified
+    - base_sha256: bb999e7037c4053d614bf33d577ddc368a6cbd4cd646b34ec6b43113223a0c02
+      overlay_sha256: c906df2d82ac6434822d061677ab9d57055340ea3fbea1ade5a050a7d8eb76cb
+      path: strategies/shared/order_sizing.py
+      status: modified
+    - base_sha256: null
+      overlay_sha256: cdd6b68feb1d0d8a3c71c4109d4731d9791cfbd5190f543745aca267e42afc1c
+      path: strategies/shared/validation_observer.py
+      status: added
+    - base_sha256: b08c32b665f657a3e95cec8759f5de52c4cd8db8c9ccea3b46f16dab78ca43e3
+      overlay_sha256: ad073a2559cbd2712f51a78b7ce9f6efc34ff37be50193569a21cc74ea261fce
+      path: tests/test_order_sizing.py
+      status: modified
+    - base_sha256: null
+      overlay_sha256: f89bd5eae3bd8cc247d1c7b93c34207959d97e15b4ad584c149df1e4898b6812
+      path: tests/test_s11_validation_observer.py
+      status: added
+    behavior_base:
+      commit: 69db9b679cea0276ddbf13fb6698cf4cd9ca93fa
+      tree: 0ebbf73b986cea75a1b0ce65f458b1af63641dc8
+    common_requirements:
+      cutoff_alignment_ns: '300000000000'
+      market_type: spot
+      provider_adapter_id: binance_spot_public/v1
+      provider_capability_id: binance-spot-public/v1
+      schema_version: nt-v4-validation-data-requirements/v1
+      stream_count: 312
+      venue: BINANCE
+    component_files:
+      catalog_utils:
+        path: strategies/shared/catalog_utils.py
+        sha256: 092332f658d7b79afafa0c74801212e50a3084d72d887cd754d5eb826a7341da
+      core_config:
+        path: strategies/S11/S11_ns4dca_Binance/core/config.py
+        sha256: dbec659dc45d0231429898095115eafc2e51fe4c102978c6813f452c95328939
+      indicators:
+        path: strategies/S11/S11_ns4dca_Binance/core/indicators.py
+        sha256: f67f3a120525512abd5665a617849cd090f425e7afbdd257a5e99b960bcfb9b6
+      order_sizing:
+        path: strategies/shared/order_sizing.py
+        sha256: c906df2d82ac6434822d061677ab9d57055340ea3fbea1ade5a050a7d8eb76cb
+      order_sizing_tests:
+        path: tests/test_order_sizing.py
+        sha256: ad073a2559cbd2712f51a78b7ce9f6efc34ff37be50193569a21cc74ea261fce
+      signals:
+        path: strategies/S11/S11_ns4dca_Binance/core/signals.py
+        sha256: 0df22fde79b40ee6c3aa42c79fb7ee87d0492c111c74f982e843235d856b2b08
+      strategy_actor:
+        path: strategies/S11/S11_ns4dca_Binance/Newstrategy4dcaCTL_NT.py
+        sha256: f92d4ac8a27d1712ee0c3e8b53b95da00e303075c8f0fd6101c0f44671ebd3dc
+      strategy_config:
+        path: strategies/S11/S11_ns4dca_Binance/ns4dca_ctl_nt_config.yaml
+        sha256: 216d981e70427cdc9e47d348148c8238a722b75e773509871dee21ec06f5284f
+      validation_observer:
+        path: strategies/shared/validation_observer.py
+        sha256: cdd6b68feb1d0d8a3c71c4109d4731d9791cfbd5190f543745aca267e42afc1c
+      validation_observer_tests:
+        path: tests/test_s11_validation_observer.py
+        sha256: f89bd5eae3bd8cc247d1c7b93c34207959d97e15b4ad584c149df1e4898b6812
+    config_binding:
+      fee: '0.001'
+      g1_enabled: false
+      g9_enabled: true
+      initial_equity: '400'
+      max_open_trades: 15
+    contract_digests:
+      data_requirements_sha256: 6af6f319e2938ecf1fa7e8405c37fa058d25b25645b690798b92acd449c7f90c
+      entry_gate_descriptor_sha256: a92df7525ea88a207385b9e61b78c85ab19fd9177ac0ff2998fa73ec7258b446
+      indicator_descriptor_sha256: b898173374e1d6c5cb62be2856e920dd25778928e4bce5ed8382dbb9f8b3f030
+      observation_contract_sha256: 001a7260dd9a9aec0e27fc099c511543e5343ca8dd4a51cd441b4f9a914b82f2
+      signal_descriptor_sha256: f107eec0cc042370f9934b3e4026656437a476d385c63684f2fc38aa7a3d8d8e
+      simulation_requirements_sha256: e95c704bc18583536c4d9259d8e755e11309a380ac52edad7126cebcaabab2a1
+    observation_overlay:
+      commit: 058c7b49087f0b298b75127c1fba7e462153206e
+      tree: 16721f4d11ad7e1a335728f2d1a1e40920cf0778
+    ordered_universe:
+      derived_count: 156
+      instrument_keys:
+      - BTC/USDT
+      - 1INCH/USDT
+      - AAVE/USDT
+      - ACH/USDT
+      - ADA/USDT
+      - ALGO/USDT
+      - AMP/USDT
+      - API3/USDT
+      - APT/USDT
+      - AR/USDT
+      - ARB/USDT
+      - ARKM/USDT
+      - ASTR/USDT
+      - AUDIO/USDT
+      - AVAX/USDT
+      - AXL/USDT
+      - AXS/USDT
+      - BABY/USDT
+      - BAND/USDT
+      - BAT/USDT
+      - BCH/USDT
+      - BLUR/USDT
+      - BONK/USDT
+      - C98/USDT
+      - CAKE/USDT
+      - CELO/USDT
+      - CHZ/USDT
+      - COMP/USDT
+      - COW/USDT
+      - CRV/USDT
+      - CTK/USDT
+      - DASH/USDT
+      - DCR/USDT
+      - DGB/USDT
+      - DOGE/USDT
+      - DOT/USDT
+      - DUSK/USDT
+      - DYDX/USDT
+      - EGLD/USDT
+      - EIGEN/USDT
+      - ENA/USDT
+      - ENS/USDT
+      - ETC/USDT
+      - ETH/USDT
+      - FET/USDT
+      - FIL/USDT
+      - FLOKI/USDT
+      - FLOW/USDT
+      - GALA/USDT
+      - GMT/USDT
+      - GRT/USDT
+      - HBAR/USDT
+      - HOT/USDT
+      - HUMA/USDT
+      - ICP/USDT
+      - ICX/USDT
+      - IMX/USDT
+      - INJ/USDT
+      - IOTA/USDT
+      - IOTX/USDT
+      - JASMY/USDT
+      - JTO/USDT
+      - JUP/USDT
+      - KAITO/USDT
+      - KSM/USDT
+      - LA/USDT
+      - LDO/USDT
+      - LINK/USDT
+      - LPT/USDT
+      - LRC/USDT
+      - LSK/USDT
+      - LTC/USDT
+      - LUNA/USDT
+      - LUNC/USDT
+      - MANA/USDT
+      - ME/USDT
+      - MEME/USDT
+      - MINA/USDT
+      - NEAR/USDT
+      - NEO/USDT
+      - NEXO/USDT
+      - ONDO/USDT
+      - ONE/USDT
+      - ONT/USDT
+      - OP/USDT
+      - PENDLE/USDT
+      - PENGU/USDT
+      - PEPE/USDT
+      - PHA/USDT
+      - POL/USDT
+      - PYTH/USDT
+      - QNT/USDT
+      - QTUM/USDT
+      - RAY/USDT
+      - RED/USDT
+      - RENDER/USDT
+      - REQ/USDT
+      - REZ/USDT
+      - RIF/USDT
+      - RLC/USDT
+      - ROSE/USDT
+      - RPL/USDT
+      - RSR/USDT
+      - S/USDT
+      - SAHARA/USDT
+      - SAND/USDT
+      - SEI/USDT
+      - SFP/USDT
+      - SHIB/USDT
+      - SKL/USDT
+      - SNX/USDT
+      - SOL/USDT
+      - SPELL/USDT
+      - SPK/USDT
+      - SSV/USDT
+      - STG/USDT
+      - STRAX/USDT
+      - STRK/USDT
+      - STX/USDT
+      - SUI/USDT
+      - SUN/USDT
+      - SUPER/USDT
+      - SUSHI/USDT
+      - SXP/USDT
+      - T/USDT
+      - TAO/USDT
+      - TFUEL/USDT
+      - THETA/USDT
+      - TIA/USDT
+      - TON/USDT
+      - TRUMP/USDT
+      - TRX/USDT
+      - TURBO/USDT
+      - TWT/USDT
+      - UMA/USDT
+      - UNI/USDT
+      - USTC/USDT
+      - VET/USDT
+      - VTHO/USDT
+      - WAXP/USDT
+      - WIF/USDT
+      - WLD/USDT
+      - WOO/USDT
+      - XEC/USDT
+      - XLM/USDT
+      - XRP/USDT
+      - XTZ/USDT
+      - XVG/USDT
+      - XVS/USDT
+      - YFI/USDT
+      - ZEC/USDT
+      - ZEN/USDT
+      - ZIL/USDT
+      - ZK/USDT
+      - ZRO/USDT
+      - ZRX/USDT
+      reference_instrument_keys:
+      - BTC/USDT
+      sha256: 169631e9817e3c4d0a1dd44540951fe49a439c39afddccc4ab7273201870da1c
+    payload_schema_versions:
+    - s11-entry-decision/v1
+    - s11-feature-output/v1
+    - s11-gate-outcome/v1
+    - s11-signal-output/v1
+    real_engine_parity:
+      owner_task: V4-2B.1-Task-9
+      required: true
+      status: pending
+    remote: https://github.com/neelmusic11/Nautilus_Strategies
+    simulation_requirements:
+      account:
+        account_type: CASH
+        allow_cash_borrowing: false
+        base_currency: USDT
+        frozen_account: false
+        leverage: '1'
+        oms_type: NETTING
+        starting_balance: '400'
+        venue: BINANCE
+      data_requirements_id: 267a7aacb36668ae7943066e6a2525c248e746211b6c3fed099217bc0b0fc47f
+      engine:
+        adaptive_high_low_ordering: false
+        bar_execution: true
+        honor_reduce_only: true
+        internal_message_queue: true
+        liquidity_consumption: false
+        queue_position: false
+        routing: false
+        trade_execution: false
+        use_position_ids: true
+        use_random_ids: false
+      fee_model:
+        maker_fee: '0.001'
+        model_id: maker_taker
+        taker_fee: '0.001'
+      fill_model:
+        price_protection: false
+        probability_fill_on_limit: '1'
+        probability_slippage: '0'
+        random_seed: 0
+        use_market_order_acks: false
+      input_order:
+        derived_stream_count: 312
+        interval_priorities:
+          1h: 0
+          5m: 1
+        key_fields:
+        - ts_init
+        - interval_priority
+        - instrument_id
+        - source_sequence
+        policy: ts-init-interval-priority-instrument-id-source-sequence/v1
+        sha256: 3e2e817b56994cf38f1957deb5926194f969b66b1cec2e16fc68f2d4b66b246d
+        source_sequence_semantics: normalized_row_sequence
+      latency:
+        base_ns: '0'
+        cancel_ns: '0'
+        insert_ns: '0'
+        update_ns: '0'
+      random_seed: 0
+      schema_version: nt-v4-simulation-requirements/v1
+      strategy_adapter_id: s11_ns4dca/v1
+    source_binding_id: s11-ns4dca-observation-overlay/v1

@@ -3,7 +3,8 @@ B3 + S2 — Every build context is purely relative; fresh clone at any path
 must produce all images.
 
 Verifies:
-  - ops/binance-data-updater/ exists and is self-contained
+  - ops/binance-data-updater/ exists and its root build context includes the
+    shared ntv4 market-data package
   - runner/Dockerfile exists (S2)
   - All build contexts in docker-compose.yml use repo-relative paths
   - All strategy overlays reference the V3-named runner image
@@ -20,7 +21,7 @@ COMPOSE = REPO_ROOT / "docker-compose.yml"
 
 # ──────────────────────────────────── B3 ────────────────────────────────────
 
-def test_b3_data_updater_dir_self_contained():
+def test_b3_data_updater_sources_present():
     d = REPO_ROOT / "ops" / "binance-data-updater"
     assert d.is_dir(), "ops/binance-data-updater/ missing"
     assert (d / "Dockerfile").exists()
@@ -33,6 +34,39 @@ def test_b3_data_updater_dir_self_contained():
         "binance_data_refresh_loop.sh",
     ):
         assert (d / "scripts" / required).exists(), f"missing {required}"
+    assert (REPO_ROOT / "ntv4" / "marketdata" / "binance_public.py").exists()
+
+
+def test_b3_root_dockerignore_includes_only_updater_shared_ntv4_sources():
+    patterns = (REPO_ROOT / ".dockerignore").read_text().splitlines()
+
+    for required in (
+        "!ops/binance-data-updater/",
+        "!ops/binance-data-updater/**",
+    ):
+        assert required in patterns, f"root build context excludes {required}"
+
+    ntv4_reincludes = [line for line in patterns if line.startswith("!ntv4")]
+    assert ntv4_reincludes == [
+        "!ntv4/",
+        "!ntv4/__init__.py",
+        "!ntv4/marketdata/",
+        "!ntv4/marketdata/**",
+    ]
+    assert "!ntv4/**" not in patterns
+    assert not any("validation" in pattern for pattern in ntv4_reincludes)
+
+
+def test_b3_root_dockerignore_excludes_python_bytecode_from_every_context():
+    patterns = (REPO_ROOT / ".dockerignore").read_text().splitlines()
+
+    for excluded in (
+        "**/__pycache__/",
+        "**/__pycache__/**",
+        "**/*.pyc",
+        "**/*.pyo",
+    ):
+        assert excluded in patterns, f"root build context includes {excluded}"
 
 
 def test_b3_dockerfile_uses_only_relative_paths():
@@ -45,6 +79,22 @@ def test_b3_dockerfile_uses_only_relative_paths():
             src = parts[1] if len(parts) >= 3 else ""
             assert not src.startswith("/"), f"absolute path in: {line}"
             assert not src.startswith(".."), f"escaping context: {line}"
+
+
+def test_b3_dockerfile_copies_shared_client_from_root_context():
+    text = (
+        REPO_ROOT / "ops" / "binance-data-updater" / "Dockerfile"
+    ).read_text()
+
+    assert (
+        "COPY ops/binance-data-updater/requirements.txt requirements.txt" in text
+    )
+    assert "COPY ops/binance-data-updater/scripts/ /app/scripts/" in text
+    assert "COPY ntv4/__init__.py /app/ntv4/__init__.py" in text
+    assert "COPY ntv4/marketdata/ /app/ntv4/marketdata/" in text
+    assert "COPY ntv4/ /app/ntv4/" not in text
+    assert "ntv4/validation" not in text
+    assert "ENV PYTHONPATH=/app:/app/scripts" in text
 
 
 def test_b3_requirements_no_redis():
@@ -65,11 +115,17 @@ def test_b3_compose_service_present():
 
 
 def test_b3_compose_build_context_is_relative():
-    """Compose must build from a path inside the repo (./ops/binance-data-updater)."""
+    """Compose must expose ntv4 through a repo-root build context."""
     text = COMPOSE.read_text()
-    # The exact line:  context: ./ops/binance-data-updater
-    assert "context: ./ops/binance-data-updater" in text, (
-        "binance-data-updater build context should be ./ops/binance-data-updater (repo-relative)"
+    expected = (
+        "  binance-data-updater:\n"
+        "    build:\n"
+        "      context: .\n"
+        "      dockerfile: ops/binance-data-updater/Dockerfile\n"
+    )
+    assert expected in text, (
+        "binance-data-updater must build from the repo root with its explicit "
+        "Dockerfile path"
     )
 
 
