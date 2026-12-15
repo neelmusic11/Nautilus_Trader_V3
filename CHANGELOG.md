@@ -7,8 +7,9 @@ Dates: UTC
 
 ## [Unreleased] — NT V4 PF4.1 account-bound admission contract (2026-12-15)
 
-**Status:** approved implemented-candidate, static/non-live only. The bounded
-batch adds a pure, disabled-by-default account-bound admission seam and
+**Status:** implemented-verified, static/non-live only, at
+`2a5ac6c38ac979b8acda189d7cb07c0ae0b6db45`. The bounded batch adds a pure,
+disabled-by-default account-bound admission seam and
 machine-readable adversarial evidence. It validates exact identity, PF1.2
 lease/fencing snapshots, lifecycle/reconciliation/native-risk prerequisites and
 PF5 evidence prerequisites while preserving NautilusTrader as the only native
@@ -17,7 +18,8 @@ database, credential, accounting, Docker, deployment, release or cutover
 action. Focused GREEN is `45 passed` across `32` adversarial fixture cases;
 the first review blockers were corrected with RED tests. Final review found no
 remaining PF4.1 implementation finding; local source-lock/governance is
-`176 passed`, while exact-head CI is pending. The shared-worktree verifier's
+`176 passed`; exact-head push run `49586671744` and pull-request run
+`49586691148` are terminal-success across all five required jobs. The shared-worktree verifier's
 pre-existing `runtime_dirt` and unrelated QUICKSTART lock drift remain
 transparent residuals and were not cleaned or broadened into this task.
 
