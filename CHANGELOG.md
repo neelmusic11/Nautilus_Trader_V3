@@ -22,6 +22,13 @@ remaining PF4.1 implementation finding; local source-lock/governance is
 `49586691148` are terminal-success across all five required jobs. The shared-worktree verifier's
 pre-existing `runtime_dirt` and unrelated QUICKSTART lock drift remain
 transparent residuals and were not cleaned or broadened into this task.
+The documentation/lock-only coordinator receipt is pushed at
+`49ae4bb96a569ca7edf40bd3c439432d951df9ef`; exact-head PR run
+`49602442264` is terminal-success across all five required jobs. Its exact-head
+push run `49602423873` is retained as a transparent external runner failure in
+Playwright OS/font dependency installation (`packages.microsoft.com` returned
+HTTP 403 on Ubuntu 26.04/resolute); no repository assertion failed and CI was
+not changed.
 
 ## [Unreleased] — NT V4 PF3.3 native state and restart contract (2026-12-12)
 
