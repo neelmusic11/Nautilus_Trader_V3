@@ -1,0 +1,257 @@
+{
+  "schema_version": "nt-v4-pf4-account-admission/v1",
+  "task": "V4-PF4.1",
+  "status": "offline_adversarial_fixture_only",
+  "base_request": {
+    "schema_version": "nt-v4-pf4-account-admission/v1",
+    "seam_enabled": false,
+    "database_available": true,
+    "now_ns": 1000,
+    "durable_identity": {
+      "account_uid": "binance-s1-v1c",
+      "account_mode": "HEDGING",
+      "credential_version": "cred-s1-v1c-2026-12-15",
+      "strategy_id": "S1_V1C",
+      "strategy_version": "strategy-commit-1",
+      "config_id": "s1-v1c-config-1",
+      "config_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "source_commit": "2222222222222222222222222222222222222222",
+      "source_tree": "3333333333333333333333333333333333333333",
+      "deployment_id": "ntv4-s1-v1c-001",
+      "deployment_digest": "4444444444444444444444444444444444444444444444444444444444444444",
+      "accounting_epoch": "epoch-2026-12-15-01",
+      "desired_state_owner": "ntv4-manager-s1",
+      "fencing_generation": 4
+    },
+    "presented_identity": {
+      "account_uid": "binance-s1-v1c",
+      "account_mode": "HEDGING",
+      "credential_version": "cred-s1-v1c-2026-12-15",
+      "strategy_id": "S1_V1C",
+      "strategy_version": "strategy-commit-1",
+      "config_id": "s1-v1c-config-1",
+      "config_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "source_commit": "2222222222222222222222222222222222222222",
+      "source_tree": "3333333333333333333333333333333333333333",
+      "deployment_id": "ntv4-s1-v1c-001",
+      "deployment_digest": "4444444444444444444444444444444444444444444444444444444444444444",
+      "accounting_epoch": "epoch-2026-12-15-01",
+      "desired_state_owner": "ntv4-manager-s1",
+      "fencing_generation": 4
+    },
+    "durable_lease": {
+      "owner_id": "ntv4-manager-s1",
+      "generation": 4,
+      "version": 8,
+      "state": "ACTIVE",
+      "expires_at_ns": 2000
+    },
+    "presented_lease": {
+      "owner_id": "ntv4-manager-s1",
+      "generation": 4,
+      "version": 8,
+      "state": "ACTIVE",
+      "expires_at_ns": 2000
+    },
+    "expected_lease_version": 8,
+    "desired_state": "RUNNING",
+    "reconciliation_complete": true,
+    "uncertain_commands": 0,
+    "native_risk": {
+      "authority": "nautilus_trader",
+      "ready": true,
+      "bypass": false
+    },
+    "financial_evidence": {
+      "identity": {
+        "account_uid": "binance-s1-v1c",
+        "account_mode": "HEDGING",
+        "credential_version": "cred-s1-v1c-2026-12-15",
+        "strategy_id": "S1_V1C",
+        "strategy_version": "strategy-commit-1",
+        "config_id": "s1-v1c-config-1",
+        "config_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "source_commit": "2222222222222222222222222222222222222222",
+        "source_tree": "3333333333333333333333333333333333333333",
+        "deployment_id": "ntv4-s1-v1c-001",
+        "deployment_digest": "4444444444444444444444444444444444444444444444444444444444444444",
+        "accounting_epoch": "epoch-2026-12-15-01",
+        "desired_state_owner": "ntv4-manager-s1",
+        "fencing_generation": 4
+      },
+      "accounting_epoch": "epoch-2026-12-15-01",
+      "as_of_ns": 1000,
+      "journal_root_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+      "signature_ref_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+      "signature_key_version": "pf5-key-v1",
+      "signature_verified": true,
+      "calculator_version": "nt-v4-pnl/v1",
+      "complete": true,
+      "pending_open_gross_proven": true,
+      "negative_upnl_proven": true
+    },
+    "direct_venue_dispatch_requested": false
+  },
+  "cases": [
+    {
+      "id": "default_disabled_even_with_complete_proof",
+      "request_patch": {},
+      "expected": {"status": "DENY", "reason": "ADMISSION_DISABLED", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "exact_identity_and_lease_hypothetically_admits",
+      "request_patch": {"seam_enabled": true},
+      "expected": {"status": "ALLOW", "reason": "ADMITTED_TO_NATIVE_RISK", "entry_admitted": true, "venue_dispatch": false}
+    },
+    {
+      "id": "wrong_account_denied",
+      "request_patch": {"seam_enabled": true, "presented_identity": {"account_uid": "binance-other"}},
+      "expected": {"status": "DENY", "reason": "IDENTITY_MISMATCH", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "wrong_mode_denied",
+      "request_patch": {"seam_enabled": true, "presented_identity": {"account_mode": "NETTING"}},
+      "expected": {"status": "DENY", "reason": "IDENTITY_MISMATCH", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "wrong_credential_version_denied",
+      "request_patch": {"seam_enabled": true, "presented_identity": {"credential_version": "retired"}},
+      "expected": {"status": "DENY", "reason": "IDENTITY_MISMATCH", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "wrong_config_or_source_denied",
+      "request_patch": {"seam_enabled": true, "presented_identity": {"config_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+      "expected": {"status": "DENY", "reason": "IDENTITY_MISMATCH", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "wrong_epoch_denied",
+      "request_patch": {"seam_enabled": true, "presented_identity": {"accounting_epoch": "epoch-old"}},
+      "expected": {"status": "DENY", "reason": "IDENTITY_MISMATCH", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "stale_generation_denied",
+      "request_patch": {"seam_enabled": true, "presented_lease": {"generation": 3}},
+      "expected": {"status": "DENY", "reason": "STALE_LEASE", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "lease_owner_mismatch_denied",
+      "request_patch": {"seam_enabled": true, "presented_lease": {"owner_id": "other-owner"}},
+      "expected": {"status": "DENY", "reason": "STALE_LEASE", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "expected_version_mismatch_denied",
+      "request_patch": {"seam_enabled": true, "expected_lease_version": 7},
+      "expected": {"status": "DENY", "reason": "STALE_LEASE", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "database_unavailable_denied",
+      "request_patch": {"seam_enabled": true, "database_available": false},
+      "expected": {"status": "DENY", "reason": "AUTHORITY_STORE_UNAVAILABLE", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "native_risk_not_ready_denied",
+      "request_patch": {"seam_enabled": true, "native_risk": {"ready": false}},
+      "expected": {"status": "DENY", "reason": "NATIVE_RISK_NOT_READY", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "native_risk_bypass_denied",
+      "request_patch": {"seam_enabled": true, "native_risk": {"bypass": true}},
+      "expected": {"status": "DENY", "reason": "NATIVE_RISK_BYPASS_FORBIDDEN", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "reconciliation_incomplete_denied",
+      "request_patch": {"seam_enabled": true, "reconciliation_complete": false},
+      "expected": {"status": "DENY", "reason": "RECONCILIATION_INCOMPLETE", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "uncertain_commands_denied",
+      "request_patch": {"seam_enabled": true, "uncertain_commands": 1},
+      "expected": {"status": "DENY", "reason": "UNCERTAIN_COMMANDS", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "stopped_state_denied",
+      "request_patch": {"seam_enabled": true, "desired_state": "STOPPED"},
+      "expected": {"status": "DENY", "reason": "ENTRY_STATE_BLOCKED", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "reducing_state_denied",
+      "request_patch": {"seam_enabled": true, "desired_state": "REDUCING"},
+      "expected": {"status": "DENY", "reason": "ENTRY_STATE_BLOCKED", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "pf5_evidence_incomplete_denied",
+      "request_patch": {"seam_enabled": true, "financial_evidence": {"complete": false}},
+      "expected": {"status": "DENY", "reason": "PF5_EVIDENCE_REQUIRED", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "gross_proof_missing_denied",
+      "request_patch": {"seam_enabled": true, "financial_evidence": {"pending_open_gross_proven": false}},
+      "expected": {"status": "DENY", "reason": "PF5_EVIDENCE_REQUIRED", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "negative_upnl_proof_missing_denied",
+      "request_patch": {"seam_enabled": true, "financial_evidence": {"negative_upnl_proven": false}},
+      "expected": {"status": "DENY", "reason": "PF5_EVIDENCE_REQUIRED", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "direct_venue_side_channel_denied",
+      "request_patch": {"seam_enabled": true, "direct_venue_dispatch_requested": true},
+      "expected": {"status": "DENY", "reason": "DIRECT_VENUE_DISPATCH_FORBIDDEN", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "malformed_identity_denied",
+      "request_patch": {"seam_enabled": true, "presented_identity": {"fencing_generation": 0}},
+      "expected": {"status": "DENY", "reason": "INVALID_REQUEST", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "lease_expired_denied",
+      "request_patch": {"seam_enabled": true, "now_ns": 2000},
+      "expected": {"status": "DENY", "reason": "STALE_LEASE", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "paused_state_denied",
+      "request_patch": {"seam_enabled": true, "desired_state": "PAUSED"},
+      "expected": {"status": "DENY", "reason": "ENTRY_STATE_BLOCKED", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "killed_state_denied",
+      "request_patch": {"seam_enabled": true, "desired_state": "KILLED"},
+      "expected": {"status": "DENY", "reason": "ENTRY_STATE_BLOCKED", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "pf5_evidence_identity_mismatch_denied",
+      "request_patch": {"seam_enabled": true, "financial_evidence": {"identity": {"account_uid": "other-account"}}},
+      "expected": {"status": "DENY", "reason": "PF5_EVIDENCE_MISMATCH", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "pf5_evidence_epoch_mismatch_denied",
+      "request_patch": {"seam_enabled": true, "financial_evidence": {"accounting_epoch": "epoch-old"}},
+      "expected": {"status": "DENY", "reason": "PF5_EVIDENCE_MISMATCH", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "pf5_evidence_stale_denied",
+      "request_patch": {"seam_enabled": true, "now_ns": 30000001001, "durable_lease": {"expires_at_ns": 40000000000}, "presented_lease": {"expires_at_ns": 40000000000}},
+      "expected": {"status": "DENY", "reason": "PF5_EVIDENCE_STALE", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "pf5_signature_unverified_denied",
+      "request_patch": {"seam_enabled": true, "financial_evidence": {"signature_verified": false}},
+      "expected": {"status": "DENY", "reason": "PF5_SIGNATURE_UNVERIFIED", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "pf5_calculator_version_mismatch_denied",
+      "request_patch": {"seam_enabled": true, "financial_evidence": {"calculator_version": "old-calculator"}},
+      "expected": {"status": "DENY", "reason": "PF5_CALCULATOR_UNBOUND", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "malformed_nested_type_denied",
+      "request_patch": {"seam_enabled": true, "financial_evidence": {"as_of_ns": "not-a-timestamp"}},
+      "expected": {"status": "DENY", "reason": "INVALID_REQUEST", "entry_admitted": false, "venue_dispatch": false}
+    },
+    {
+      "id": "malformed_journal_reference_denied",
+      "request_patch": {"seam_enabled": true, "financial_evidence": {"journal_root_sha256": "bad"}},
+      "expected": {"status": "DENY", "reason": "INVALID_REQUEST", "entry_admitted": false, "venue_dispatch": false}
+    }
+  ]
+}

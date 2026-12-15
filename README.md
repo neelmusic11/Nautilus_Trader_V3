@@ -29,6 +29,8 @@ production, credential, exchange, release, or deployment action.
   — static desired/observed state, CAS command lifecycle, supervisor ownership and typed reconciliation evidence; no runtime or venue effect.
 - [NT V4 PF3.3 native state and restart contract](docs/superpowers/specs/2026-12-12-v4-pf3-native-state-restart-contract.md)
   — static native order/position/protection evidence and fail-closed restart gating; no runtime or venue effect.
+- [NT V4 PF4.1 account-bound admission contract](docs/superpowers/specs/2026-12-15-v4-pf4-account-admission-contract.md)
+  — disabled static identity/lease/native-risk admission evidence only; no PF5, runtime or venue authority.
 - [AGENT_MEMORY.md](AGENT_MEMORY.md) and [SESSION_MEMORY.md](SESSION_MEMORY.md) —
   durable constraints and current evidence-backed implementation state.
 
