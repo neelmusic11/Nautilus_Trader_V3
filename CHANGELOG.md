@@ -5,6 +5,18 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 PF5.2 versioned PnL calculator (2026-12-16)
+
+**Status:** implemented-candidate; bounded static/non-live only.
+The batch adds a pure exact-Decimal, journal-derived calculator with explicit
+known/unknown/stale states and read-only report/export adapters that share one
+versioned serializer. Focused evidence is `16 passed`, the final bounded static
+gate is `368 passed`, and independent review is green after correcting
+incomplete-status propagation for unknown capital/margin metrics. Documentation/
+source-lock freeze, commit/push and exact-SHA CI are pending. No `live_trades`
+financial authority, database writer, credential, venue, runtime, Docker,
+deployment, release or cutover effect is authorized.
+
 ## [Unreleased] — NT V4 PF5.1 financial journal identity contract (2026-12-16)
 
 **Status:** implemented-verified at correction/acceptance commit
