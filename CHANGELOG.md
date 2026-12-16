@@ -28,6 +28,10 @@ Exact-head push run `49763872104` and pull-request run `49763882828` both
 completed `success` with the full SHA and all five required jobs green:
 `Classify baseline v2 CI route`, `m2b-fixture-contract`, `Lint scripts +
 compose`, `Migration test suite` and `Accounting release contract`.
+The documentation/lock-only coordinator receipt
+`50cf594bc746ff1f591d33fe7201321a7c18df9d` is accepted by exact-head push run
+`49776990725` and pull-request run `49777002253`, both terminal `success` with
+the same five required jobs green.
 
 The superseded candidate push/PR runs `49743216514` and `49743225893` are
 retained transparently: both failed only on the real stale Task 4.7 manifest
