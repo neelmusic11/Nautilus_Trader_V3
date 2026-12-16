@@ -7,7 +7,8 @@ Dates: UTC
 
 ## [Unreleased] — NT V4 PF5.2 versioned PnL calculator (2026-12-16)
 
-**Status:** implemented-candidate; bounded static/non-live only.
+**Status:** implemented-verified at amendment commit
+`1521851c398bd886f03dd32e96db57c1ccfd32e5`; bounded static/non-live only.
 The batch adds a pure exact-Decimal, journal-derived calculator with explicit
 known/unknown/stale states and read-only report/export adapters that share one
 versioned serializer. Focused evidence is `16 passed`, the final bounded static
@@ -15,9 +16,12 @@ gate is `368 passed`, and independent review is green after correcting
 incomplete-status propagation for unknown capital/margin metrics. The approved
 closeout amendment refreshes only the existing Phase 4 Task 4.5 manifest hash
 for `nui/manager/routers/reports.py`; its focused regression is `1 passed`.
-Documentation/source-lock freeze, commit/push and exact-SHA CI are pending. No `live_trades`
-financial authority, database writer, credential, venue, runtime, Docker,
-deployment, release or cutover effect is authorized.
+Exact-head push run `49816605450` is terminal-success across all five required
+jobs. The same-SHA pull-request run `49816626609` is retained as an external
+Ubuntu 26.04/Microsoft apt HTTP 403 failure during Playwright installation; no
+repository assertion failed. No `live_trades` financial authority, database
+writer, credential, venue, runtime, Docker, deployment, release or cutover
+effect is authorized.
 
 ## [Unreleased] — NT V4 PF5.1 financial journal identity contract (2026-12-16)
 
