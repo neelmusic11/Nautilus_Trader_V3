@@ -37,6 +37,11 @@
 - PF5.2 is `implemented-verified` for bounded static/non-live evidence at `1521851c398bd886f03dd32e96db57c1ccfd32e5`; `G-CONTRACT` now includes PF5.2 static evidence only. The prior stale-manifest candidate receipts `49808476766` and `49808483667` remain retained as real/external findings respectively; no CI change was made to hide either failure. PF5.3 and all runtime/release/cutover work remain unapproved.
 - The user subsequently approved one exact PF5.2 closeout amendment: `scripts/test-accounting-release.sh` may change only its existing `nui/manager/routers/reports.py` Phase 4 Task 4.5 source-manifest SHA to `b36784de9663f35ad27e194f93116b86f59b053e7620038d681cd3922a8abe4d`. The stale-manifest RED was reproduced; the corrected assertion is `1 passed`, and no other script, runtime, database, credential, venue, Docker, deployment, release or cutover path is authorized.
 
+## Current PF5.3 authorization state
+
+- Read-only PF5.3 discovery is recorded at coordinator receipt commit `f115418f95d3c4b9307d38cacee66ae8ddbfed4f`; exact-head push run `49871536246` and pull-request run `49871554699` are terminal `success` with all five required jobs green. This receipt changes only `SESSION_MEMORY.md` and its fleet-lock hash; it does not implement PF5.3 or authorize runtime effects.
+- The canonical plan still records `V4-PF5.3` as proposed/unapproved. The smallest candidate static batch requires a pure extension of `ntv4/risk_admission.py`, a new contract specification, fixture-backed test and fixture, plus existing CI selection, README reference, fleet-lock hashes and coordinator closeout paths. No PF5.3 implementation path is authorized until that exact amendment is granted.
+
 ## Current source state
 
 - Worktree: `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`.

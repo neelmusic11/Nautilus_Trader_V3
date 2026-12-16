@@ -275,13 +275,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: 55fb5f4f2af6a555f455b9ce76e7ee73160c1542f7147287b34db1304f5e7a46
+        sha256: 49c59f35d335255adf766a40d3e1db38c019cd0f85e8e53e9a22d32b40e72f8c
       - path: CHANGELOG.md
         sha256: f6eff0d44b5832b143301460d3797b01c0358741c6d341e3f0e49c5bbd92f300
       - path: README.md
         sha256: 1db928a3dff57c085690a7ff5378b18a8d8a3e8d0614f7cc52f231a55a494d97
       - path: SESSION_MEMORY.md
-        sha256: 451e6cc77ee422493b030cdfe748d0254c5343ada509542ea0eec4851283b158
+        sha256: 314e9f4805f487de6734a50a76dfd4b717d95b15c81fd4039c6a34b093c9de02
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
