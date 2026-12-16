@@ -207,7 +207,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: 9a38e23480351e566a1d00b6cc72714d7fa5fffee190284c08ab8c36c50057f6
+  candidate_plan_sha256: a55ecd763c16a40894e40ea2ce14c9d204541a4fa284807964fe825d8e7c216c
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -275,13 +275,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: b92b7f99366d1edcce01bd3c6eadcd63525af4fef5bf4c81dc75af57d75fcd04
+        sha256: 9aeb4982dacc7bdf3b556b9f70130abf187f35ff5c5302f7f8ce7880bdc5acdb
       - path: CHANGELOG.md
-        sha256: 13002a0055f600206d7be32c8719d8c2d4831581c3e9d9be9d45180a30fab043
+        sha256: 33e0f3284ac3c761851eaf7a106d808f95d114467d9cdf319942cb6093fbe53f
       - path: README.md
         sha256: 0144458df34c926250aa7c9cdaf13a3e4b54aad7d9162be32a71151fe1533af4
       - path: SESSION_MEMORY.md
-        sha256: c5da2bf5707292da0f68bff125bfccfee87dc881bb7ee2584813e571ececd71e
+        sha256: 7757a67229e2d6de9a695f664248e4f177c87ca7f247721a54015c234cfe6e6a
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -297,9 +297,9 @@ sources:
       - path: docker-compose.yml
         sha256: 6831b96f2ed109221a0c4e5cf6f99be3f02b37fc89c55d59962b951d97cd2aef
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
-        sha256: a9772b3d96cbc11b1880bfb95da6ce62bdd5db2526a29c3f210a6bd01fbd739e
+        sha256: 52f966d385985a1435d2ea38f72969f85245f563fe5d91c4e9e4b25d8f4c2d1e
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: 9a38e23480351e566a1d00b6cc72714d7fa5fffee190284c08ab8c36c50057f6
+        sha256: a55ecd763c16a40894e40ea2ce14c9d204541a4fa284807964fe825d8e7c216c
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md

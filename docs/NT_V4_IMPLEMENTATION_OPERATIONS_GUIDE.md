@@ -1,6 +1,6 @@
 # NT V4 — Implementation and Operations Guide
 
-**Status:** controlled workflow; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2 and PF3.3 static/non-live contracts are implemented-verified; PF4.2 is approved and in progress as a bounded static/non-live contract. PF3.1 is accepted at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` by exact-head push run `48777190720`; coordinator receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is exact-head green in push run `48788405456`, across all five required jobs. PF3.2 is accepted at `29c99d1d9ac859836c972ff9c5363fb0e1634f1d` by exact-head push run `48830169276` and pull-request run `48830182428`, both green across all five required jobs. PF3.3 is accepted at `d5714031d3fca85c7ba75f09aaccb18e852f264b` by exact-head push run `48900788908` and pull-request run `48900797619`, both green across all five required jobs. The coordinator closeout remains documentation/lock-only and has no schema adoption, database write, process-control, venue, credential or production-runtime effect.
+**Status:** controlled workflow; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1 and PF4.2 static/non-live contracts are implemented-verified. PF3.1 is accepted at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` by exact-head push run `48777190720`; coordinator receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is exact-head green in push run `48788405456`, across all five required jobs. PF3.2 is accepted at `29c99d1d9ac859836c972ff9c5363fb0e1634f1d` by exact-head push run `48830169276` and pull-request run `48830182428`, both green across all five required jobs. PF3.3 is accepted at `d5714031d3fca85c7ba75f09aaccb18e852f264b` by exact-head push run `48900788908` and pull-request run `48900797619`, both green across all five required jobs. PF4.2 is accepted at `9f77c02f5992fab99be78b34261daf6edae8bc20` by exact-head push run `49689420380` and pull-request run `49689427750`, both green across all five required jobs. The coordinator closeout remains documentation/lock-only and has no schema adoption, database write, process-control, venue, credential or production-runtime effect.
 **Canonical design:** `NT_V4_V3_MODERNISATION_PLAN.md` in this planning workspace  
 **Implementation authority:** only the exact approved tasks, files and non-live checks recorded in canonical-plan sections 20.6–20.12
 
@@ -318,9 +318,12 @@ These helpers do not persist a latch, clear a stop, start or stop a runner,
 submit/cancel/flatten an order, read credentials, contact a venue or write a
 database. Missing or malformed evidence remains stopped/`REDUCING`; a boolean
 summary cannot bypass the attested per-leg coverage result. PF4.2 remains
-implemented-candidate until independent review, final freeze, scoped
-commit/push and exact-head CI acceptance. PF5+, database/DDL, credentials,
-venue, Docker, deployment, release and cutover remain unapproved.
+implemented-verified at `9f77c02f5992fab99be78b34261daf6edae8bc20`; focused
+GREEN is `27 passed`, the final bounded local gate is `1390 passed`, and
+exact-head push/PR runs `49689420380`/`49689427750` are terminal-success across
+all five required jobs. The first candidate's dependency-light loader defect
+and failed runs remain recorded in the coordinator evidence. PF5+, database/DDL,
+credentials, venue, Docker, deployment, release and cutover remain unapproved.
 
 ## 10. Reconciliation and recovery workflow
 

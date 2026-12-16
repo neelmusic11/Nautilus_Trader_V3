@@ -7,25 +7,28 @@ Dates: UTC
 
 ## [Unreleased] — NT V4 PF4.2 risk-stop and terminal-protection contract (2026-12-16)
 
-**Status:** implemented-candidate, bounded static/non-live only; exact-head
-acceptance is pending. The approved batch adds pure fail-closed stop-control
-and native per-leg protection-coverage seams, machine-readable adversarial
-fixtures, a contract specification, focused governance selection and required
-documentation/lock traceability. It preserves NautilusTrader as the sole
-execution and native-risk authority, requires explicit attested protection
-evidence, and performs no state persistence, process control, database,
-credential, venue, Docker, deployment, release or cutover action. Focused
-GREEN is `27 passed`; the complete `tests/v4/m2b` regression is `1083 passed`.
-Independent review findings on forged protection summaries, implicit native
-authority and optimized-away assertions were corrected with RED coverage.
-Adjacent PF4.1/PF3.2/PF3.3 contracts are `95 passed`, documentation/plan
-traceability is `9 passed`, and source-lock/governance is `176 passed`.
-The optimized assertion-preservation probe intentionally reports `26 passed,
-1 failed` under `PYTHONOPTIMIZE=1`; normal acceptance remains assertion-on.
-Final review, commit/push and exact-head CI remain pending.
+**Status:** implemented-verified at correction/acceptance commit
+`9f77c02f5992fab99be78b34261daf6edae8bc20`, bounded static/non-live only. The
+approved batch adds pure fail-closed stop-control and native per-leg
+protection-coverage seams, machine-readable adversarial fixtures, a contract
+specification, focused governance selection and required documentation/lock
+traceability. It preserves NautilusTrader as the sole execution and native-risk
+authority, requires explicit attested protection evidence, and performs no
+state persistence, process control, database, credential, venue, Docker,
+deployment, release or cutover action. Focused GREEN is `27 passed`; the final
+bounded local gate is `1390 passed`; exact-head push run `49689420380` and
+pull-request run `49689427750` both completed `success` across all five required
+jobs. Independent review findings on forged protection summaries, implicit
+native authority and optimized-away assertions were corrected with RED
+coverage and the frozen snapshot was re-audited. Adjacent PF4.1/PF3.2/PF3.3
+contracts are `95 passed`, documentation/plan traceability is `9 passed`, and
+source-lock/governance is `176 passed`. The optimized assertion-preservation
+probe intentionally reports `26 passed, 1 failed` under `PYTHONOPTIMIZE=1`;
+normal acceptance remains assertion-on.
 
 The first candidate push at `a8f2b3bfafb55a640c3d5199e97a8f3e49ad4e30`
-started exact-head run `49687252745`; its migration governance job exposed a
+started exact-head push/PR runs `49687252745`/`49687259877`; both ended with
+only `Migration test suite` failing. Its migration governance job exposed a
 clean-runner portability defect because FastAPI is not installed in that
 dependency-light lane (`19 failed, 363 passed, 2 skipped`, all PF4.2 import
 failures). No PF4.2 semantic assertion or production path failed. The bounded
