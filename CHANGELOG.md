@@ -12,8 +12,10 @@ The batch adds a pure exact-Decimal, journal-derived calculator with explicit
 known/unknown/stale states and read-only report/export adapters that share one
 versioned serializer. Focused evidence is `16 passed`, the final bounded static
 gate is `368 passed`, and independent review is green after correcting
-incomplete-status propagation for unknown capital/margin metrics. Documentation/
-source-lock freeze, commit/push and exact-SHA CI are pending. No `live_trades`
+incomplete-status propagation for unknown capital/margin metrics. The approved
+closeout amendment refreshes only the existing Phase 4 Task 4.5 manifest hash
+for `nui/manager/routers/reports.py`; its focused regression is `1 passed`.
+Documentation/source-lock freeze, commit/push and exact-SHA CI are pending. No `live_trades`
 financial authority, database writer, credential, venue, runtime, Docker,
 deployment, release or cutover effect is authorized.
 

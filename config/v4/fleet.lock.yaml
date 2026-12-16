@@ -207,7 +207,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: 1a15f5989a672a0ae19f772b1178d6457823987552157b562c53f4e018c3e35c
+  candidate_plan_sha256: 5e242b93b199d341fa4e4f1bd36f480bafade451bbc38e383542c7e79b419f44
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -275,13 +275,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: c8ec6388f7670ad4cee18d9d1acedb4a7a532153750979c1b5f3a491b58709e3
+        sha256: 9930f9977fd0f71132ea7d4ecda5e5ba219705db7ba2f46ee3f2668ceae0b2a6
       - path: CHANGELOG.md
-        sha256: 62cebd8fce52dd4ca3e65e299c65b6df6b41ea1bb34703b6b811f4f4da418694
+        sha256: 50636ae471fd1078b2ec9fb988c99fcbe1482869b71da0f73f9277d1db52d4b0
       - path: README.md
         sha256: 1db928a3dff57c085690a7ff5378b18a8d8a3e8d0614f7cc52f231a55a494d97
       - path: SESSION_MEMORY.md
-        sha256: 63a5b8ee3d161b251a6b6da57bab0b31ff9681bc5de3b9a70eab66fe4146a361
+        sha256: 5614e3849e8a77520b0260b56256cb09e144467666db4b56c8017a9f1471c4bd
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -299,7 +299,7 @@ sources:
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
         sha256: b1396c615607487d0ddc9ca2c9c589cabbff34652b9d5e50910f07c5153d8f52
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: 1a15f5989a672a0ae19f772b1178d6457823987552157b562c53f4e018c3e35c
+        sha256: 5e242b93b199d341fa4e4f1bd36f480bafade451bbc38e383542c7e79b419f44
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -453,7 +453,7 @@ sources:
       - path: scripts/audit-nautilus-patches.py
         sha256: 4a3407f46dfd7b2ce1a743d2a08b1e5c1d48b41a581e8e654790080bec428bcb
       - path: scripts/test-accounting-release.sh
-        sha256: 545918b62c5209cca06c05fd464806aa7207911e8c8b3a05b9dfe536fb22c061
+        sha256: 68654dfa11877ee987fdea7c8a39312531f142ee6e08cd3da8200eeb3691c0ec
       - path: scripts/v4-m2b-p1y-qualification.py
         sha256: 35b0648651ed1666a18a0d8bf6c90249283491dabcb86c5a37524d0eb6bcf66a
       - path: scripts/v4-m2b-validate.py
