@@ -73,6 +73,15 @@
 - No merge, tag/release, GitHub settings mutation, image build/publication, Docker/Compose startup, database migration/restore, credential or secret access, exchange/demo/paper/live access, deployment, production mutation or cutover was performed.
 - No unrelated cleanup, reset, rebase, amend, force-push or broad staging was performed. V3 remains the operational fallback; V3 and V4 execution authority were not shared or transferred.
 
+## PF5.1 task start — 2026-12-16T10:58:13+04:00
+
+- User approval amends the authority boundary for exactly the bounded static/non-live `V4-PF5.1` batch: `ops/accounting-coordinator/ledger.py`, `ops/accounting-coordinator/attribution.py`, `ops/accounting-coordinator/main.py`, `ops/accounting-coordinator/repository.py`, `tests/v4/test_pf5_financial_journal.py`, `tests/v4/fixtures/financial_journal_cases.json`, `docs/superpowers/specs/2026-12-16-v4-pf5-financial-journal-contract.md`, and proven `.github/workflows/ci.yml`, `README.md`, `config/v4/fleet.lock.yaml` plus common coordinator closeout files. No PF5.2+, runtime, DDL/database execution, credentials, venue, Docker, deployment, release, strategy qualification or cutover action is authorized.
+- Baseline: `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`, branch `codex/nt-v4-m2b1-validation`, HEAD `c4a9e91aba0c5a0c207b3925b331295822d1e966`, local/remote `0/0`; tracked worktree was clean before PF5.1 edits. Existing dirty paths are limited to PF5.1 ledger/spec/fixture/test plus proven CI/README bindings; pre-existing ignored artifacts remain untouched.
+- Discovery proved the new focused governance test must be conditionally selected in `.github/workflows/ci.yml`, and the new committed specification must have one `README.md` link. No fleet-lock, database, migration, runtime or operations-guide path has been edited yet; exact lock and common closeout entries remain pending final byte freeze.
+- TDD evidence so far: the initial missing PF5.1 seam RED and focused GREEN were recorded before implementation; after adding the required cyclic-lineage adversarial case, RED was `1 failed, 10 passed`, and cycle detection GREEN is `12 passed`. A second RED for currency/asset mismatch was `1 failed, 11 passed`, followed by GREEN at `12 passed`. Ruff lint, JSON parsing and diff checks pass; legacy ledger-wide Ruff format drift is pre-existing and the new test is being formatted independently.
+- Current phase: adversarial review and broader static verification. The independent reviewer is read-only; no files moved during the local tests so far. Commit, push, exact-SHA CI, final status transition and PF5.1 acceptance remain pending.
+- Actions not performed: merge, tag/release, GitHub settings mutation, image build/publication, Docker/Compose startup, DB migration/restore, credentials/secrets, exchange/demo/paper/live access, deployment, production mutation, strategy qualification and cutover.
+
 ## PF4.1 task record — 2026-12-15T19:09:44+04:00
 
 - Task/phase: `V4-PF4.1`, approved static/non-live implementation candidate; user approval now permits only the exact PF4.1 amendment recorded in plan section 20.11.

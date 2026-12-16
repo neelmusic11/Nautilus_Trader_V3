@@ -33,6 +33,8 @@ production, credential, exchange, release, or deployment action.
   — disabled static identity/lease/native-risk admission evidence only; no PF5, runtime or venue authority.
 - [NT V4 PF4.2 risk-stop and terminal-protection contract](docs/superpowers/specs/2026-12-15-v4-pf4-risk-stop-protection-contract.md)
   — static persistent-stop, terminal-latch and native per-leg protection evidence only; no runtime, database or venue authority.
+- [NT V4 PF5.1 financial journal contract](docs/superpowers/specs/2026-12-16-v4-pf5-financial-journal-contract.md)
+  — static signed-root identity, exact Decimal and append-only lineage evidence only; no runtime, database or venue authority.
 - [AGENT_MEMORY.md](AGENT_MEMORY.md) and [SESSION_MEMORY.md](SESSION_MEMORY.md) —
   durable constraints and current evidence-backed implementation state.
 
