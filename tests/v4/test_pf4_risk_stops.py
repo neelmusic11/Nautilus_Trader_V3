@@ -7,6 +7,8 @@ import importlib
 import inspect
 import json
 from pathlib import Path
+import sys
+import types
 from typing import Any
 
 import pytest
@@ -74,8 +76,44 @@ def _merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
     return merged
 
 
+def _load_static_commands() -> Any:
+    """Load the pure PF4.2 seam without the runtime dependency graph."""
+    module_name = "nui.manager._pf42_static_commands"
+    fastapi_stub = types.ModuleType("fastapi")
+
+    class HTTPException(Exception):
+        def __init__(self, status_code: int | None = None, detail: Any = None):
+            self.status_code = status_code
+            self.detail = detail
+            super().__init__(detail)
+
+    fastapi_stub.HTTPException = HTTPException
+    db_stub = types.ModuleType("nui.manager.db")
+    db_stub.get_db = lambda: None
+    previous = {
+        key: sys.modules.get(key) for key in ("fastapi", "nui.manager.db", module_name)
+    }
+    sys.modules["fastapi"] = fastapi_stub
+    sys.modules["nui.manager.db"] = db_stub
+    try:
+        spec = importlib.util.spec_from_file_location(
+            module_name, REPO / "nui/manager/commands.py"
+        )
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[module_name] = module
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                sys.modules.pop(key, None)
+            else:
+                sys.modules[key] = value
+
+
 def _commands() -> Any:
-    return importlib.import_module("nui.manager.commands")
+    return _load_static_commands()
 
 
 def _reconciler() -> Any:

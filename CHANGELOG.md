@@ -24,6 +24,14 @@ The optimized assertion-preservation probe intentionally reports `26 passed,
 1 failed` under `PYTHONOPTIMIZE=1`; normal acceptance remains assertion-on.
 Final review, commit/push and exact-head CI remain pending.
 
+The first candidate push at `a8f2b3bfafb55a640c3d5199e97a8f3e49ad4e30`
+started exact-head run `49687252745`; its migration governance job exposed a
+clean-runner portability defect because FastAPI is not installed in that
+dependency-light lane (`19 failed, 363 passed, 2 skipped`, all PF4.2 import
+failures). No PF4.2 semantic assertion or production path failed. The bounded
+follow-up is a test-local import stub and its lock hash only; no CI or runtime
+dependency broadening is included.
+
 ## [Unreleased] — NT V4 PF4.1 account-bound admission contract (2026-12-15)
 
 **Status:** implemented-verified, static/non-live only, at
