@@ -5,6 +5,36 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 PF5.1 financial journal identity contract (2026-12-16)
+
+**Status:** implemented-verified at correction/acceptance commit
+`ef3726c06398b259a9b9d16fac99d39e48c2a8ac`, bounded static/non-live only. The
+approved batch adds the pure exact-Decimal `ExactAmount` and immutable
+`EconomicRoot` seam, deterministic source identity, strict event/method/version
+binding, replay/conflict semantics, balanced transfers, suspense restrictions
+and append-only correction/reclassification lineage. The exact Task 4.7
+release-lane amendment changes only the existing
+`ops/accounting-coordinator/ledger.py` build-input hash to
+`0335f5eca0b6b4fac373fa6a6a45b21b301420f3b56a0c1c7716d7dce728809e`. No
+database writer, migration, credential, venue, runtime, Docker, deployment,
+release or cutover effect was added. Focused PF5.1 evidence is `15 passed`
+(`16 passed` including the manifest assertion), the prior bounded accounting/PF3/PF4
+regression is `213 passed`, and the final broader regression is `237 passed`
+with four separately maintained strategy-source cases deselected after
+reproducing pre-existing manifest/missing-file drift. Source-lock is `156
+passed`, and documentation/traceability/governance is `29 passed`. Independent review
+findings were converted into RED coverage and corrected before freeze.
+Exact-head push run `49763872104` and pull-request run `49763882828` both
+completed `success` with the full SHA and all five required jobs green:
+`Classify baseline v2 CI route`, `m2b-fixture-contract`, `Lint scripts +
+compose`, `Migration test suite` and `Accounting release contract`.
+
+The superseded candidate push/PR runs `49743216514` and `49743225893` are
+retained transparently: both failed only on the real stale Task 4.7 manifest
+assertion for the changed ledger bytes. CI was not changed to hide the finding.
+PF5.2+ and all runtime, release, strategy-qualification and cutover work
+remain separately authorized.
+
 ## [Unreleased] — NT V4 PF4.2 risk-stop and terminal-protection contract (2026-12-16)
 
 **Status:** implemented-verified at correction/acceptance commit
