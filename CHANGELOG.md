@@ -5,6 +5,25 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 PF4.2 risk-stop and terminal-protection contract (2026-12-16)
+
+**Status:** implemented-candidate, bounded static/non-live only; exact-head
+acceptance is pending. The approved batch adds pure fail-closed stop-control
+and native per-leg protection-coverage seams, machine-readable adversarial
+fixtures, a contract specification, focused governance selection and required
+documentation/lock traceability. It preserves NautilusTrader as the sole
+execution and native-risk authority, requires explicit attested protection
+evidence, and performs no state persistence, process control, database,
+credential, venue, Docker, deployment, release or cutover action. Focused
+GREEN is `27 passed`; the complete `tests/v4/m2b` regression is `1083 passed`.
+Independent review findings on forged protection summaries, implicit native
+authority and optimized-away assertions were corrected with RED coverage.
+Adjacent PF4.1/PF3.2/PF3.3 contracts are `95 passed`, documentation/plan
+traceability is `9 passed`, and source-lock/governance is `176 passed`.
+The optimized assertion-preservation probe intentionally reports `26 passed,
+1 failed` under `PYTHONOPTIMIZE=1`; normal acceptance remains assertion-on.
+Final review, commit/push and exact-head CI remain pending.
+
 ## [Unreleased] — NT V4 PF4.1 account-bound admission contract (2026-12-15)
 
 **Status:** implemented-verified, static/non-live only, at

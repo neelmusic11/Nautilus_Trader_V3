@@ -155,6 +155,80 @@ def build_native_state_evidence(
     }
 
 
+def evaluate_native_protection_coverage(
+    *,
+    native_positions: Iterable[Mapping[str, Any]],
+    native_protection: Iterable[Mapping[str, Any]],
+    reconciliation_complete: bool,
+    generation: str,
+    authority: str = "nautilus_trader",
+) -> dict[str, Any]:
+    """Return fail-closed native protection coverage for every open leg.
+
+    The inputs are already-native observations supplied by a future
+    reconciliation adapter.  This pure helper retains native identifiers and
+    statuses only; it does not infer quantities, create protection orders,
+    cancel anything, contact a venue or persist a recovery decision.
+    """
+
+    normalized_generation = str(generation or "").strip()
+    result = {
+        "outcome": "blocked",
+        "reason": "native_authority_required",
+        "authority": "nautilus_trader",
+        "protection_authority": "nautilus_trader",
+        "generation": normalized_generation,
+        "complete": False,
+        "all_legs_qualified": False,
+        "required_position_ids": [],
+        "qualified_position_ids": [],
+        "missing_position_ids": [],
+        "venue_mutation": False,
+    }
+    if authority != "nautilus_trader":
+        return result
+    if not isinstance(reconciliation_complete, bool) or not reconciliation_complete:
+        result["reason"] = "reconciliation_incomplete"
+        return result
+    if not normalized_generation:
+        result["reason"] = "fresh_reconciliation_generation_required"
+        return result
+
+    try:
+        positions = _native_evidence_rows(native_positions)
+        protection = _native_evidence_rows(native_protection, include_position_id=True)
+    except (TypeError, ValueError):
+        result["reason"] = "invalid_protection_evidence"
+        return result
+
+    required_ids = [row["native_id"] for row in positions]
+    active_by_position = {
+        row.get("position_native_id")
+        for row in protection
+        if (
+            row.get("position_native_id")
+            and row["status"] in PF33_ACTIVE_PROTECTION_STATUSES
+        )
+    }
+    qualified_ids = [position_id for position_id in required_ids if position_id in active_by_position]
+    missing_ids = [position_id for position_id in required_ids if position_id not in active_by_position]
+    result.update(
+        {
+            "required_position_ids": required_ids,
+            "qualified_position_ids": qualified_ids,
+            "missing_position_ids": missing_ids,
+            "complete": not missing_ids,
+            "all_legs_qualified": not missing_ids,
+        }
+    )
+    if missing_ids:
+        result["reason"] = "protection_missing_for_native_leg"
+        return result
+    result["outcome"] = "attested"
+    result["reason"] = "every_native_leg_protected"
+    return result
+
+
 def _truthy(value: Any) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "y"}
 

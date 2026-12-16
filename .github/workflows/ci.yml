@@ -794,6 +794,7 @@ jobs:
           lifecycle_command_test="tests/v4/platform/test_lifecycle_commands.py"
           restart_state_test="tests/v4/platform/test_restart_state.py"
           risk_admission_test="tests/v4/test_pf4_risk_admission.py"
+          risk_stop_test="tests/v4/test_pf4_risk_stops.py"
           governance_contracts=(
             tests/v4/test_github_governance.py
             tests/v4/test_source_lock.py
@@ -839,6 +840,9 @@ jobs:
           fi
           if [[ -f "$risk_admission_test" ]]; then
             governance_contracts+=("$risk_admission_test")
+          fi
+          if [[ -f "$risk_stop_test" ]]; then
+            governance_contracts+=("$risk_stop_test")
           fi
           PYTHONDONTWRITEBYTECODE=1 python -m pytest -q \
             "${governance_contracts[@]}"
