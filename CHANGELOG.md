@@ -25,6 +25,10 @@ effect is authorized.
 Documentation/lock-only receipt commit `d4cbb4beb5034908102607e2ea6f259e07130633`
 is accepted by exact-head push run `49828229249` and pull-request run
 `49828249605`, both terminal-success across all five required jobs.
+Final coordinator receipt reconciliation commit
+`bd2062716e2c3b9237789d49439e1bf44ec84d87` is accepted by exact-head push run
+`49843242883` and pull-request run `49843258718`, both terminal-success across
+all five required jobs.
 
 ## [Unreleased] — NT V4 PF5.1 financial journal identity contract (2026-12-16)
 
