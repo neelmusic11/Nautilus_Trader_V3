@@ -1831,7 +1831,10 @@ PF4.2 is implemented-verified static/non-live at correction/acceptance commit
 `9f77c02f5992fab99be78b34261daf6edae8bc20`; focused GREEN is `27 passed`, the
 final bounded local gate is `1390 passed`, independent review findings were
 corrected and re-audited, and exact-head push/PR runs `49689420380`/`49689427750`
-are terminal-success across all five required jobs. The preceding candidate
+are terminal-success across all five required jobs. Documentation/lock-only
+receipt commit `0824becd53d6971567cbbbfc520ae3e6184779cf` is accepted by
+exact-head push run `49700653834` and pull-request run `49700662258`, also
+terminal-success across all five required jobs. The preceding candidate
 failure at `a8f2b3bfafb55a640c3d5199e97a8f3e49ad4e30` is retained in the
 coordinator evidence as a dependency-light test-loader defect. Even after
 acceptance, `G-CONTRACT` authorizes no runtime effect.

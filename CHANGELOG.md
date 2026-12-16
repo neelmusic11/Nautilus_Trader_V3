@@ -24,7 +24,10 @@ coverage and the frozen snapshot was re-audited. Adjacent PF4.1/PF3.2/PF3.3
 contracts are `95 passed`, documentation/plan traceability is `9 passed`, and
 source-lock/governance is `176 passed`. The optimized assertion-preservation
 probe intentionally reports `26 passed, 1 failed` under `PYTHONOPTIMIZE=1`;
-normal acceptance remains assertion-on.
+normal acceptance remains assertion-on. The documentation/lock-only receipt
+commit `0824becd53d6971567cbbbfc520ae3e6184779cf` is accepted by exact-head
+push run `49700653834` and pull-request run `49700662258`, both terminal-success
+across all five required jobs.
 
 The first candidate push at `a8f2b3bfafb55a640c3d5199e97a8f3e49ad4e30`
 started exact-head push/PR runs `49687252745`/`49687259877`; both ended with

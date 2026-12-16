@@ -322,8 +322,12 @@ implemented-verified at `9f77c02f5992fab99be78b34261daf6edae8bc20`; focused
 GREEN is `27 passed`, the final bounded local gate is `1390 passed`, and
 exact-head push/PR runs `49689420380`/`49689427750` are terminal-success across
 all five required jobs. The first candidate's dependency-light loader defect
-and failed runs remain recorded in the coordinator evidence. PF5+, database/DDL,
-credentials, venue, Docker, deployment, release and cutover remain unapproved.
+and failed runs remain recorded in the coordinator evidence. The
+documentation/lock-only receipt commit `0824becd53d6971567cbbbfc520ae3e6184779cf`
+is accepted by exact-head push run `49700653834` and pull-request run
+`49700662258`, both terminal-success across all five required jobs. PF5+,
+database/DDL, credentials, venue, Docker, deployment, release and cutover
+remain unapproved.
 
 ## 10. Reconciliation and recovery workflow
 
