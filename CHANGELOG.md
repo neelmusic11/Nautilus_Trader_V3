@@ -22,6 +22,9 @@ Ubuntu 26.04/Microsoft apt HTTP 403 failure during Playwright installation; no
 repository assertion failed. No `live_trades` financial authority, database
 writer, credential, venue, runtime, Docker, deployment, release or cutover
 effect is authorized.
+Documentation/lock-only receipt commit `d4cbb4beb5034908102607e2ea6f259e07130633`
+is accepted by exact-head push run `49828229249` and pull-request run
+`49828249605`, both terminal-success across all five required jobs.
 
 ## [Unreleased] — NT V4 PF5.1 financial journal identity contract (2026-12-16)
 
