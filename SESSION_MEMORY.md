@@ -225,3 +225,49 @@
 - Focused PF5.2 verification after the status-propagation correction is `16 passed in 0.10s`; the final bounded static gate covering the PF5.2 calculator, PF5.1/PF4/PF3 contracts, PF1 contracts, plan traceability, source-lock, governance and documentation gates is `368 passed in 108.01s`. No files moved during either test run.
 - Independent read-only review of the approved PF5.2 diff found and corrected one semantic blocker: unknown capital/margin metrics could leave the projection status `COMPLETE`. The correction is covered by the adversarial RED/GREEN test. No scope violation or remaining blocker was found; the review also covered exact-Decimal aggregation, duplicate identity/conflict handling, journal generation binding, explicit native instrument base assets, stale/incomplete fail-closed states, API/export identity, dependency-light loading and the absence of DB/venue/runtime side effects.
 - Final moving paths before byte freeze are the approved PF5.2 code, fixture, focused test, specification, CI selection, README link, fleet lock and coordinator records. After the final lock repin and verification these paths are frozen for staging. Commit, push and exact-SHA CI remain pending.
+
+## PF5.3 exact-head acceptance and coordinator closeout — 2026-12-17T05:02:43+04:00
+
+- Status transition: `V4-PF5.3` is `implemented-verified` for bounded
+  static/non-live evidence at `9155139339cac0bf4a5ba1bf6c5173b52638fa7e`.
+  `G-CONTRACT` now includes PF5.3 static evidence only; no runtime, database,
+  credential, venue, Docker, release, deployment, strategy-qualification,
+  production or cutover effect occurred.
+- Worktree: `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`;
+  branch `codex/nt-v4-m2b1-validation`; implementation commit and remote branch
+  both point to the full SHA above; current closeout edits are now moving until
+  the receipt commit is frozen. `origin/main` remains
+  `31176d2b5eba2296f90227227a68d0dce847a92f`; `origin/maintenance/v3` remains
+  `e16afce4d9010f7a17404e0555cfd38a9bf7d486`.
+- Approved implementation paths were exactly
+  `ntv4/risk_admission.py`, the PF5.3 specification/fixture/test, existing CI
+  selection, `README.md`, `config/v4/fleet.lock.yaml`, and coordinator
+  plan/memory/changelog/session files. The operations guide remained read-only
+  because discovery proved no edit was required.
+- TDD/review evidence: initial focused collection RED was the absent public
+  seam; first independent review found two P1 context-binding gaps; the
+  adversarial RED after those findings was `3 failed`; corrected focused GREEN
+  was `3 passed`; the final frozen-tree focused/documentation gate was `88
+  passed`; the final bounded governance/static gate was `419 passed in 101.33s`.
+  Ruff, compile, JSON/YAML parsing, secret-shaped scan, fleet-lock hash audit
+  and `git diff --check` passed. The delegated second reviewer did not return;
+  the coordinator completed the final read-only scope, identity and side-effect
+  audit and found no remaining blocker.
+- Exact CI receipts for the implementation SHA: push run `49938590980`
+  (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/49938590980`)
+  and pull-request run `49938599158`
+  (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/49938599158`)
+  both have exact `headSha`, terminal `success`, and all five required jobs
+  green: `m2b-fixture-contract`, `Classify baseline v2 CI route`, `Lint
+  scripts + compose`, `Migration test suite`, and `Accounting release
+  contract`. The prior candidate failures at `f05f79e` remain retained: Docker
+  Hub returned `401 Unauthorized` on push and `429 Too Many Requests` on PR
+  while fetching the pinned `postgres:16-alpine` token; no repository
+  assertion failed and CI was not changed.
+- The next receipt work is documentation/lock-only: update this handover,
+  `AGENT_MEMORY.md`, `CHANGELOG.md`, the canonical plan and fleet-lock hashes;
+  rerun final docs/traceability/hash gates; stage only approved coordinator
+  paths; commit, push and query exact-head CI for that receipt. Do not merge,
+  change settings, build/publish images, start Docker, migrate/restore a DB,
+  use credentials/exchange access, deploy, release, qualify strategies or
+  cut over.

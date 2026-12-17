@@ -5,6 +5,22 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 PF5.3 financial admission proof (2026-12-17)
+
+**Status:** implemented-verified at `9155139339cac0bf4a5ba1bf6c5173b52638fa7e`,
+bounded static/non-live only. The batch adds a pure fail-closed financial
+admission proof over the signal-to-native-order-to-economic-event-to-position-
+journal-to-projection chain, with signed identity/epoch/source bindings,
+exact-Decimal metric evidence, calculator identity and replay/conflict checks.
+It never persists, dispatches to a venue or controls a process. Focused and
+documentation/traceability evidence is `88 passed`; the final bounded
+governance/static regression is `419 passed`. Exact-head push run `49938590980`
+and pull-request run `49938599158` are terminal-success across all five
+required jobs. The earlier exact-head Docker Hub `401`/`429` accounting
+failures at `f05f79e` remain retained as external incidents; no CI change was
+made to hide them. PF5.4+, runtime, database, credentials, exchange, release,
+deployment, strategy qualification and cutover remain separately authorized.
+
 ## [Unreleased] — NT V4 PF5.2 versioned PnL calculator (2026-12-16)
 
 **Status:** implemented-verified at amendment commit
