@@ -797,6 +797,7 @@ jobs:
           risk_stop_test="tests/v4/test_pf4_risk_stops.py"
           financial_journal_test="tests/v4/test_pf5_financial_journal.py"
           pnl_calculator_test="tests/v4/test_pf5_pnl_calculator.py"
+          financial_admission_test="tests/v4/test_pf5_financial_admission.py"
           governance_contracts=(
             tests/v4/test_github_governance.py
             tests/v4/test_source_lock.py
@@ -851,6 +852,9 @@ jobs:
           fi
           if [[ -f "$pnl_calculator_test" ]]; then
             governance_contracts+=("$pnl_calculator_test")
+          fi
+          if [[ -f "$financial_admission_test" ]]; then
+            governance_contracts+=("$financial_admission_test")
           fi
           PYTHONDONTWRITEBYTECODE=1 python -m pytest -q \
             "${governance_contracts[@]}"

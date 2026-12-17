@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
+from decimal import Decimal, InvalidOperation
 import re
 from types import MappingProxyType
 from typing import Any
@@ -20,6 +21,17 @@ SCHEMA_VERSION = "nt-v4-pf4-account-admission/v1"
 DEFAULT_ADMISSION_ENABLED = False
 PF5_EVIDENCE_MAX_AGE_NS = 30_000_000_000
 PF5_CALCULATOR_VERSION = "nt-v4-pnl/v1"
+PF5_FINANCIAL_ADMISSION_SCHEMA_VERSION = "nt-v4-pf5-financial-admission/v1"
+PF5_CALCULATOR_ID = "nt-v4-pnl"
+PF5_CALCULATOR_RELEASE_VERSION = "1.0.0"
+PF5_REQUIRED_METRICS = (
+    "capital",
+    "margin_used",
+    "realized_pnl",
+    "unrealized_pnl",
+    "net_pnl",
+    "negative_upnl",
+)
 
 IDENTITY_FIELDS = (
     "account_uid",
@@ -52,10 +64,18 @@ _FINANCIAL_EVIDENCE_FIELDS = frozenset(
         "signature_key_version",
         "signature_verified",
         "calculator_version",
+        "source_generation",
+        "journal_watermark",
         "complete",
         "pending_open_gross_proven",
         "negative_upnl_proven",
     }
+)
+_FINANCIAL_EVIDENCE_OPTIONAL_FIELDS = frozenset(
+    {"source_generation", "journal_watermark"}
+)
+_FINANCIAL_EVIDENCE_REQUIRED_FIELDS = (
+    _FINANCIAL_EVIDENCE_FIELDS - _FINANCIAL_EVIDENCE_OPTIONAL_FIELDS
 )
 _REQUEST_FIELDS = frozenset(
     {
@@ -76,6 +96,98 @@ _REQUEST_FIELDS = frozenset(
         "direct_venue_dispatch_requested",
     }
 )
+_PF5_PROOF_FIELDS = frozenset(
+    {
+        "schema_version",
+        "accounting_epoch",
+        "as_of_ns",
+        "source_generation",
+        "signature",
+        "signal",
+        "intent",
+        "native_order",
+        "economic_events",
+        "position",
+        "journal",
+        "projection",
+    }
+)
+_PF5_SIGNATURE_FIELDS = frozenset({"ref_sha256", "key_version", "verified"})
+_PF5_SIGNAL_FIELDS = frozenset(
+    {"signal_id", "strategy_id", "account_uid", "instrument_id", "event_identity"}
+)
+_PF5_INTENT_FIELDS = frozenset(
+    {
+        "intent_id",
+        "signal_id",
+        "strategy_id",
+        "account_uid",
+        "instrument_id",
+        "event_identity",
+    }
+)
+_PF5_ORDER_FIELDS = frozenset(
+    {
+        "order_id",
+        "intent_id",
+        "strategy_id",
+        "account_uid",
+        "instrument_id",
+        "event_identity",
+        "status",
+    }
+)
+_PF5_ECONOMIC_EVENT_FIELDS = frozenset(
+    {
+        "event_id",
+        "kind",
+        "native_event_id",
+        "order_id",
+        "strategy_id",
+        "account_uid",
+        "instrument_id",
+        "journal_id",
+    }
+)
+_PF5_POSITION_FIELDS = frozenset(
+    {
+        "position_id",
+        "strategy_id",
+        "account_uid",
+        "instrument_id",
+        "event_identity",
+        "fill_ids",
+        "journal_ids",
+    }
+)
+_PF5_JOURNAL_FIELDS = frozenset(
+    {
+        "account_uid",
+        "strategy_id",
+        "instrument_id",
+        "fact_ids",
+        "root_sha256",
+        "watermark",
+        "source_generation",
+    }
+)
+_PF5_PROJECTION_FIELDS = frozenset(
+    {
+        "account_uid",
+        "strategy_id",
+        "instrument_id",
+        "status",
+        "calculator_id",
+        "calculator_version",
+        "admission_binding_version",
+        "as_of_ns",
+        "journal_watermark",
+        "source_generation",
+        "journal_root_sha256",
+        "metrics",
+    }
+)
+_PF5_METRIC_FIELDS = frozenset({"state", "value", "source_ids"})
 
 _SHA40 = re.compile(r"^[0-9a-f]{40}$")
 _SHA64 = re.compile(r"^[0-9a-f]{64}$")
@@ -101,6 +213,9 @@ class AdmissionReason(str, Enum):
     PF5_EVIDENCE_STALE = "PF5_EVIDENCE_STALE"
     PF5_SIGNATURE_UNVERIFIED = "PF5_SIGNATURE_UNVERIFIED"
     PF5_CALCULATOR_UNBOUND = "PF5_CALCULATOR_UNBOUND"
+    PF5_EVENT_CHAIN_INVALID = "PF5_EVENT_CHAIN_INVALID"
+    PF5_PROJECTION_NOT_TIED = "PF5_PROJECTION_NOT_TIED"
+    PF5_CAPITAL_EVIDENCE_INCOMPLETE = "PF5_CAPITAL_EVIDENCE_INCOMPLETE"
     RECONCILIATION_INCOMPLETE = "RECONCILIATION_INCOMPLETE"
     STALE_LEASE = "STALE_LEASE"
     UNCERTAIN_COMMANDS = "UNCERTAIN_COMMANDS"
@@ -197,9 +312,17 @@ def _native_risk(raw: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _financial_evidence(raw: Mapping[str, Any]) -> dict[str, Any]:
-    evidence = _require_exact_mapping(
-        raw, _FINANCIAL_EVIDENCE_FIELDS, "financial_evidence"
-    )
+    if not isinstance(raw, Mapping):
+        raise TypeError("financial_evidence must be an exact object")
+    if any(type(key) is not str for key in raw):
+        raise TypeError("financial_evidence keys must be strings")
+    unknown = sorted(set(raw) - _FINANCIAL_EVIDENCE_FIELDS)
+    missing = sorted(_FINANCIAL_EVIDENCE_REQUIRED_FIELDS - set(raw))
+    if unknown:
+        raise ValueError(f"financial_evidence has unknown fields: {unknown}")
+    if missing:
+        raise ValueError(f"financial_evidence is missing fields: {missing}")
+    evidence = dict(raw)
     evidence["identity"] = _identity(
         evidence["identity"], "financial_evidence.identity"
     )
@@ -221,6 +344,8 @@ def _financial_evidence(raw: Mapping[str, Any]) -> dict[str, Any]:
     )
     _boolean(evidence["signature_verified"], "financial_evidence.signature_verified")
     _text(evidence["calculator_version"], "financial_evidence.calculator_version")
+    for field in _FINANCIAL_EVIDENCE_OPTIONAL_FIELDS.intersection(evidence):
+        _text(evidence[field], f"financial_evidence.{field}")
     for field in (
         "complete",
         "pending_open_gross_proven",
@@ -409,6 +534,318 @@ def _deny(
     )
 
 
+class _PF5ValidationError(ValueError):
+    def __init__(self, reason: AdmissionReason, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+def _pf5_exact_text_list(value: Any, name: str) -> list[str]:
+    if type(value) is not list or not value:
+        raise ValueError(f"{name} must be a non-empty list")
+    result = [_text(item, f"{name}[{index}]") for index, item in enumerate(value)]
+    if len(result) != len(set(result)):
+        raise ValueError(f"{name} must not contain duplicates")
+    return result
+
+
+def _pf5_optional_text(value: Any, name: str) -> str | None:
+    if value is None:
+        return None
+    return _text(value, name)
+
+
+def _pf5_decimal_text(value: Any, name: str) -> str:
+    value = _text(value, name)
+    try:
+        parsed = Decimal(value)
+    except (InvalidOperation, ValueError):
+        raise ValueError(f"{name} must be an exact decimal string") from None
+    if not parsed.is_finite():
+        raise ValueError(f"{name} must be a finite decimal string")
+    return value
+
+
+def _pf5_consistent_context(
+    record: Mapping[str, Any],
+    *,
+    account_uid: str,
+    strategy_id: str,
+    instrument_id: str,
+    name: str,
+) -> None:
+    for field, expected in (
+        ("account_uid", account_uid),
+        ("strategy_id", strategy_id),
+        ("instrument_id", instrument_id),
+    ):
+        if record[field] != expected:
+            raise ValueError(f"{name}.{field} does not match the admission context")
+
+
+def _validate_pf5_financial_proof(
+    request: AdmissionRequest, raw: Mapping[str, Any]
+) -> None:
+    try:
+        proof = _require_exact_mapping(
+            raw, _PF5_PROOF_FIELDS, "financial admission proof"
+        )
+        if proof["schema_version"] != PF5_FINANCIAL_ADMISSION_SCHEMA_VERSION:
+            raise ValueError("unsupported PF5.3 financial admission schema")
+        accounting_epoch = _text(proof["accounting_epoch"], "accounting_epoch")
+        as_of_ns = _nonnegative_int(proof["as_of_ns"], "as_of_ns")
+        source_generation = _text(proof["source_generation"], "source_generation")
+        durable_identity = request.durable_identity
+        financial_evidence = request.financial_evidence
+        if accounting_epoch != durable_identity["accounting_epoch"]:
+            raise _PF5ValidationError(
+                AdmissionReason.PF5_EVIDENCE_MISMATCH,
+                "PF5.3 proof accounting epoch does not match authority identity",
+            )
+        if as_of_ns != financial_evidence["as_of_ns"]:
+            raise _PF5ValidationError(
+                AdmissionReason.PF5_EVIDENCE_MISMATCH,
+                "PF5.3 proof as-of does not match signed financial evidence",
+            )
+        signed_source_generation = financial_evidence.get("source_generation")
+        signed_journal_watermark = financial_evidence.get("journal_watermark")
+        if signed_source_generation is None or signed_journal_watermark is None:
+            raise _PF5ValidationError(
+                AdmissionReason.PF5_EVIDENCE_REQUIRED,
+                "PF5.3 signed financial evidence lacks generation or watermark",
+            )
+        if source_generation != signed_source_generation:
+            raise _PF5ValidationError(
+                AdmissionReason.PF5_EVIDENCE_MISMATCH,
+                "PF5.3 source generation does not match signed financial evidence",
+            )
+
+        signature = _require_exact_mapping(
+            proof["signature"], _PF5_SIGNATURE_FIELDS, "signature"
+        )
+        if (
+            _sha(signature["ref_sha256"], "signature.ref_sha256", _SHA64)
+            != financial_evidence["signature_ref_sha256"]
+            or _text(signature["key_version"], "signature.key_version")
+            != financial_evidence["signature_key_version"]
+            or _boolean(signature["verified"], "signature.verified")
+            is not financial_evidence["signature_verified"]
+        ):
+            raise _PF5ValidationError(
+                AdmissionReason.PF5_SIGNATURE_UNVERIFIED,
+                "PF5.3 signature proof does not match signed admission evidence",
+            )
+
+        signal = _require_exact_mapping(proof["signal"], _PF5_SIGNAL_FIELDS, "signal")
+        intent = _require_exact_mapping(proof["intent"], _PF5_INTENT_FIELDS, "intent")
+        native_order = _require_exact_mapping(
+            proof["native_order"], _PF5_ORDER_FIELDS, "native_order"
+        )
+        canonical_instrument_id = _text(
+            signal["instrument_id"], "signal.instrument_id"
+        )
+        for name, record in (
+            ("signal", signal),
+            ("intent", intent),
+            ("native_order", native_order),
+        ):
+            for field in ("signal_id", "intent_id", "order_id", "event_identity"):
+                if field in record:
+                    _text(record[field], f"{name}.{field}")
+            _pf5_consistent_context(
+                record,
+                account_uid=durable_identity["account_uid"],
+                strategy_id=durable_identity["strategy_id"],
+                instrument_id=canonical_instrument_id,
+                name=name,
+            )
+        if signal["signal_id"] != intent["signal_id"]:
+            raise ValueError("intent does not reference the signal")
+        if intent["intent_id"] != native_order["intent_id"]:
+            raise ValueError("native order does not reference the intent")
+        if native_order["status"] != "FILLED":
+            raise ValueError("native order is not durably filled")
+        event_identities = [
+            signal["event_identity"],
+            intent["event_identity"],
+            native_order["event_identity"],
+        ]
+        if len(event_identities) != len(set(event_identities)):
+            raise ValueError("signal/order event identities are not unique")
+
+        economic_events = proof["economic_events"]
+        if type(economic_events) is not list or not economic_events:
+            raise ValueError("economic_events must be a non-empty list")
+        normalized_events: list[dict[str, Any]] = []
+        for index, item in enumerate(economic_events):
+            event = _require_exact_mapping(
+                item, _PF5_ECONOMIC_EVENT_FIELDS, f"economic_events[{index}]"
+            )
+            event["event_id"] = _text(
+                event["event_id"], f"economic_events[{index}].event_id"
+            )
+            event["native_event_id"] = _text(
+                event["native_event_id"], f"economic_events[{index}].native_event_id"
+            )
+            event["journal_id"] = _text(
+                event["journal_id"], f"economic_events[{index}].journal_id"
+            )
+            event["kind"] = _text(event["kind"], f"economic_events[{index}].kind")
+            if event["kind"] not in {"FILL", "FEE", "FUNDING"}:
+                raise ValueError("economic event kind is not supported")
+            event["order_id"] = _pf5_optional_text(
+                event["order_id"], f"economic_events[{index}].order_id"
+            )
+            _pf5_consistent_context(
+                event,
+                account_uid=durable_identity["account_uid"],
+                strategy_id=durable_identity["strategy_id"],
+                instrument_id=canonical_instrument_id,
+                name=f"economic_events[{index}]",
+            )
+            if event["kind"] in {"FILL", "FEE"} and event["order_id"] != native_order["order_id"]:
+                raise ValueError("fill/fee does not reference the native order")
+            if event["kind"] == "FUNDING" and event["order_id"] is not None:
+                raise ValueError("funding must not be attributed to an order")
+            normalized_events.append(event)
+        for key in ("event_id", "native_event_id", "journal_id"):
+            values = [event[key] for event in normalized_events]
+            if len(values) != len(set(values)):
+                raise ValueError(f"economic event {key} values are not unique")
+        if {event["kind"] for event in normalized_events} != {"FILL", "FEE", "FUNDING"}:
+            raise ValueError("complete admission requires fill, fee and funding evidence")
+
+        position = _require_exact_mapping(
+            proof["position"], _PF5_POSITION_FIELDS, "position"
+        )
+        for field in ("position_id", "event_identity"):
+            _text(position[field], f"position.{field}")
+        _pf5_consistent_context(
+            position,
+            account_uid=durable_identity["account_uid"],
+            strategy_id=durable_identity["strategy_id"],
+            instrument_id=canonical_instrument_id,
+            name="position",
+        )
+        fill_ids = _pf5_exact_text_list(position["fill_ids"], "position.fill_ids")
+        journal_ids = _pf5_exact_text_list(
+            position["journal_ids"], "position.journal_ids"
+        )
+        expected_fill_ids = [
+            event["event_id"] for event in normalized_events if event["kind"] == "FILL"
+        ]
+        expected_journal_ids = [event["journal_id"] for event in normalized_events]
+        if set(fill_ids) != set(expected_fill_ids):
+            raise ValueError("position does not bind every native fill")
+        if set(journal_ids) != set(expected_journal_ids):
+            raise ValueError("position does not bind every economic journal fact")
+
+        journal = _require_exact_mapping(
+            proof["journal"], _PF5_JOURNAL_FIELDS, "journal"
+        )
+        _pf5_consistent_context(
+            journal,
+            account_uid=durable_identity["account_uid"],
+            strategy_id=durable_identity["strategy_id"],
+            instrument_id=canonical_instrument_id,
+            name="journal",
+        )
+        fact_ids = _pf5_exact_text_list(journal["fact_ids"], "journal.fact_ids")
+        journal_root = _sha(journal["root_sha256"], "journal.root_sha256", _SHA64)
+        journal_watermark = _text(journal["watermark"], "journal.watermark")
+        if journal_watermark != signed_journal_watermark:
+            raise _PF5ValidationError(
+                AdmissionReason.PF5_EVIDENCE_MISMATCH,
+                "journal watermark does not match signed financial evidence",
+            )
+        if _text(journal["source_generation"], "journal.source_generation") != source_generation:
+            raise ValueError("journal source generation differs from proof")
+        if set(fact_ids) != set(expected_journal_ids):
+            raise ValueError("journal facts do not bind every economic event")
+        if journal_root != financial_evidence["journal_root_sha256"]:
+            raise _PF5ValidationError(
+                AdmissionReason.PF5_EVIDENCE_MISMATCH,
+                "journal root does not match signed financial evidence",
+            )
+
+        projection = _require_exact_mapping(
+            proof["projection"], _PF5_PROJECTION_FIELDS, "projection"
+        )
+        _pf5_consistent_context(
+            projection,
+            account_uid=durable_identity["account_uid"],
+            strategy_id=durable_identity["strategy_id"],
+            instrument_id=canonical_instrument_id,
+            name="projection",
+        )
+        if projection["status"] != "COMPLETE":
+            raise _PF5ValidationError(
+                AdmissionReason.PF5_CAPITAL_EVIDENCE_INCOMPLETE,
+                "financial projection is not complete",
+            )
+        if projection["calculator_id"] != PF5_CALCULATOR_ID:
+            raise _PF5ValidationError(
+                AdmissionReason.PF5_CALCULATOR_UNBOUND,
+                "projection calculator identity is not canonical",
+            )
+        if projection["calculator_version"] != PF5_CALCULATOR_RELEASE_VERSION:
+            raise _PF5ValidationError(
+                AdmissionReason.PF5_CALCULATOR_UNBOUND,
+                "projection calculator release is not canonical",
+            )
+        if projection["admission_binding_version"] != financial_evidence["calculator_version"]:
+            raise _PF5ValidationError(
+                AdmissionReason.PF5_CALCULATOR_UNBOUND,
+                "projection admission binding version is not the PF4/PF5 seam version",
+            )
+        if _nonnegative_int(projection["as_of_ns"], "projection.as_of_ns") != as_of_ns:
+            raise _PF5ValidationError(
+                AdmissionReason.PF5_PROJECTION_NOT_TIED,
+                "projection as-of does not match the financial proof",
+            )
+        if _text(projection["journal_watermark"], "projection.journal_watermark") != journal["watermark"]:
+            raise _PF5ValidationError(
+                AdmissionReason.PF5_PROJECTION_NOT_TIED,
+                "projection watermark does not match the journal",
+            )
+        if _text(projection["source_generation"], "projection.source_generation") != source_generation:
+            raise _PF5ValidationError(
+                AdmissionReason.PF5_PROJECTION_NOT_TIED,
+                "projection generation does not match the journal",
+            )
+        if _sha(projection["journal_root_sha256"], "projection.journal_root_sha256", _SHA64) != journal_root:
+            raise _PF5ValidationError(
+                AdmissionReason.PF5_PROJECTION_NOT_TIED,
+                "projection root does not match the journal root",
+            )
+        metrics = projection["metrics"]
+        metrics = _require_exact_mapping(metrics, frozenset(PF5_REQUIRED_METRICS), "projection.metrics")
+        for metric_name in PF5_REQUIRED_METRICS:
+            metric = _require_exact_mapping(
+                metrics[metric_name], _PF5_METRIC_FIELDS, f"projection.metrics.{metric_name}"
+            )
+            if metric["state"] != "KNOWN":
+                raise _PF5ValidationError(
+                    AdmissionReason.PF5_CAPITAL_EVIDENCE_INCOMPLETE,
+                    f"projection metric {metric_name} is not known",
+                )
+            _pf5_decimal_text(metric["value"], f"projection.metrics.{metric_name}.value")
+            source_ids = _pf5_exact_text_list(
+                metric["source_ids"], f"projection.metrics.{metric_name}.source_ids"
+            )
+            if not set(source_ids).issubset(set(fact_ids)):
+                raise _PF5ValidationError(
+                    AdmissionReason.PF5_PROJECTION_NOT_TIED,
+                    f"projection metric {metric_name} references an unknown journal fact",
+                )
+    except _PF5ValidationError:
+        raise
+    except (TypeError, ValueError) as error:
+        raise _PF5ValidationError(
+            AdmissionReason.PF5_EVENT_CHAIN_INVALID, str(error)
+        ) from error
+
+
 def evaluate_account_bound_admission(
     request: AdmissionRequest | Mapping[str, Any],
 ) -> AdmissionDecision:
@@ -497,3 +934,33 @@ def evaluate_account_bound_admission(
         venue_dispatch=False,
         binding=binding,
     )
+
+
+def evaluate_financial_admission(
+    request: AdmissionRequest | Mapping[str, Any],
+    proof: Mapping[str, Any],
+) -> AdmissionDecision:
+    """Evaluate the PF5.3 financial lineage proof after PF4.1 admission.
+
+    This is a pure, static/non-live gate. It returns the PF4.1 binding on
+    every decision and never submits, cancels, or mutates venue state.
+    """
+
+    if isinstance(request, Mapping):
+        try:
+            request = AdmissionRequest.from_dict(request)
+        except (TypeError, ValueError):
+            return AdmissionDecision.deny_invalid_request()
+    if not isinstance(request, AdmissionRequest) or not isinstance(proof, Mapping):
+        return AdmissionDecision.deny_invalid_request()
+
+    base = evaluate_account_bound_admission(request)
+    if base.status is not AdmissionStatus.ALLOW:
+        return base
+
+    try:
+        _validate_pf5_financial_proof(request, proof)
+    except _PF5ValidationError as error:
+        return _deny(error.reason, base.binding)
+
+    return base
