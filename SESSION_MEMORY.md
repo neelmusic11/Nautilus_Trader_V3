@@ -283,6 +283,10 @@
   and pull-request run `49955399056`
   (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/49955399056`)
   are terminal `success` with exact `headSha` and all five required jobs green.
-  Do not merge, change settings,
-  build/publish images, start Docker, migrate/restore a DB, use
-  credentials/exchange access, deploy, release, qualify strategies or cut over.
+
+## PF5.3 current-head reconciliation — 2026-12-17T08:08:57+04:00
+
+- Verified current state: worktree `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`, branch `codex/nt-v4-m2b1-validation`, local and remote HEAD `8db6edf65a594730dad930bb043d7aceb03d37c0`, tracked worktree clean, branch relation `0/0`.
+- The final coordinator correction is documentation/lock-only after the accepted PF5.3 handover; it does not alter PF5.3 implementation bytes. Exact-head push run `49964311432` and pull-request run `49964317056` both match `8db6edf65a594730dad930bb043d7aceb03d37c0`, are terminal `success`, and have all five required jobs green.
+- The stale PF5.3 candidate wording in the plan summary and stale historical authority wording are corrected by this closeout. PF2.1/PF2.2 and PF3.1–PF5.3 are accepted static/non-live batches; PF3.4+, PF5.4+, PF6+, strategy qualification, release, deployment, credentials, venue access and cutover remain separately unauthorized.
+- No implementation, runtime, database, DDL, Docker, credential, venue, release, deployment, production or cutover action was performed. The next coordinator action is read-only discovery of the smallest exact PF6 batch for a new approval amendment. Merge, settings changes, image publication, Docker startup, DB migration/restore, exchange access, deployment, release, strategy qualification and cutover were not performed.
