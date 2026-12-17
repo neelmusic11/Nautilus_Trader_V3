@@ -235,9 +235,10 @@
   production or cutover effect occurred.
 - Worktree: `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`;
   branch `codex/nt-v4-m2b1-validation`; implementation commit is the full SHA
-  above and the pushed documentation/lock-only coordinator receipt is
-  `cd6cdbf54cf5d04a538d4cee01668159e30b14b0`. Local and remote branch are
-  aligned at the receipt SHA with a clean tracked worktree. `origin/main` remains
+  above, the earlier documentation/lock-only receipt is
+  `cd6cdbf54cf5d04a538d4cee01668159e30b14b0`, and the final handover receipt
+  is `71a692a26e2e9c08b3daf9a9ab463ee753e95f9e`. Local and remote branch are
+  aligned at the final receipt SHA with a clean tracked worktree. `origin/main` remains
   `31176d2b5eba2296f90227227a68d0dce847a92f`; `origin/maintenance/v3` remains
   `e16afce4d9010f7a17404e0555cfd38a9bf7d486`.
 - Approved implementation paths were exactly
@@ -273,7 +274,15 @@
   are terminal `success` with exact `headSha` and all five required jobs green:
   `m2b-fixture-contract`, `Classify baseline v2 CI route`, `Lint scripts +
   compose`, `Migration test suite`, and `Accounting release contract`. The
-  final receipt-tree hash/lock check remains to be committed only if this
-  handover edit changes the lock entry. Do not merge, change settings,
+  final receipt-tree hash/lock check passed; the resulting session hash is
+  recorded in `config/v4/fleet.lock.yaml` and the update is included in final
+  receipt commit `71a692a26e2e9c08b3daf9a9ab463ee753e95f9e`.
+- Final handover receipt CI is accepted for exact SHA
+  `71a692a26e2e9c08b3daf9a9ab463ee753e95f9e`: push run `49955393400`
+  (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/49955393400`)
+  and pull-request run `49955399056`
+  (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/49955399056`)
+  are terminal `success` with exact `headSha` and all five required jobs green.
+  Do not merge, change settings,
   build/publish images, start Docker, migrate/restore a DB, use
   credentials/exchange access, deploy, release, qualify strategies or cut over.

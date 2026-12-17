@@ -281,7 +281,7 @@ sources:
       - path: README.md
         sha256: 346d6e856eeea9685e79d179d141d02fbc29c564d8b497a1622290e567386751
       - path: SESSION_MEMORY.md
-        sha256: 3c82c9a7d6176504dfcd6e635662656a399ff27a50e9e246fa03c8912f5940ab
+        sha256: 591f37e228e1a92478ea59ae39a0e220ac711a3ac8f5c06c976cb8429fde6035
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
