@@ -58,7 +58,7 @@
 - `V4-PF5.3` is implemented-verified at `9155139339cac0bf4a5ba1bf6c5173b52638fa7e` for bounded static/non-live evidence. The pure PF4.1 extension validates the exact signal→intent→native filled-order→fill/fee/funding→position→journal→projection chain, signed account/strategy/instrument/epoch/source-generation/watermark context, exact-Decimal metrics, calculator binding and fail-closed state/uncertainty/reconciliation/database evidence. It returns `venue_dispatch=false` and performs no persistence, process control, credential, venue or external I/O.
 - Local acceptance evidence is focused PF5.3/PF4/PF5 plus documentation/traceability `88 passed`; final bounded governance/static regression `419 passed`; Ruff, compile, JSON/YAML parsing, secret-shaped scan, lock/hash audit and `git diff --check` pass. First independent review findings were corrected and re-audited. The delegated second read-only reviewer did not return; the coordinator’s final audit found no scope or side-effect blocker.
 - Exact-head push run `49938590980` and pull-request run `49938599158` both target the full SHA, are terminal `success`, and have all five required jobs green. The prior `f05f79e` Docker Hub `401`/`429` accounting failures remain retained as external incidents; no CI change hid them.
-- `G-CONTRACT` is satisfied through PF5.3 static evidence only. The next authorized action is coordinator handover and presentation of the smallest exact PF2 application-code batch for separate approval; PF5.4+, runtime/database/DDL, credentials, exchange, Docker, release, deployment, production, strategy qualification and cutover remain unauthorized.
+- `G-CONTRACT` is satisfied through PF5.3 static evidence only. The next coordinator action is read-only PF6.1 discovery and presentation of an exact new amendment; no PF6 implementation is authorized until that amendment is approved. PF5.4+, runtime/database/DDL, credentials, exchange, Docker, release, deployment, production, strategy qualification and cutover remain unauthorized.
 
 ## Current source state
 
@@ -103,7 +103,7 @@
 ## Gates and next work
 
 - `G-SOURCE`: accept PF0 on one exact SHA with locks/governance/docs/tests and exact-SHA CI.
-- `G-CONTRACT`: PF1.1, PF1.2, PF1.3, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1 and PF5.2 static evidence are accepted; PF5.3 is implemented-candidate and not yet accepted; this gate authorizes no effects.
+- `G-CONTRACT`: PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1, PF5.2 and PF5.3 static evidence are accepted; this gate authorizes no effects.
 - `G-CORE`: PF0–PF11 pass end to end on one signed immutable isolated platform using the platform-owned synthetic strategy.
 - `G-EXTERNAL`: separately authorized M2B Task 13 P1Y evidence passes. The six-month pilot is optional and non-substituting unless policy is amended.
 - `G-STRATEGY`: every exact strategy/version/config/account binding passes parity, lifecycle, data, risk, accounting, recovery and ownership checks.
@@ -115,7 +115,7 @@
 - Snapshot HEAD/upstream/divergence, all worktrees and tracked/untracked/ignored state before every task. Treat concurrent/dirty work as owned by others; never clean, reset, rebase, amend, force-push or broadly stage.
 - Use exact owned paths, focused discovery, minimal implementation, tests, independent adversarial review, isolated verification, documentation and handover. Stop if a needed path/action is outside approval.
 - Accept CI only when `headSha` equals the pushed full SHA and every required job succeeds. V3 remains the operational fallback until final cutover and observation are explicitly accepted.
-- PF0 is accepted through PF0.4 and `G-SOURCE` is satisfied for the bounded offline source foundation. PF1.1, PF1.2, PF1.3, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1 and PF5.2 are bounded static contracts; PF5.3 is implemented-candidate; `G-CONTRACT` includes only accepted evidence and authorizes no effects. PF2.1 and PF2.2 are implemented-verified only for their disabled native-host and offline data-readiness seams; they do not satisfy `G-CORE` or authorize runtime effects. PF3.1 is implemented-verified only for its static execution-event seam, and PF3.2/PF3.3/PF4.1/PF4.2 are implemented-verified only for pure lifecycle/native-state/admission/stop-protection seams; PF5.1/PF5.2 are implemented-verified only for pure financial seams; none satisfy `G-CORE`. PF2.3+, PF3.4+, PF5.4+ and all runtime/external/release/cutover work remain unapproved.
+- PF0 is accepted through PF0.4 and `G-SOURCE` is satisfied for the bounded offline source foundation. PF1.1–PF1.3, PF2.1–PF2.2, PF3.1–PF3.3, PF4.1–PF4.2 and PF5.1–PF5.3 are implemented-verified only for their bounded static/non-live seams; `G-CONTRACT` includes those accepted evidence batches and authorizes no effects. None satisfy `G-CORE`. PF2.3+, PF3.4+, PF5.4+, PF6+, and all runtime/external/release/cutover work remain unapproved.
 
 ## Current PF5.1 task state
 
