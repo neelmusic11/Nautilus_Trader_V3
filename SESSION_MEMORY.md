@@ -234,9 +234,10 @@
   credential, venue, Docker, release, deployment, strategy-qualification,
   production or cutover effect occurred.
 - Worktree: `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`;
-  branch `codex/nt-v4-m2b1-validation`; implementation commit and remote branch
-  both point to the full SHA above; current closeout edits are now moving until
-  the receipt commit is frozen. `origin/main` remains
+  branch `codex/nt-v4-m2b1-validation`; implementation commit is the full SHA
+  above and the pushed documentation/lock-only coordinator receipt is
+  `cd6cdbf54cf5d04a538d4cee01668159e30b14b0`. Local and remote branch are
+  aligned at the receipt SHA with a clean tracked worktree. `origin/main` remains
   `31176d2b5eba2296f90227227a68d0dce847a92f`; `origin/maintenance/v3` remains
   `e16afce4d9010f7a17404e0555cfd38a9bf7d486`.
 - Approved implementation paths were exactly
@@ -264,10 +265,15 @@
   Hub returned `401 Unauthorized` on push and `429 Too Many Requests` on PR
   while fetching the pinned `postgres:16-alpine` token; no repository
   assertion failed and CI was not changed.
-- The next receipt work is documentation/lock-only: update this handover,
-  `AGENT_MEMORY.md`, `CHANGELOG.md`, the canonical plan and fleet-lock hashes;
-  rerun final docs/traceability/hash gates; stage only approved coordinator
-  paths; commit, push and query exact-head CI for that receipt. Do not merge,
-  change settings, build/publish images, start Docker, migrate/restore a DB,
-  use credentials/exchange access, deploy, release, qualify strategies or
-  cut over.
+- Coordinator receipt CI is accepted for exact SHA
+  `cd6cdbf54cf5d04a538d4cee01668159e30b14b0`: push run `49947812783`
+  (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/49947812783`)
+  and pull-request run `49947820866`
+  (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/49947820866`)
+  are terminal `success` with exact `headSha` and all five required jobs green:
+  `m2b-fixture-contract`, `Classify baseline v2 CI route`, `Lint scripts +
+  compose`, `Migration test suite`, and `Accounting release contract`. The
+  final receipt-tree hash/lock check remains to be committed only if this
+  handover edit changes the lock entry. Do not merge, change settings,
+  build/publish images, start Docker, migrate/restore a DB, use
+  credentials/exchange access, deploy, release, qualify strategies or cut over.
