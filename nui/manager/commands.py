@@ -18,6 +18,7 @@ import hashlib
 import uuid
 import threading
 import logging
+from decimal import Decimal, InvalidOperation
 from datetime import datetime, timezone, timedelta  # T-P2-05: timestamptz binds/age math
 
 from fastapi import HTTPException
@@ -153,6 +154,704 @@ TERMINAL_LIFECYCLE_STATES = frozenset({
     "completed", "failed", "cancelled", "rejected",
     "nt_denied", "exchange_rejected", "timed_out",
 })
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# V4-PF3.2 — static/non-live lifecycle control contract.
+#
+# This model is deliberately pure.  The existing ``nui_commands`` schema does
+# not yet admit the PF3.2 states ``dispatched``, ``uncertain`` and ``verified``;
+# a future database task must add that vocabulary before any writer persists
+# them.  Keeping the candidate state machine here makes the safety semantics
+# executable without applying DDL, opening a database, or dispatching a venue
+# command during this bounded phase.
+# ─────────────────────────────────────────────────────────────────────────────
+
+PF32_LIFECYCLE_STATES = (
+    "queued",
+    "claimed",
+    "dispatched",
+    "uncertain",
+    "verified",
+    "failed",
+)
+PF32_OBSERVED_STATES = frozenset(
+    {"offline", "running", "paused", "stopped", "reducing", "killed"}
+)
+PF32_TERMINAL_LIFECYCLE_STATES = frozenset({"verified", "failed"})
+PF32_ALLOWED_LIFECYCLE_TRANSITIONS = {
+    "queued": {"claimed", "failed"},
+    "claimed": {"dispatched", "failed"},
+    "dispatched": {"uncertain", "verified", "failed"},
+    "uncertain": {"verified", "failed"},
+    "verified": set(),
+    "failed": set(),
+}
+
+PF33_NATIVE_ORDER_PHASES = frozenset({
+    "intent_recorded",
+    "submitted",
+    "acknowledged",
+    "partially_filled",
+    "filled",
+    "cancel_pending",
+    "cancelled",
+    "protection_pending",
+    "protected",
+})
+PF33_ACTIVE_PROTECTION_STATUSES = frozenset(
+    {"ACTIVE", "ACCEPTED", "OPEN", "PROTECTED", "WORKING"}
+)
+
+# V4-PF4.2 — persistent stop/protection control is a pure evidence seam.
+# The runtime terminal-latch table and native risk engine remain the future
+# authorities; this vocabulary is deliberately not a persistence schema.
+PF42_STOP_STATES = frozenset(
+    {"ACTIVE", "PAUSED", "STOPPED", "REDUCING", "HALTED", "KILLED"}
+)
+
+
+class LifecycleCASConflict(RuntimeError):
+    """The caller tried to update a lifecycle row from a stale version."""
+
+
+class LifecycleClaimantConflict(PermissionError):
+    """A lifecycle transition was attempted by a different claimant."""
+
+
+class InvalidLifecycleTransition(ValueError):
+    """The requested lifecycle transition is not permitted by PF3.2."""
+
+
+def transition_lifecycle(
+    record: dict,
+    target_state: str,
+    *,
+    expected_version: int,
+    claimant: str | None = None,
+    verification_evidence: dict | None = None,
+) -> dict:
+    """Return a CAS-advanced lifecycle record without mutating the input.
+
+    This is the in-process contract used by PF3.2 tests and future persistence
+    adapters.  The immutable input/output shape makes a stale claimant
+    observable and prevents a terminal state from being replayed or silently
+    downgraded.  It performs no database or venue I/O.
+    """
+    if not isinstance(record, dict):
+        raise TypeError("lifecycle record must be a mapping")
+    actual_version = record.get("version")
+    if isinstance(actual_version, bool) or not isinstance(actual_version, int):
+        raise ValueError("lifecycle record version must be an integer")
+    if isinstance(expected_version, bool) or not isinstance(expected_version, int):
+        raise ValueError("expected_version must be an integer")
+    if actual_version != expected_version:
+        raise LifecycleCASConflict(
+            f"stale lifecycle version: expected {expected_version}, "
+            f"actual {actual_version}"
+        )
+
+    current_state = str(record.get("lifecycle_state") or "").strip().lower()
+    target = str(target_state or "").strip().lower()
+    if current_state not in PF32_ALLOWED_LIFECYCLE_TRANSITIONS:
+        raise InvalidLifecycleTransition(f"unknown lifecycle state: {current_state!r}")
+    if target not in PF32_LIFECYCLE_STATES:
+        raise InvalidLifecycleTransition(f"unknown lifecycle target: {target!r}")
+    if target not in PF32_ALLOWED_LIFECYCLE_TRANSITIONS[current_state]:
+        raise InvalidLifecycleTransition(
+            f"cannot transition lifecycle {current_state!r} -> {target!r}"
+        )
+    existing_claimant = str(record.get("claimant") or "").strip()
+    requested_claimant = str(claimant or "").strip()
+    if target == "claimed":
+        if not requested_claimant:
+            raise ValueError("claimant is required when claiming a lifecycle record")
+        if existing_claimant and requested_claimant != existing_claimant:
+            raise LifecycleClaimantConflict("lifecycle claimant cannot be replaced")
+    elif current_state != "queued":
+        if not existing_claimant:
+            raise ValueError("claimed lifecycle record is missing its claimant")
+        if requested_claimant != existing_claimant:
+            raise LifecycleClaimantConflict(
+                "lifecycle transition requires the current claimant"
+            )
+
+    if target == "verified":
+        if not isinstance(verification_evidence, dict):
+            raise ValueError("verification evidence is required for verified state")
+        if (
+            verification_evidence.get("evidence_type") != "reconciliation"
+            or verification_evidence.get("complete") is not True
+            or verification_evidence.get("uncertain_commands") != 0
+            or not str(verification_evidence.get("generation") or "").strip()
+        ):
+            raise ValueError("verification evidence is incomplete")
+
+    next_record = dict(record)
+    next_record["lifecycle_state"] = target
+    next_record["version"] = actual_version + 1
+    if target == "claimed":
+        next_record["claimant"] = requested_claimant
+    return next_record
+
+
+def evaluate_lifecycle_control(
+    action: str,
+    *,
+    observed_state: str,
+    persistence_succeeded: bool = True,
+    gates_current: bool = True,
+    reconciliation_complete: bool = True,
+    uncertain_commands: int = 0,
+    open_orders: tuple[str, ...] = (),
+    open_positions: tuple[str, ...] = (),
+    protection: tuple[str, ...] = (),
+    restart_policy: str = "unless-stopped",
+    supervisor_owned: bool = True,
+) -> dict:
+    """Evaluate PF3.2 lifecycle intent without mutating runtime state.
+
+    The result is a typed, fail-closed decision for the manager/SDK/supervisor
+    adapters.  It intentionally reports intent and evidence only: it never
+    starts a process, changes a restart policy, submits/cancels an order, or
+    performs reconciliation against a venue.
+    """
+    normalized_action = normalize_command(action)
+    normalized_observed = str(observed_state or "").strip().lower()
+    if normalized_observed not in PF32_OBSERVED_STATES:
+        return {
+            "outcome": "failed",
+            "reason": "invalid_observed_state",
+            "entry_ready": False,
+        }
+    if isinstance(uncertain_commands, bool) or not isinstance(uncertain_commands, int):
+        return {
+            "outcome": "failed",
+            "reason": "invalid_uncertain_command_count",
+            "entry_ready": False,
+        }
+
+    if normalized_action == "start":
+        if not supervisor_owned:
+            return {
+                "outcome": "failed",
+                "desired_state": "RUNNING",
+                "reason": "supervisor_required",
+                "entry_ready": False,
+            }
+        if not persistence_succeeded:
+            return {
+                "outcome": "failed",
+                "desired_state": "RUNNING",
+                "reason": "desired_state_persistence_failed",
+                "entry_ready": False,
+            }
+        dispatch = (
+            "start_offline_runner"
+            if normalized_observed == "offline"
+            else "start_stopped_runner"
+        )
+        return {
+            "outcome": "queued",
+            "desired_state": "RUNNING",
+            "dispatch_owner": "supervisor",
+            "dispatch": dispatch,
+            "entry_ready": False,
+        }
+
+    if normalized_action == "stop":
+        if not persistence_succeeded:
+            return {
+                "outcome": "failed",
+                "desired_state": "STOPPED",
+                "reason": "desired_state_persistence_failed",
+                "entry_ready": False,
+            }
+        return {
+            "outcome": "queued",
+            "desired_state": "STOPPED",
+            "restart_fenced": True,
+            "auto_restart_allowed": False,
+            "flatten": False,
+            "history_deleted": False,
+        }
+
+    if normalized_action == "pause":
+        if not persistence_succeeded:
+            return {
+                "outcome": "failed",
+                "acknowledged": False,
+                "desired_state": "PAUSED",
+                "entry_admission": "blocked",
+                "reason": "desired_state_persistence_failed",
+            }
+        return {
+            "outcome": "queued",
+            "acknowledged": False,
+            "desired_state": "PAUSED",
+            "entry_admission": "blocked",
+            "protection": "managed_until_flat_or_replaced",
+            "flatten": False,
+        }
+
+    if normalized_action == "resume":
+        if not gates_current:
+            return {
+                "outcome": "failed",
+                "reason": "fresh_gates_required",
+                "entry_ready": False,
+            }
+        if not reconciliation_complete:
+            return {
+                "outcome": "failed",
+                "reason": "reconciliation_incomplete",
+                "entry_ready": False,
+            }
+        if uncertain_commands:
+            return {
+                "outcome": "failed",
+                "reason": "uncertain_commands_present",
+                "entry_ready": False,
+            }
+        return {
+            "outcome": "queued",
+            "desired_state": "RUNNING",
+            "entry_ready": True,
+            "reconcile_before_entries": True,
+        }
+
+    if normalized_action == "restart":
+        if not gates_current:
+            return {
+                "outcome": "failed",
+                "reason": "fresh_gates_required",
+                "entry_ready": False,
+            }
+        if not reconciliation_complete:
+            return {
+                "outcome": "failed",
+                "reason": "reconciliation_incomplete",
+                "entry_ready": False,
+            }
+        if uncertain_commands:
+            return {
+                "outcome": "failed",
+                "reason": "uncertain_commands_present",
+                "entry_ready": False,
+            }
+        return {
+            "outcome": "queued",
+            "desired_state": "RUNNING",
+            "dispatch": "restart_after_reconciliation",
+            "entry_ready": True,
+            "reconcile_before_entries": True,
+        }
+
+    if normalized_action == "reconcile":
+        complete = bool(reconciliation_complete) and uncertain_commands == 0
+        return {
+            "outcome": "verified" if complete else "uncertain",
+            "evidence_type": "reconciliation",
+            "complete": complete,
+            "uncertain_commands": uncertain_commands,
+            "open_orders": list(open_orders),
+            "open_positions": list(open_positions),
+            "protection": list(protection),
+            "entry_ready": complete,
+            "venue_mutation": False,
+        }
+
+    return {
+        "outcome": "failed",
+        "reason": "unsupported_lifecycle_action",
+        "entry_ready": False,
+    }
+
+
+def evaluate_native_restart_control(
+    action: str,
+    *,
+    observed_state: str,
+    desired_state: str,
+    native_state: dict,
+    operator_stop: bool = False,
+    risk_stop: bool = False,
+    supervisor_owned: bool = True,
+) -> dict:
+    """Evaluate restart/resume against native state evidence only.
+
+    This is a PF3.3 static seam.  It returns a fail-closed decision and never
+    persists state, starts a process, reconciles a venue or mutates an order.
+    """
+    normalized_action = normalize_command(action)
+    normalized_observed = str(observed_state or "").strip().lower()
+    normalized_desired = str(desired_state or "").strip().upper()
+    if normalized_action not in {"restart", "resume"}:
+        return {"outcome": "failed", "reason": "unsupported_restart_action", "entry_ready": False}
+    if normalized_observed not in PF32_OBSERVED_STATES:
+        return {
+            "outcome": "failed",
+            "reason": "invalid_observed_state",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+    if normalized_desired != "RUNNING":
+        return {
+            "outcome": "failed",
+            "reason": "running_desired_state_required",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+    if not supervisor_owned:
+        return {
+            "outcome": "failed",
+            "reason": "supervisor_required",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+    if not isinstance(native_state, dict):
+        return {
+            "outcome": "failed",
+            "reason": "native_state_evidence_required",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+
+    if operator_stop:
+        return {
+            "outcome": "blocked",
+            "reason": "operator_stop_persisted",
+            "desired_state": "STOPPED",
+            "restart_fenced": True,
+            "entry_ready": False,
+            "venue_mutation": False,
+        }
+    if risk_stop:
+        return {
+            "outcome": "blocked",
+            "reason": "risk_stop_persisted",
+            "desired_state": "REDUCING",
+            "entry_ready": False,
+            "protection": "managed_until_flat_or_replaced",
+            "venue_mutation": False,
+        }
+
+    if (
+        native_state.get("authority") != "nautilus_trader"
+        or native_state.get("position_authority") != "nautilus_trader"
+        or native_state.get("protection_authority") != "nautilus_trader"
+    ):
+        return {
+            "outcome": "failed",
+            "reason": "native_authority_required",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+    phase = str(native_state.get("order_phase") or "").strip().lower()
+    if phase not in PF33_NATIVE_ORDER_PHASES:
+        return {
+            "outcome": "failed",
+            "reason": "unknown_native_order_phase",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+    if not str(native_state.get("generation") or "").strip():
+        return {
+            "outcome": "failed",
+            "reason": "fresh_reconciliation_generation_required",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+    if native_state.get("reconciliation_complete") is not True or native_state.get("complete") is not True:
+        return {
+            "outcome": "failed",
+            "reason": "reconciliation_incomplete",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+    uncertain_commands = native_state.get("uncertain_commands", 0)
+    if (
+        isinstance(uncertain_commands, bool)
+        or not isinstance(uncertain_commands, int)
+        or uncertain_commands < 0
+    ):
+        return {
+            "outcome": "failed",
+            "reason": "invalid_uncertain_command_evidence",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+    if uncertain_commands > 0:
+        return {
+            "outcome": "failed",
+            "reason": "uncertain_native_command",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+
+    def _native_ids(value: object) -> list[str] | None:
+        if not isinstance(value, (list, tuple)):
+            return None
+        ids: list[str] = []
+        for row in value:
+            if not isinstance(row, dict):
+                return None
+            native_id = str(row.get("native_id") or "").strip()
+            if not native_id:
+                return None
+            ids.append(native_id)
+        return ids
+
+    order_ids = _native_ids(native_state.get("orders") or [])
+    position_ids = _native_ids(native_state.get("positions") or [])
+    protection_ids = _native_ids(native_state.get("protection") or [])
+    if order_ids is None or position_ids is None or protection_ids is None:
+        return {
+            "outcome": "failed",
+            "reason": "invalid_native_state_evidence",
+            "desired_state": "STOPPED_OR_REDUCING",
+            "entry_ready": False,
+        }
+    positions = native_state.get("positions") or []
+    protection = native_state.get("protection") or []
+    protected_position_ids = {
+        str(row.get("position_native_id") or "").strip()
+        for row in protection
+        if (
+            isinstance(row, dict)
+            and str(row.get("status") or "").strip().upper()
+            in PF33_ACTIVE_PROTECTION_STATUSES
+        )
+    }
+    if positions and not all(
+        position_id in protected_position_ids for position_id in position_ids
+    ):
+        return {
+            "outcome": "blocked",
+            "reason": "protection_not_attested",
+            "desired_state": "REDUCING",
+            "entry_ready": False,
+            "venue_mutation": False,
+        }
+
+    return {
+        "outcome": "queued",
+        "desired_state": "RUNNING",
+        "dispatch": "restart_after_native_state_reconciliation",
+        "entry_ready": True,
+        "reconcile_before_entries": True,
+        "native_state_preserved": True,
+        "preserved_native_ids": {
+            "orders": order_ids,
+            "positions": position_ids,
+            "protection": protection_ids,
+        },
+        "venue_mutation": False,
+    }
+
+
+def evaluate_risk_stop_control(
+    action: str,
+    *,
+    observed_state: str,
+    desired_state: str,
+    stop_snapshot: dict | None,
+    requested_quantity: str | int | float | None = None,
+    maximum_quantity: str | int | float | None = None,
+    native_risk_ready: bool = True,
+    native_authority: str = "",
+    protection_evidence: dict | None = None,
+    reset_authorized: bool = False,
+    supervisor_owned: bool = True,
+) -> dict:
+    """Evaluate PF4.2 stop and protection intent without runtime effects.
+
+    ``stop_snapshot`` is the immutable evidence a future authority store will
+    persist.  This helper only validates that evidence and returns a typed
+    decision: it never writes the latch, changes a restart policy, submits a
+    reduce-only order, or dispatches to a venue.  Entry admission is bounded
+    by an exact-Decimal quantity comparison; exit and protection intent remain
+    available under a persisted entry stop when native evidence qualifies.
+    """
+
+    def _blocked(reason: str, target: str = "STOPPED_OR_REDUCING", **extra: object) -> dict:
+        result = {
+            "outcome": "blocked",
+            "reason": reason,
+            "desired_state": target,
+            "entry_admitted": False,
+            "reduce_only_admitted": False,
+            "protection_admitted": False,
+            "native_dispatch": False,
+            "venue_mutation": False,
+        }
+        result.update(extra)
+        return result
+
+    normalized_action = str(action or "").strip().lower()
+    if normalized_action == "reduce_only":
+        normalized_action = "exit"
+    normalized_observed = str(observed_state or "").strip().lower()
+    if normalized_observed not in PF32_OBSERVED_STATES:
+        return _blocked("invalid_observed_state")
+
+    if not isinstance(stop_snapshot, dict):
+        return _blocked("stop_state_unavailable")
+    state = str(stop_snapshot.get("state") or "").strip().upper()
+    version = stop_snapshot.get("version")
+    generation = stop_snapshot.get("generation")
+    evidence_id = str(stop_snapshot.get("evidence_id") or "").strip()
+    bool_fields = ("operator_stop", "risk_stop", "terminal_latch", "persistent")
+    if (
+        state not in PF42_STOP_STATES
+        or stop_snapshot.get("persistent") is not True
+        or isinstance(version, bool)
+        or not isinstance(version, int)
+        or version <= 0
+        or isinstance(generation, bool)
+        or not isinstance(generation, int)
+        or generation <= 0
+        or not evidence_id
+        or any(not isinstance(stop_snapshot.get(key), bool) for key in bool_fields)
+        or stop_snapshot.get("terminal_latch") is not (state == "KILLED")
+        or (
+            state == "ACTIVE"
+            and (stop_snapshot.get("operator_stop") or stop_snapshot.get("risk_stop"))
+        )
+    ):
+        return _blocked("invalid_persisted_stop_state")
+
+    requested_target_state = str(desired_state or state).strip().upper() or state
+    target_state = state if state != "ACTIVE" else requested_target_state
+    if normalized_action == "reset":
+        if state != "KILLED":
+            return _blocked("terminal_kill_latch_required", state)
+        if not supervisor_owned:
+            return _blocked("supervisor_required", "KILLED")
+        if not reset_authorized:
+            return _blocked("authorized_reset_required", "KILLED")
+        return {
+            "outcome": "reset_authorized",
+            "reason": "explicit_reset_authorized",
+            "desired_state": "ACTIVE",
+            "entry_admitted": False,
+            "reduce_only_admitted": False,
+            "protection_admitted": False,
+            "latch_cleared": False,
+            "reset_requires_persistence": True,
+            "native_dispatch": False,
+            "venue_mutation": False,
+        }
+
+    if normalized_action == "restart":
+        if not supervisor_owned:
+            return _blocked("supervisor_required", "STOPPED_OR_REDUCING")
+        if state == "KILLED":
+            return _blocked(
+                "terminal_killed_latch_persisted",
+                "KILLED",
+                restart_fenced=True,
+            )
+        if state != "ACTIVE":
+            return _blocked("persistent_stop_requires_explicit_resolution", state)
+        return {
+            "outcome": "allowed",
+            "reason": "restart_deferred_to_native_reconciliation",
+            "desired_state": target_state,
+            "entry_admitted": False,
+            "reduce_only_admitted": False,
+            "protection_admitted": False,
+            "native_dispatch": False,
+            "venue_mutation": False,
+        }
+
+    if normalized_action == "entry":
+        if state != "ACTIVE":
+            reason = (
+                "terminal_killed_latch_persisted"
+                if state == "KILLED"
+                else "entry_blocked_by_persisted_stop"
+            )
+            return _blocked(reason, state)
+        if native_authority != "nautilus_trader":
+            return _blocked("native_authority_required", "STOPPED_OR_REDUCING")
+        if native_risk_ready is not True:
+            return _blocked("native_risk_not_ready", "STOPPED_OR_REDUCING")
+        try:
+            requested = Decimal(str(requested_quantity))
+            maximum = Decimal(str(maximum_quantity))
+        except (InvalidOperation, TypeError, ValueError):
+            return _blocked("invalid_order_size")
+        if (
+            not requested.is_finite()
+            or not maximum.is_finite()
+            or requested <= 0
+            or maximum <= 0
+        ):
+            return _blocked("invalid_order_size")
+        if requested > maximum:
+            return _blocked("order_size_exceeds_limit")
+        return {
+            "outcome": "admitted_to_native_risk",
+            "reason": "entry_admitted",
+            "desired_state": "ACTIVE",
+            "entry_admitted": True,
+            "reduce_only_admitted": False,
+            "protection_admitted": False,
+            "native_authority": "nautilus_trader",
+            "native_dispatch": False,
+            "venue_mutation": False,
+        }
+
+    if normalized_action == "exit":
+        return {
+            "outcome": "allowed",
+            "reason": "reduce_only_allowed_under_persisted_stop",
+            "desired_state": target_state,
+            "entry_admitted": False,
+            "reduce_only_admitted": True,
+            "protection_admitted": False,
+            "native_authority": "nautilus_trader",
+            "native_dispatch": False,
+            "venue_mutation": False,
+        }
+
+    if normalized_action == "protection":
+        if not isinstance(protection_evidence, dict):
+            return _blocked("protection_not_attested", target_state)
+        required_ids = protection_evidence.get("required_position_ids")
+        qualified_ids = protection_evidence.get("qualified_position_ids")
+        missing_ids = protection_evidence.get("missing_position_ids")
+        if (
+            protection_evidence.get("outcome") != "attested"
+            or protection_evidence.get("authority") != "nautilus_trader"
+            or protection_evidence.get("protection_authority") != "nautilus_trader"
+            or protection_evidence.get("complete") is not True
+            or protection_evidence.get("all_legs_qualified") is not True
+            or str(protection_evidence.get("generation") or "") != str(generation)
+            or not isinstance(required_ids, list)
+            or not isinstance(qualified_ids, list)
+            or not isinstance(missing_ids, list)
+            or any(not isinstance(item, str) or not item for item in required_ids)
+            or any(not isinstance(item, str) or not item for item in qualified_ids)
+            or len(set(required_ids)) != len(required_ids)
+            or set(qualified_ids) != set(required_ids)
+            or missing_ids != []
+        ):
+            return _blocked("protection_not_attested", target_state)
+        return {
+            "outcome": "allowed",
+            "reason": "protection_allowed_under_persisted_stop",
+            "desired_state": target_state,
+            "entry_admitted": False,
+            "reduce_only_admitted": True,
+            "protection_admitted": True,
+            "native_authority": "nautilus_trader",
+            "native_dispatch": False,
+            "venue_mutation": False,
+        }
+
+    return _blocked("unsupported_risk_stop_action", target_state)
 
 
 def normalize_command(command: str) -> str:

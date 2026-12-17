@@ -43,6 +43,16 @@ try:
 except ImportError:
     _PSYCOPG2_AVAILABLE = False
 
+try:
+    from .execution_events import ExecutionEvent, write_execution_event
+except ImportError:  # bare SDK import topology used by strategy containers
+    from execution_events import ExecutionEvent, write_execution_event
+
+
+def record_execution_event(connection, event: ExecutionEvent) -> str:
+    """Write through the single PF3.1 native execution-event journal seam."""
+    return write_execution_event(connection, event)
+
 
 def _read_dsn() -> Optional[str]:
     """Thin wrapper around the canonical resolver (AUD-025).

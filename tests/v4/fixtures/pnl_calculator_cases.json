@@ -1,0 +1,301 @@
+{
+  "schema_version": "nt-v4-pnl-calculator-cases/v1",
+  "status": "offline_fixture_only",
+  "contract": "V4-PF5.2",
+  "calculator_id": "nt-v4-pnl",
+  "calculator_version": "1.0.0",
+  "cases": [
+    {
+      "id": "complete_futures",
+      "input": {
+        "as_of_ms": 200000,
+        "journal_watermark": "epoch-1:5",
+        "source_generation": "generation-1",
+        "journal_facts": [
+          {
+            "identity": "j-realized-1",
+            "economic_root": "root-realized-1",
+            "strategy_id": "S3",
+            "component": "TRADE_REALIZED_PNL",
+            "amount": "10.25",
+            "currency": "USDT",
+            "event_time_ms": 100000,
+            "source_payload_hash": "hash-realized-1",
+            "generation": "generation-1"
+          },
+          {
+            "identity": "j-fee-1",
+            "economic_root": "root-fee-1",
+            "strategy_id": "S3",
+            "component": "COMMISSION",
+            "amount": "-1.25",
+            "currency": "USDT",
+            "event_time_ms": 110000,
+            "source_payload_hash": "hash-fee-1",
+            "generation": "generation-1"
+          },
+          {
+            "identity": "j-funding-1",
+            "economic_root": "root-funding-1",
+            "strategy_id": "S3",
+            "component": "FUNDING",
+            "amount": "-0.50",
+            "currency": "USDT",
+            "event_time_ms": 120000,
+            "source_payload_hash": "hash-funding-1",
+            "generation": "generation-1"
+          },
+          {
+            "identity": "j-rebate-1",
+            "economic_root": "root-rebate-1",
+            "strategy_id": "S3",
+            "component": "REBATE",
+            "amount": "0.25",
+            "currency": "USDT",
+            "event_time_ms": 130000,
+            "source_payload_hash": "hash-rebate-1",
+            "generation": "generation-1"
+          },
+          {
+            "identity": "j-correction-1",
+            "economic_root": "root-correction-1",
+            "strategy_id": "S3",
+            "component": "CORRECTION",
+            "amount": "0.10",
+            "currency": "USDT",
+            "event_time_ms": 140000,
+            "source_payload_hash": "hash-correction-1",
+            "generation": "generation-1"
+          }
+        ],
+        "positions": [
+          {
+            "identity": "position-btc-1",
+            "strategy_id": "S3",
+            "instrument_id": "BTC/USDT",
+            "base_asset": "BTC",
+            "side": "LONG",
+            "quantity": "2",
+            "entry_price": "100",
+            "mark_price": "110",
+            "quote_currency": "USDT",
+            "valuation": {
+              "asset": "BTC",
+              "quote_currency": "USDT",
+              "price": "110",
+              "valuation_time_ms": 195000,
+              "observed_time_ms": 196000,
+              "source_identity": "mark-btc-1",
+              "payload_hash": "hash-mark-btc-1",
+              "generation": "generation-1"
+            }
+          },
+          {
+            "identity": "position-eth-1",
+            "strategy_id": "S3",
+            "instrument_id": "ETH/USDT",
+            "base_asset": "ETH",
+            "side": "SHORT",
+            "quantity": "1.5",
+            "entry_price": "200",
+            "mark_price": "190",
+            "quote_currency": "USDT",
+            "valuation": {
+              "asset": "ETH",
+              "quote_currency": "USDT",
+              "price": "190",
+              "valuation_time_ms": 195000,
+              "observed_time_ms": 196000,
+              "source_identity": "mark-eth-1",
+              "payload_hash": "hash-mark-eth-1",
+              "generation": "generation-1"
+            }
+          }
+        ],
+        "capital": {
+          "opening_capital": "1000",
+          "current_capital": "1043.85",
+          "margin_used": "252.5",
+          "as_of_ms": 200000,
+          "source_identity": "capital-1",
+          "payload_hash": "hash-capital-1",
+          "generation": "generation-1"
+        }
+      },
+      "expected": {
+        "known_metrics": {
+          "realized_pnl": "10.25",
+          "unrealized_pnl": "35",
+          "gross_pnl": "45.35",
+          "fees": "-1.25",
+          "funding": "-0.50",
+          "rebates": "0.25",
+          "correction_pnl": "0.10",
+          "net_pnl": "43.85",
+          "basis": "500",
+          "valuation": "505",
+          "capital": "1043.85",
+          "margin_used": "252.5",
+          "notional": "505",
+          "leverage": "2",
+          "drawdown": "0",
+          "max_drawdown": "-1.75",
+          "drawdown_pct": "0",
+          "max_drawdown_pct": "-0.1732244493937144271219995051",
+          "return_pct": "4.385"
+        }
+      }
+    },
+    {
+      "id": "replayed_order_is_identical",
+      "input": {
+        "as_of_ms": 200000,
+        "journal_watermark": "epoch-1:5",
+        "source_generation": "generation-1",
+        "journal_facts": [],
+        "positions": [],
+        "capital": null
+      },
+      "expected": {"known_metrics": {}}
+    },
+    {
+      "id": "stale_valuation_is_unknown",
+      "input": {
+        "as_of_ms": 200000,
+        "journal_watermark": "epoch-1:1",
+        "source_generation": "generation-1",
+        "valuation_max_age_ms": 30000,
+        "journal_facts": [
+          {
+            "identity": "j-realized-stale",
+            "economic_root": "root-realized-stale",
+            "strategy_id": "S3",
+            "component": "TRADE_REALIZED_PNL",
+            "amount": "1",
+            "currency": "USDT",
+            "event_time_ms": 100000,
+            "source_payload_hash": "hash-realized-stale",
+            "generation": "generation-1"
+          }
+        ],
+        "positions": [
+          {
+            "identity": "position-stale-1",
+            "strategy_id": "S3",
+            "instrument_id": "BTC/USDT",
+            "base_asset": "BTC",
+            "side": "LONG",
+            "quantity": "1",
+            "entry_price": "100",
+            "mark_price": "110",
+            "quote_currency": "USDT",
+            "valuation": {
+              "asset": "BTC",
+              "quote_currency": "USDT",
+              "price": "110",
+              "valuation_time_ms": 100000,
+              "observed_time_ms": 100001,
+              "source_identity": "mark-stale-1",
+              "payload_hash": "hash-mark-stale-1",
+              "generation": "generation-1"
+            }
+          }
+        ],
+        "capital": {
+          "opening_capital": "1000",
+          "current_capital": "1001",
+          "margin_used": "100",
+          "as_of_ms": 200000,
+          "source_identity": "capital-stale",
+          "payload_hash": "hash-capital-stale",
+          "generation": "generation-1"
+        }
+      }
+    },
+    {
+      "id": "unattributed_fact_is_unknown",
+      "input": {
+        "as_of_ms": 200000,
+        "journal_watermark": "epoch-1:1",
+        "source_generation": "generation-1",
+        "journal_facts": [
+          {
+            "identity": "j-unattributed-1",
+            "economic_root": "root-unattributed-1",
+            "strategy_id": "HOUSE/UNATTRIBUTED",
+            "component": "TRADE_REALIZED_PNL",
+            "amount": "4",
+            "currency": "USDT",
+            "event_time_ms": 100000,
+            "source_payload_hash": "hash-unattributed-1",
+            "generation": "generation-1",
+            "attribution_state": "UNATTRIBUTED"
+          }
+        ],
+        "positions": [],
+        "capital": null
+      }
+    },
+    {
+      "id": "converted_position",
+      "input": {
+        "as_of_ms": 200000,
+        "journal_watermark": "epoch-1:0",
+        "source_generation": "generation-1",
+        "journal_facts": [],
+        "positions": [
+          {
+            "identity": "position-eth-busd-1",
+            "strategy_id": "S3",
+            "instrument_id": "ETH/BUSD",
+            "base_asset": "ETH",
+            "side": "LONG",
+            "quantity": "2",
+            "entry_price": "10",
+            "mark_price": "12",
+            "quote_currency": "BUSD",
+            "valuation": {
+              "asset": "ETH",
+              "quote_currency": "BUSD",
+              "price": "12",
+              "valuation_time_ms": 195000,
+              "observed_time_ms": 196000,
+              "source_identity": "mark-eth-busd-1",
+              "payload_hash": "hash-mark-eth-busd-1",
+              "generation": "generation-1"
+            },
+            "conversion": {
+              "asset": "BUSD",
+              "quote_currency": "USDT",
+              "price": "1.01",
+              "valuation_time_ms": 195000,
+              "observed_time_ms": 196000,
+              "source_identity": "conversion-busd-usdt-1",
+              "payload_hash": "hash-conversion-busd-usdt-1",
+              "generation": "generation-1"
+            }
+          }
+        ],
+        "capital": {
+          "opening_capital": "100",
+          "current_capital": "104.04",
+          "margin_used": "12.12",
+          "as_of_ms": 200000,
+          "source_identity": "capital-conversion-1",
+          "payload_hash": "hash-capital-conversion-1",
+          "generation": "generation-1"
+        }
+      },
+      "expected": {
+        "known_metrics": {
+          "unrealized_pnl": "4.04",
+          "basis": "20.20",
+          "valuation": "24.24",
+          "notional": "24.24",
+          "net_pnl": "4.04",
+          "leverage": "2"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,312 @@
+{
+  "schema_version": "nt-v4-native-state-restart-cases/v1",
+  "task": "V4-PF3.3",
+  "authority": "nautilus_trader",
+  "native_order_phases": [
+    "intent_recorded",
+    "submitted",
+    "acknowledged",
+    "partially_filled",
+    "filled",
+    "cancel_pending",
+    "cancelled",
+    "protection_pending",
+    "protected"
+  ],
+  "preservation_case": {
+    "observed_state": "stopped",
+    "desired_state": "RUNNING",
+    "native_input": {
+      "native_orders": [
+        {"native_id": "order-1", "status": "ACCEPTED", "phase": "filled", "quantity": "2.0"}
+      ],
+      "native_positions": [
+        {"native_id": "position-1", "status": "OPEN", "quantity": "2.0"}
+      ],
+      "native_protection": [
+        {
+          "native_id": "stop-1",
+          "status": "ACTIVE",
+          "position_native_id": "position-1",
+          "quantity": "2.0"
+        }
+      ],
+      "pending_commands": [],
+      "reconciliation_complete": true,
+      "generation": "recon-1"
+    },
+    "expected": {
+      "outcome": "queued",
+      "desired_state": "RUNNING",
+      "entry_ready": true,
+      "reconcile_before_entries": true,
+      "native_state_preserved": true,
+      "venue_mutation": false
+    }
+  },
+  "failure_cases": [
+    {
+      "id": "restart.reconciliation_incomplete",
+      "inputs": {
+        "action": "restart",
+        "observed_state": "stopped",
+        "desired_state": "RUNNING",
+        "native_input": {
+          "native_orders": [],
+          "native_positions": [],
+          "native_protection": [],
+          "pending_commands": [],
+          "reconciliation_complete": false,
+          "generation": "recon-incomplete"
+        }
+      },
+      "expected": {
+        "outcome": "failed",
+        "reason": "reconciliation_incomplete",
+        "entry_ready": false,
+        "desired_state": "STOPPED_OR_REDUCING"
+      }
+    },
+    {
+      "id": "restart.uncertain_command",
+      "inputs": {
+        "action": "resume",
+        "observed_state": "paused",
+        "desired_state": "RUNNING",
+        "native_input": {
+          "native_orders": [],
+          "native_positions": [],
+          "native_protection": [],
+          "pending_commands": [
+            {"native_id": "command-1", "status": "UNCERTAIN"}
+          ],
+          "reconciliation_complete": true,
+          "generation": "recon-uncertain"
+        }
+      },
+      "expected": {
+        "outcome": "failed",
+        "reason": "uncertain_native_command",
+        "entry_ready": false,
+        "desired_state": "STOPPED_OR_REDUCING"
+      }
+    },
+    {
+      "id": "restart.operator_stop_persists_and_fences",
+      "inputs": {
+        "action": "restart",
+        "observed_state": "stopped",
+        "desired_state": "RUNNING",
+        "operator_stop": true,
+        "native_input": {
+          "native_orders": [],
+          "native_positions": [],
+          "native_protection": [],
+          "pending_commands": [],
+          "reconciliation_complete": true,
+          "generation": "recon-stop"
+        }
+      },
+      "expected": {
+        "outcome": "blocked",
+        "reason": "operator_stop_persisted",
+        "entry_ready": false,
+        "desired_state": "STOPPED",
+        "restart_fenced": true,
+        "venue_mutation": false
+      }
+    },
+    {
+      "id": "restart.risk_stop_enters_reducing_only",
+      "inputs": {
+        "action": "restart",
+        "observed_state": "stopped",
+        "desired_state": "RUNNING",
+        "risk_stop": true,
+        "native_input": {
+          "native_orders": [],
+          "native_positions": [
+            {"native_id": "position-risk", "status": "OPEN", "quantity": "1.0"}
+          ],
+          "native_protection": [
+            {
+              "native_id": "stop-risk",
+              "status": "ACTIVE",
+              "position_native_id": "position-risk",
+              "quantity": "1.0"
+            }
+          ],
+          "pending_commands": [],
+          "reconciliation_complete": true,
+          "generation": "recon-risk"
+        }
+      },
+      "expected": {
+        "outcome": "blocked",
+        "reason": "risk_stop_persisted",
+        "entry_ready": false,
+        "desired_state": "REDUCING",
+        "protection": "managed_until_flat_or_replaced",
+        "venue_mutation": false
+      }
+    },
+    {
+      "id": "restart.open_position_without_protection",
+      "inputs": {
+        "action": "restart",
+        "observed_state": "stopped",
+        "desired_state": "RUNNING",
+        "native_input": {
+          "native_orders": [],
+          "native_positions": [
+            {"native_id": "position-unprotected", "status": "OPEN", "quantity": "1.0"}
+          ],
+          "native_protection": [],
+          "pending_commands": [],
+          "reconciliation_complete": true,
+          "generation": "recon-unprotected"
+        }
+      },
+      "expected": {
+        "outcome": "blocked",
+        "reason": "protection_not_attested",
+        "entry_ready": false,
+        "desired_state": "REDUCING",
+        "venue_mutation": false
+      }
+    },
+    {
+      "id": "restart.unrelated_protection_does_not_attest_position",
+      "inputs": {
+        "action": "restart",
+        "observed_state": "stopped",
+        "desired_state": "RUNNING",
+        "native_input": {
+          "native_orders": [],
+          "native_positions": [
+            {"native_id": "position-owned", "status": "OPEN", "quantity": "1.0"}
+          ],
+          "native_protection": [
+            {
+              "native_id": "stop-other",
+              "status": "ACTIVE",
+              "position_native_id": "position-other",
+              "quantity": "1.0"
+            }
+          ],
+          "pending_commands": [],
+          "reconciliation_complete": true,
+          "generation": "recon-unrelated-protection"
+        }
+      },
+      "expected": {
+        "outcome": "blocked",
+        "reason": "protection_not_attested",
+        "entry_ready": false,
+        "desired_state": "REDUCING",
+        "venue_mutation": false
+      }
+    },
+    {
+      "id": "restart.inactive_protection_does_not_attest_position",
+      "inputs": {
+        "action": "restart",
+        "observed_state": "stopped",
+        "desired_state": "RUNNING",
+        "native_input": {
+          "native_orders": [],
+          "native_positions": [
+            {"native_id": "position-inactive", "status": "OPEN", "quantity": "1.0"}
+          ],
+          "native_protection": [
+            {
+              "native_id": "stop-cancelled",
+              "status": "CANCELLED",
+              "position_native_id": "position-inactive",
+              "quantity": "1.0"
+            }
+          ],
+          "pending_commands": [],
+          "reconciliation_complete": true,
+          "generation": "recon-inactive-protection"
+        }
+      },
+      "expected": {
+        "outcome": "blocked",
+        "reason": "protection_not_attested",
+        "entry_ready": false,
+        "desired_state": "REDUCING",
+        "venue_mutation": false
+      }
+    },
+    {
+      "id": "restart.wrong_authority_fails_closed",
+      "inputs": {
+        "action": "restart",
+        "observed_state": "stopped",
+        "desired_state": "RUNNING",
+        "native_state_override": {"authority": "parallel_engine"},
+        "native_input": {
+          "native_orders": [],
+          "native_positions": [],
+          "native_protection": [],
+          "pending_commands": [],
+          "reconciliation_complete": true,
+          "generation": "recon-authority"
+        }
+      },
+      "expected": {
+        "outcome": "failed",
+        "reason": "native_authority_required",
+        "entry_ready": false,
+        "desired_state": "STOPPED_OR_REDUCING"
+      }
+    },
+    {
+      "id": "restart.negative_uncertain_count_fails_closed",
+      "inputs": {
+        "action": "restart",
+        "observed_state": "stopped",
+        "desired_state": "RUNNING",
+        "native_state_override": {"uncertain_commands": -1},
+        "native_input": {
+          "native_orders": [],
+          "native_positions": [],
+          "native_protection": [],
+          "pending_commands": [],
+          "reconciliation_complete": true,
+          "generation": "recon-negative-uncertainty"
+        }
+      },
+      "expected": {
+        "outcome": "failed",
+        "reason": "invalid_uncertain_command_evidence",
+        "entry_ready": false,
+        "desired_state": "STOPPED_OR_REDUCING"
+      }
+    },
+    {
+      "id": "restart.manager_dispatch_is_denied",
+      "inputs": {
+        "action": "restart",
+        "observed_state": "stopped",
+        "desired_state": "RUNNING",
+        "supervisor_owned": false,
+        "native_input": {
+          "native_orders": [],
+          "native_positions": [],
+          "native_protection": [],
+          "pending_commands": [],
+          "reconciliation_complete": true,
+          "generation": "recon-supervisor"
+        }
+      },
+      "expected": {
+        "outcome": "failed",
+        "reason": "supervisor_required",
+        "entry_ready": false,
+        "desired_state": "STOPPED_OR_REDUCING"
+      }
+    }
+  ]
+}

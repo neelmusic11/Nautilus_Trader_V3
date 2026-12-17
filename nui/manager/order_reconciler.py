@@ -53,6 +53,182 @@ ORDER_TAG_TO_STRATEGY_ID = {
 }
 
 
+# V4-PF3.3 — the native order lifecycle is evidence, not a replacement book.
+PF33_NATIVE_ORDER_PHASES = frozenset({
+    "intent_recorded",
+    "submitted",
+    "acknowledged",
+    "partially_filled",
+    "filled",
+    "cancel_pending",
+    "cancelled",
+    "protection_pending",
+    "protected",
+})
+PF33_ACTIVE_PROTECTION_STATUSES = frozenset(
+    {"ACTIVE", "ACCEPTED", "OPEN", "PROTECTED", "WORKING"}
+)
+
+
+def _native_evidence_rows(
+    rows: Iterable[Mapping[str, Any]],
+    *,
+    include_phase: bool = False,
+    include_position_id: bool = False,
+) -> list[dict[str, str]]:
+    normalized: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for raw in rows or ():
+        if not isinstance(raw, Mapping):
+            raise ValueError("native state rows must be mappings")
+        native_id = str(raw.get("native_id") or "").strip()
+        status = str(raw.get("status") or "").strip().upper()
+        if not native_id or not status:
+            raise ValueError("native state rows require native_id and status")
+        if native_id in seen:
+            raise ValueError(f"duplicate native state id: {native_id}")
+        seen.add(native_id)
+        item = {"native_id": native_id, "status": status}
+        if include_phase and raw.get("phase") is not None:
+            phase = str(raw["phase"]).strip().lower()
+            if phase not in PF33_NATIVE_ORDER_PHASES:
+                raise ValueError(f"unknown_order_phase: {phase!r}")
+            item["phase"] = phase
+        if include_position_id and raw.get("position_native_id") is not None:
+            position_native_id = str(raw["position_native_id"]).strip()
+            if not position_native_id:
+                raise ValueError("protection position_native_id cannot be empty")
+            item["position_native_id"] = position_native_id
+        normalized.append(item)
+    return normalized
+
+
+def build_native_state_evidence(
+    *,
+    order_phase: str,
+    native_orders: Iterable[Mapping[str, Any]],
+    native_positions: Iterable[Mapping[str, Any]],
+    native_protection: Iterable[Mapping[str, Any]],
+    pending_commands: Iterable[Mapping[str, Any]],
+    reconciliation_complete: bool,
+    generation: str,
+) -> dict[str, Any]:
+    """Build immutable, native-only restart evidence without venue/database I/O.
+
+    The output intentionally carries native identifiers and statuses only.  It
+    does not expose quantities, prices, PnL or a derived position book; those
+    remain NautilusTrader/native projections and later accounting authorities.
+    """
+    phase = str(order_phase or "").strip().lower()
+    if phase not in PF33_NATIVE_ORDER_PHASES:
+        raise ValueError(f"unknown_order_phase: {phase!r}")
+    if not isinstance(reconciliation_complete, bool):
+        raise ValueError("reconciliation_complete must be boolean")
+    normalized_generation = str(generation or "").strip()
+    if not normalized_generation:
+        raise ValueError("generation is required")
+
+    orders = _native_evidence_rows(native_orders, include_phase=True)
+    positions = _native_evidence_rows(native_positions)
+    protection = _native_evidence_rows(
+        native_protection,
+        include_position_id=True,
+    )
+    commands = _native_evidence_rows(pending_commands)
+    uncertain_statuses = {"PENDING", "DISPATCHED", "UNCERTAIN"}
+    uncertain_commands = sum(
+        row["status"] in uncertain_statuses for row in commands
+    )
+    return {
+        "authority": "nautilus_trader",
+        "position_authority": "nautilus_trader",
+        "protection_authority": "nautilus_trader",
+        "order_phase": phase,
+        "generation": normalized_generation,
+        "orders": orders,
+        "positions": positions,
+        "protection": protection,
+        "pending_commands": commands,
+        "uncertain_commands": uncertain_commands,
+        "reconciliation_complete": reconciliation_complete,
+        "complete": reconciliation_complete,
+    }
+
+
+def evaluate_native_protection_coverage(
+    *,
+    native_positions: Iterable[Mapping[str, Any]],
+    native_protection: Iterable[Mapping[str, Any]],
+    reconciliation_complete: bool,
+    generation: str,
+    authority: str = "nautilus_trader",
+) -> dict[str, Any]:
+    """Return fail-closed native protection coverage for every open leg.
+
+    The inputs are already-native observations supplied by a future
+    reconciliation adapter.  This pure helper retains native identifiers and
+    statuses only; it does not infer quantities, create protection orders,
+    cancel anything, contact a venue or persist a recovery decision.
+    """
+
+    normalized_generation = str(generation or "").strip()
+    result = {
+        "outcome": "blocked",
+        "reason": "native_authority_required",
+        "authority": "nautilus_trader",
+        "protection_authority": "nautilus_trader",
+        "generation": normalized_generation,
+        "complete": False,
+        "all_legs_qualified": False,
+        "required_position_ids": [],
+        "qualified_position_ids": [],
+        "missing_position_ids": [],
+        "venue_mutation": False,
+    }
+    if authority != "nautilus_trader":
+        return result
+    if not isinstance(reconciliation_complete, bool) or not reconciliation_complete:
+        result["reason"] = "reconciliation_incomplete"
+        return result
+    if not normalized_generation:
+        result["reason"] = "fresh_reconciliation_generation_required"
+        return result
+
+    try:
+        positions = _native_evidence_rows(native_positions)
+        protection = _native_evidence_rows(native_protection, include_position_id=True)
+    except (TypeError, ValueError):
+        result["reason"] = "invalid_protection_evidence"
+        return result
+
+    required_ids = [row["native_id"] for row in positions]
+    active_by_position = {
+        row.get("position_native_id")
+        for row in protection
+        if (
+            row.get("position_native_id")
+            and row["status"] in PF33_ACTIVE_PROTECTION_STATUSES
+        )
+    }
+    qualified_ids = [position_id for position_id in required_ids if position_id in active_by_position]
+    missing_ids = [position_id for position_id in required_ids if position_id not in active_by_position]
+    result.update(
+        {
+            "required_position_ids": required_ids,
+            "qualified_position_ids": qualified_ids,
+            "missing_position_ids": missing_ids,
+            "complete": not missing_ids,
+            "all_legs_qualified": not missing_ids,
+        }
+    )
+    if missing_ids:
+        result["reason"] = "protection_missing_for_native_leg"
+        return result
+    result["outcome"] = "attested"
+    result["reason"] = "every_native_leg_protected"
+    return result
+
+
 def _truthy(value: Any) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "y"}
 

@@ -1,0 +1,223 @@
+{
+  "schema_version": "nt-v4-execution-event-cases/v1",
+  "task": "V4-PF3.1",
+  "journal": {
+    "category": "execution",
+    "table": "events",
+    "financial_journal_is_distinct": true,
+    "identity_source": "native_event_id",
+    "fingerprint_algorithm": "sha256-canonical-json-v1"
+  },
+  "cases": [
+    {
+      "id": "owned_order_submitted",
+      "record": {
+        "native_event_id": "event-0001",
+        "event_type": "ORDER_SUBMITTED",
+        "aggregate_type": "ORDER",
+        "strategy_id": "S3",
+        "attribution_state": "OWNED",
+        "account_id": "BINANCE-FUTURES-S3",
+        "instrument_id": "BTCUSDT-PERP.BINANCE",
+        "client_order_id": "S3-NT-ENTRY-001",
+        "venue_order_id": null,
+        "position_id": null,
+        "position_side": "LONG",
+        "protection_state": "NONE",
+        "ts_event_ns": 1000000000,
+        "ts_init_ns": 1000000001,
+        "reconciliation": false,
+        "payload": {"order_type": "MARKET", "side": "BUY"}
+      },
+      "expected": {
+        "event_type": "ORDER_SUBMITTED",
+        "attribution_state": "OWNED",
+        "strategy_id": "S3",
+        "protection_state": "NONE"
+      }
+    },
+    {
+      "id": "owned_partial_fill",
+      "record": {
+        "native_event_id": "event-0002",
+        "event_type": "ORDER_PARTIALLY_FILLED",
+        "aggregate_type": "ORDER",
+        "strategy_id": "S3",
+        "attribution_state": "OWNED",
+        "account_id": "BINANCE-FUTURES-S3",
+        "instrument_id": "BTCUSDT-PERP.BINANCE",
+        "client_order_id": "S3-NT-ENTRY-001",
+        "venue_order_id": "venue-42",
+        "position_id": "S3-POS-001",
+        "position_side": "LONG",
+        "protection_state": "NONE",
+        "ts_event_ns": 2000000000,
+        "ts_init_ns": 2000000001,
+        "reconciliation": false,
+        "payload": {"last_qty": "0.10", "cum_qty": "0.10", "leaves_qty": "0.20"}
+      },
+      "expected": {
+        "event_type": "ORDER_PARTIALLY_FILLED",
+        "position_id": "S3-POS-001"
+      }
+    },
+    {
+      "id": "owned_final_fill",
+      "record": {
+        "native_event_id": "event-0003",
+        "event_type": "ORDER_FILLED",
+        "aggregate_type": "ORDER",
+        "strategy_id": "S3",
+        "attribution_state": "OWNED",
+        "account_id": "BINANCE-FUTURES-S3",
+        "instrument_id": "BTCUSDT-PERP.BINANCE",
+        "client_order_id": "S3-NT-ENTRY-001",
+        "venue_order_id": "venue-42",
+        "position_id": "S3-POS-001",
+        "position_side": "LONG",
+        "protection_state": "NONE",
+        "ts_event_ns": 3000000000,
+        "ts_init_ns": 3000000001,
+        "reconciliation": false,
+        "payload": {"last_qty": "0.20", "cum_qty": "0.30", "leaves_qty": "0"}
+      },
+      "expected": {"event_type": "ORDER_FILLED"}
+    },
+    {
+      "id": "position_opened",
+      "record": {
+        "native_event_id": "event-0004",
+        "event_type": "POSITION_OPENED",
+        "aggregate_type": "POSITION",
+        "strategy_id": "S3",
+        "attribution_state": "OWNED",
+        "account_id": "BINANCE-FUTURES-S3",
+        "instrument_id": "BTCUSDT-PERP.BINANCE",
+        "client_order_id": "S3-NT-ENTRY-001",
+        "venue_order_id": "venue-42",
+        "position_id": "S3-POS-001",
+        "position_side": "LONG",
+        "protection_state": "MANAGED",
+        "ts_event_ns": 4000000000,
+        "ts_init_ns": 4000000001,
+        "reconciliation": false,
+        "payload": {"quantity": "0.30", "avg_px_open": "40000"}
+      },
+      "expected": {"aggregate_type": "POSITION", "protection_state": "MANAGED"}
+    },
+    {
+      "id": "position_changed",
+      "record": {
+        "native_event_id": "event-0005",
+        "event_type": "POSITION_CHANGED",
+        "aggregate_type": "POSITION",
+        "strategy_id": "S3",
+        "attribution_state": "OWNED",
+        "account_id": "BINANCE-FUTURES-S3",
+        "instrument_id": "BTCUSDT-PERP.BINANCE",
+        "client_order_id": null,
+        "venue_order_id": null,
+        "position_id": "S3-POS-001",
+        "position_side": "LONG",
+        "protection_state": "MANAGED",
+        "ts_event_ns": 5000000000,
+        "ts_init_ns": 5000000001,
+        "reconciliation": true,
+        "payload": {"quantity": "0.25", "avg_px_open": "40000"}
+      },
+      "expected": {"reconciliation": true, "position_id": "S3-POS-001"}
+    },
+    {
+      "id": "position_closed",
+      "record": {
+        "native_event_id": "event-0006",
+        "event_type": "POSITION_CLOSED",
+        "aggregate_type": "POSITION",
+        "strategy_id": "S3",
+        "attribution_state": "OWNED",
+        "account_id": "BINANCE-FUTURES-S3",
+        "instrument_id": "BTCUSDT-PERP.BINANCE",
+        "client_order_id": "S3-NT-EXIT-001",
+        "venue_order_id": "venue-43",
+        "position_id": "S3-POS-001",
+        "position_side": "FLAT",
+        "protection_state": "NONE",
+        "ts_event_ns": 6000000000,
+        "ts_init_ns": 6000000001,
+        "reconciliation": false,
+        "payload": {"realized_pnl": "12.50"}
+      },
+      "expected": {"event_type": "POSITION_CLOSED", "position_side": "FLAT"}
+    },
+    {
+      "id": "protected_order_denied",
+      "record": {
+        "native_event_id": "event-0007",
+        "event_type": "ORDER_DENIED",
+        "aggregate_type": "ORDER",
+        "strategy_id": "S3",
+        "attribution_state": "OWNED",
+        "account_id": "BINANCE-FUTURES-S3",
+        "instrument_id": "BTCUSDT-PERP.BINANCE",
+        "client_order_id": "S3-NT-STOP-001",
+        "venue_order_id": null,
+        "position_id": "S3-POS-001",
+        "position_side": "LONG",
+        "protection_state": "MANAGED",
+        "ts_event_ns": 7000000000,
+        "ts_init_ns": 7000000001,
+        "reconciliation": false,
+        "payload": {"reason": "risk limit", "tags": ["safety", "hard_floor"]}
+      },
+      "expected": {"event_type": "ORDER_DENIED", "protection_state": "MANAGED"}
+    },
+    {
+      "id": "external_manual_activity_unattributed",
+      "record": {
+        "native_event_id": "event-0008",
+        "event_type": "ORDER_FILLED",
+        "aggregate_type": "ORDER",
+        "strategy_id": null,
+        "attribution_state": "EXTERNAL_UNATTRIBUTED",
+        "account_id": "BINANCE-FUTURES-SHARED",
+        "instrument_id": "ETHUSDT-PERP.BINANCE",
+        "client_order_id": "COID-MANUAL-001",
+        "venue_order_id": "venue-manual-1",
+        "position_id": null,
+        "position_side": null,
+        "protection_state": "UNVERIFIED",
+        "ts_event_ns": 8000000000,
+        "ts_init_ns": 8000000001,
+        "reconciliation": true,
+        "payload": {"source": "venue_reconciliation", "attribution": "manual_or_external"}
+      },
+      "expected": {
+        "strategy_id": null,
+        "attribution_state": "EXTERNAL_UNATTRIBUTED",
+        "protection_state": "UNVERIFIED"
+      }
+    },
+    {
+      "id": "missing_owner_stays_unknown",
+      "record": {
+        "native_event_id": "event-0009",
+        "event_type": "ORDER_REJECTED",
+        "aggregate_type": "ORDER",
+        "strategy_id": null,
+        "attribution_state": "UNKNOWN",
+        "account_id": "BINANCE-FUTURES-SHARED",
+        "instrument_id": "ETHUSDT-PERP.BINANCE",
+        "client_order_id": "COID-UNKNOWN-001",
+        "venue_order_id": null,
+        "position_id": null,
+        "position_side": null,
+        "protection_state": "UNVERIFIED",
+        "ts_event_ns": 9000000000,
+        "ts_init_ns": 9000000001,
+        "reconciliation": true,
+        "payload": {"reason": "owner unavailable"}
+      },
+      "expected": {"strategy_id": null, "attribution_state": "UNKNOWN"}
+    }
+  ]
+}

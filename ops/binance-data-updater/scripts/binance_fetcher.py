@@ -30,36 +30,56 @@ Rate limiting:
 """
 from __future__ import annotations
 
-import json
+from importlib import import_module
 import logging
+from pathlib import Path
+import sys
 import time
-import urllib.error
-import urllib.parse
 import urllib.request
 from typing import Any
 
+
+def _bootstrap_shared_package() -> None:
+    """Add the trusted shared-package root for repo and ``/app`` layouts."""
+    scripts_dir = Path(__file__).resolve().parent
+    candidates = [scripts_dir.parent]
+    if len(scripts_dir.parents) > 2:
+        candidates.append(scripts_dir.parents[2])
+
+    for candidate in candidates:
+        shared_client = candidate / "ntv4" / "marketdata" / "binance_public.py"
+        if shared_client.is_file():
+            candidate_text = str(candidate)
+            if candidate_text not in sys.path:
+                sys.path.insert(0, candidate_text)
+            return
+
+
+_bootstrap_shared_package()
+_binance_public = import_module("ntv4.marketdata.binance_public")
+
 try:
-    from strategies.shared.symbol_normalization import normalize_binance_base
-except Exception:  # pragma: no cover - fallback for standalone script paths
-    def normalize_binance_base(base: str) -> str:
-        raw = str(base or "").upper().strip()
-        if raw.startswith("1000000"):
-            return raw[7:]
-        if raw.startswith("1000"):
-            return raw[4:]
-        if raw.startswith("1M"):
-            return raw[2:]
-        return raw
+    from strategies.shared.symbol_normalization import (
+        normalize_binance_base as _normalization_override,
+    )
+except Exception:  # pragma: no cover - optional override is not always deployed
+    _normalization_override = None
+
+normalize_binance_base = (
+    _binance_public.normalize_binance_base
+    if _normalization_override is None
+    else _normalization_override
+)
 
 log = logging.getLogger(__name__)
 
 # ── Endpoints ────────────────────────────────────────────────────────────────
 
-_BINANCE_FUTURES_KLINES    = "https://fapi.binance.com/fapi/v1/klines"
+_BINANCE_FUTURES_KLINES    = _binance_public.BINANCE_FUTURES_KLINES
 _BINANCE_FUTURES_FUNDING   = "https://fapi.binance.com/fapi/v1/fundingRate"
 _BINANCE_FUTURES_INFO      = "https://fapi.binance.com/fapi/v1/exchangeInfo"
-_BINANCE_SPOT_KLINES       = "https://api.binance.com/api/v3/klines"
-_BINANCE_SPOT_INFO         = "https://api.binance.com/api/v3/exchangeInfo"
+_BINANCE_SPOT_KLINES       = _binance_public.BINANCE_SPOT_KLINES
+_BINANCE_SPOT_INFO         = _binance_public.BINANCE_SPOT_INFO
 
 _BYBIT_KLINES              = "https://api.bybit.com/v5/market/kline"
 _BYBIT_FUNDING             = "https://api.bybit.com/v5/market/funding/history"
@@ -67,21 +87,14 @@ _BYBIT_INSTRUMENTS         = "https://api.bybit.com/v5/market/instruments-info"
 
 # ── Timeframe → milliseconds ────────────────────────────────────────────────
 
-TF_MS: dict[str, int] = {
-    "5m":  5 * 60 * 1000,
-    "15m": 15 * 60 * 1000,
-    "1h":  60 * 60 * 1000,
-    "4h":  4 * 60 * 60 * 1000,
-    "6h":  6 * 60 * 60 * 1000,
-    "1d":  24 * 60 * 60 * 1000,
-}
+TF_MS: dict[str, int] = dict(_binance_public.TIMEFRAME_MS)
 
 MS_PER_NS = 1_000_000
 FUNDING_INTERVAL_MS = 8 * 3600 * 1000  # 8h
 
 # A candle bar is only accepted once its close is at least this far in the past.
 # See _bar_is_final for why.
-SETTLE_BUFFER_MS = 5_000  # 5s
+SETTLE_BUFFER_MS = _binance_public.SETTLE_BUFFER_MS
 
 
 def _bar_is_final(ts_ms: int, tf_ms: int, now_ms: int) -> bool:
@@ -109,10 +122,12 @@ def _bar_is_final(ts_ms: int, tf_ms: int, now_ms: int) -> bool:
     defers that bar to the next fire / the 04:30 daily backfill — never worse
     than the pre-catch-up behaviour.)
     """
-    current_bar_open_ms = (now_ms // tf_ms) * tf_ms
-    if ts_ms >= current_bar_open_ms:
-        return False
-    return (ts_ms + tf_ms) <= (now_ms - SETTLE_BUFFER_MS)
+    return _binance_public.bar_is_final(
+        ts_ms,
+        tf_ms,
+        now_ms,
+        settle_buffer_ms=SETTLE_BUFFER_MS,
+    )
 
 
 # ── HTTP helper ──────────────────────────────────────────────────────────────
@@ -123,28 +138,18 @@ def _get_json(url: str, params: dict | None = None,
     GET request with retry + exponential backoff.
     Returns parsed JSON. Raises on total failure.
     """
-    if params:
-        qs = urllib.parse.urlencode(
-            {k: v for k, v in params.items() if v is not None},
-            doseq=True,
-            safe="-_.~",
-        )
-        url = f"{url}?{qs}"
-
-    delay = 3
-    for attempt in range(1, retries + 1):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "NautilusDataFetcher/1.0"})
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return json.loads(resp.read())
-        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as exc:
-            if attempt >= retries:
-                raise
-            log.debug("  [HTTP] %s attempt %d/%d: %s — retrying in %ds",
-                      url[:80], attempt, retries, exc, delay)
-            time.sleep(delay)
-            delay *= 3
-    return None  # unreachable
+    return _binance_public.get_json(
+        url,
+        params,
+        timeout,
+        retries,
+        urlopen=lambda request, *, timeout: urllib.request.urlopen(
+            request,
+            timeout=timeout,
+        ),
+        sleep=lambda delay: time.sleep(delay),
+        logger=lambda: log,
+    )
 
 
 # ── Symbol discovery ─────────────────────────────────────────────────────────
@@ -191,32 +196,12 @@ def discover_binance_spot() -> list[tuple[str, str]]:
     Returns sorted list of (db_symbol, binance_symbol) tuples.
     Example: ("BTC", "BTCUSDT"), ("PEPE", "PEPEUSDT")
     """
-    data = _get_json(_BINANCE_SPOT_INFO)
-    results: list[tuple[str, str]] = []
-    seen: set[str] = set()
-
-    for entry in data.get("symbols", []):
-        if (
-            entry.get("quoteAsset") != "USDT"
-            or entry.get("status") != "TRADING"
-            or not bool(entry.get("isSpotTradingAllowed", True))
-        ):
-            continue
-        base = str(entry.get("baseAsset") or "")
-        symbol = str(entry.get("symbol") or "")
-        if not base or not symbol:
-            continue
-        # Guard against malformed/non-canonical symbols that cause HTTP 400
-        if not symbol.isascii() or not symbol.endswith("USDT"):
-            continue
-        db_sym = normalize_binance_base(base)
-        if not db_sym or not db_sym.isascii():
-            continue
-        if db_sym not in seen:
-            results.append((db_sym, symbol))
-            seen.add(db_sym)
-
-    return sorted(results, key=lambda x: x[0])
+    return _binance_public.discover_binance_spot(
+        get_json=_get_json,
+        info_url=_BINANCE_SPOT_INFO,
+        quote_asset="USDT",
+        normalize_base=lambda base: normalize_binance_base(base),
+    )
 
 
 def discover_bybit_linear() -> list[tuple[str, str]]:
@@ -257,10 +242,7 @@ def discover_symbols(venue: str, market: str = "futures") -> list[tuple[str, str
 
 def resolve_binance_symbol(db_sym: str, known_pairs: list[tuple[str, str]]) -> str | None:
     """Resolve a db_symbol (e.g. 'PEPE') to its Binance futures symbol (e.g. '1000PEPEUSDT')."""
-    for ds, bs in known_pairs:
-        if ds == db_sym:
-            return bs
-    return None
+    return _binance_public.resolve_binance_symbol(db_sym, known_pairs)
 
 
 # ── Candle fetching ──────────────────────────────────────────────────────────
@@ -279,63 +261,25 @@ def fetch_binance_candles(
     Returns list of (ts_ms, open, high, low, close, volume).
     Paginates automatically. Excludes the currently-open bar.
     """
-    endpoint = _BINANCE_FUTURES_KLINES if futures else _BINANCE_SPOT_KLINES
-    interval = timeframe
-    tf_ms = TF_MS.get(timeframe)
-    if tf_ms is None:
-        raise ValueError(f"Unknown timeframe: {timeframe}")
-
-    now_ms = int(time.time() * 1000)
-
-    all_candles: list[tuple[int, float, float, float, float, float]] = []
-    cursor = since_ms
-
-    while cursor < now_ms:
-        data = _get_json(endpoint, params={
-            "symbol":    binance_symbol,
-            "interval":  interval,
-            "startTime": str(cursor),
-            "limit":     str(limit),
-        })
-
-        if not data:
-            break
-
-        for row in data:
-            ts_ms = int(row[0])
-            open_px, high_px, low_px, close_px, volume = (
-                float(row[1]),
-                float(row[2]),
-                float(row[3]),
-                float(row[4]),
-                float(row[5]),
-            )
-
-            # Skip bars at or before our start point
-            if ts_ms < since_ms:
-                continue
-            # Skip the currently-open bar and any not-yet-settled bar (see
-            # _bar_is_final) — data may be incomplete / still forming under skew.
-            if not _bar_is_final(ts_ms, tf_ms, now_ms):
-                continue
-            # Sanity: reject invalid prices
-            if close_px <= 0 or open_px <= 0 or high_px <= 0 or low_px <= 0:
-                continue
-            if volume < 0:
-                continue
-            all_candles.append((ts_ms, open_px, high_px, low_px, close_px, volume))
-
-        if len(data) < limit:
-            break
-
-        last_ts = int(data[-1][0])
-        if last_ts <= cursor:
-            break  # no forward progress
-        cursor = last_ts + 1
-
-        time.sleep(sleep_s)
-
-    return all_candles
+    return _binance_public.fetch_binance_candles(
+        binance_symbol,
+        timeframe,
+        since_ms,
+        futures=futures,
+        limit=limit,
+        sleep_s=sleep_s,
+        get_json=lambda url, params=None: _get_json(url, params=params),
+        now_ms=lambda: int(time.time() * 1000),
+        sleep=lambda delay: time.sleep(delay),
+        timeframe_ms=TF_MS,
+        futures_endpoint=_BINANCE_FUTURES_KLINES,
+        spot_endpoint=_BINANCE_SPOT_KLINES,
+        finality=lambda ts_ms, tf_ms, now_ms: _bar_is_final(
+            ts_ms,
+            tf_ms,
+            now_ms,
+        ),
+    )
 
 
 def fetch_bybit_candles(

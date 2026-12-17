@@ -24,3 +24,16 @@ nautilus_core/**/*.so
 !ops/
 !ops/telegram-relay/
 !ops/telegram-relay/**
+# The data-updater imports the shared credential-free public client from ntv4.
+# Re-open only the package marker and marketdata subtree it imports.
+!ops/binance-data-updater/
+!ops/binance-data-updater/**
+!ntv4/
+!ntv4/__init__.py
+!ntv4/marketdata/
+!ntv4/marketdata/**
+# Never transfer local interpreter caches into any root-context image.
+**/__pycache__/
+**/__pycache__/**
+**/*.pyc
+**/*.pyo

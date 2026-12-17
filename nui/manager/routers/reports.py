@@ -103,6 +103,37 @@ def _require_usdt_currency(currency: str | None) -> str:
     return "USDT"
 
 
+def build_versioned_pnl_api_projection(calculator_input) -> dict:
+    """Adapt journal-derived PF5.2 evidence to the canonical API payload.
+
+    The caller supplies a pure ``CalculatorInput`` assembled from the
+    authoritative append-only journal and signed valuation evidence.  This
+    adapter deliberately has no database fallback and never reads
+    ``live_trades``; PF7.1 will bind the durable projection query to this
+    already-tested seam.
+    """
+    from nui.sdk.pnl_calculator import calculate, projection_to_api
+
+    return projection_to_api(calculate(calculator_input))
+
+
+def render_versioned_pnl_export_csv(calculator_input) -> str:
+    """Render the same PF5.2 projection used by the API as CSV text."""
+    from nui.sdk.pnl_calculator import calculate, projection_to_export_rows
+
+    rows = projection_to_export_rows(calculate(calculator_input))
+    fieldnames = [
+        "contract", "calculator_id", "calculator_version",
+        "reporting_currency", "as_of_ms", "status", "metric", "value",
+        "state", "reason",
+    ]
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=fieldnames, lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+    return out.getvalue()
+
+
 def _read_capital_summary_trade_date_override(cur) -> str | None:
     cur.execute(
         """

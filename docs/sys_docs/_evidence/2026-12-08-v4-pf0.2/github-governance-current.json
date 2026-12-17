@@ -1,0 +1,519 @@
+{
+  "api_responses": {
+    "actions_permissions": {
+      "allowed_actions": "selected",
+      "enabled": true,
+      "selected_actions_url": "https://api.github.com/repositories/1220550993/actions/permissions/selected-actions",
+      "sha_pinning_required": true
+    },
+    "immutable_releases": {
+      "enabled": true,
+      "enforced_by_owner": false
+    },
+    "release_branch_policies": {
+      "branch_policies": [
+        {
+          "id": 69355297,
+          "name": "v3.*",
+          "node_id": "MDE2OkdhdGVCcmFuY2hQb2xpY3k2OTM1NTI5Nw==",
+          "type": "tag"
+        }
+      ],
+      "total_count": 1
+    },
+    "release_environment": {
+      "can_admins_bypass": false,
+      "created_at": "2026-12-03T13:23:33Z",
+      "deployment_branch_policy": {
+        "custom_branch_policies": true,
+        "protected_branches": false
+      },
+      "html_url": "https://github.com/neelmusic11/Nautilus_Trader_V3/deployments/activity_log?environments_filter=release",
+      "id": 29436650470,
+      "name": "release",
+      "node_id": "EN_kwDOSMAhUc8AAAAG2o-j5g",
+      "protection_rules": [
+        {
+          "id": 75090938,
+          "node_id": "GA_kwDOSMAhUc4Eecv6",
+          "prevent_self_review": true,
+          "reviewers": [
+            {
+              "reviewer": {
+                "avatar_url": "https://avatars.githubusercontent.com/u/360517431?v=4",
+                "events_url": "https://api.github.com/users/msaineelesh/events{/privacy}",
+                "followers_url": "https://api.github.com/users/msaineelesh/followers",
+                "following_url": "https://api.github.com/users/msaineelesh/following{/other_user}",
+                "gists_url": "https://api.github.com/users/msaineelesh/gists{/gist_id}",
+                "gravatar_id": "",
+                "html_url": "https://github.com/msaineelesh",
+                "id": 360517431,
+                "login": "msaineelesh",
+                "node_id": "U_kgDOFX0PNw",
+                "organizations_url": "https://api.github.com/users/msaineelesh/orgs",
+                "received_events_url": "https://api.github.com/users/msaineelesh/received_events",
+                "repos_url": "https://api.github.com/users/msaineelesh/repos",
+                "site_admin": false,
+                "starred_url": "https://api.github.com/users/msaineelesh/starred{/owner}{/repo}",
+                "subscriptions_url": "https://api.github.com/users/msaineelesh/subscriptions",
+                "type": "User",
+                "url": "https://api.github.com/users/msaineelesh",
+                "user_view_type": "public"
+              },
+              "type": "User"
+            }
+          ],
+          "type": "required_reviewers"
+        },
+        {
+          "id": 75090940,
+          "node_id": "GA_kwDOSMAhUc4Eecv8",
+          "type": "branch_policy"
+        }
+      ],
+      "updated_at": "2026-12-03T14:45:39Z",
+      "url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/environments/release"
+    },
+    "repository": {
+      "allow_auto_merge": false,
+      "allow_forking": true,
+      "allow_merge_commit": true,
+      "allow_rebase_merge": false,
+      "allow_squash_merge": false,
+      "allow_update_branch": false,
+      "archive_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/{archive_format}{/ref}",
+      "archived": false,
+      "assignees_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/assignees{/user}",
+      "blobs_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/git/blobs{/sha}",
+      "branches_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/branches{/branch}",
+      "clone_url": "https://github.com/neelmusic11/Nautilus_Trader_V3.git",
+      "collaborators_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/collaborators{/collaborator}",
+      "comments_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/comments{/number}",
+      "commits_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/commits{/sha}",
+      "compare_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/compare/{base}...{head}",
+      "contents_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/contents/{+path}",
+      "contributors_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/contributors",
+      "created_at": "2026-04-25T03:02:38Z",
+      "default_branch": "main",
+      "delete_branch_on_merge": true,
+      "deployments_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/deployments",
+      "description": "NautilusTrader V3 — live trading NUI, SDK, and strategy infrastructure",
+      "disabled": false,
+      "downloads_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/downloads",
+      "events_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/events",
+      "fork": false,
+      "forks": 0,
+      "forks_count": 0,
+      "forks_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/forks",
+      "full_name": "neelmusic11/Nautilus_Trader_V3",
+      "git_commits_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/git/commits{/sha}",
+      "git_refs_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/git/refs{/sha}",
+      "git_tags_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/git/tags{/sha}",
+      "git_url": "git://github.com/neelmusic11/Nautilus_Trader_V3.git",
+      "has_discussions": false,
+      "has_issues": true,
+      "has_pages": false,
+      "has_projects": true,
+      "has_pull_requests": true,
+      "has_wiki": false,
+      "homepage": null,
+      "hooks_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/hooks",
+      "html_url": "https://github.com/neelmusic11/Nautilus_Trader_V3",
+      "id": 1220550993,
+      "is_template": false,
+      "issue_comment_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/issues/comments{/number}",
+      "issue_events_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/issues/events{/number}",
+      "issues_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/issues{/number}",
+      "keys_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/keys{/key_id}",
+      "labels_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/labels{/name}",
+      "language": "Rust",
+      "languages_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/languages",
+      "license": {
+        "key": "other",
+        "name": "Other",
+        "node_id": "MDc6TGljZW5zZTA=",
+        "spdx_id": "NOASSERTION",
+        "url": null
+      },
+      "merge_commit_message": "PR_TITLE",
+      "merge_commit_title": "MERGE_MESSAGE",
+      "merges_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/merges",
+      "milestones_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/milestones{/number}",
+      "mirror_url": null,
+      "name": "Nautilus_Trader_V3",
+      "network_count": 0,
+      "node_id": "R_kgDOSMAhUQ",
+      "notifications_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/notifications{?since,all,participating}",
+      "open_issues": 7,
+      "open_issues_count": 7,
+      "owner": {
+        "avatar_url": "https://avatars.githubusercontent.com/u/212898828?v=4",
+        "events_url": "https://api.github.com/users/neelmusic11/events{/privacy}",
+        "followers_url": "https://api.github.com/users/neelmusic11/followers",
+        "following_url": "https://api.github.com/users/neelmusic11/following{/other_user}",
+        "gists_url": "https://api.github.com/users/neelmusic11/gists{/gist_id}",
+        "gravatar_id": "",
+        "html_url": "https://github.com/neelmusic11",
+        "id": 212898828,
+        "login": "neelmusic11",
+        "node_id": "U_kgDODLCUDA",
+        "organizations_url": "https://api.github.com/users/neelmusic11/orgs",
+        "received_events_url": "https://api.github.com/users/neelmusic11/received_events",
+        "repos_url": "https://api.github.com/users/neelmusic11/repos",
+        "site_admin": false,
+        "starred_url": "https://api.github.com/users/neelmusic11/starred{/owner}{/repo}",
+        "subscriptions_url": "https://api.github.com/users/neelmusic11/subscriptions",
+        "type": "User",
+        "url": "https://api.github.com/users/neelmusic11",
+        "user_view_type": "public"
+      },
+      "permissions": {
+        "admin": true,
+        "maintain": true,
+        "pull": true,
+        "push": true,
+        "triage": true
+      },
+      "private": false,
+      "pull_request_creation_policy": "all",
+      "pulls_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/pulls{/number}",
+      "pushed_at": "2026-12-07T01:09:33Z",
+      "releases_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/releases{/id}",
+      "security_and_analysis": {
+        "dependabot_security_updates": {
+          "status": "disabled"
+        },
+        "secret_scanning": {
+          "status": "enabled"
+        },
+        "secret_scanning_non_provider_patterns": {
+          "status": "disabled"
+        },
+        "secret_scanning_push_protection": {
+          "status": "enabled"
+        },
+        "secret_scanning_validity_checks": {
+          "status": "disabled"
+        }
+      },
+      "size": 30144,
+      "squash_merge_commit_message": "COMMIT_MESSAGES",
+      "squash_merge_commit_title": "COMMIT_OR_PR_TITLE",
+      "ssh_url": "git@github.com:neelmusic11/Nautilus_Trader_V3.git",
+      "stargazers_count": 0,
+      "stargazers_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/stargazers",
+      "statuses_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/statuses/{sha}",
+      "subscribers_count": 0,
+      "subscribers_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/subscribers",
+      "subscription_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/subscription",
+      "svn_url": "https://github.com/neelmusic11/Nautilus_Trader_V3",
+      "tags_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/tags",
+      "teams_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/teams",
+      "temp_clone_token": "",
+      "topics": [],
+      "trees_url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/git/trees{/sha}",
+      "updated_at": "2026-12-02T16:39:05Z",
+      "url": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3",
+      "visibility": "public",
+      "watchers": 0,
+      "watchers_count": 0,
+      "web_commit_signoff_required": false
+    },
+    "reviewer_permission": {
+      "permission": "write",
+      "role_name": "write",
+      "user": {
+        "avatar_url": "https://avatars.githubusercontent.com/u/360517431?v=4",
+        "events_url": "https://api.github.com/users/msaineelesh/events{/privacy}",
+        "followers_url": "https://api.github.com/users/msaineelesh/followers",
+        "following_url": "https://api.github.com/users/msaineelesh/following{/other_user}",
+        "gists_url": "https://api.github.com/users/msaineelesh/gists{/gist_id}",
+        "gravatar_id": "",
+        "html_url": "https://github.com/msaineelesh",
+        "id": 360517431,
+        "login": "msaineelesh",
+        "node_id": "U_kgDOFX0PNw",
+        "organizations_url": "https://api.github.com/users/msaineelesh/orgs",
+        "permissions": {
+          "admin": false,
+          "maintain": false,
+          "pull": true,
+          "push": true,
+          "triage": true
+        },
+        "received_events_url": "https://api.github.com/users/msaineelesh/received_events",
+        "repos_url": "https://api.github.com/users/msaineelesh/repos",
+        "role_name": "write",
+        "site_admin": false,
+        "starred_url": "https://api.github.com/users/msaineelesh/starred{/owner}{/repo}",
+        "subscriptions_url": "https://api.github.com/users/msaineelesh/subscriptions",
+        "type": "User",
+        "url": "https://api.github.com/users/msaineelesh",
+        "user_view_type": "public"
+      }
+    },
+    "rulesets_details": [
+      {
+        "_links": {
+          "html": {
+            "href": "https://github.com/neelmusic11/Nautilus_Trader_V3/rules/28648676"
+          },
+          "self": {
+            "href": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/rulesets/28648676"
+          }
+        },
+        "bypass_actors": [],
+        "conditions": {
+          "ref_name": {
+            "exclude": [],
+            "include": [
+              "refs/heads/main",
+              "refs/heads/maintenance/v3",
+              "refs/heads/release/v3.*",
+              "refs/heads/release/v4.*"
+            ]
+          }
+        },
+        "created_at": "2026-12-03T14:37:57.283+04:00",
+        "current_user_can_bypass": "never",
+        "enforcement": "active",
+        "id": 28648676,
+        "name": "Protected development and release branches",
+        "node_id": "RRS_lACqUmVwb3NpdG9yec5IwCFRzgG1JOQ",
+        "rules": [
+          {
+            "type": "deletion"
+          },
+          {
+            "type": "non_fast_forward"
+          },
+          {
+            "parameters": {
+              "allowed_merge_methods": [
+                "merge"
+              ],
+              "dismiss_stale_reviews_on_push": true,
+              "require_code_owner_review": true,
+              "require_extra_approval_for_unattributed_changes": true,
+              "require_last_push_approval": true,
+              "required_approving_review_count": 1,
+              "required_review_thread_resolution": true,
+              "required_reviewers": []
+            },
+            "type": "pull_request"
+          },
+          {
+            "parameters": {
+              "do_not_enforce_on_create": false,
+              "required_status_checks": [
+                {
+                  "context": "Classify baseline v2 CI route",
+                  "integration_id": 15368
+                },
+                {
+                  "context": "Lint scripts + compose",
+                  "integration_id": 15368
+                },
+                {
+                  "context": "Migration test suite",
+                  "integration_id": 15368
+                },
+                {
+                  "context": "Accounting release contract",
+                  "integration_id": 15368
+                }
+              ],
+              "strict_required_status_checks_policy": true
+            },
+            "type": "required_status_checks"
+          }
+        ],
+        "source": "neelmusic11/Nautilus_Trader_V3",
+        "source_type": "Repository",
+        "target": "branch",
+        "updated_at": "2026-12-03T17:22:04.875+04:00"
+      },
+      {
+        "_links": {
+          "html": {
+            "href": "https://github.com/neelmusic11/Nautilus_Trader_V3/rules/28659982"
+          },
+          "self": {
+            "href": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/rulesets/28659982"
+          }
+        },
+        "bypass_actors": [
+          {
+            "actor_id": 212898828,
+            "actor_type": "User",
+            "bypass_mode": "always"
+          }
+        ],
+        "conditions": {
+          "ref_name": {
+            "exclude": [],
+            "include": [
+              "refs/tags/v3.*",
+              "refs/tags/v4.*"
+            ]
+          }
+        },
+        "created_at": "2026-12-03T17:23:56.445+04:00",
+        "current_user_can_bypass": "always",
+        "enforcement": "active",
+        "id": 28659982,
+        "name": "Release tag creation authority",
+        "node_id": "RRS_lACqUmVwb3NpdG9yec5IwCFRzgG1UQ4",
+        "rules": [
+          {
+            "type": "creation"
+          }
+        ],
+        "source": "neelmusic11/Nautilus_Trader_V3",
+        "source_type": "Repository",
+        "target": "tag",
+        "updated_at": "2026-12-03T17:24:10.175+04:00"
+      },
+      {
+        "_links": {
+          "html": {
+            "href": "https://github.com/neelmusic11/Nautilus_Trader_V3/rules/28659991"
+          },
+          "self": {
+            "href": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/rulesets/28659991"
+          }
+        },
+        "bypass_actors": [],
+        "conditions": {
+          "ref_name": {
+            "exclude": [],
+            "include": [
+              "refs/tags/v3.*",
+              "refs/tags/v4.*"
+            ]
+          }
+        },
+        "created_at": "2026-12-03T17:24:02.971+04:00",
+        "current_user_can_bypass": "never",
+        "enforcement": "active",
+        "id": 28659991,
+        "name": "Immutable release refs with verified target commits",
+        "node_id": "RRS_lACqUmVwb3NpdG9yec5IwCFRzgG1URc",
+        "rules": [
+          {
+            "type": "deletion"
+          },
+          {
+            "type": "update"
+          },
+          {
+            "type": "required_signatures"
+          }
+        ],
+        "source": "neelmusic11/Nautilus_Trader_V3",
+        "source_type": "Repository",
+        "target": "tag",
+        "updated_at": "2026-12-03T17:24:03.019+04:00"
+      }
+    ],
+    "rulesets_list": [
+      {
+        "_links": {
+          "html": {
+            "href": "https://github.com/neelmusic11/Nautilus_Trader_V3/rules/28659991"
+          },
+          "self": {
+            "href": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/rulesets/28659991"
+          }
+        },
+        "created_at": "2026-12-03T17:24:02.971+04:00",
+        "enforcement": "active",
+        "id": 28659991,
+        "name": "Immutable release refs with verified target commits",
+        "node_id": "RRS_lACqUmVwb3NpdG9yec5IwCFRzgG1URc",
+        "source": "neelmusic11/Nautilus_Trader_V3",
+        "source_type": "Repository",
+        "target": "tag",
+        "updated_at": "2026-12-03T17:24:03.019+04:00"
+      },
+      {
+        "_links": {
+          "html": {
+            "href": "https://github.com/neelmusic11/Nautilus_Trader_V3/rules/28648676"
+          },
+          "self": {
+            "href": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/rulesets/28648676"
+          }
+        },
+        "created_at": "2026-12-03T14:37:57.283+04:00",
+        "enforcement": "active",
+        "id": 28648676,
+        "name": "Protected development and release branches",
+        "node_id": "RRS_lACqUmVwb3NpdG9yec5IwCFRzgG1JOQ",
+        "source": "neelmusic11/Nautilus_Trader_V3",
+        "source_type": "Repository",
+        "target": "branch",
+        "updated_at": "2026-12-03T17:22:04.875+04:00"
+      },
+      {
+        "_links": {
+          "html": {
+            "href": "https://github.com/neelmusic11/Nautilus_Trader_V3/rules/28659982"
+          },
+          "self": {
+            "href": "https://api.github.com/repos/neelmusic11/Nautilus_Trader_V3/rulesets/28659982"
+          }
+        },
+        "created_at": "2026-12-03T17:23:56.445+04:00",
+        "enforcement": "active",
+        "id": 28659982,
+        "name": "Release tag creation authority",
+        "node_id": "RRS_lACqUmVwb3NpdG9yec5IwCFRzgG1UQ4",
+        "source": "neelmusic11/Nautilus_Trader_V3",
+        "source_type": "Repository",
+        "target": "tag",
+        "updated_at": "2026-12-03T17:24:10.175+04:00"
+      }
+    ],
+    "selected_actions": {
+      "github_owned_allowed": false,
+      "patterns_allowed": [
+        "actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018",
+        "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+        "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
+        "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+        "docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8",
+        "docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9",
+        "docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051",
+        "docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f",
+        "docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130",
+        "softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65"
+      ],
+      "verified_allowed": false
+    },
+    "workflow_permissions": {
+      "can_approve_pull_request_reviews": false,
+      "default_workflow_permissions": "read"
+    }
+  },
+  "api_version": "2026-03-10",
+  "capture": {
+    "endpoints": [
+      "actions/permissions",
+      "actions/permissions/selected-actions",
+      "actions/permissions/workflow",
+      "collaborators/msaineelesh/permission",
+      "environments/release",
+      "environments/release/deployment-branch-policies",
+      "immutable-releases",
+      "repository",
+      "rulesets",
+      "rulesets/{id}"
+    ],
+    "method": "read_only_gh_api_get",
+    "settings_mutation": false
+  },
+  "captured_at": "2026-12-08T23:39:02+04:00",
+  "schema_version": "nt-v4-pf0.2-github-governance-current/v1"
+}

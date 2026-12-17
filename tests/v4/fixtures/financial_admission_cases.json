@@ -1,0 +1,222 @@
+{
+  "schema_version": "nt-v4-pf5-financial-admission-cases/v1",
+  "task": "V4-PF5.3",
+  "status": "offline_adversarial_fixture_only",
+  "contract": {
+    "runtime_effect": false,
+    "venue_dispatch": false,
+    "required_economic_kinds": ["FILL", "FEE", "FUNDING"],
+    "signed_context_fields": ["source_generation", "journal_watermark"],
+    "lineage_context_fields": ["account_uid", "strategy_id", "instrument_id"],
+    "calculator": {
+      "id": "nt-v4-pnl",
+      "release_version": "1.0.0",
+      "admission_binding_version": "nt-v4-pnl/v1"
+    }
+  },
+  "cases": [
+    {
+      "id": "complete_chain_all_metrics_known",
+      "operations": [],
+      "expected": {"status": "ALLOW", "reason": "ADMITTED_TO_NATIVE_RISK"}
+    },
+    {
+      "id": "replay_same_epoch_is_identical",
+      "operations": [],
+      "expected": {"status": "ALLOW", "reason": "ADMITTED_TO_NATIVE_RISK"}
+    },
+    {
+      "id": "wrong_account_denied",
+      "operations": [
+        {"target": "proof", "op": "replace", "path": "/signal/account_uid", "value": "binance-other"}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_EVENT_CHAIN_INVALID"}
+    },
+    {
+      "id": "wrong_epoch_denied",
+      "operations": [
+        {"target": "proof", "op": "replace", "path": "/accounting_epoch", "value": "epoch-old"}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_EVIDENCE_MISMATCH"}
+    },
+    {
+      "id": "missing_fee_denied",
+      "operations": [
+        {"target": "proof", "op": "remove", "path": "/economic_events/1"}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_EVENT_CHAIN_INVALID"}
+    },
+    {
+      "id": "missing_funding_denied",
+      "operations": [
+        {"target": "proof", "op": "remove", "path": "/economic_events/2"}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_EVENT_CHAIN_INVALID"}
+    },
+    {
+      "id": "order_not_filled_denied",
+      "operations": [
+        {"target": "proof", "op": "replace", "path": "/native_order/status", "value": "OPEN"}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_EVENT_CHAIN_INVALID"}
+    },
+    {
+      "id": "position_missing_fill_denied",
+      "operations": [
+        {"target": "proof", "op": "replace", "path": "/position/fill_ids", "value": []}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_EVENT_CHAIN_INVALID"}
+    },
+    {
+      "id": "journal_root_mismatch_denied",
+      "operations": [
+        {"target": "proof", "op": "replace", "path": "/journal/root_sha256", "value": "7777777777777777777777777777777777777777777777777777777777777777"}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_EVIDENCE_MISMATCH"}
+    },
+    {
+      "id": "projection_watermark_mismatch_denied",
+      "operations": [
+        {"target": "proof", "op": "replace", "path": "/projection/journal_watermark", "value": "journal-watermark-old"}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_PROJECTION_NOT_TIED"}
+    },
+    {
+      "id": "projection_unknown_capital_denied",
+      "operations": [
+        {"target": "proof", "op": "replace", "path": "/projection/metrics/capital/state", "value": "UNKNOWN"}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_CAPITAL_EVIDENCE_INCOMPLETE"}
+    },
+    {
+      "id": "projection_unknown_negative_upnl_denied",
+      "operations": [
+        {"target": "proof", "op": "replace", "path": "/projection/metrics/negative_upnl/state", "value": "UNKNOWN"}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_CAPITAL_EVIDENCE_INCOMPLETE"}
+    },
+    {
+      "id": "metric_unknown_source_denied",
+      "operations": [
+        {"target": "proof", "op": "replace", "path": "/projection/metrics/net_pnl/source_ids", "value": ["journal:unknown"]}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_PROJECTION_NOT_TIED"}
+    },
+    {
+      "id": "signature_mismatch_denied",
+      "operations": [
+        {"target": "proof", "op": "replace", "path": "/signature/ref_sha256", "value": "7777777777777777777777777777777777777777777777777777777777777777"}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_SIGNATURE_UNVERIFIED"}
+    },
+    {
+      "id": "calculator_mismatch_denied",
+      "operations": [
+        {"target": "proof", "op": "replace", "path": "/projection/calculator_version", "value": "9.9.9"}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_CALCULATOR_UNBOUND"}
+    },
+    {
+      "id": "source_generation_mismatch_denied",
+      "operations": [
+        {"target": "proof", "op": "replace", "path": "/projection/source_generation", "value": "generation-old"}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_PROJECTION_NOT_TIED"}
+    },
+    {
+      "id": "conflicting_duplicate_event_id_denied",
+      "operations": [
+        {"target": "proof", "op": "replace", "path": "/economic_events/2/event_id", "value": "fill:1"}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_EVENT_CHAIN_INVALID"}
+    },
+    {
+      "id": "paused_denied",
+      "operations": [
+        {"target": "request", "op": "replace", "path": "/desired_state", "value": "PAUSED"}
+      ],
+      "expected": {"status": "DENY", "reason": "ENTRY_STATE_BLOCKED"}
+    },
+    {
+      "id": "reducing_denied",
+      "operations": [
+        {"target": "request", "op": "replace", "path": "/desired_state", "value": "REDUCING"}
+      ],
+      "expected": {"status": "DENY", "reason": "ENTRY_STATE_BLOCKED"}
+    },
+    {
+      "id": "stopped_denied",
+      "operations": [
+        {"target": "request", "op": "replace", "path": "/desired_state", "value": "STOPPED"}
+      ],
+      "expected": {"status": "DENY", "reason": "ENTRY_STATE_BLOCKED"}
+    },
+    {
+      "id": "database_loss_denied",
+      "operations": [
+        {"target": "request", "op": "replace", "path": "/database_available", "value": false}
+      ],
+      "expected": {"status": "DENY", "reason": "AUTHORITY_STORE_UNAVAILABLE"}
+    },
+    {
+      "id": "incomplete_reconciliation_denied",
+      "operations": [
+        {"target": "request", "op": "replace", "path": "/reconciliation_complete", "value": false}
+      ],
+      "expected": {"status": "DENY", "reason": "RECONCILIATION_INCOMPLETE"}
+    },
+    {
+      "id": "uncertain_command_denied",
+      "operations": [
+        {"target": "request", "op": "replace", "path": "/uncertain_commands", "value": 1}
+      ],
+      "expected": {"status": "DENY", "reason": "UNCERTAIN_COMMANDS"}
+    },
+    {
+      "id": "event_instrument_mismatch_denied",
+      "operations": [
+        {"target": "proof", "op": "replace", "path": "/economic_events/0/instrument_id", "value": "ETHUSDT-PERP.BINANCE"}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_EVENT_CHAIN_INVALID"}
+    },
+    {
+      "id": "position_instrument_mismatch_denied",
+      "operations": [
+        {"target": "proof", "op": "replace", "path": "/position/instrument_id", "value": "ETHUSDT-PERP.BINANCE"}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_EVENT_CHAIN_INVALID"}
+    },
+    {
+      "id": "source_generation_not_signed_denied",
+      "operations": [
+        {"target": "proof", "op": "replace", "path": "/source_generation", "value": "generation-2"},
+        {"target": "proof", "op": "replace", "path": "/journal/source_generation", "value": "generation-2"},
+        {"target": "proof", "op": "replace", "path": "/projection/source_generation", "value": "generation-2"}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_EVIDENCE_MISMATCH"}
+    },
+    {
+      "id": "watermark_not_signed_denied",
+      "operations": [
+        {"target": "proof", "op": "replace", "path": "/journal/watermark", "value": "journal-watermark-2"},
+        {"target": "proof", "op": "replace", "path": "/projection/journal_watermark", "value": "journal-watermark-2"}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_EVIDENCE_MISMATCH"}
+    },
+    {
+      "id": "invalid_decimal_denied",
+      "operations": [
+        {"target": "proof", "op": "replace", "path": "/projection/metrics/capital/value", "value": "not-a-decimal"}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_EVENT_CHAIN_INVALID"}
+    },
+    {
+      "id": "signed_context_missing_denied",
+      "operations": [
+        {"target": "request", "op": "remove", "path": "/financial_evidence/source_generation"},
+        {"target": "request", "op": "remove", "path": "/financial_evidence/journal_watermark"}
+      ],
+      "expected": {"status": "DENY", "reason": "PF5_EVIDENCE_REQUIRED"}
+    }
+  ]
+}
