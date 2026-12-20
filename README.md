@@ -39,6 +39,8 @@ production, credential, exchange, release, or deployment action.
   — static journal-derived exact-Decimal PnL, valuation, capital and API/export equality evidence only; no `live_trades`, runtime or venue authority.
 - [NT V4 PF5.3 financial admission contract](docs/superpowers/specs/2026-12-16-v4-pf5-financial-admission-contract.md)
   — static complete signal-to-journal-to-metric admission evidence only; no runtime, database or venue authority.
+- [NT V4 PF6.1 reconciliation contract](docs/superpowers/specs/2026-12-17-v4-pf6-reconciliation-contract.md)
+  — static native reconciliation completeness, generation, pagination and identity evidence only; observe-only with no venue, database or runtime effect.
 - [AGENT_MEMORY.md](AGENT_MEMORY.md) and [SESSION_MEMORY.md](SESSION_MEMORY.md) —
   durable constraints and current evidence-backed implementation state.
 

@@ -2,8 +2,8 @@
 
 **PF5.3 final coordinator receipt:** implementation `9155139339cac0bf4a5ba1bf6c5173b52638fa7e` and coordinator closeout `8db6edf65a594730dad930bb043d7aceb03d37c0` are accepted by exact-head push run `49964311432` and pull-request run `49964317056`, both terminal-success across all five required jobs. The earlier PF5.3 receipts `cd6cdbf54cf5d04a538d4cee01668159e30b14b0` and `71a692a26e2e9c08b3daf9a9ab463ee753e95f9e` remain historical evidence.
 
-**Status:** consolidated platform-first development plan; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1, PF5.2 and PF5.3 are implemented-verified for bounded static/non-live evidence; `G-CONTRACT` remains satisfied only for accepted static contracts and authorizes no effects; no schema adoption or production runtime is implemented; M2B.1 remains an unmerged, non-release candidate; PF3.4+, PF5.4+, PF6+, strategy compatibility, release, deployment and cutover remain incomplete or separately unauthorized.
-**Audit dates:** original evidence audit 2026-12-02; integrated read-only re-audit and plan reconciliation 2026-12-08; PF1.1 closeout, PF1.2 scope amendment/implementation, PF1.3 scope discovery/amendment/static implementation, PF2.1/PF2.2 offline implementation, PF3.1 discovery/implementation and PF3.2 correction 2026-12-10–2026-12-11; PF4.1/PF4.2 and PF5.1 bounded static implementation/closeout 2026-12-15–2026-12-16; PF5.2 approval and bounded implementation 2026-12-16; PF5.3 approval and bounded implementation 2026-12-17 (Asia/Dubai)
+**Status:** consolidated platform-first development plan; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1, PF5.2 and PF5.3 are implemented-verified for bounded static/non-live evidence; PF6.1 is approved and implemented-candidate for its exact bounded static/non-live batch; `G-CONTRACT` remains satisfied only for accepted static contracts and authorizes no effects; no schema adoption or production runtime is implemented; M2B.1 remains an unmerged, non-release candidate; PF3.4+, PF5.4+, PF6.2+, strategy compatibility, release, deployment and cutover remain incomplete or separately unauthorized.
+**Audit dates:** original evidence audit 2026-12-02; integrated read-only re-audit and plan reconciliation 2026-12-08; PF1.1 closeout, PF1.2 scope amendment/implementation, PF1.3 scope discovery/amendment/static implementation, PF2.1/PF2.2 offline implementation, PF3.1 discovery/implementation and PF3.2 correction 2026-12-10–2026-12-11; PF4.1/PF4.2 and PF5.1 bounded static implementation/closeout 2026-12-15–2026-12-16; PF5.2 approval and bounded implementation 2026-12-16; PF5.3 approval and bounded implementation 2026-12-17; PF6.1 approval and bounded implementation in progress 2026-12-20 (Asia/Dubai)
 **Coordinating owner:** lead agent `/root`
 **Current platform main:** `Nautilus_Trader_V3` remote `main@31176d2b5eba2296f90227227a68d0dce847a92f`
 **Current planning/development candidate:** `codex/nt-v4-m2b1-validation` is aligned at coordinator closeout `8db6edf65a594730dad930bb043d7aceb03d37c0`; PF5.3 implementation `9155139339cac0bf4a5ba1bf6c5173b52638fa7e`, push run `49964311432` and pull-request run `49964317056` are exact-head green across all five required jobs. PF2.1/PF2.2, PF3.1/PF3.2/PF3.3, PF4.1/PF4.2, PF5.1 and PF5.2 remain accepted in the detailed evidence rows below. The historical external runner incidents remain retained; no runtime, release or cutover effect has been inferred.
@@ -1943,3 +1943,31 @@ the accounting lane hit Docker Hub `401 Unauthorized` on the push event and
 repository assertion failed. No CI change was made to hide that external
 incident. PF5.4+ and all runtime, release, deployment, strategy qualification
 and cutover work remain separately unauthorized.
+
+### 20.16 Approved PF6.1 batch
+
+The user approved the bounded static/non-live `V4-PF6.1` native
+reconciliation and typed-completeness batch after PF5.3 acceptance. This
+amendment is limited to a pure evidence evaluator, adversarial fixture/test,
+machine-readable contract specification and the governance/source-lock and
+coordinator bindings proven necessary by discovery. It does not authorize
+PF6.2+, accounting recovery, database/DDL/restore, credentials, venue access,
+Docker, runtime activation, release, strategy qualification, deployment,
+production mutation or cutover.
+
+| Task | Exact approved paths and bounded action |
+|---|---|
+| Common coordinator closeout | `AGENT_MEMORY.md`; `SESSION_MEMORY.md`; `docs/NT_V4_V3_MODERNISATION_PLAN.md`; `config/v4/fleet.lock.yaml` only for exact frozen hashes. |
+| `V4-PF6.1` pure reconciliation seam | `nui/manager/order_reconciler.py`; add only the pure `evaluate_reconciliation_completeness` evidence evaluator. It validates exact account UID/mode/native authority, one observed generation, complete pagination/gap coverage, non-empty watermarks, retry evidence and deterministic identity/replay/conflict handling. It preserves manual/external activity, fails closed on uncertainty and is unconditionally observe-only with no database, venue, accounting calculation, cancellation or recovery dispatch. |
+| `V4-PF6.1` contract evidence | `tests/v4/test_pf6_reconciliation.py`; `tests/v4/fixtures/reconciliation_cases.json`; `docs/superpowers/specs/2026-12-17-v4-pf6-reconciliation-contract.md`. The fixture/test covers complete evidence, missing streams, page gaps, stale/crossed generations, wrong context/authority, replay/conflict dedupe, retries, manual/external activity, uncertain commands/orders and observe-only enforcement. |
+| `V4-PF6.1` governance bindings | `.github/workflows/ci.yml` only to conditionally select the focused test in the existing non-live governance lane; `config/v4/fleet.lock.yaml` only to bind exact frozen hashes; `README.md` only for one canonical specification link. |
+
+The current implementation is `implemented-candidate`: focused GREEN is `6
+passed`, the PF1.1–PF6.1 adjacent static regression is `240 passed`,
+documentation/traceability/governance is `29 passed`, and source-lock contract
+tests are `156 passed`. Two delegated read-only review attempts timed out and
+were not treated as approvals; the coordinator’s adversarial audit found and
+corrected one unsupported-stream-scope gap. Final byte freeze, commit, push and
+exact-SHA CI remain pending.
+Acceptance requires terminal exact-head CI with all five required jobs green;
+until then `G-CONTRACT` remains unchanged and authorizes no runtime effects.
