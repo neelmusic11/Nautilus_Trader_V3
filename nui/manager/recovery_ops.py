@@ -225,6 +225,342 @@ def list_actions() -> list[dict[str, Any]]:
     ]
 
 
+def evaluate_recovery_episode(episode: dict[str, Any]) -> dict[str, Any]:
+    """Evaluate a PF6.2 recovery episode without persistence or dispatch.
+
+    This is a static contract seam. It deliberately does not call the existing
+    Redis, database, Docker, thread or venue helpers in this module. A runtime
+    recovery implementation must consume equivalent durable evidence and keep
+    reconcile-only work observe-only.
+    """
+    identity_fields = (
+        "account_uid",
+        "account_mode",
+        "strategy_id",
+        "config_identity",
+        "source_identity",
+        "accounting_epoch",
+    )
+    allowed_postconditions = {
+        "flat_or_verified",
+        "positionless_or_protected",
+        "no_uncertain_commands",
+        "fresh_reconciliation",
+        "accounting_tied_out",
+        "rollback_delta_preserved",
+    }
+
+    def valid_text(value: Any) -> bool:
+        return isinstance(value, str) and bool(value) and value == value.strip()
+
+    reasons: list[str] = []
+    if not isinstance(episode, dict):
+        return {
+            "outcome": "denied",
+            "reasons": ["episode_not_object"],
+            "dispatch_allowed": False,
+            "venue_mutation": False,
+            "observe_only": True,
+            "terminal": False,
+        }
+
+    if episode.get("schema_version") != "nt-v4-pf6-recovery/v1":
+        reasons.append("schema_version_mismatch")
+    episode_id = episode.get("episode_id")
+    operation_id = episode.get("operation_id")
+    if not episode_id or not operation_id:
+        reasons.append("episode_identity_missing")
+    if not valid_text(episode_id) or not valid_text(operation_id):
+        reasons.append("episode_identity_invalid")
+
+    for field_name in identity_fields:
+        value = episode.get(field_name)
+        if not valid_text(value):
+            reasons.append(f"missing_{field_name}")
+
+    action = episode.get("action")
+    if action not in {"reconcile_only", "exchange_mutation"}:
+        reasons.append("unsupported_action")
+
+    expected_version = episode.get("expected_version")
+    observed_version = episode.get("observed_version")
+    if (
+        not isinstance(expected_version, int)
+        or isinstance(expected_version, bool)
+        or expected_version < 0
+    ):
+        reasons.append("invalid_expected_version")
+    if (
+        not isinstance(observed_version, int)
+        or isinstance(observed_version, bool)
+        or observed_version < 0
+    ):
+        reasons.append("invalid_observed_version")
+    if isinstance(expected_version, int) and isinstance(observed_version, int):
+        if expected_version != observed_version:
+            reasons.append("cas_version_mismatch")
+
+    lease = episode.get("lease")
+    if not isinstance(lease, dict):
+        reasons.append("lease_missing")
+    else:
+        if lease.get("state") != "HELD":
+            reasons.append("lease_not_held")
+        owner = lease.get("owner")
+        expected_owner = lease.get("expected_owner")
+        if not valid_text(owner):
+            reasons.append("lease_owner_missing")
+        if not valid_text(expected_owner):
+            reasons.append("lease_owner_binding_missing")
+        elif owner != expected_owner:
+            reasons.append("lease_owner_binding_mismatch")
+        if lease.get("operation_id") != operation_id:
+            reasons.append("lease_operation_binding_mismatch")
+        generation = lease.get("generation")
+        expected_generation = lease.get("expected_generation")
+        if not isinstance(generation, int) or not isinstance(expected_generation, int):
+            reasons.append("lease_generation_missing")
+        elif (
+            isinstance(generation, bool)
+            or isinstance(expected_generation, bool)
+            or generation < 1
+            or expected_generation < 1
+        ):
+            reasons.append("lease_generation_invalid")
+        elif generation != expected_generation:
+            reasons.append("stale_lease_generation")
+
+    intent = episode.get("intent")
+    if not isinstance(intent, dict) or not intent.get("id"):
+        reasons.append("intent_missing")
+    else:
+        if not valid_text(intent.get("id")):
+            reasons.append("intent_identity_invalid")
+        if intent.get("episode_id") != episode_id:
+            reasons.append("intent_episode_binding_mismatch")
+        if intent.get("operation_id") != operation_id:
+            reasons.append("intent_operation_binding_mismatch")
+        if (
+            intent.get("persisted") is not True
+            or intent.get("pre_dispatch") is not True
+        ):
+            reasons.append("pre_dispatch_intent_missing")
+
+    durable = episode.get("durable")
+    if not isinstance(durable, dict):
+        reasons.append("restart_durability_missing")
+    else:
+        if durable.get("episode_id") != episode_id:
+            reasons.append("durable_episode_binding_mismatch")
+        if durable.get("operation_id") != operation_id:
+            reasons.append("durable_operation_binding_mismatch")
+        if (
+            durable.get("persisted") is not True
+            or durable.get("survives_restart") is not True
+        ):
+            reasons.append("restart_durability_missing")
+
+    restart = episode.get("restart")
+    if not isinstance(restart, dict):
+        reasons.append("restart_reconciliation_missing")
+    else:
+        if restart.get("episode_id") != episode_id:
+            reasons.append("restart_episode_binding_mismatch")
+        if restart.get("operation_id") != operation_id:
+            reasons.append("restart_operation_binding_mismatch")
+        if restart.get("recovered") is not True:
+            reasons.append("restart_reconciliation_missing")
+
+    idempotency = episode.get("idempotency")
+    if not isinstance(idempotency, dict) or not idempotency.get("key"):
+        reasons.append("idempotency_key_missing")
+    else:
+        if not valid_text(idempotency.get("key")):
+            reasons.append("idempotency_identity_invalid")
+        if not isinstance(idempotency.get("prior_terminal"), bool) or not isinstance(
+            idempotency.get("duplicate_conflict"), bool
+        ):
+            reasons.append("idempotency_state_invalid")
+        if idempotency.get("episode_id") != episode_id:
+            reasons.append("idempotency_episode_binding_mismatch")
+        if idempotency.get("operation_id") != operation_id:
+            reasons.append("idempotency_operation_binding_mismatch")
+        if idempotency.get("duplicate_conflict") is True:
+            reasons.append("idempotency_conflict")
+
+    retry = episode.get("retry")
+    if not isinstance(retry, dict):
+        reasons.append("retry_policy_missing")
+    else:
+        attempt = retry.get("attempt")
+        max_attempts = retry.get("max_attempts")
+        if (
+            not isinstance(attempt, int)
+            or isinstance(attempt, bool)
+            or not isinstance(max_attempts, int)
+            or isinstance(max_attempts, bool)
+            or max_attempts <= 0
+            or attempt < 0
+            or attempt > max_attempts
+        ):
+            reasons.append("retry_policy_invalid")
+        elif attempt >= max_attempts:
+            pending_outcome = episode.get("outcome")
+            pending_type = (
+                pending_outcome.get("type")
+                if isinstance(pending_outcome, dict)
+                else None
+            )
+            if pending_type not in {"NO_OP", "TERMINAL_SUCCESS", "FAILED"}:
+                reasons.append("retry_budget_exhausted")
+
+    policy = episode.get("policy")
+    account_uid = episode.get("account_uid")
+    if not isinstance(policy, dict):
+        reasons.append("policy_missing")
+    else:
+        if policy.get("allowed") is not True:
+            reasons.append("policy_denied")
+        if policy.get("scope") != f"account:{account_uid}":
+            reasons.append("policy_scope_mismatch")
+        policy_identity = policy.get("identity")
+        if not isinstance(policy_identity, dict):
+            reasons.append("policy_identity_missing")
+        else:
+            for field_name in identity_fields:
+                if policy_identity.get(field_name) != episode.get(field_name):
+                    reasons.append("policy_identity_mismatch")
+                    break
+
+    risk = episode.get("risk")
+    if not isinstance(risk, dict):
+        reasons.append("risk_denied")
+    else:
+        if risk.get("episode_id") != episode_id:
+            reasons.append("risk_episode_binding_mismatch")
+        if risk.get("operation_id") != operation_id:
+            reasons.append("risk_operation_binding_mismatch")
+        if risk.get("allowed") is not True:
+            reasons.append("risk_denied")
+
+    postconditions = episode.get("postconditions")
+    if not isinstance(postconditions, dict):
+        reasons.append("postconditions_missing")
+    else:
+        if postconditions.get("episode_id") != episode_id:
+            reasons.append("postconditions_episode_binding_mismatch")
+        if postconditions.get("operation_id") != operation_id:
+            reasons.append("postconditions_operation_binding_mismatch")
+        if action == "exchange_mutation":
+            required = postconditions.get("required")
+            if not isinstance(required, list) or not required:
+                reasons.append("postconditions_required")
+            else:
+                if any(
+                    not isinstance(condition, str)
+                    or not condition
+                    or condition not in allowed_postconditions
+                    for condition in required
+                ):
+                    reasons.append("postconditions_invalid")
+                elif len(required) != len(set(required)):
+                    reasons.append("postconditions_invalid")
+                if postconditions.get("satisfied") is not True:
+                    reasons.append("postconditions_incomplete")
+        elif not isinstance(postconditions.get("required"), list):
+            reasons.append("postconditions_invalid")
+
+    outcome = episode.get("outcome")
+    outcome_type = outcome.get("type") if isinstance(outcome, dict) else None
+    outcome_known = outcome.get("known") if isinstance(outcome, dict) else False
+    if not isinstance(outcome, dict) or outcome_type not in {
+        "RECONCILED",
+        "NO_OP",
+        "TERMINAL_SUCCESS",
+        "DISPATCH_PENDING",
+        "UNCERTAIN",
+        "FAILED",
+    }:
+        reasons.append("outcome_type_invalid")
+    if outcome_known is not True or outcome_type == "UNCERTAIN":
+        reasons.append("uncertain_outcome")
+
+    allowed_outcomes = {
+        "reconcile_only": {"RECONCILED", "NO_OP", "UNCERTAIN"},
+        "exchange_mutation": {
+            "NO_OP",
+            "TERMINAL_SUCCESS",
+            "DISPATCH_PENDING",
+            "UNCERTAIN",
+            "FAILED",
+        },
+    }
+    if action in allowed_outcomes and outcome_type not in allowed_outcomes[action]:
+        reasons.append("action_outcome_mismatch")
+
+    if action == "exchange_mutation" and (
+        not isinstance(policy, dict) or policy.get("scope_approved") is not True
+    ):
+        reasons.append("explicit_scope_approval_required")
+
+    duplicate_terminal = (
+        isinstance(idempotency, dict) and idempotency.get("prior_terminal") is True
+    )
+    if duplicate_terminal and outcome_type not in {
+        "RECONCILED",
+        "NO_OP",
+        "TERMINAL_SUCCESS",
+        "FAILED",
+    }:
+        reasons.append("idempotency_outcome_mismatch")
+    hard_denial_reasons = {
+        "idempotency_conflict",
+        "idempotency_outcome_mismatch",
+        "idempotency_state_invalid",
+    }
+    if duplicate_terminal and not reasons:
+        final_outcome = "terminal_no_op"
+    elif reasons:
+        final_outcome = (
+            "denied"
+            if hard_denial_reasons.intersection(reasons)
+            or "uncertain_outcome" not in reasons
+            else "uncertain"
+        )
+    elif action == "reconcile_only":
+        final_outcome = "reconcile_only"
+    elif outcome_type == "NO_OP":
+        final_outcome = "terminal_no_op"
+    elif outcome_type == "TERMINAL_SUCCESS":
+        final_outcome = "terminal_success"
+    elif outcome_type == "FAILED":
+        final_outcome = "terminal_failure"
+    else:
+        final_outcome = "ready_for_scoped_dispatch"
+
+    return {
+        "outcome": final_outcome,
+        "reasons": list(dict.fromkeys(reasons)),
+        "dispatch_allowed": final_outcome == "ready_for_scoped_dispatch",
+        "venue_mutation": False,
+        "observe_only": action == "reconcile_only",
+        "terminal": final_outcome
+        in {"terminal_no_op", "terminal_success", "terminal_failure"},
+        "restart_safe": not any(
+            reason
+            in {
+                "restart_durability_missing",
+                "restart_reconciliation_missing",
+                "durable_episode_binding_mismatch",
+                "durable_operation_binding_mismatch",
+                "restart_episode_binding_mismatch",
+                "restart_operation_binding_mismatch",
+            }
+            for reason in reasons
+        ),
+    }
+
+
 def _redis_db0():
     from nui.manager import manager as _mgr
 

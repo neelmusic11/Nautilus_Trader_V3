@@ -799,6 +799,7 @@ jobs:
           pnl_calculator_test="tests/v4/test_pf5_pnl_calculator.py"
           financial_admission_test="tests/v4/test_pf5_financial_admission.py"
           reconciliation_test="tests/v4/test_pf6_reconciliation.py"
+          recovery_test="tests/v4/test_pf6_recovery.py"
           governance_contracts=(
             tests/v4/test_github_governance.py
             tests/v4/test_source_lock.py
@@ -859,6 +860,9 @@ jobs:
           fi
           if [[ -f "$reconciliation_test" ]]; then
             governance_contracts+=("$reconciliation_test")
+          fi
+          if [[ -f "$recovery_test" ]]; then
+            governance_contracts+=("$recovery_test")
           fi
           PYTHONDONTWRITEBYTECODE=1 python -m pytest -q \
             "${governance_contracts[@]}"
