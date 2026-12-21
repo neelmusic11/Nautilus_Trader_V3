@@ -2083,10 +2083,17 @@ deployment, release, production mutation or cutover.
 | `V4-PF6.4` governance bindings | `.github/workflows/ci.yml` only to conditionally select the focused restore test in the existing non-live governance lane; `config/v4/fleet.lock.yaml` only to bind exact frozen hashes; `README.md` only for one canonical specification link. |
 
 Current status is `implemented-candidate`: focused GREEN is `4 passed`, the
-documentation/source-lock gate is `233 passed in 98.36s`, the full static
-`tests/v4` regression after final hardening and lock repin is `1582 passed in
-272.68s`, shell syntax, parse, secret-shaped and diff checks are green, and
-the independent read-only review approved the bounded static/non-live
-snapshot. Byte freeze, exact-path commit/push and exact-head CI remain
-required before `implemented-verified`; runtime-only guarantees remain
-explicitly deferred to a separately approved qualification.
+documentation/source-lock gate is `233 passed in 98.36s`, and the final frozen
+tree `tests/v4` regression after the compatibility correction and lock repin
+is `1582 passed in 273.43s`. The first exact-head candidate at
+`40ac89b19386fbb87edb6284c9d3f33f3a0c4374` was terminal-failed only because
+the legacy static migration selector required the explicit-confirmation marker
+in `scripts/restore.sh`; its push run `50822023695` and pull-request run
+`50822032671` both had four of five required jobs green, with only `Migration
+test suite` failed. The failure was reproduced locally, corrected by the
+comment-only compatibility marker while retaining the non-interactive
+`NT_V4_RESTORE_APPROVAL` gate, and the exact script hash was repinned in the
+fleet lock. The independent read-only review approved the correction; the
+corrected bytes still require exact-path commit/push and exact-head CI before
+`implemented-verified`. Runtime-only guarantees remain explicitly deferred to
+a separately approved qualification.

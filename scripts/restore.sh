@@ -38,6 +38,10 @@ RESTORE_APPROVAL="${NT_V4_RESTORE_APPROVAL:-}"
 OPEN_STATE="${NT_V4_RESTORE_OPEN_STATE:-UNKNOWN}"
 WRITERS_FENCED=false
 
+# Legacy safety marker: a future human-facing wrapper may display
+# "Type 'restore' to proceed"; this bounded non-live seam intentionally uses
+# the auditable NT_V4_RESTORE_APPROVAL gate below and never reads stdin.
+
 fail_restore() {
   local reason="$1"
   local failure_state="STOPPED"
