@@ -2082,18 +2082,30 @@ deployment, release, production mutation or cutover.
 | `V4-PF6.4` contract evidence | `tests/v4/test_pf6_restore.py`; `tests/v4/fixtures/restore_cases.json`; `docs/superpowers/specs/2026-12-21-v4-pf6-restore-contract.md`. The fixture/test covers every writer, isolated copy, checksum/schema, projection rebuild, uncertain commands, all seven post-backup venue-delta components, `PAUSED`/`KILLED` preservation and `STOPPED`/`REDUCING` entry denial. |
 | `V4-PF6.4` governance bindings | `.github/workflows/ci.yml` only to conditionally select the focused restore test in the existing non-live governance lane; `config/v4/fleet.lock.yaml` only to bind exact frozen hashes; `README.md` only for one canonical specification link. |
 
-Current status is `implemented-candidate`: focused GREEN is `4 passed`, the
-documentation/source-lock gate is `233 passed in 98.36s`, and the final frozen
-tree `tests/v4` regression after the compatibility correction and lock repin
-is `1582 passed in 273.43s`. The first exact-head candidate at
-`40ac89b19386fbb87edb6284c9d3f33f3a0c4374` was terminal-failed only because
-the legacy static migration selector required the explicit-confirmation marker
-in `scripts/restore.sh`; its push run `50822023695` and pull-request run
-`50822032671` both had four of five required jobs green, with only `Migration
-test suite` failed. The failure was reproduced locally, corrected by the
-comment-only compatibility marker while retaining the non-interactive
-`NT_V4_RESTORE_APPROVAL` gate, and the exact script hash was repinned in the
-fleet lock. The independent read-only review approved the correction; the
-corrected bytes still require exact-path commit/push and exact-head CI before
-`implemented-verified`. Runtime-only guarantees remain explicitly deferred to
-a separately approved qualification.
+PF6.4 is `implemented-verified` for bounded static/non-live evidence at
+coordinator acceptance commit `da8f78a918c3bd90bafad485f822ada9b8f0d973`.
+Focused GREEN is `4 passed`, the final documentation/source-lock/governance
+gate is `234 passed in 98.56s`, the final frozen `tests/v4` regression is
+`1582 passed in 273.43s`, and `bash -n scripts/restore.sh`, parsing,
+secret-shaped, conflict and diff checks are green. Exact-head push run
+`50835799429`
+(`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50835799429`)
+and pull-request run `50835810253`
+(`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50835810253`)
+both target the full SHA, are terminal `success`, and have all five required
+jobs green: `m2b-fixture-contract`, `Classify baseline v2 CI route`, `Lint
+scripts + compose`, `Migration test suite` and `Accounting release contract`.
+The first exact-head candidate at
+`40ac89b19386fbb87edb6284c9d3f33f3a0c4374` remains retained as a real
+repository assertion failure; its migration selector required the explicit
+confirmation marker in `scripts/restore.sh`. That RED was reproduced locally
+and corrected with a comment-only compatibility marker while retaining the
+non-interactive `NT_V4_RESTORE_APPROVAL` gate; the exact script hash was
+repinned in the fleet lock. Lagrange's independent read-only correction review
+approved the exact two-file snapshot; the second staged-snapshot review did not
+return and is not treated as approval, while the coordinator's final audit
+found no blocker. `G-CONTRACT` now includes PF6.4 static evidence only and
+authorizes no runtime effect. Runtime-only guarantees remain explicitly
+deferred to separately approved qualification; PF6.5+ and all runtime,
+database/DDL, credential, venue, Docker, release, deployment, strategy
+qualification and cutover work remain separately unauthorized.
