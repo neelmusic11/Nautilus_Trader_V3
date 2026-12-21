@@ -207,7 +207,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: 69df10ba38be185468e5504d3343516ee74ff4de2903f9605472d0773889f084
+  candidate_plan_sha256: e1fe435dd207e6d9f7d0de394881ed6396e795fdaa75dc2954d0bdf61c8f2199
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -271,17 +271,17 @@ sources:
       - path: .github/workflow-dependencies.json
         sha256: 0ae1c7089a54b538204fc83f55e654905461ddde4374d35658839e8aa22c61a2
       - path: .github/workflows/ci.yml
-        sha256: 68edc76273a14ab70d6044d58f292244a09d77a60dccc3251fb248c0415e1a02
+        sha256: 7c6ac9b91b6fce1de0cc1467232a3ffbf62d6e3403139011c0a9f8e15d5e4664
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: 4d8bfe27b328d0f004e04c2c0e7d4bfbf43b5c94f1bf0ca7e03a2190b8fad6e1
+        sha256: 6bf7b104587c3fcbe839138cf58d1b40bdbdd55e973e85a5546139cf9f7be2ad
       - path: CHANGELOG.md
         sha256: 1a879e4ab636b3c15112399356bde8b89a388c85207411bcaba0861e151fe247
       - path: README.md
-        sha256: 415bd74a5b9d0cb8c79261dfd24b18ffe786aa90bf4a1a5d22c3b418b47be0e7
+        sha256: f786d28e0af9b0752529343c61f08011aa1c3b7c12e8f2ac9988a7e37d5e6cc1
       - path: SESSION_MEMORY.md
-        sha256: 30833f6aa5e7680adaeb2a9907d15657cbf866a812015ad5b2be4740e98dda08
+        sha256: 3e61287db6c7138d9949869b1828cedd871c1aff7355cc6ddf1e4f6d8be3ae29
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -299,7 +299,7 @@ sources:
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
         sha256: b1396c615607487d0ddc9ca2c9c589cabbff34652b9d5e50910f07c5153d8f52
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: 69df10ba38be185468e5504d3343516ee74ff4de2903f9605472d0773889f084
+        sha256: e1fe435dd207e6d9f7d0de394881ed6396e795fdaa75dc2954d0bdf61c8f2199
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -338,6 +338,8 @@ sources:
         sha256: 98efa186364edb2574cdf6702effa2501e438a5c0bd4deafead1551203fe5f64
       - path: docs/superpowers/specs/2026-12-17-v4-pf6-reconciliation-contract.md
         sha256: e8732ababf9b2e6acabccb242f9df954b15e4de9f18381e48f0ec7f4c423c749
+      - path: docs/superpowers/specs/2026-12-21-v4-pf6-recovery-adversarial-contract.md
+        sha256: c3c688ca31c37743a5de1edd2ded0f6dea8836edca9e31fdad733be3677771ae
       - path: docs/superpowers/specs/2026-12-21-v4-pf6-recovery-contract.md
         sha256: 7ce9341a3886fb7d1f0f4657674bccda89e823d65ce485b6082bfc31b53aac71
       - path: docs/superpowers/startup/v4-m2b/INITIAL_EXECUTION_CHECKLIST.md
@@ -431,7 +433,7 @@ sources:
       - path: nui/manager/order_reconciler.py
         sha256: b0726e36c2dc6e072214db4f11bba7e2bd85c571fc16f34ee8b6127311422563
       - path: nui/manager/recovery_ops.py
-        sha256: 5d2c478c39d93237da58e85ad65c49b5b91bddd7458a5be55223d2f19dbed832
+        sha256: 6615a269795bb5a8f20d937376eae653baf4146864cf1e3f086b8828bef8acdb
       - path: nui/manager/routers/reports.py
         sha256: b36784de9663f35ad27e194f93116b86f59b053e7620038d681cd3922a8abe4d
       - path: nui/manager/static/v3/components/v3_app.jsx
@@ -502,6 +504,8 @@ sources:
         sha256: a81e590077f226736fb0f61e9e323d9676d1c6c18e8fe80a03fdb77a0bed9710
       - path: tests/v4/fixtures/reconciliation_cases.json
         sha256: 716056f6ac048f214fba132638025f3c2d860457256c3d94d159ff4e914bd830
+      - path: tests/v4/fixtures/recovery_adversarial_cases.json
+        sha256: a8922a7ad86718e32a9c19e5b9ff7143f0e03d2a92000cd297d96e349e8fce55
       - path: tests/v4/fixtures/recovery_cases.json
         sha256: d10dca2e719c8c1a3786be8cf3f915e3b96eccabc40850723737bd36081c23f2
       - path: tests/v4/fixtures/risk_admission_cases.json
@@ -640,6 +644,8 @@ sources:
         sha256: 9f49198acffb1a30dee0abcea3fdb13c948ad2818ca8c84e3a52b18668e61739
       - path: tests/v4/test_pf6_recovery.py
         sha256: 59b77d71211afd750bfb039bd6d2bf9e1e1c270060003a281b5608b119f2ad8f
+      - path: tests/v4/test_pf6_recovery_adversarial.py
+        sha256: 1ceee5d054b5506ddb0267a96b3e6f18f1cdb14fecf88987ca601877b7615f3b
       - path: tests/v4/test_plan_traceability.py
         sha256: 80e1ef4e150f22a1526be5048a979c4ec3ed55ffc2455a2df16f9c6c325b99c6
       - path: tests/v4/test_rbac_contract.py

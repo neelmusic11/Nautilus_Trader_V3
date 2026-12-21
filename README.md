@@ -43,6 +43,8 @@ production, credential, exchange, release, or deployment action.
   — static native reconciliation completeness, generation, pagination and identity evidence only; observe-only with no venue, database or runtime effect.
 - [NT V4 PF6.2 recovery contract](docs/superpowers/specs/2026-12-21-v4-pf6-recovery-contract.md)
   — static durable recovery/settlement episode, fencing, retry and typed-outcome evidence only; no persistence, dispatch or venue effect.
+- [NT V4 PF6.3 adversarial recovery replay contract](docs/superpowers/specs/2026-12-21-v4-pf6-recovery-adversarial-contract.md)
+  — static disposable replay evidence for ambiguity, duplicate delivery, partial fills, protection, ownership and readiness; no database, dispatch or venue effect.
 - [AGENT_MEMORY.md](AGENT_MEMORY.md) and [SESSION_MEMORY.md](SESSION_MEMORY.md) —
   durable constraints and current evidence-backed implementation state.
 

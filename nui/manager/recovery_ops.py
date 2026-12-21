@@ -561,6 +561,502 @@ def evaluate_recovery_episode(episode: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
+    """Evaluate an adversarial recovery replay without I/O or mutation.
+
+    PF6.3 uses this pure seam as a disposable in-memory simulator contract. It
+    consumes event evidence, suppresses duplicate or conflicting re-dispatch,
+    and fails closed on ambiguity. It never talks to a database, supervisor,
+    Docker, credential store, exchange, or Nautilus runtime.
+    """
+    expected_schema = "nt-v4-pf6-recovery-replay/v1"
+    allowed_event_types = {
+        "COMMAND_INTENT",
+        "INTENT_PERSISTED",
+        "DISPATCH_ATTEMPT",
+        "VENUE_ACK",
+        "DISCONNECT",
+        "TIMEOUT",
+        "DB_FAILURE",
+        "DB_RECOVERED",
+        "PROCESS_RESTART",
+        "OWNER_OBSERVED",
+        "RECONCILIATION",
+        "FILL",
+        "CANCEL_REQUEST",
+        "CANCEL_ACK",
+        "PROTECTION_OBSERVED",
+        "OPERATOR_RESUME",
+    }
+    identity_fields = (
+        "account_uid",
+        "account_mode",
+        "strategy_id",
+        "config_identity",
+        "source_identity",
+        "accounting_epoch",
+        "owner_id",
+    )
+
+    def valid_text(value: Any) -> bool:
+        return isinstance(value, str) and bool(value) and value == value.strip()
+
+    def result_template() -> dict[str, Any]:
+        return {
+            "outcome": "DENIED",
+            "reasons": [],
+            "converged": False,
+            "redispatch_allowed": False,
+            "auto_cancel_allowed": False,
+            "auto_resume": False,
+            "readiness": "STOPPED",
+            "protective_orders_retained": False,
+            "protection_required": False,
+            "unknown_owner": False,
+            "uncertain": True,
+            "duplicate_events_suppressed": 0,
+            "out_of_order": False,
+            "observed_dispatch_attempts": 0,
+            "duplicate_dispatch_suppressed": False,
+            "opposite_order_suppressed": False,
+            "venue_mutation": False,
+            "runtime_effect": False,
+        }
+
+    result = result_template()
+    reasons: list[str] = []
+
+    def add_reason(reason: str) -> None:
+        if reason not in reasons:
+            reasons.append(reason)
+
+    if not isinstance(replay, dict):
+        result["reasons"] = ["replay_not_object"]
+        return result
+    if replay.get("schema_version") != expected_schema:
+        add_reason("schema_version_mismatch")
+    for field_name in identity_fields:
+        if not valid_text(replay.get(field_name)):
+            add_reason(f"missing_{field_name}")
+    if replay.get("desired_state") not in {
+        "RUNNING",
+        "PAUSED",
+        "REDUCING",
+        "KILLED",
+        "STOPPED",
+    }:
+        add_reason("invalid_desired_state")
+
+    raw_events = replay.get("events")
+    if not isinstance(raw_events, list) or not raw_events:
+        add_reason("events_missing")
+        result["reasons"] = reasons
+        return result
+
+    unique_events: dict[str, dict[str, Any]] = {}
+    input_sequences: list[int] = []
+    for event in raw_events:
+        if not isinstance(event, dict):
+            add_reason("event_not_object")
+            continue
+        event_id = event.get("event_id")
+        sequence = event.get("sequence")
+        event_type = event.get("type")
+        if not valid_text(event_id):
+            add_reason("event_identity_invalid")
+            continue
+        if (
+            not isinstance(sequence, int)
+            or isinstance(sequence, bool)
+            or sequence < 1
+        ):
+            add_reason("event_sequence_invalid")
+            continue
+        if event_type not in allowed_event_types:
+            add_reason("event_type_invalid")
+            continue
+        if event_id in unique_events:
+            previous = json.dumps(
+                unique_events[event_id], sort_keys=True, separators=(",", ":")
+            )
+            current = json.dumps(event, sort_keys=True, separators=(",", ":"))
+            if previous == current:
+                result["duplicate_events_suppressed"] += 1
+            else:
+                if (
+                    unique_events[event_id].get("type") == "COMMAND_INTENT"
+                    and event.get("type") == "COMMAND_INTENT"
+                ):
+                    result["opposite_order_suppressed"] = True
+                add_reason("conflicting_duplicate_event")
+            continue
+        unique_events[event_id] = event
+        input_sequences.append(sequence)
+
+    if not unique_events:
+        add_reason("events_invalid")
+        result["reasons"] = reasons
+        return result
+
+    ordered_events = sorted(
+        unique_events.values(), key=lambda event: (event["sequence"], event["event_id"])
+    )
+    ordered_sequences = [event["sequence"] for event in ordered_events]
+    if input_sequences != ordered_sequences or len(set(ordered_sequences)) != len(
+        ordered_sequences
+    ):
+        result["out_of_order"] = True
+        add_reason("events_out_of_order")
+    if ordered_sequences != list(range(ordered_sequences[0], ordered_sequences[-1] + 1)):
+        add_reason("event_sequence_gap")
+
+    operation_id: str | None = None
+    command_fingerprint: tuple[Any, ...] | None = None
+    intent_persisted = False
+    dispatch_observed = False
+    acknowledgement_observed = False
+    database_failed = False
+    database_recovered = False
+    restarted = False
+    explicit_resume = False
+    unknown_owner = False
+    reconciled = False
+    reconciliation_resolved = False
+    reconciliation_seen = False
+    reconciliation_stale = False
+    command_state: str | None = None
+    protection_required = False
+    protection_retained = False
+    protection_missing = False
+    fill_seen = False
+    cancel_seen = False
+    cancel_fill_race = False
+    ambiguous_command = False
+
+    operation_event_types = {
+        "COMMAND_INTENT",
+        "INTENT_PERSISTED",
+        "DISPATCH_ATTEMPT",
+        "VENUE_ACK",
+        "DISCONNECT",
+        "TIMEOUT",
+        "PROCESS_RESTART",
+        "FILL",
+        "CANCEL_REQUEST",
+        "CANCEL_ACK",
+        "PROTECTION_OBSERVED",
+        "OPERATOR_RESUME",
+        "OWNER_OBSERVED",
+        "RECONCILIATION",
+    }
+
+    for event in ordered_events:
+        event_type = event["type"]
+        event_operation_id = event.get("operation_id")
+        if event_type in {
+            "COMMAND_INTENT",
+            "INTENT_PERSISTED",
+            "DISPATCH_ATTEMPT",
+            "VENUE_ACK",
+            "DISCONNECT",
+            "TIMEOUT",
+            "DB_FAILURE",
+            "PROCESS_RESTART",
+            "OWNER_OBSERVED",
+            "FILL",
+            "CANCEL_REQUEST",
+            "CANCEL_ACK",
+            "PROTECTION_OBSERVED",
+        }:
+            if reconciliation_seen:
+                reconciliation_stale = True
+            reconciliation_resolved = False
+        if event_type in operation_event_types:
+            if not valid_text(event_operation_id):
+                add_reason("event_operation_identity_invalid")
+                continue
+            if operation_id is None:
+                operation_id = event_operation_id
+            elif operation_id != event_operation_id:
+                add_reason("event_operation_binding_mismatch")
+                ambiguous_command = True
+
+        if event_type == "COMMAND_INTENT":
+            fingerprint = (
+                event.get("command"),
+                event.get("side"),
+                event.get("quantity"),
+            )
+            if not all(valid_text(value) for value in fingerprint):
+                add_reason("command_intent_invalid")
+                continue
+            if command_fingerprint is None:
+                command_fingerprint = fingerprint
+            elif command_fingerprint != fingerprint:
+                ambiguous_command = True
+                result["opposite_order_suppressed"] = True
+                add_reason("conflicting_command_intent")
+            continue
+
+        if event_type == "INTENT_PERSISTED":
+            if database_failed:
+                add_reason("persistence_during_database_failure")
+                ambiguous_command = True
+            else:
+                intent_persisted = True
+            continue
+
+        if event_type == "DISPATCH_ATTEMPT":
+            if dispatch_observed:
+                result["duplicate_dispatch_suppressed"] = True
+            dispatch_observed = True
+            result["observed_dispatch_attempts"] += 1
+            if not intent_persisted:
+                add_reason("dispatch_before_persistence")
+                ambiguous_command = True
+            if database_failed:
+                add_reason("dispatch_during_database_failure")
+                ambiguous_command = True
+            continue
+
+        if event_type == "VENUE_ACK":
+            if not dispatch_observed:
+                add_reason("ack_without_dispatch")
+                ambiguous_command = True
+            elif acknowledgement_observed:
+                add_reason("duplicate_acknowledgement_suppressed")
+            acknowledgement_observed = True
+            continue
+
+        if event_type in {"DISCONNECT", "TIMEOUT"}:
+            if dispatch_observed and not acknowledgement_observed:
+                ambiguous_command = True
+                add_reason("dispatch_result_unknown")
+            continue
+
+        if event_type == "DB_FAILURE":
+            database_failed = True
+            database_recovered = False
+            ambiguous_command = True
+            add_reason("database_unavailable")
+            continue
+
+        if event_type == "DB_RECOVERED":
+            database_recovered = True
+            continue
+
+        if event_type == "PROCESS_RESTART":
+            restarted = True
+            if dispatch_observed and not acknowledgement_observed:
+                ambiguous_command = True
+                add_reason("restart_with_uncertain_command")
+            if not intent_persisted and dispatch_observed:
+                add_reason("restart_persistence_gap")
+            continue
+
+        if event_type == "OWNER_OBSERVED":
+            owner_state = event.get("owner_state")
+            if owner_state == "UNKNOWN" or event.get("owner_id") != replay.get("owner_id"):
+                unknown_owner = True
+                add_reason("unknown_owner")
+            continue
+
+        if event_type == "RECONCILIATION":
+            reconciliation_seen = True
+            reconciliation_stale = False
+            complete_value = event.get("complete")
+            complete = complete_value is True
+            owner_state = event.get("owner_state")
+            command_state = event.get("command_state")
+            protection_state = event.get("protection_state")
+            if (
+                not isinstance(complete_value, bool)
+                or owner_state not in {"KNOWN", "UNKNOWN"}
+                or command_state not in {"NONE", "OPEN", "FILLED", "CANCELED", "UNKNOWN"}
+                or protection_state
+                not in {"RETAINED", "ABSENT", "NOT_REQUIRED", "UNKNOWN"}
+            ):
+                add_reason("reconciliation_state_invalid")
+            if owner_state != "KNOWN":
+                unknown_owner = True
+                add_reason("unknown_owner")
+            if command_state == "UNKNOWN":
+                ambiguous_command = True
+                add_reason("command_state_unknown")
+            if protection_state == "RETAINED":
+                protection_retained = True
+            elif protection_state == "ABSENT":
+                protection_missing = True
+            reconciled = complete and owner_state == "KNOWN"
+            reconciliation_resolved = reconciled and command_state != "UNKNOWN"
+            if event.get("uncertain_commands") is True:
+                ambiguous_command = True
+                add_reason("uncertain_commands_present")
+            continue
+
+        if event_type == "FILL":
+            fill_seen = True
+            fill_state = event.get("fill_state")
+            if fill_state not in {"PARTIAL", "FULL"}:
+                add_reason("fill_state_invalid")
+                ambiguous_command = True
+            if fill_state == "PARTIAL":
+                protection_required = True
+            if cancel_seen:
+                cancel_fill_race = True
+                add_reason("cancel_fill_race")
+            continue
+
+        if event_type == "CANCEL_REQUEST":
+            cancel_seen = True
+            if unknown_owner:
+                add_reason("unknown_owner_cancel_suppressed")
+            if fill_seen:
+                cancel_fill_race = True
+                add_reason("cancel_fill_race")
+            continue
+
+        if event_type == "CANCEL_ACK":
+            if fill_seen:
+                cancel_fill_race = True
+                add_reason("cancel_fill_race")
+            continue
+
+        if event_type == "PROTECTION_OBSERVED":
+            protection_required = event.get("required") is True or protection_required
+            protection_state = event.get("protection_state")
+            if protection_state == "RETAINED":
+                protection_retained = True
+            elif protection_state == "ABSENT":
+                protection_missing = True
+            continue
+
+        if event_type == "OPERATOR_RESUME":
+            explicit_resume = event.get("approved") is True
+
+    if protection_required and not protection_retained:
+        protection_missing = True
+        add_reason("protection_not_retained")
+    if unknown_owner:
+        result["unknown_owner"] = True
+        result["auto_cancel_allowed"] = False
+    if restarted and not intent_persisted and dispatch_observed:
+        ambiguous_command = True
+    if database_failed and not database_recovered:
+        ambiguous_command = True
+    if reconciliation_resolved and not result["out_of_order"] and not unknown_owner:
+        ambiguous_command = False
+        reasons = [
+            reason
+            for reason in reasons
+            if reason
+            not in {
+                "dispatch_result_unknown",
+                "restart_with_uncertain_command",
+                "command_state_unknown",
+            }
+        ]
+        if database_recovered:
+            reasons = [
+                reason for reason in reasons if reason != "database_unavailable"
+            ]
+    if protection_missing or cancel_fill_race or result["out_of_order"]:
+        ambiguous_command = True
+
+    if reconciliation_stale:
+        reconciled = False
+        add_reason("reconciliation_incomplete")
+    elif not reconciled:
+        add_reason("reconciliation_incomplete")
+
+    result["protective_orders_retained"] = protection_retained
+    result["protection_required"] = protection_required
+    result["uncertain"] = bool(
+        reasons
+        and any(
+            reason
+            in {
+                "conflicting_duplicate_event",
+                "event_operation_binding_mismatch",
+                "dispatch_before_persistence",
+                "dispatch_during_database_failure",
+                "dispatch_result_unknown",
+                "restart_with_uncertain_command",
+                "restart_persistence_gap",
+                "command_state_unknown",
+                "uncertain_commands_present",
+                "database_unavailable",
+                "persistence_during_database_failure",
+                "protection_not_retained",
+                "cancel_fill_race",
+                "events_out_of_order",
+                "event_sequence_gap",
+                "conflicting_command_intent",
+                "reconciliation_incomplete",
+            }
+            for reason in reasons
+        )
+    ) or ambiguous_command or unknown_owner or protection_missing or cancel_fill_race
+    result["reasons"] = reasons
+
+    structural_reasons = {
+        "schema_version_mismatch",
+        "missing_account_uid",
+        "missing_account_mode",
+        "missing_strategy_id",
+        "missing_config_identity",
+        "missing_source_identity",
+        "missing_accounting_epoch",
+        "missing_owner_id",
+        "invalid_desired_state",
+        "events_missing",
+        "events_invalid",
+        "event_not_object",
+        "event_identity_invalid",
+        "event_sequence_invalid",
+        "event_type_invalid",
+        "event_operation_identity_invalid",
+        "command_intent_invalid",
+        "fill_state_invalid",
+        "reconciliation_state_invalid",
+    }
+    if structural_reasons.intersection(reasons):
+        result["outcome"] = "DENIED"
+        result["uncertain"] = True
+        return result
+
+    result["converged"] = bool(
+        reconciled
+        and not result["uncertain"]
+        and not unknown_owner
+        and not protection_missing
+        and not cancel_fill_race
+        and not result["out_of_order"]
+    )
+    if result["converged"]:
+        result["outcome"] = "CONVERGED_STOPPED"
+    elif unknown_owner:
+        result["outcome"] = "STOPPED_UNKNOWN_OWNER"
+    elif protection_missing:
+        result["outcome"] = "STOPPED_UNPROTECTED"
+    elif result["out_of_order"] or cancel_fill_race:
+        result["outcome"] = "STOPPED_RECONCILE_REQUIRED"
+    elif database_failed and not database_recovered:
+        result["outcome"] = "STOPPED_DATABASE_UNAVAILABLE"
+    elif not reconciled:
+        result["outcome"] = "STOPPED_RECONCILE_REQUIRED"
+    elif result["uncertain"]:
+        result["outcome"] = "STOPPED_UNCERTAIN"
+
+    if result["converged"] and explicit_resume and replay.get("desired_state") == "RUNNING":
+        result["readiness"] = "READY"
+    result["auto_resume"] = False
+    result["redispatch_allowed"] = False
+    result["auto_cancel_allowed"] = False
+    result["outcome"] = result["outcome"]
+    return result
+
+
 def _redis_db0():
     from nui.manager import manager as _mgr
 
