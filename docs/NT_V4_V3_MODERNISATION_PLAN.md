@@ -1,7 +1,7 @@
 # NT V4 — V3 Modernisation and Controlled Migration
 
 **PF6.1 exact-head acceptance:** implementation `2eec43f6ff12648f02e017cc38bffa0bbc572bfc` and coordinator closeout `895505f525d6b99ee5b65ff29702393cf0d1970c` are accepted by exact-head push runs `50659100213`/`50665173781` and pull-request runs `50659104120`/`50665180051`, respectively; all four runs are terminal-success across all five required jobs. PF6.1 remains bounded static/non-live.
-**PF6.2 exact-head acceptance:** bounded static/non-live correction commit `ca32af998afc640403c7c285e032efce897060a6` is accepted by exact-head push run `50714031800` and pull-request run `50714037440`; both are terminal-success across all five required jobs. The prior `bc2651d0f3576a51555c292bb502f632855e75fa` dependency-light `fastapi` collection failure remains retained as a real portability receipt. PF6.2 remains bounded static/non-live and has no runtime effect.
+**PF6.2 exact-head acceptance:** bounded static/non-live correction commit `ca32af998afc640403c7c285e032efce897060a6` is accepted by exact-head push run `50714031800` and pull-request run `50714037440`; both are terminal-success across all five required jobs. Documentation/lock-only coordinator receipt `15154c4ea19dd6df092b9197c0279248c4aa1ce8` is accepted by exact-head push run `50721950590` and pull-request run `50721954836`; both are terminal-success across all five required jobs. The prior `bc2651d0f3576a51555c292bb502f632855e75fa` dependency-light `fastapi` collection failure remains retained as a real portability receipt. PF6.2 remains bounded static/non-live and has no runtime effect.
 
 **Status:** consolidated platform-first development plan; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1, PF5.2, PF5.3, PF6.1 and PF6.2 are implemented-verified for bounded static/non-live evidence; `G-CONTRACT` is satisfied through PF6.2 static evidence only and authorizes no effects; no schema adoption or production runtime is implemented; M2B.1 remains an unmerged, non-release candidate; PF3.4+, PF5.4+, PF6.3+, strategy compatibility, release, deployment and cutover remain incomplete or separately unauthorized.
 **Audit dates:** original evidence audit 2026-12-02; integrated read-only re-audit and plan reconciliation 2026-12-08; PF1.1 closeout, PF1.2 scope amendment/implementation, PF1.3 scope discovery/amendment/static implementation, PF2.1/PF2.2 offline implementation, PF3.1 discovery/implementation and PF3.2 correction 2026-12-10–2026-12-11; PF4.1/PF4.2 and PF5.1 bounded static implementation/closeout 2026-12-15–2026-12-16; PF5.2 approval and bounded implementation 2026-12-16; PF5.3 approval and bounded implementation 2026-12-17; PF6.1 approval, implementation and exact-head acceptance 2026-12-20; PF6.2 approval, implementation and exact-head acceptance 2026-12-21 (Asia/Dubai)
@@ -2015,6 +2015,11 @@ regression `272 passed`, documentation/governance `53 passed`, and source-lock
 post-correction review timed out and is not treated as approval; the
 coordinator’s final audit found no blocker. PF6.3 and any effect-bearing
 recovery work remain separately unauthorized.
+
+Documentation/lock-only coordinator receipt `15154c4ea19dd6df092b9197c0279248c4aa1ce8`
+is accepted by exact-head push run `50721950590` and pull-request run
+`50721954836`, both terminal-success across all five required jobs. No
+implementation bytes changed in that receipt.
 
 PF6.2 historical implementation evidence: two independent adversarial review
 rounds found concrete fail-open gaps; each was converted to RED coverage and
