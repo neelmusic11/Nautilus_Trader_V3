@@ -1,0 +1,117 @@
+# V4-PF6.4 Restore and Disaster-Recovery Contract
+
+Status: implemented-candidate for bounded static/non-live evidence only. This
+contract does not authorize a database restore, DDL, Docker/Compose operation,
+credential use, venue access, deployment, release, production mutation or
+cutover.
+
+The controlled wrapper is `scripts/restore.sh`. It is an evidence-gated
+operator path: every writer is fenced before a restore, the source backup is
+verified, the database target is isolated from the active database, and the
+wrapper remains stopped after the isolated copy. Projection rebuild,
+uncertain-command classification and complete post-backup venue-delta
+ingestion/tie-out are required receipts; they are never inferred from a loaded
+database. A failed or incomplete gate denies entry admission and reports
+`STOPPED` when flat or `REDUCING` when open, protected or uncertain.
+
+<!-- NT_V4_PF64_RESTORE_CONTRACT_V1_BEGIN -->
+```json
+{
+  "schema_version": "nt-v4-pf6-restore-contract/v1",
+  "task": "V4-PF6.4",
+  "verification_scope": "static_non_live",
+  "runtime_effect": false,
+  "venue_mutation": false,
+  "database_execution": false,
+  "requirements": ["REC-01", "DB-01", "ACCT-01", "FND-019"],
+  "case_ids": [
+    "restore.checksum_schema_verification",
+    "restore.detect_uncertain_commands",
+    "restore.failure_stays_stopped_or_reducing",
+    "restore.isolated_copy",
+    "restore.post_backup_venue_delta_tieout",
+    "restore.preserve_paused_killed",
+    "restore.rebuild_projections",
+    "restore.stop_every_writer"
+  ],
+  "writers": [
+    "accounting-coordinator",
+    "backup-scheduler",
+    "ingestion",
+    "manager",
+    "recovery-worker",
+    "spot-accounting-coordinator",
+    "strategy",
+    "supervisor"
+  ],
+  "venue_delta_components": [
+    "assets",
+    "cashflows",
+    "fees",
+    "fills",
+    "funding",
+    "orders",
+    "wallets"
+  ],
+  "required_bindings": [
+    "binding_integrity",
+    "restore_attempt_id",
+    "active_database",
+    "target_database",
+    "source_identity",
+    "accounting_epoch",
+    "v3_processes",
+    "restart_policy_fenced",
+    "credential_revocation",
+    "backup_file_sha256",
+    "writer_inventory_sha256",
+    "schema_manifest_sha256",
+    "lifecycle_state_sha256",
+    "uncertain_commands_sha256",
+    "projection_receipt_sha256",
+    "venue_delta_receipt_sha256",
+    "receipt_sha256",
+    "backup_manifest_sha256",
+    "backup_snapshot_sha256"
+  ],
+  "controls": {
+    "stop_every_writer": true,
+    "isolated_restore": true,
+    "checksum_and_schema_verification": true,
+    "projection_rebuild_receipt": true,
+    "uncertain_command_detection": true,
+    "post_backup_venue_delta_ingestion": true,
+    "post_backup_venue_delta_tieout": true,
+    "preserve_states": ["PAUSED", "KILLED"],
+    "failure_states": ["STOPPED", "REDUCING"],
+    "entry_admission_on_failure": "DENY",
+    "writer_inventory": "required_and_exact",
+    "receipt_binding": "sha256_bound_to_attempt_target_and_backup",
+    "required_receipts": [
+      "backup_checksum",
+      "schema_revision",
+      "migration_compatibility",
+      "projection_rebuild_receipt",
+      "uncertain_command_classification",
+      "complete_venue_delta",
+      "venue_delta_tieout",
+      "durable_lifecycle_state",
+      "restore_receipt",
+      "writer_inventory",
+      "receipt_binding"
+    ],
+    "automatic_service_start": false,
+    "active_database_overwrite": false
+  }
+}
+```
+<!-- NT_V4_PF64_RESTORE_CONTRACT_V1_END -->
+
+## Acceptance and rollback
+
+Acceptance is limited to the static fixture/test, shell syntax, documentation
+traceability, fleet-lock hashes and exact-head CI. A future runtime qualification
+must additionally prove RPO/RTO, restore-copy schema/catalog equivalence, native
+cache equivalence, complete venue delta coverage and financial tie-out before
+any entry admission. The rollback is to the previous committed wrapper and
+fixture/spec bytes; no runtime state is created by this task.

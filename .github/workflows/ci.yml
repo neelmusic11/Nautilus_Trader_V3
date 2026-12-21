@@ -801,6 +801,7 @@ jobs:
           reconciliation_test="tests/v4/test_pf6_reconciliation.py"
           recovery_test="tests/v4/test_pf6_recovery.py"
           recovery_adversarial_test="tests/v4/test_pf6_recovery_adversarial.py"
+          restore_test="tests/v4/test_pf6_restore.py"
           governance_contracts=(
             tests/v4/test_github_governance.py
             tests/v4/test_source_lock.py
@@ -867,6 +868,9 @@ jobs:
           fi
           if [[ -f "$recovery_adversarial_test" ]]; then
             governance_contracts+=("$recovery_adversarial_test")
+          fi
+          if [[ -f "$restore_test" ]]; then
+            governance_contracts+=("$restore_test")
           fi
           PYTHONDONTWRITEBYTECODE=1 python -m pytest -q \
             "${governance_contracts[@]}"
