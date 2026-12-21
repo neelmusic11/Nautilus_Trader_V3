@@ -8,8 +8,25 @@ import inspect
 import json
 from pathlib import Path
 import re
+import sys
+import types
 
 import pytest
+
+
+try:
+    __import__("fastapi")
+except ModuleNotFoundError:
+    fastapi_stub = types.ModuleType("fastapi")
+
+    class HTTPException(Exception):
+        def __init__(self, status_code=None, detail=None):
+            self.status_code = status_code
+            self.detail = detail
+            super().__init__(detail)
+
+    fastapi_stub.HTTPException = HTTPException
+    sys.modules["fastapi"] = fastapi_stub
 
 from nui.manager import recovery_ops
 

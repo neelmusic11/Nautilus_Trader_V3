@@ -1,5 +1,11 @@
 # SESSION_MEMORY
 
+## PF6.2 exact-SHA portability correction — 2026-12-21T06:19:54+04:00
+
+- Candidate commit `bc2651d0f3576a51555c292bb502f632855e75fa` was pushed to `codex/nt-v4-m2b1-validation`. Exact-SHA push run `50712834664` and PR run `50712840264` exposed the same repository portability defect in `Migration test suite`: collection of `tests/v4/test_pf6_recovery.py` failed with `ModuleNotFoundError: No module named 'fastapi'` in the dependency-light governance environment. The existing static migration assertions passed before that collection error; this is not an external runner-image incident.
+- TDD correction RED was reproduced locally with an import hook blocking `fastapi` (`RED reproduced: No module named 'fastapi'`). The approved PF6.2 test path now supplies a minimal test-local `fastapi.HTTPException` fallback only when the optional package is unavailable; runtime `nui/manager/recovery_ops.py`, workflow semantics and production dependencies are unchanged. Forced-blocker focused GREEN is `24 passed in 0.07s`; normal focused GREEN is `24 passed in 0.27s`; Ruff, formatting, compilation and `git diff --check` pass.
+- Current status is `implemented-candidate` with one dirty approved test path plus coordinator records/lock pending correction repin. The first candidate CI failure is retained transparently; no CI change was made to hide it. No reviewer approval, PF6.2 acceptance, runtime, database, credential, exchange, Docker, deployment, release or cutover action exists.
+
 ## PF6.2 final static verification before freeze — 2026-12-21T06:08:44+04:00
 
 - Moving snapshot remains `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`, branch `codex/nt-v4-m2b1-validation`, full HEAD `77f9ae25830dcf52ea1f49faa10db2e2211e52b5`; remote branch remains unchanged. The approved PF6.2 paths are the only tracked paths in scope; no ignored artifact was removed.
