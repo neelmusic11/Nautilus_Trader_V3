@@ -40,6 +40,14 @@
   and pull-request run `50972497819`
   (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50972497819`)
   are terminal `success` at the full SHA with all five required jobs green.
+- Coordinator documentation/lock-only receipt commit
+  `f0598b9c763e85d28904bb4f22af284e1d52931a` is pushed and accepted at the
+  same full SHA. Push run `50983861981` attempt 1 is retained as a
+  non-deterministic Playwright receipt (`62 passed, 1 failed` at
+  `tests/ui/identity_repair_db_manager.spec.js:140`, missing `Fresh proof
+  queued`); the independent pull-request run `50983867885` passed the same
+  SHA, and authorized push rerun attempt 2 completed `success` with all five
+  required jobs green. No source or CI change was made to hide the failure.
 - A delegated read-only plan review was attempted but unavailable because
   agent-thread capacity was exhausted; no delegated approval is claimed. The
   coordinator performed the independent adversarial/code/spec audit on the

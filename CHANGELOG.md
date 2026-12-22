@@ -34,6 +34,15 @@ documentation/lock-only and does not authorize PF8, runtime, database/DDL,
 credentials, venue, Docker, release, deployment, strategy qualification,
 production or cutover work.
 
+Coordinator documentation/lock-only receipt commit
+`f0598b9c763e85d28904bb4f22af284e1d52931a` is also accepted at its full SHA.
+Push run `50983861981` attempt 1 is retained as a non-deterministic Playwright
+failure (`62 passed, 1 failed` at
+`tests/ui/identity_repair_db_manager.spec.js:140`, missing `Fresh proof
+queued`); the independent same-SHA pull-request run `50983867885` passed, and
+the authorized push rerun attempt 2 completed `success` across all five
+required jobs. No source or CI change was made to hide the original receipt.
+
 ## [Unreleased] — NT V4 PF7.1 API and receipt contract (2026-12-22)
 
 **Status:** implemented-verified at

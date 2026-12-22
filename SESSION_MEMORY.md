@@ -5,15 +5,17 @@
 - Outcome: the bounded static/non-live `V4-PF7.2` and `V4-PF7.3` security,
   RBAC-evidence, health/readiness and alert-receipt contract is
   `implemented-verified` at implementation commit
-  `647e727656907a6da83448271a6c339c08b9fbd2`. The pure stdlib-only seam
+  `647e727656907a6da83448271a6c339c08b9fbd2`; coordinator receipt commit
+  `f0598b9c763e85d28904bb4f22af284e1d52931a` is also exact-SHA accepted. The
+  pure stdlib-only seam
   consumes already-observed evidence and has no route, authentication,
   persistence, database, credential, process, venue, Docker, release,
   deployment, production or cutover effect.
 - Worktree is
   `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`,
   branch `codex/nt-v4-m2b1-validation`, local and remote HEAD are both
-  `647e727656907a6da83448271a6c339c08b9fbd2`, relation `0/0`, and tracked
-  bytes were clean before this coordinator-only closeout edit. `origin/main`
+  `f0598b9c763e85d28904bb4f22af284e1d52931a`, relation `0/0`, and tracked
+  bytes are clean after the coordinator receipt push. `origin/main`
   remains `31176d2b5eba2296f90227227a68d0dce847a92f`; `origin/maintenance/v3`
   remains `e16afce4d9010f7a17404e0555cfd38a9bf7d486`. The shared ignored
   inventory is 1211 entries and was not cleaned or deleted.
@@ -25,6 +27,14 @@
   all five required jobs green: `Classify baseline v2 CI route`,
   `m2b-fixture-contract`, `Lint scripts + compose`, `Migration test suite` and
   `Accounting release contract`.
+- Coordinator receipt push run `50983861981` attempt 1 is retained as a
+  terminal failure only in the Playwright accounting lane: `62 passed, 1
+  failed` because `Fresh proof queued` was not visible at
+  `tests/ui/identity_repair_db_manager.spec.js:140`. The same-SHA pull-request
+  run `50983867885` is terminal `success` across all five required jobs, and
+  the authorized push rerun of `50983861981` attempt 2 is terminal `success`
+  across all five required jobs. No repository assertion was changed and no
+  CI workaround was introduced.
 - Local evidence before this record update: focused PF7.2/PF7.3 `32 passed`,
   adjacent PF7.1 `25 passed`, final documentation/traceability/source-lock
   gate `222 passed`, full `tests/v4` `1639 passed in 272.20s`, Ruff check and
@@ -42,8 +52,10 @@
   and `config/v4/fleet.lock.yaml`; implementation, fixture, focused test,
   README and CI-selector bytes are frozen and unchanged after exact-SHA CI.
   The fleet lock is repinned to these record edits, and the final
-  governance/source-lock/doc gates have passed; this documentation/lock-only
-  receipt still requires its scoped commit, push and exact-SHA CI acceptance.
+  governance/source-lock/doc gates have passed. The documentation/lock-only
+  receipt commit is `f0598b9c763e85d28904bb4f22af284e1d52931a`; its original
+  push failure is retained transparently and its same-SHA rerun plus PR run
+  are accepted.
 - Actions not performed: merge or ready transition; GitHub settings mutation;
   tag/release; image build/publication; Docker/Compose startup; database
   migration/restore; credentials or exchange/demo/paper/live access; network

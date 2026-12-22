@@ -2197,3 +2197,12 @@ compose`, `Migration test suite` and `Accounting release contract`.
 runtime effect. PF8 and all runtime,
 database, credential, venue, Docker, release, strategy qualification,
 deployment, production and cutover work remain separately unauthorized.
+
+Coordinator documentation/lock-only receipt commit
+`f0598b9c763e85d28904bb4f22af284e1d52931a` is also accepted at its full SHA.
+Push run `50983861981` attempt 1 is retained as a non-deterministic Playwright
+failure (`62 passed, 1 failed` at
+`tests/ui/identity_repair_db_manager.spec.js:140`, missing `Fresh proof
+queued`); same-SHA PR run `50983867885` and authorized push rerun attempt 2
+are terminal-success across all five required jobs. No CI or source change
+was made to suppress the original failure.
