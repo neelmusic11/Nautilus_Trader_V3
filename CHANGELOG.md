@@ -7,15 +7,21 @@ Dates: UTC
 
 ## [Unreleased] — NT V4 PF7.1 API and receipt contract (2026-12-22)
 
-**Status:** implemented-candidate, bounded static/non-live only. The batch adds
-a pure versioned projection/export envelope and typed command/recovery receipt
-contract over already-derived PF3–PF6 evidence. Export conversion revalidates
-state, payload, reason and source authority, and preserves complete source
-identity. Focused evidence is `25 passed`; the broad `tests/v4` regression is
-`1605 passed` with only expected fleet-lock drift pending repin. Independent
-review findings were converted to RED coverage and corrected. No route,
-database, accounting calculation, dispatch, credential, venue, Docker,
-deployment, release, strategy qualification or cutover effect is authorized.
+**Status:** implemented-verified at
+`0891ca84677dc1a7fce4d4f48eabdd458ea14c5d`, bounded static/non-live only. The
+batch adds a pure versioned projection/export envelope and typed
+command/recovery receipt contract over already-derived PF3–PF6 evidence.
+Export conversion revalidates state, payload, reason and source authority, and
+preserves complete source identity. Focused evidence is `25 passed`; the final
+`tests/v4` regression is `1607 passed`; documentation/traceability is `9
+passed`; and source-lock is `156 passed`. Exact-head push run `50935250172`
+and pull-request run `50935257637` are terminal-success across all five
+required jobs: `Classify baseline v2 CI route`, `m2b-fixture-contract`, `Lint
+scripts + compose`, `Migration test suite` and `Accounting release contract`.
+The earlier independent review findings were converted to RED coverage and
+corrected; no route, database, accounting calculation, dispatch, credential,
+venue, Docker, deployment, release, strategy qualification or cutover effect
+is authorized.
 
 ## [Unreleased] — NT V4 PF5.3 financial admission proof (2026-12-17)
 

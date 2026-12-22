@@ -1,5 +1,47 @@
 # SESSION_MEMORY
 
+## PF7.1 exact-SHA acceptance and coordinator closeout — 2026-12-22T05:18:52+04:00
+
+- Outcome: the bounded static/non-live `V4-PF7.1` API, export and
+  command/recovery receipt contract is `implemented-verified` at implementation
+  commit `0891ca84677dc1a7fce4d4f48eabdd458ea14c5d`. The implementation is pure
+  and stdlib-only: it does not register routes, open a database, dispatch a
+  command, calculate accounting, contact a venue or control a process.
+- Worktree is `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`,
+  branch `codex/nt-v4-m2b1-validation`; before this documentation/lock-only
+  closeout local and remote were both `0891ca84677dc1a7fce4d4f48eabdd458ea14c5d`
+  with relation `0/0` and a clean tracked worktree. `origin/main` remains
+  `31176d2b5eba2296f90227227a68d0dce847a92f`; `origin/maintenance/v3` remains
+  `e16afce4d9010f7a17404e0555cfd38a9bf7d486`.
+- Exact local evidence is focused PF7.1 `25 passed`; full `tests/v4` `1607
+  passed in 259.80s`; documentation/traceability `9 passed`; source-lock `156
+  passed`; Ruff, format, compile, JSON/YAML parsing, conflict/secret-shaped
+  scans and `git diff --check` passed. The coordinator records and fleet lock
+  were repinned to these final bytes; no ignored shared-worktree artifact was
+  removed.
+- Exact-head CI receipts at the implementation SHA are terminal `success`:
+  push run `50935250172`
+  (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50935250172`)
+  and pull-request run `50935257637`
+  (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50935257637`).
+  Both match the full head SHA and have all five required jobs green:
+  `Classify baseline v2 CI route`, `m2b-fixture-contract`, `Lint scripts +
+  compose`, `Migration test suite` and `Accounting release contract`.
+- Review state: the independent moving-snapshot review's P1 export
+  revalidation/source-identity findings and P2 payload/coverage findings were
+  converted to RED tests and corrected. A fresh delegated post-correction
+  review was unavailable because agent-thread capacity was exhausted and is
+  not treated as approval; the coordinator's final audit found no static
+  blocker.
+- The coordinator-owned records/specification were changed from
+  `implemented-candidate` to `implemented-verified` and the fleet lock was
+  repinned to their final bytes before staging. This closeout is documentation
+  and exact-hash evidence only. No merge, ready transition, settings mutation,
+  tag/release, image publication, Docker/Compose startup, database
+  migration/restore, credentials/secrets, exchange/demo/paper/live access,
+  deployment, production mutation, strategy qualification, cutover or
+  unrelated cleanup occurred.
+
 ## PF7.1 approved implementation and correction — 2026-12-22T04:02:45+04:00
 
 - Active task is the user-approved bounded static/non-live `V4-PF7.1` batch in plan section 20.20. Worktree is `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`, branch `codex/nt-v4-m2b1-validation`, baseline HEAD `9984ce530508d17709633bb1306032ed70df7a75`, remote relation `0/0`; the tracked worktree was clean before PF7.1 edits. The shared ignored inventory remains external/moving and has not been cleaned.

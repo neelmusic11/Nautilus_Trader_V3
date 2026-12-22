@@ -2129,10 +2129,21 @@ strategy qualification, production mutation or cutover.
 | `V4-PF7.1` contract evidence | `tests/v4/test_pf7_api_contract.py`; `tests/v4/fixtures/pf7_api_contract_cases.json`; `docs/superpowers/specs/2026-12-21-v4-pf7-api-contract.md`. The fixture/test covers fresh/stale/unknown/error projections, source rejection and export revalidation, all command lifecycle states, typed recovery outcomes, identity collisions and pure-module boundaries. |
 | `V4-PF7.1` governance bindings | `.github/workflows/ci.yml` only to conditionally select the focused test in the existing non-live governance lane; `config/v4/fleet.lock.yaml` only to bind exact frozen hashes; `README.md` only for the specification link. |
 
-The current moving snapshot is `implemented-candidate`: focused GREEN is
-`25 passed`, and an independent read-only review's P1 findings on export
-revalidation and source identity were converted to RED coverage and corrected.
-Final review, documentation/source-lock gates, byte freeze, commit, push and
-exact-head CI acceptance remain required before PF7.1 becomes
-`implemented-verified`. `G-CONTRACT` does not include PF7.1 until that exact
-receipt is accepted; it authorizes no runtime effect.
+PF7.1 is `implemented-verified` for bounded static/non-live evidence at
+`0891ca84677dc1a7fce4d4f48eabdd458ea14c5d`. Focused GREEN is `25 passed`, the
+final `tests/v4` regression is `1607 passed`, documentation/traceability is `9
+passed`, and source-lock is `156 passed`. Exact-head push run `50935250172`
+(`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50935250172`)
+and pull-request run `50935257637`
+(`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50935257637`)
+are terminal `success` at the full SHA and have all five required jobs green:
+`Classify baseline v2 CI route`, `m2b-fixture-contract`, `Lint scripts +
+compose`, `Migration test suite` and `Accounting release contract`. The
+earlier independent review's export revalidation/source-identity findings
+were converted to RED coverage and corrected. A fresh delegated
+post-correction review was unavailable because agent-thread capacity was
+exhausted; the coordinator's final audit found no blocker and no second
+delegated approval is claimed. `G-CONTRACT` now includes PF7.1 static evidence
+only and authorizes no runtime effect. PF7.2/PF7.3, PF8 and all runtime,
+database, credentials, venue, Docker, release, strategy qualification,
+deployment, production and cutover work remain separately unauthorized.

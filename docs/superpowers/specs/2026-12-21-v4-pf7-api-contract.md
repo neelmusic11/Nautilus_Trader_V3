@@ -1,6 +1,7 @@
 # NT V4 PF7.1 Versioned API and Receipt Contract
 
-**Status:** implemented-candidate bounded static/non-live contract evidence.
+**Status:** implemented-verified bounded static/non-live contract evidence at
+`0891ca84677dc1a7fce4d4f48eabdd458ea14c5d`.
 This specification does not authorize database access or schema changes,
 runtime route activation, command dispatch, recovery dispatch, credentials,
 venue access, Docker/Compose, deployment, release, strategy qualification or
@@ -115,6 +116,16 @@ tests/v4/test_pf7_api_contract.py
 Acceptance also requires the existing PF3–PF6 static regression,
 documentation/traceability, source-lock, conflict/secret-shaped and diff
 checks, independent read-only review, scoped commit/push and exact-head CI.
+The final focused suite is `25 passed`; the complete `tests/v4` regression is
+`1607 passed`; documentation/traceability is `9 passed`; source-lock is
+`156 passed`; and the exact-head push run `50935250172` and pull-request run
+`50935257637` are terminal `success` at the SHA above with all five required
+jobs green: `Classify baseline v2 CI route`, `m2b-fixture-contract`, `Lint
+scripts + compose`, `Migration test suite` and `Accounting release contract`.
+The earlier independent review findings were converted to RED coverage and
+corrected; a fresh delegated post-correction review was unavailable because
+agent-thread capacity was exhausted, so the coordinator's final audit is the
+recorded closeout review rather than a second delegated approval.
 
 Rollback is additive: stop consuming the PF7.1 envelope/receipts and retain
 the existing readers and immutable evidence. Do not edit or delete PF5.1

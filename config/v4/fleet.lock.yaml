@@ -207,7 +207,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: 5031733c5d6174a35fbc303cfca54c9b1299751c0b4e134861e9f1dc832b6507
+  candidate_plan_sha256: a0076bc5d52887b144da16c54a3232c84c2e30544c6e3de70063753325dae956
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -275,13 +275,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: a41b1a01b1310ee6ed348f9665e93178f9206fe7e9be9f362c05eee04c1e077b
+        sha256: f37fc067b9802d520ebdc7e8a3bad118bae72a825769c5e979420ed755885cff
       - path: CHANGELOG.md
-        sha256: 58aa868fd17429af5fd50f3e1971b5b83b2fefdf6a6c657ba4c82e55b7d3071f
+        sha256: c6cdff3eadbeba5a2f85211337cabf8fb728057690f1ba9ffad40313fdf4ddb3
       - path: README.md
         sha256: ada21200e48b05ec44bfab4a12141d42caa4a1f98243722155930bd1b91304a6
       - path: SESSION_MEMORY.md
-        sha256: 1ed5b5d901fc72ab8b6f20628eca92c7cc06512089028ba2e0b69e027a2690bb
+        sha256: 4bd891a6a03796b0128c0d0a334c04a06932691cef1792ddea8b935d2df67874
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -299,7 +299,7 @@ sources:
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
         sha256: b1396c615607487d0ddc9ca2c9c589cabbff34652b9d5e50910f07c5153d8f52
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: 5031733c5d6174a35fbc303cfca54c9b1299751c0b4e134861e9f1dc832b6507
+        sha256: a0076bc5d52887b144da16c54a3232c84c2e30544c6e3de70063753325dae956
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -345,7 +345,7 @@ sources:
       - path: docs/superpowers/specs/2026-12-21-v4-pf6-restore-contract.md
         sha256: ae020cf26536fb684f21f8ebad96497a848d71aaafde5a1f9fbfaee7b30ad6ef
       - path: docs/superpowers/specs/2026-12-21-v4-pf7-api-contract.md
-        sha256: 25960e3b1cec82607b7df8cb676ace6b7751e837c53427ec831cbd42252a0f75
+        sha256: 95438de6e6e2bf3bce00c6b416aefb792bdf8825cbcca0830da71cb88f0b2546
       - path: docs/superpowers/startup/v4-m2b/INITIAL_EXECUTION_CHECKLIST.md
         sha256: cd440934f0cd20190152043ea0eae40158c65197cd21cb725d7170bb5a143562
       - path: docs/superpowers/startup/v4-m2b/PROJECT_STARTUP_RECORD.md
