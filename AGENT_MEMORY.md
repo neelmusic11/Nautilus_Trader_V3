@@ -1,5 +1,45 @@
 # AGENT_MEMORY
 
+## Current PF7.2/PF7.3 task state
+
+- The user explicitly approved the bounded static/non-live `V4-PF7.2` and
+  `V4-PF7.3` batch. Approved implementation paths are
+  `nui/sdk/operational_controls_contract.py`,
+  `tests/v4/test_pf7_operational_controls_contract.py`,
+  `tests/v4/fixtures/pf7_operational_controls_cases.json`,
+  `docs/superpowers/specs/2026-12-22-v4-pf7-security-observability-contract.md`
+  and the implementation plan at
+  `docs/superpowers/plans/2026-12-22-v4-pf7-security-observability-contract.md`.
+  Approved coordinator bindings are the existing governance selector in
+  `.github/workflows/ci.yml`, canonical links in `README.md`, exact hashes in
+  `config/v4/fleet.lock.yaml`, and status records in this file,
+  `SESSION_MEMORY.md`, `CHANGELOG.md` and the canonical plan. No route,
+  authentication/RBAC middleware, database/DDL, credential, process, venue,
+  Docker, release, deployment, strategy qualification, production or cutover
+  effect is authorized.
+- The pure module is stdlib-only and consumes already-observed evidence. It
+  returns fail-closed authorization, health and alert records; it never
+  authenticates, persists, dispatches, delivers alerts, auto-remediates,
+  changes readiness or mutates a venue. Security evidence includes exact
+  immutable target binding, action/target-bound distinct two-person approvals,
+  self-approval denial, secure session proof and durable recovery operations.
+  Observability evidence keeps liveness/readiness/trading-readiness separate,
+  requires complete freshness/operations dimensions and unique alert receipts.
+  Known backup age, disk headroom, rate budget and authority lease evidence is
+  typed and bounded; unknown operational states remain non-ready.
+- TDD RED/GREEN evidence before closeout: the missing-module focused RED was
+  `24 failed, 1 passed`; adversarial RED was `4 failed, 26 passed`; the CI
+  binding RED was `1 failed, 30 passed`; typed operational evidence RED was
+  `1 failed, 31 passed`; current focused GREEN is `32 passed`. The PF7.1/PF7.2
+  focused suites are `25`/`32` passed, the documentation/traceability/source-
+  lock gate is `222 passed`, and the full `tests/v4` regression is `1639
+  passed in 273.30s`. The task remains `implemented-candidate` until the
+  frozen-tree review, exact lock freeze, commit, push and exact-SHA CI
+  acceptance are recorded.
+- A delegated read-only plan review was attempted but unavailable because
+  agent-thread capacity was exhausted; no delegated approval is claimed. The
+  coordinator must perform and record the independent adversarial review.
+
 ## Current PF7.1 task state
 
 - The user approved the exact bounded static/non-live `V4-PF7.1` amendment: `nui/sdk/api_contract.py`; `tests/v4/test_pf7_api_contract.py`; `tests/v4/fixtures/pf7_api_contract_cases.json`; `docs/superpowers/specs/2026-12-21-v4-pf7-api-contract.md`; the existing `.github/workflows/ci.yml` governance selector; one canonical `README.md` specification link; exact hashes in `config/v4/fleet.lock.yaml`; and coordinator closeout paths `AGENT_MEMORY.md`, `SESSION_MEMORY.md`, `CHANGELOG.md` and `docs/NT_V4_V3_MODERNISATION_PLAN.md`. No PF7.2/PF7.3, route activation, database/DDL, credentials, venue, Docker, release, deployment, strategy qualification, production or cutover action is authorized.

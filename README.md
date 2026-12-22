@@ -49,6 +49,10 @@ production, credential, exchange, release, or deployment action.
   — static fail-closed isolated-restore evidence, writer fencing, receipt binding and post-backup venue-delta gates; no restore, database, Docker or venue effect.
 - [NT V4 PF7.1 API and receipt contract](docs/superpowers/specs/2026-12-21-v4-pf7-api-contract.md)
   — static versioned projections/exports and truthful command/recovery receipts; no route, database, dispatch or venue effect.
+- [NT V4 PF7.2/PF7.3 security and observability contract](docs/superpowers/specs/2026-12-22-v4-pf7-security-observability-contract.md)
+  — static server-side authorization evidence, readiness truth and alert receipts; no route, database, credential, process, venue or auto-remediation effect.
+- [NT V4 PF7.2/PF7.3 implementation plan](docs/superpowers/plans/2026-12-22-v4-pf7-security-observability-contract.md)
+  — bounded implementation and verification plan for the static/non-live contract.
 - [AGENT_MEMORY.md](AGENT_MEMORY.md) and [SESSION_MEMORY.md](SESSION_MEMORY.md) —
   durable constraints and current evidence-backed implementation state.
 

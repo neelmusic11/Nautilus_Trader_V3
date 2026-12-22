@@ -1,0 +1,604 @@
+{
+  "schema_version": "nt-v4-pf7-operational-controls-cases/v1",
+  "task": "V4-PF7.2/PF7.3",
+  "status": "offline_fixture_only",
+  "security_cases": [
+    {
+      "id": "allow_scoped_pause",
+      "input": {
+        "principal": "operator",
+        "scope": "assigned_strategy_scope",
+        "scope_match": true,
+        "action": "pause",
+        "server_policy_evaluated": true,
+        "proxy_verb": "GET",
+        "target": {
+          "project_id": "nt-v4",
+          "container_id": "container-123",
+          "image_digest": "sha256:platform",
+          "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
+        },
+        "target_match": true,
+        "session": {
+          "tls": true,
+          "httponly": true,
+          "csrf_valid": true,
+          "reauth_age_ms": 1000,
+          "token_visible_to_js": false,
+          "session_rotation": "on_auth_and_privilege_change"
+        },
+        "approvals": [],
+        "operation": {
+          "operation_id": "op-pause-1",
+          "durable": true,
+          "manager_restart_behavior": "resume_or_unknown"
+        }
+      },
+      "expected": {"decision": "ALLOW", "reason": "AUTHORIZED"}
+    },
+    {
+      "id": "deny_scope_mismatch",
+      "input": {
+        "principal": "operator",
+        "scope": "assigned_strategy_scope",
+        "scope_match": false,
+        "action": "pause",
+        "server_policy_evaluated": true,
+        "proxy_verb": "GET",
+        "target": {
+          "project_id": "nt-v4",
+          "container_id": "container-123",
+          "image_digest": "sha256:platform",
+          "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
+        },
+        "target_match": true,
+        "session": {
+          "tls": true,
+          "httponly": true,
+          "csrf_valid": true,
+          "reauth_age_ms": 1000,
+          "token_visible_to_js": false,
+          "session_rotation": "on_auth_and_privilege_change"
+        },
+        "approvals": [],
+        "operation": {
+          "operation_id": "op-scope-1",
+          "durable": true,
+          "manager_restart_behavior": "resume_or_unknown"
+        }
+      },
+      "expected": {"decision": "DENY", "reason": "DENY_SCOPE_MISMATCH"}
+    },
+    {
+      "id": "deny_client_only_policy",
+      "input": {
+        "principal": "operator",
+        "scope": "assigned_strategy_scope",
+        "scope_match": true,
+        "action": "pause",
+        "server_policy_evaluated": false,
+        "proxy_verb": "GET",
+        "target": {
+          "project_id": "nt-v4",
+          "container_id": "container-123",
+          "image_digest": "sha256:platform",
+          "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
+        },
+        "target_match": true,
+        "session": {
+          "tls": true,
+          "httponly": true,
+          "csrf_valid": true,
+          "reauth_age_ms": 1000,
+          "token_visible_to_js": false,
+          "session_rotation": "on_auth_and_privilege_change"
+        },
+        "approvals": [],
+        "operation": {
+          "operation_id": "op-client-1",
+          "durable": true,
+          "manager_restart_behavior": "resume_or_unknown"
+        }
+      },
+      "expected": {"decision": "DENY", "reason": "DENY_CLIENT_ONLY_AUTHORIZATION"}
+    },
+    {
+      "id": "deny_session_proof",
+      "input": {
+        "principal": "operator",
+        "scope": "assigned_strategy_scope",
+        "scope_match": true,
+        "action": "pause",
+        "server_policy_evaluated": true,
+        "proxy_verb": "GET",
+        "target": {
+          "project_id": "nt-v4",
+          "container_id": "container-123",
+          "image_digest": "sha256:platform",
+          "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
+        },
+        "target_match": true,
+        "session": {
+          "tls": false,
+          "httponly": false,
+          "csrf_valid": false,
+          "reauth_age_ms": 999999,
+          "token_visible_to_js": false,
+          "session_rotation": "none"
+        },
+        "approvals": [],
+        "operation": {
+          "operation_id": "op-session-1",
+          "durable": true,
+          "manager_restart_behavior": "resume_or_unknown"
+        }
+      },
+      "expected": {"decision": "DENY", "reason": "DENY_SESSION_OR_CSRF_OR_REAUTH_FAILURE"}
+    },
+    {
+      "id": "allow_two_person_restore",
+      "input": {
+        "principal": "restore_operator",
+        "scope": "assigned_restore_scope",
+        "scope_match": true,
+        "action": "restore",
+        "server_policy_evaluated": true,
+        "proxy_verb": "GET",
+        "target": {
+          "project_id": "nt-v4",
+          "container_id": "container-123",
+          "image_digest": "sha256:platform",
+          "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
+        },
+        "target_match": true,
+        "session": {
+          "tls": true,
+          "httponly": true,
+          "csrf_valid": true,
+          "reauth_age_ms": 1000,
+          "token_visible_to_js": false,
+          "session_rotation": "on_auth_and_privilege_change"
+        },
+        "approvals": [
+          {"approver_id": "approver-a", "approval_id": "approval-a", "action": "restore", "target_key": "nt-v4/container-123"},
+          {"approver_id": "approver-b", "approval_id": "approval-b", "action": "restore", "target_key": "nt-v4/container-123"}
+        ],
+        "operation": {
+          "operation_id": "op-restore-1",
+          "durable": true,
+          "manager_restart_behavior": "resume_or_unknown"
+        }
+      },
+      "expected": {"decision": "ALLOW", "reason": "AUTHORIZED"}
+    },
+    {
+      "id": "deny_incomplete_two_person",
+      "input": {
+        "principal": "restore_operator",
+        "scope": "assigned_restore_scope",
+        "scope_match": true,
+        "action": "restore",
+        "server_policy_evaluated": true,
+        "proxy_verb": "GET",
+        "target": {
+          "project_id": "nt-v4",
+          "container_id": "container-123",
+          "image_digest": "sha256:platform",
+          "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
+        },
+        "target_match": true,
+        "session": {
+          "tls": true,
+          "httponly": true,
+          "csrf_valid": true,
+          "reauth_age_ms": 1000,
+          "token_visible_to_js": false,
+          "session_rotation": "on_auth_and_privilege_change"
+        },
+        "approvals": [{"approver_id": "approver-a", "approval_id": "approval-a", "action": "restore", "target_key": "nt-v4/container-123"}],
+        "operation": {
+          "operation_id": "op-restore-2",
+          "durable": true,
+          "manager_restart_behavior": "resume_or_unknown"
+        }
+      },
+      "expected": {"decision": "DENY", "reason": "DENY_INCOMPLETE_TWO_PERSON_APPROVAL"}
+    },
+    {
+      "id": "deny_self_approval",
+      "input": {
+        "principal": "approver-a",
+        "scope": "assigned_restore_scope",
+        "scope_match": true,
+        "action": "restore",
+        "server_policy_evaluated": true,
+        "proxy_verb": "GET",
+        "target": {
+          "project_id": "nt-v4",
+          "container_id": "container-123",
+          "image_digest": "sha256:platform",
+          "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
+        },
+        "target_match": true,
+        "session": {
+          "tls": true,
+          "httponly": true,
+          "csrf_valid": true,
+          "reauth_age_ms": 1000,
+          "token_visible_to_js": false,
+          "session_rotation": "on_auth_and_privilege_change"
+        },
+        "approvals": [
+          {"approver_id": "approver-a", "approval_id": "approval-a", "action": "restore", "target_key": "nt-v4/container-123"},
+          {"approver_id": "approver-b", "approval_id": "approval-b", "action": "restore", "target_key": "nt-v4/container-123"}
+        ],
+        "operation": {
+          "operation_id": "op-restore-self-approval",
+          "durable": true,
+          "manager_restart_behavior": "resume_or_unknown"
+        }
+      },
+      "expected": {"decision": "DENY", "reason": "DENY_INCOMPLETE_TWO_PERSON_APPROVAL"}
+    },
+    {
+      "id": "deny_arbitrary_container_name",
+      "input": {
+        "principal": "incident_operator",
+        "scope": "assigned_strategy_scope",
+        "scope_match": true,
+        "action": "force_exit_or_flatten",
+        "server_policy_evaluated": true,
+        "proxy_verb": "GET",
+        "target": {
+          "project_id": "nt-v4",
+          "name": "runner-s1"
+        },
+        "target_match": false,
+        "session": {
+          "tls": true,
+          "httponly": true,
+          "csrf_valid": true,
+          "reauth_age_ms": 1000,
+          "token_visible_to_js": false,
+          "session_rotation": "on_auth_and_privilege_change"
+        },
+        "approvals": [
+          {"approver_id": "approver-a", "approval_id": "approval-a", "action": "force_exit_or_flatten", "target_key": "nt-v4/container-123"},
+          {"approver_id": "approver-b", "approval_id": "approval-b", "action": "force_exit_or_flatten", "target_key": "nt-v4/container-123"}
+        ],
+        "operation": {
+          "operation_id": "op-flatten-1",
+          "durable": true,
+          "manager_restart_behavior": "resume_or_unknown"
+        }
+      },
+      "expected": {"decision": "DENY", "reason": "DENY_ARBITRARY_NAME_TARGET"}
+    },
+    {
+      "id": "deny_unapproved_proxy_verb",
+      "input": {
+        "principal": "operator",
+        "scope": "assigned_strategy_scope",
+        "scope_match": true,
+        "action": "pause",
+        "server_policy_evaluated": true,
+        "proxy_verb": "POST",
+        "target": {
+          "project_id": "nt-v4",
+          "container_id": "container-123",
+          "image_digest": "sha256:platform",
+          "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
+        },
+        "target_match": true,
+        "session": {
+          "tls": true,
+          "httponly": true,
+          "csrf_valid": true,
+          "reauth_age_ms": 1000,
+          "token_visible_to_js": false,
+          "session_rotation": "on_auth_and_privilege_change"
+        },
+        "approvals": [],
+        "operation": {
+          "operation_id": "op-proxy-1",
+          "durable": true,
+          "manager_restart_behavior": "resume_or_unknown"
+        }
+      },
+      "expected": {"decision": "DENY", "reason": "DENY_UNAPPROVED_PROXY_VERB"}
+    },
+    {
+      "id": "deny_js_token",
+      "input": {
+        "principal": "operator",
+        "scope": "assigned_strategy_scope",
+        "scope_match": true,
+        "action": "pause",
+        "server_policy_evaluated": true,
+        "proxy_verb": "GET",
+        "target": {
+          "project_id": "nt-v4",
+          "container_id": "container-123",
+          "image_digest": "sha256:platform",
+          "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
+        },
+        "target_match": true,
+        "session": {
+          "tls": true,
+          "httponly": true,
+          "csrf_valid": true,
+          "reauth_age_ms": 1000,
+          "token_visible_to_js": true,
+          "session_rotation": "on_auth_and_privilege_change"
+        },
+        "approvals": [],
+        "operation": {
+          "operation_id": "op-token-1",
+          "durable": true,
+          "manager_restart_behavior": "resume_or_unknown"
+        }
+      },
+      "expected": {"decision": "DENY", "reason": "DENY_TOKEN_EXPOSURE"}
+    },
+    {
+      "id": "deny_non_durable_recovery",
+      "input": {
+        "principal": "recovery_operator",
+        "scope": "assigned_recovery_scope",
+        "scope_match": true,
+        "action": "reconcile",
+        "server_policy_evaluated": true,
+        "proxy_verb": "GET",
+        "target": {
+          "project_id": "nt-v4",
+          "container_id": "container-123",
+          "image_digest": "sha256:platform",
+          "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
+        },
+        "target_match": true,
+        "session": {
+          "tls": true,
+          "httponly": true,
+          "csrf_valid": true,
+          "reauth_age_ms": 1000,
+          "token_visible_to_js": false,
+          "session_rotation": "on_auth_and_privilege_change"
+        },
+        "approvals": [],
+        "operation": {
+          "operation_id": "op-recovery-1",
+          "durable": false,
+          "manager_restart_behavior": "lost"
+        }
+      },
+      "expected": {"decision": "DENY", "reason": "DENY_NON_DURABLE_RECOVERY_OPERATION"}
+    }
+  ],
+  "health_cases": [
+    {
+      "id": "ready_complete_snapshot",
+      "input": {
+        "declared_services": ["manager", "runner:s1"],
+        "observed_services": ["manager", "runner:s1"],
+        "declared_strategies": ["s1"],
+        "observed_strategies": ["s1"],
+        "probes": {"liveness": "healthy", "readiness": "ready", "trading_readiness": "ready"},
+        "freshness": {
+          "command": {"state": "fresh", "age_seconds": 1},
+          "recovery": {"state": "fresh", "age_seconds": 1},
+          "accounting": {"state": "fresh", "age_seconds": 1},
+          "market_data": {"state": "fresh", "age_seconds": 1}
+        },
+        "operations": {
+          "backup": {"state": "known", "age_seconds": 60},
+          "disk": {"state": "known", "headroom_percent": 50},
+          "rate": {"state": "known", "budget_fraction": 0.5},
+          "authority": {"state": "known", "lease": "current"}
+        },
+        "no_unsafe_auto_remediation": true,
+        "as_of_ms": 1700000001000
+      },
+      "expected": {"trading_readiness": "READY", "entry_admission": "ALLOW", "reason": "HEALTHY"}
+    },
+    {
+      "id": "deny_incomplete_inventory",
+      "input": {
+        "declared_services": ["manager", "runner:s1"],
+        "observed_services": ["manager"],
+        "declared_strategies": ["s1"],
+        "observed_strategies": ["s1"],
+        "probes": {"liveness": "healthy", "readiness": "ready", "trading_readiness": "ready"},
+        "freshness": {},
+        "operations": {},
+        "no_unsafe_auto_remediation": true,
+        "as_of_ms": 1700000001000
+      },
+      "expected": {"trading_readiness": "DENY", "entry_admission": "DENY", "reason": "DENY_INCOMPLETE_INVENTORY"}
+    },
+    {
+      "id": "deny_probe_state_incomplete",
+      "input": {
+        "declared_services": ["manager"],
+        "observed_services": ["manager"],
+        "declared_strategies": [],
+        "observed_strategies": [],
+        "probes": {"liveness": "healthy", "readiness": "unknown", "trading_readiness": "ready"},
+        "freshness": {},
+        "operations": {},
+        "no_unsafe_auto_remediation": true,
+        "as_of_ms": 1700000001000
+      },
+      "expected": {"trading_readiness": "DENY", "entry_admission": "DENY", "reason": "DENY_PROBE_STATE_INCOMPLETE"}
+    },
+    {
+      "id": "deny_stale_freshness",
+      "input": {
+        "declared_services": ["manager"],
+        "observed_services": ["manager"],
+        "declared_strategies": [],
+        "observed_strategies": [],
+        "probes": {"liveness": "healthy", "readiness": "ready", "trading_readiness": "ready"},
+        "freshness": {
+          "command": {"state": "fresh", "age_seconds": 1},
+          "recovery": {"state": "fresh", "age_seconds": 1},
+          "accounting": {"state": "stale", "age_seconds": 90},
+          "market_data": {"state": "fresh", "age_seconds": 1}
+        },
+        "operations": {
+          "backup": {"state": "known", "age_seconds": 60},
+          "disk": {"state": "known", "headroom_percent": 50},
+          "rate": {"state": "known", "budget_fraction": 0.5},
+          "authority": {"state": "known", "lease": "current"}
+        },
+        "no_unsafe_auto_remediation": true,
+        "as_of_ms": 1700000001000
+      },
+      "expected": {"trading_readiness": "DENY", "entry_admission": "DENY", "reason": "DENY_FRESHNESS_NOT_FRESH"}
+    },
+    {
+      "id": "deny_unknown_operational_state",
+      "input": {
+        "declared_services": ["manager"],
+        "observed_services": ["manager"],
+        "declared_strategies": [],
+        "observed_strategies": [],
+        "probes": {"liveness": "healthy", "readiness": "ready", "trading_readiness": "ready"},
+        "freshness": {
+          "command": {"state": "fresh", "age_seconds": 1},
+          "recovery": {"state": "fresh", "age_seconds": 1},
+          "accounting": {"state": "fresh", "age_seconds": 1},
+          "market_data": {"state": "fresh", "age_seconds": 1}
+        },
+        "operations": {
+          "backup": {"state": "unknown", "age_seconds": null},
+          "disk": {"state": "known", "headroom_percent": 50},
+          "rate": {"state": "known", "budget_fraction": 0.5},
+          "authority": {"state": "known", "lease": "current"}
+        },
+        "no_unsafe_auto_remediation": true,
+        "as_of_ms": 1700000001000
+      },
+      "expected": {"trading_readiness": "DENY", "entry_admission": "DENY", "reason": "DENY_OPERATIONAL_STATE_UNKNOWN"}
+    },
+    {
+      "id": "deny_unsafe_auto_remediation_policy",
+      "input": {
+        "declared_services": ["manager"],
+        "observed_services": ["manager"],
+        "declared_strategies": [],
+        "observed_strategies": [],
+        "probes": {"liveness": "healthy", "readiness": "ready", "trading_readiness": "ready"},
+        "freshness": {
+          "command": {"state": "fresh", "age_seconds": 1},
+          "recovery": {"state": "fresh", "age_seconds": 1},
+          "accounting": {"state": "fresh", "age_seconds": 1},
+          "market_data": {"state": "fresh", "age_seconds": 1}
+        },
+        "operations": {
+          "backup": {"state": "known", "age_seconds": 60},
+          "disk": {"state": "known", "headroom_percent": 50},
+          "rate": {"state": "known", "budget_fraction": 0.5},
+          "authority": {"state": "known", "lease": "current"}
+        },
+        "no_unsafe_auto_remediation": false,
+        "as_of_ms": 1700000001000
+      },
+      "expected": {"trading_readiness": "DENY", "entry_admission": "DENY", "reason": "DENY_UNSAFE_AUTO_REMEDIATION_POLICY"}
+    }
+  ],
+  "alert_cases": [
+    {
+      "id": "critical_alert_verified",
+      "input": {
+        "alert_id": "alert-1",
+        "severity": "critical",
+        "raised_at_ms": 1700000000000,
+        "delivery_attempts": [
+          {"channel": "declared_primary", "result": "delivered", "receipt_id": "delivery-1"}
+        ],
+        "acknowledgement": {"status": "acknowledged", "deadline_ms": 1700000900000},
+        "escalation": [
+          {"recipient": "declared_escalation", "result": "delivered"}
+        ],
+        "delivery_required": true,
+        "handler_auto_remediation": false,
+        "as_of_ms": 1700000001000
+      },
+      "expected": {"activation_allowed": true, "outcome": "VERIFIED"}
+    },
+    {
+      "id": "delivery_failure_blocks_activation",
+      "input": {
+        "alert_id": "alert-2",
+        "severity": "critical",
+        "raised_at_ms": 1700000000000,
+        "delivery_attempts": [
+          {"channel": "declared_primary", "result": "failed", "receipt_id": "delivery-2"}
+        ],
+        "acknowledgement": {"status": "pending", "deadline_ms": 1700000900000},
+        "escalation": [
+          {"recipient": "declared_escalation", "result": "failed"}
+        ],
+        "delivery_required": true,
+        "handler_auto_remediation": false,
+        "as_of_ms": 1700000001000
+      },
+      "expected": {"activation_allowed": false, "outcome": "DENY_DELIVERY_UNVERIFIED"}
+    },
+    {
+      "id": "missing_acknowledgement",
+      "input": {
+        "alert_id": "alert-3",
+        "severity": "high",
+        "raised_at_ms": 1700000000000,
+        "delivery_attempts": [
+          {"channel": "declared_primary", "result": "delivered", "receipt_id": "delivery-3"}
+        ],
+        "acknowledgement": {"status": "pending", "deadline_ms": 1700000900000},
+        "escalation": [
+          {"recipient": "declared_escalation", "result": "not_required"}
+        ],
+        "delivery_required": true,
+        "handler_auto_remediation": false,
+        "as_of_ms": 1700000001000
+      },
+      "expected": {"activation_allowed": false, "outcome": "DENY_ACKNOWLEDGEMENT_REQUIRED"}
+    },
+    {
+      "id": "critical_escalation_failure",
+      "input": {
+        "alert_id": "alert-4",
+        "severity": "critical",
+        "raised_at_ms": 1700000000000,
+        "delivery_attempts": [
+          {"channel": "declared_primary", "result": "delivered", "receipt_id": "delivery-4"}
+        ],
+        "acknowledgement": {"status": "acknowledged", "deadline_ms": 1700000900000},
+        "escalation": [],
+        "delivery_required": true,
+        "handler_auto_remediation": false,
+        "as_of_ms": 1700000001000
+      },
+      "expected": {"activation_allowed": false, "outcome": "DENY_ESCALATION_REQUIRED"}
+    },
+    {
+      "id": "unsafe_alert_handler_denied",
+      "input": {
+        "alert_id": "alert-5",
+        "severity": "high",
+        "raised_at_ms": 1700000000000,
+        "delivery_attempts": [
+          {"channel": "declared_primary", "result": "delivered", "receipt_id": "delivery-5"}
+        ],
+        "acknowledgement": {"status": "acknowledged", "deadline_ms": 1700000900000},
+        "escalation": [
+          {"recipient": "declared_escalation", "result": "not_required"}
+        ],
+        "delivery_required": true,
+        "handler_auto_remediation": true,
+        "as_of_ms": 1700000001000
+      },
+      "expected": {"activation_allowed": false, "outcome": "DENY_UNSAFE_AUTO_REMEDIATION"}
+    }
+  ]
+}

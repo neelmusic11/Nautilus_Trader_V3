@@ -1,5 +1,70 @@
 # SESSION_MEMORY
 
+## PF7.2/PF7.3 approved task start and implementation candidate — 2026-12-22T07:54:09+04:00
+
+- User approval is explicit for the bounded static/non-live `V4-PF7.2` and
+  `V4-PF7.3` batch. Baseline is worktree
+  `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`,
+  branch `codex/nt-v4-m2b1-validation`, full HEAD and remote
+  `bc50f8a14560b36f9c83edfeb0260adfd5ca0cb5`, relation `0/0`,
+  `origin/main@31176d2b5eba2296f90227227a68d0dce847a92f` and
+  `origin/maintenance/v3@e16afce4d9010f7a17404e0555cfd38a9bf7d486`. The
+  tracked worktree was clean before this task; the shared ignored inventory
+  contains 1209 entries and remains untouched.
+- Exact approved task paths are the pure module
+  `nui/sdk/operational_controls_contract.py`, focused test and fixture,
+  specification and plan under `tests/v4/` and `docs/superpowers/`; the
+  existing governance selector in `.github/workflows/ci.yml`, canonical links
+  in `README.md`, exact hashes in `config/v4/fleet.lock.yaml`, and common
+  coordinator records. No route, auth/RBAC runtime, health/alert integration,
+  database/DDL, credentials, process control, venue, Docker, release,
+  deployment, strategy qualification, production or cutover action is in
+  scope.
+- Discovery proved the CI selector, README links and fleet-lock bindings are
+  required. TDD RED/GREEN evidence is: missing-module RED `24 failed, 1
+  passed`; adversarial correction RED `4 failed, 26 passed`; CI-selector RED
+  `1 failed, 30 passed`; current focused GREEN `31 passed`. The implementation
+  is pure stdlib-only and remains `implemented-candidate` pending final
+  review, broad regression, byte freeze, lock repin, commit, push and
+  exact-SHA CI.
+- Coordinator adversarial review found and corrected a typed-evidence gap for
+  known backup age, disk headroom, rate budget and authority lease fields;
+  valid unknown dimensions remain fail-closed and non-ready. Focused GREEN
+  after that correction is `32 passed`.
+- Moving tracked paths are exactly `.github/workflows/ci.yml`,
+  `AGENT_MEMORY.md`, `CHANGELOG.md`, `README.md`, `SESSION_MEMORY.md`,
+  `config/v4/fleet.lock.yaml` (not yet edited),
+  `docs/NT_V4_V3_MODERNISATION_PLAN.md`, the new plan/spec, module, fixture and
+  focused test. A delegated read-only review attempt failed because agent
+  thread capacity was exhausted; it is not treated as approval. Coordinator
+  adversarial review remains required.
+- Actions not performed: merge or ready transition; settings mutation;
+  tag/release; image build/publication; Docker/Compose startup; database
+  migration/restore; credential or exchange/demo/paper/live access; deployment;
+  production mutation; strategy qualification; cutover; unrelated cleanup.
+
+## PF7.2/PF7.3 candidate verification before byte freeze — 2026-12-22T08:10:31+04:00
+
+- The pure implementation and approved coordinator bindings are currently
+  `implemented-candidate`. Focused PF7.2/PF7.3 GREEN is `32 passed`; adjacent
+  PF7.1 focused GREEN is `25 passed`; the documentation/traceability/source-
+  lock gate is `222 passed in 105.14s`; and the full `tests/v4` regression is
+  `1639 passed in 273.30s`.
+- Final static checks pass: Ruff check and format, Python compile, JSON/YAML/
+  specification parsing, conflict-marker scan, and `git diff --check`. The
+  secret-shaped scan produced only pre-existing documentation/configuration
+  references to Binance secret filenames and a password environment example;
+  no credential material was added. The fleet lock is repinned to the current
+  candidate bytes, including the updated candidate-plan hash and all PF7.2/
+  PF7.3 paths, but coordinator records will be repinned again if they change
+  during the final freeze.
+- Coordinator adversarial review found and corrected malformed known
+  operational-dimension evidence. The delegated review could not be spawned
+  because agent-thread capacity was exhausted and is not treated as approval;
+  the coordinator review is the recorded review path. No files moved during
+  the full regression; the current moving set remains the approved task paths
+  and coordinator records.
+
 ## PF7.1 coordinator receipt CI recorded — 2026-12-22T06:25:18+04:00
 
 - The documentation/lock-only PF7.1 coordinator receipt is

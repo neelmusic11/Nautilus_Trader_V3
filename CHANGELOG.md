@@ -5,6 +5,24 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 PF7.2/PF7.3 security and observability contract (2026-12-22)
+
+**Status:** implemented-candidate, bounded static/non-live only. The approved
+batch adds a pure stdlib evidence evaluator for server-side authorization,
+secure session proof, immutable target/two-person approval binding, durable
+recovery evidence, separate health/readiness states and alert delivery/
+acknowledgement/escalation receipts. Focused evidence is `32 passed` after
+adversarial RED/GREEN corrections for self-approval, malformed remediation
+policy, duplicate delivery receipts and critical escalation. Focused PF7.1 and
+PF7.2/PF7.3 evidence is `25`/`32` passed; the documentation/source-lock gate
+is `222 passed`; and the full `tests/v4` regression is `1639 passed in
+273.30s`. It does not
+register routes, authenticate requests, open a database, read credentials,
+control processes, deliver alerts, auto-remediate, mutate a venue or change
+runtime readiness; known backup age, disk headroom, rate budget and authority
+lease evidence is typed and bounded. Final independent review, exact lock
+freeze, commit, push and exact-SHA CI acceptance remain pending.
+
 ## [Unreleased] — NT V4 PF7.1 API and receipt contract (2026-12-22)
 
 **Status:** implemented-verified at
