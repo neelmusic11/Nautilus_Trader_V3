@@ -1,5 +1,26 @@
 # SESSION_MEMORY
 
+## PF7.1 coordinator receipt CI recorded — 2026-12-22T06:25:18+04:00
+
+- The documentation/lock-only PF7.1 coordinator receipt is
+  `a73b826b97c0c7b5ef1989b220c77362e4776c3f`, pushed on
+  `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`
+  branch `codex/nt-v4-m2b1-validation`. Exact-head push run `50944421726`
+  (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50944421726`)
+  and pull-request run `50944429675`
+  (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50944429675`)
+  match that full SHA, are terminal `success`, and have all five required jobs
+  green: `Classify baseline v2 CI route`, `m2b-fixture-contract`, `Lint
+  scripts + compose`, `Migration test suite` and `Accounting release contract`.
+- Before this final durable-record reconciliation, local and remote branch
+  heads were both `a73b826b97c0c7b5ef1989b220c77362e4776c3f`, relation `0/0`,
+  with a clean tracked worktree. This follow-up changes only approved
+  coordinator records and their fleet-lock hashes; PF7.1 implementation bytes
+  remain unchanged and `implemented-verified` remains bounded to static/non-live
+  evidence. No merge, release, deployment, database, credentials, venue,
+  Docker startup, production mutation, strategy qualification or cutover
+  occurred.
+
 ## PF7.1 exact-SHA acceptance and coordinator closeout — 2026-12-22T05:18:52+04:00
 
 - Outcome: the bounded static/non-live `V4-PF7.1` API, export and

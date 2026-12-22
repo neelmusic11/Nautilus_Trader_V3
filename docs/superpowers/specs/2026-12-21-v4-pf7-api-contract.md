@@ -126,6 +126,10 @@ The earlier independent review findings were converted to RED coverage and
 corrected; a fresh delegated post-correction review was unavailable because
 agent-thread capacity was exhausted, so the coordinator's final audit is the
 recorded closeout review rather than a second delegated approval.
+The documentation/lock-only coordinator receipt is
+`a73b826b97c0c7b5ef1989b220c77362e4776c3f`; its exact-head push run
+`50944421726` and pull-request run `50944429675` are also terminal `success`
+across all five required jobs.
 
 Rollback is additive: stop consuming the PF7.1 envelope/receipts and retain
 the existing readers and immutable evidence. Do not edit or delete PF5.1

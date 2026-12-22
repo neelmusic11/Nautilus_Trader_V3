@@ -18,6 +18,9 @@ passed`; and source-lock is `156 passed`. Exact-head push run `50935250172`
 and pull-request run `50935257637` are terminal-success across all five
 required jobs: `Classify baseline v2 CI route`, `m2b-fixture-contract`, `Lint
 scripts + compose`, `Migration test suite` and `Accounting release contract`.
+Documentation/lock-only coordinator receipt `a73b826b97c0c7b5ef1989b220c77362e4776c3f`
+is also accepted by exact-head push run `50944421726` and pull-request run
+`50944429675`, terminal-success across the same five required jobs.
 The earlier independent review findings were converted to RED coverage and
 corrected; no route, database, accounting calculation, dispatch, credential,
 venue, Docker, deployment, release, strategy qualification or cutover effect

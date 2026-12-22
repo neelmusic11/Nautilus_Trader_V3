@@ -2139,6 +2139,13 @@ and pull-request run `50935257637`
 are terminal `success` at the full SHA and have all five required jobs green:
 `Classify baseline v2 CI route`, `m2b-fixture-contract`, `Lint scripts +
 compose`, `Migration test suite` and `Accounting release contract`. The
+documentation/lock-only coordinator receipt
+`a73b826b97c0c7b5ef1989b220c77362e4776c3f` is also accepted by exact-head push
+run `50944421726`
+(`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50944421726`)
+and pull-request run `50944429675`
+(`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50944429675`),
+terminal `success` across the same five required jobs. The
 earlier independent review's export revalidation/source-identity findings
 were converted to RED coverage and corrected. A fresh delegated
 post-correction review was unavailable because agent-thread capacity was
