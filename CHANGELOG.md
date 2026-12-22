@@ -5,6 +5,18 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 PF7.1 API and receipt contract (2026-12-22)
+
+**Status:** implemented-candidate, bounded static/non-live only. The batch adds
+a pure versioned projection/export envelope and typed command/recovery receipt
+contract over already-derived PF3–PF6 evidence. Export conversion revalidates
+state, payload, reason and source authority, and preserves complete source
+identity. Focused evidence is `25 passed`; the broad `tests/v4` regression is
+`1605 passed` with only expected fleet-lock drift pending repin. Independent
+review findings were converted to RED coverage and corrected. No route,
+database, accounting calculation, dispatch, credential, venue, Docker,
+deployment, release, strategy qualification or cutover effect is authorized.
+
 ## [Unreleased] — NT V4 PF5.3 financial admission proof (2026-12-17)
 
 **Status:** implemented-verified at `9155139339cac0bf4a5ba1bf6c5173b52638fa7e`,

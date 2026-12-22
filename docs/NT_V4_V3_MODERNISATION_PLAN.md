@@ -2109,3 +2109,30 @@ authorizes no runtime effect. Runtime-only guarantees remain explicitly
 deferred to separately approved qualification; PF6.5+ and all runtime,
 database/DDL, credential, venue, Docker, release, deployment, strategy
 qualification and cutover work remain separately unauthorized.
+
+### 20.20 Approved PF7.1 batch
+
+The user approved the bounded static/non-live `V4-PF7.1` API, export and
+command/recovery receipt contract after discovery proved that the smallest
+machine-readable seam needs no route registration, database access or runtime
+effect. This amendment is limited to pure envelope/export/receipt validation,
+its fixture-backed tests and specification, the existing governance selector,
+one README link, exact fleet-lock hashes and coordinator closeout records. It
+does not authorize PF7.2/PF7.3, route activation, authentication/RBAC runtime
+work, database/DDL, credentials, venue access, Docker, release, deployment,
+strategy qualification, production mutation or cutover.
+
+| Task | Exact approved paths and bounded action |
+|---|---|
+| Common coordinator closeout | `AGENT_MEMORY.md`; `SESSION_MEMORY.md`; `docs/NT_V4_V3_MODERNISATION_PLAN.md`; `CHANGELOG.md`; `README.md` only for one canonical PF7.1 specification link; `config/v4/fleet.lock.yaml` only for exact frozen hashes. |
+| `V4-PF7.1` pure API contract | `nui/sdk/api_contract.py`; build versioned projection envelopes, same-source export rows and typed command/recovery receipts using already-derived PF3–PF6 evidence only. No route, transport, persistence, accounting calculation, dispatch or venue authority. |
+| `V4-PF7.1` contract evidence | `tests/v4/test_pf7_api_contract.py`; `tests/v4/fixtures/pf7_api_contract_cases.json`; `docs/superpowers/specs/2026-12-21-v4-pf7-api-contract.md`. The fixture/test covers fresh/stale/unknown/error projections, source rejection and export revalidation, all command lifecycle states, typed recovery outcomes, identity collisions and pure-module boundaries. |
+| `V4-PF7.1` governance bindings | `.github/workflows/ci.yml` only to conditionally select the focused test in the existing non-live governance lane; `config/v4/fleet.lock.yaml` only to bind exact frozen hashes; `README.md` only for the specification link. |
+
+The current moving snapshot is `implemented-candidate`: focused GREEN is
+`25 passed`, and an independent read-only review's P1 findings on export
+revalidation and source identity were converted to RED coverage and corrected.
+Final review, documentation/source-lock gates, byte freeze, commit, push and
+exact-head CI acceptance remain required before PF7.1 becomes
+`implemented-verified`. `G-CONTRACT` does not include PF7.1 until that exact
+receipt is accepted; it authorizes no runtime effect.

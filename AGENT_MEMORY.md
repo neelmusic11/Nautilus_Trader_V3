@@ -1,5 +1,11 @@
 # AGENT_MEMORY
 
+## Current PF7.1 task state
+
+- The user approved the exact bounded static/non-live `V4-PF7.1` amendment: `nui/sdk/api_contract.py`; `tests/v4/test_pf7_api_contract.py`; `tests/v4/fixtures/pf7_api_contract_cases.json`; `docs/superpowers/specs/2026-12-21-v4-pf7-api-contract.md`; the existing `.github/workflows/ci.yml` governance selector; one canonical `README.md` specification link; exact hashes in `config/v4/fleet.lock.yaml`; and coordinator closeout paths `AGENT_MEMORY.md`, `SESSION_MEMORY.md`, `CHANGELOG.md` and `docs/NT_V4_V3_MODERNISATION_PLAN.md`. No PF7.2/PF7.3, route activation, database/DDL, credentials, venue, Docker, release, deployment, strategy qualification, production or cutover action is authorized.
+- TDD RED was recorded before the pure seam: the focused test collection failed because `nui.sdk.api_contract` was absent. After the initial implementation, independent review findings were converted to RED coverage; the correction RED was `10 failed, 15 passed`, and focused GREEN is now `25 passed`. The seam validates versioned projection states, same-source export parity, typed command/recovery receipts and fail-closed identity/state rules without persistence, transport, accounting arithmetic or dispatch.
+- The independent read-only reviewer found and the coordinator corrected two P1 gaps: export conversion now revalidates the complete envelope and export rows preserve the complete read-only source identity. Fresh payloads must contain exportable metric mappings, and fixtures cover `queued`, `claimed`, `dispatched`, `uncertain`, `verified` and `failed` command states. Current status is `implemented-candidate`; final review, local gates, fleet-lock repin, commit/push and exact-SHA CI remain pending.
+
 ## Current authority
 
 - Current authority is reconciled to the newest verified evidence: PF0.2–PF0.4, PF1.1–PF1.3, PF2.1–PF2.2, PF3.1–PF3.3, PF4.1–PF4.2, PF5.1–PF5.3, PF6.1–PF6.2 and PF6.3 are implemented-verified only for their exact bounded static/non-live paths and exact-SHA evidence recorded in plan sections 20.6–20.18. PF6.3 exact-SHA acceptance is recorded at implementation commit `25781fccc1697745db9873cd9b52122cfccf5d5f`.

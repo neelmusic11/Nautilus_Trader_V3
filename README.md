@@ -47,6 +47,8 @@ production, credential, exchange, release, or deployment action.
   — static disposable replay evidence for ambiguity, duplicate delivery, partial fills, protection, ownership and readiness; no database, dispatch or venue effect.
 - [NT V4 PF6.4 restore contract](docs/superpowers/specs/2026-12-21-v4-pf6-restore-contract.md)
   — static fail-closed isolated-restore evidence, writer fencing, receipt binding and post-backup venue-delta gates; no restore, database, Docker or venue effect.
+- [NT V4 PF7.1 API and receipt contract](docs/superpowers/specs/2026-12-21-v4-pf7-api-contract.md)
+  — static versioned projections/exports and truthful command/recovery receipts; no route, database, dispatch or venue effect.
 - [AGENT_MEMORY.md](AGENT_MEMORY.md) and [SESSION_MEMORY.md](SESSION_MEMORY.md) —
   durable constraints and current evidence-backed implementation state.
 
