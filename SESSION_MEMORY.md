@@ -1,5 +1,26 @@
 # SESSION_MEMORY
 
+## PF7.2/PF7.3 current-head reconciliation — 2026-12-22T13:47:58+04:00
+
+- This bounded coordinator closeout began from the clean synchronized
+  baseline `fd5483acc1306a222a5661d2a9986ca9f6b9a5d4` on
+  `codex/nt-v4-m2b1-validation`; the ignored inventory remained 1211 entries
+  and was not cleaned. Read-only discovery found that the plan and durable
+  authority line still named the earlier accepted receipt `1df6d876...` as the
+  current branch HEAD.
+- RED was reproduced with the exact-current-head check (`exit=1`). The
+  correction updates only `docs/NT_V4_V3_MODERNISATION_PLAN.md`,
+  `AGENT_MEMORY.md`, this handover record and the corresponding
+  `config/v4/fleet.lock.yaml` hashes. It records `1df6d876...` as the accepted
+  PF7 receipt and `fd5483acc...` as the later documentation/lock-only
+  reconciliation, preserving PF7.2/PF7.3 as static/non-live evidence only.
+- Focused governance/documentation/source-lock verification is `217 passed in
+  102.54s`; full `tests/v4` verification is `1639 passed in 286.05s`;
+  `git diff --check`, exact-path review, conflict-marker and secret-shaped
+  scans passed. No PF8, runtime, database/DDL, credential, venue, Docker,
+  release, deployment, strategy qualification, production or cutover action
+  occurred.
+
 ## PF7.2/PF7.3 final coordinator receipt acceptance — 2026-12-22T12:42:27+04:00
 
 - The bounded static/non-live `V4-PF7.2`/`V4-PF7.3` implementation remains

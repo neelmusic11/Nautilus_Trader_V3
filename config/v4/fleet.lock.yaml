@@ -207,7 +207,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: af4d5a431b2f9a9ec39e3995757cbbad1bb03cd3ed6a8a339078fe5f062d13ab
+  candidate_plan_sha256: 5c8ad6232bcda41d5e19676d54b0ed0a41fc61d0b603d242ab4382f50323cfe5
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -275,13 +275,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: 9a39eaf0b3eb98b49b0397a290522dab0bcec55ef4a027c5db3ff1a2f54b213f
+        sha256: 34f40980cf179f81a9f86100860cb961016aa7be3f2fff6501f29a2aba485179
       - path: CHANGELOG.md
         sha256: 3adf8235b7b540962ff78c4adfed85b9330abc95369d9eaaf49df65382cc89f4
       - path: README.md
         sha256: b9e30766c1f7bdc470c78d964324de6e38b30e4fbe79946821aa3631f35bcc8d
       - path: SESSION_MEMORY.md
-        sha256: e8c65b2f041f56f370ecca8e394e15d8610a281cdfa860d7b63f922ddcd968fa
+        sha256: c2f74af154ca6b01d393dec39c1b7d6836164ed0d42633595ef36727fc60f88d
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -299,7 +299,7 @@ sources:
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
         sha256: b1396c615607487d0ddc9ca2c9c589cabbff34652b9d5e50910f07c5153d8f52
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: af4d5a431b2f9a9ec39e3995757cbbad1bb03cd3ed6a8a339078fe5f062d13ab
+        sha256: 5c8ad6232bcda41d5e19676d54b0ed0a41fc61d0b603d242ab4382f50323cfe5
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
