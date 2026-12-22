@@ -5,7 +5,7 @@
 **PF6.3 exact-head acceptance:** bounded static/non-live implementation commit `25781fccc1697745db9873cd9b52122cfccf5d5f` is accepted by exact-head push run `50788380129` and pull-request run `50788387539`; both are terminal-success across all five required jobs. PF6.3 remains bounded static/non-live and has no runtime effect.
 
 
-**Status:** consolidated platform-first development plan; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1, PF5.2, PF5.3, PF6.1, PF6.2, PF6.3, PF6.4 and PF7.1 are implemented-verified for bounded static/non-live evidence; PF7.2 and PF7.3 are implemented-candidate pending final review, freeze, commit, push and exact-SHA CI; `G-CONTRACT` remains limited to accepted static evidence and authorizes no effects until PF7.2/PF7.3 acceptance; no schema adoption or production runtime is implemented; M2B.1 remains an unmerged, non-release candidate; runtime qualification, strategy compatibility, release, deployment and cutover remain incomplete or separately unauthorized.
+**Status:** consolidated platform-first development plan; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1, PF5.2, PF5.3, PF6.1, PF6.2, PF6.3, PF6.4, PF7.1, PF7.2 and PF7.3 are implemented-verified for bounded static/non-live evidence; `G-CONTRACT` includes only those accepted static evidence batches and authorizes no effects; no schema adoption or production runtime is implemented; M2B.1 remains an unmerged, non-release candidate; runtime qualification, strategy compatibility, release, deployment and cutover remain incomplete or separately unauthorized.
 **Audit dates:** original evidence audit 2026-12-02; integrated read-only re-audit and plan reconciliation 2026-12-08; PF1.1 closeout, PF1.2 scope amendment/implementation, PF1.3 scope discovery/amendment/static implementation, PF2.1/PF2.2 offline implementation, PF3.1 discovery/implementation and PF3.2 correction 2026-12-10–2026-12-11; PF4.1/PF4.2 and PF5.1 bounded static implementation/closeout 2026-12-15–2026-12-16; PF5.2 approval and bounded implementation 2026-12-16; PF5.3 approval and bounded implementation 2026-12-17; PF6.1 approval, implementation and exact-head acceptance 2026-12-20; PF6.2/PF6.3/PF6.4 approval, implementation and static verification 2026-12-21 (Asia/Dubai)
 **Coordinating owner:** lead agent `/root`
 **Current platform main:** `Nautilus_Trader_V3` remote `main@31176d2b5eba2296f90227227a68d0dce847a92f`
@@ -1374,8 +1374,8 @@ Legacy phase mapping is explicit: `V4-0.1–0.3` and `2A.*` close through `PF0`,
 | Task / trace / status | Verified locations and intended minimal change | Dependencies; risk and affected components | Acceptance and verification | Rollback |
 |---|---|---|---|---|
 | `V4-PF7.1` — `API-01`, `ACCT-02`, `RECON-01`, `REC-01`; `V4-6.1`; **implemented-verified bounded static/non-live at `0891ca84677dc1a7fce4d4f48eabdd458ea14c5d`** | The pure `nui/sdk/api_contract.py` seam defines versioned projections/exports and command/recovery receipts over already-derived PF3–PF6 evidence. No router registration, database projection, trading/accounting calculation, dispatch or venue authority is activated. | `PF3`–`PF6`. Components: static SDK contract/fixtures/spec only. High contract-drift risk. | Same calculator/source across API/export; explicit as-of/method/version/fresh/stale/unknown/error; idempotency/correlation/outcome receipts. Focused `25 passed`; exact-head push/PR runs `50935250172`/`50935257637` and coordinator closeout runs `50944421726`/`50944429675` are terminal-success across all five required jobs. `VC-PF7`. | Keep all routes and mutating controls disabled; retain only static evidence. |
-| `V4-PF7.2` — `SEC-01`, `API-01`, FND-011/021; `V4-6.3`; **implemented-candidate** | Add a pure evidence contract for distinct principals/scopes, server-side policy evaluation, HttpOnly/TLS/CSRF/reauth/two-person rules, exact immutable target binding, minimized proxy verbs, no JS-visible tokens and durable recovery operations. No auth middleware, route, database, credential or process integration is activated. | `PF1.2/.3`, `PF7.1`. Components: static SDK contract/fixtures/spec. Critical privilege/action risk. | Fixture-backed allow/deny matrix covers self-approval, action/target-bound approvals, manager-restart durability, arbitrary-name denial and exact-target tests; no token returned to JS. `VC-PF7`. | Keep all mutating controls disabled and return viewer-only evidence; never broaden privilege as rollback. |
-| `V4-PF7.3` — `OBS-01`, `INF-01`, FND-020/024; `V4-7.1`; **implemented-candidate** | Add a pure evidence contract for separate liveness, service readiness and trading readiness, complete service/strategy inventory, command/recovery/accounting/data freshness, backup/disk/rate/authority state and alert delivery/ack/escalation. No health monitor, alert handler, auto-remediation or runtime readiness integration is activated. | `PF3`–`PF7.2`. Components: static SDK contract/fixtures/spec. High silent-failure risk. | Fixture-backed snapshots deny incomplete/stale/unknown evidence and critical alerts without delivery/escalation; no auto-remediation can create trading readiness. `VC-PF7`. | Disable auto-remediation only; keep visibility/alerts and fail-closed readiness. |
+| `V4-PF7.2` — `SEC-01`, `API-01`, FND-011/021; `V4-6.3`; **implemented-verified bounded static/non-live at `647e727656907a6da83448271a6c339c08b9fbd2`** | Add a pure evidence contract for distinct principals/scopes, server-side policy evaluation, HttpOnly/TLS/CSRF/reauth/two-person rules, exact immutable target binding, minimized proxy verbs, no JS-visible tokens and durable recovery operations. No auth middleware, route, database, credential or process integration is activated. | `PF1.2/.3`, `PF7.1`. Components: static SDK contract/fixtures/spec. Critical privilege/action risk. | Fixture-backed allow/deny matrix covers self-approval, action/target-bound approvals, manager-restart durability, arbitrary-name denial and exact-target tests; no token returned to JS. Focused `32 passed`; exact-head push/PR runs `50972493174`/`50972497819` are terminal-success across all five required jobs. `VC-PF7`. | Keep all mutating controls disabled and return viewer-only evidence; never broaden privilege as rollback. |
+| `V4-PF7.3` — `OBS-01`, `INF-01`, FND-020/024; `V4-7.1`; **implemented-verified bounded static/non-live at `647e727656907a6da83448271a6c339c08b9fbd2`** | Add a pure evidence contract for separate liveness, service readiness and trading readiness, complete service/strategy inventory, command/recovery/accounting/data freshness, backup/disk/rate/authority state and alert delivery/ack/escalation. No health monitor, alert handler, auto-remediation or runtime readiness integration is activated. | `PF3`–`PF7.2`. Components: static SDK contract/fixtures/spec. High silent-failure risk. | Fixture-backed snapshots deny incomplete/stale/unknown evidence and critical alerts without delivery/escalation; no auto-remediation can create trading readiness. Focused `32 passed`; exact-head push/PR runs `50972493174`/`50972497819` are terminal-success across all five required jobs. `VC-PF7`. | Disable auto-remediation only; keep visibility/alerts and fail-closed readiness. |
 
 #### PF8 — lifecycle supervisor, onboarding and CLI
 
@@ -2175,16 +2175,25 @@ mutation or cutover.
 | Contract evidence | `tests/v4/test_pf7_operational_controls_contract.py`; `tests/v4/fixtures/pf7_operational_controls_cases.json`; `docs/superpowers/specs/2026-12-22-v4-pf7-security-observability-contract.md`; `docs/superpowers/plans/2026-12-22-v4-pf7-security-observability-contract.md`. The cases cover self-approval, action/target-bound approvals, duplicate alert receipts, malformed policy, complete/incomplete inventories, stale/unknown evidence and critical escalation. |
 | Governance bindings | `.github/workflows/ci.yml` only to conditionally select the focused PF7.2/PF7.3 test in the existing non-live governance lane; `README.md` only for canonical links; `config/v4/fleet.lock.yaml` only for exact hashes. |
 
-The implementation candidate has focused GREEN of `32 passed` after the
-adversarial correction cycle. The pure module remains stdlib-only, copies
-accepted evidence, denies self-approval and action/target mismatches, rejects
-malformed remediation policy before early readiness denials, rejects duplicate
-delivery receipt identities, requires delivered critical escalation and types
-known backup age, disk headroom, rate budget and authority lease evidence. The
-documentation/traceability/source-lock gate is `222 passed` and the full
-`tests/v4` regression is `1639 passed in 273.30s`. Independent read-only
-review, byte freeze, commit, push and exact-SHA CI remain pending.
-`G-CONTRACT` does not include PF7.2/PF7.3 until those acceptance steps pass.
-PF8 and all runtime,
+PF7.2/PF7.3 are implemented-verified at implementation commit
+`647e727656907a6da83448271a6c339c08b9fbd2`. Focused GREEN is `32 passed`
+after the adversarial correction cycle. The pure module remains stdlib-only,
+copies accepted evidence, denies self-approval and action/target mismatches,
+rejects malformed remediation policy before early readiness denials, rejects
+duplicate delivery receipt identities, requires delivered critical escalation
+and types known backup age, disk headroom, rate budget and authority lease
+evidence. The documentation/traceability/source-lock gate is `222 passed` and
+the full `tests/v4` regression is `1639 passed in 272.20s`. The coordinator's
+independent frozen-tree audit found no blocker; delegated review capacity was
+unavailable and no delegated approval is claimed. Exact-head push run
+`50972493174`
+(`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50972493174`)
+and pull-request run `50972497819`
+(`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50972497819`)
+are terminal `success` at the full SHA across all five required jobs:
+`Classify baseline v2 CI route`, `m2b-fixture-contract`, `Lint scripts +
+compose`, `Migration test suite` and `Accounting release contract`.
+`G-CONTRACT` now includes PF7.2/PF7.3 static evidence only and authorizes no
+runtime effect. PF8 and all runtime,
 database, credential, venue, Docker, release, strategy qualification,
 deployment, production and cutover work remain separately unauthorized.

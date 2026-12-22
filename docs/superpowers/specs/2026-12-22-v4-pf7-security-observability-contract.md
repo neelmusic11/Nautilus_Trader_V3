@@ -1,6 +1,8 @@
 # NT V4 PF7.2/PF7.3 Security and Observability Contract
 
-**Status:** implemented-candidate bounded static/non-live contract; exact-SHA CI acceptance pending
+**Status:** implemented-verified bounded static/non-live contract at
+`647e727656907a6da83448271a6c339c08b9fbd2`; exact-head push/PR runs
+`50972493174`/`50972497819` are terminal-success across all five required jobs.
 
 ## Purpose and authority
 

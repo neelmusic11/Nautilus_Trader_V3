@@ -7,7 +7,8 @@ Dates: UTC
 
 ## [Unreleased] — NT V4 PF7.2/PF7.3 security and observability contract (2026-12-22)
 
-**Status:** implemented-candidate, bounded static/non-live only. The approved
+**Status:** implemented-verified at
+`647e727656907a6da83448271a6c339c08b9fbd2`, bounded static/non-live only. The approved
 batch adds a pure stdlib evidence evaluator for server-side authorization,
 secure session proof, immutable target/two-person approval binding, durable
 recovery evidence, separate health/readiness states and alert delivery/
@@ -16,12 +17,22 @@ adversarial RED/GREEN corrections for self-approval, malformed remediation
 policy, duplicate delivery receipts and critical escalation. Focused PF7.1 and
 PF7.2/PF7.3 evidence is `25`/`32` passed; the documentation/source-lock gate
 is `222 passed`; and the full `tests/v4` regression is `1639 passed in
-273.30s`. It does not
+272.20s`. Exact-head push run `50972493174`
+(`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50972493174`)
+and pull-request run `50972497819`
+(`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50972497819`)
+are terminal-success at the full SHA across all five required jobs: `Classify
+baseline v2 CI route`, `m2b-fixture-contract`, `Lint scripts + compose`,
+`Migration test suite` and `Accounting release contract`. It does not
 register routes, authenticate requests, open a database, read credentials,
 control processes, deliver alerts, auto-remediate, mutate a venue or change
 runtime readiness; known backup age, disk headroom, rate budget and authority
-lease evidence is typed and bounded. Final independent review, exact lock
-freeze, commit, push and exact-SHA CI acceptance remain pending.
+lease evidence is typed and bounded. Delegated review was unavailable because
+agent-thread capacity was exhausted; the coordinator's independent frozen-tree
+adversarial/code/spec audit found no blocker. The coordinator receipt is
+documentation/lock-only and does not authorize PF8, runtime, database/DDL,
+credentials, venue, Docker, release, deployment, strategy qualification,
+production or cutover work.
 
 ## [Unreleased] — NT V4 PF7.1 API and receipt contract (2026-12-22)
 

@@ -27,24 +27,32 @@
   requires complete freshness/operations dimensions and unique alert receipts.
   Known backup age, disk headroom, rate budget and authority lease evidence is
   typed and bounded; unknown operational states remain non-ready.
-- TDD RED/GREEN evidence before closeout: the missing-module focused RED was
+- TDD RED/GREEN evidence before acceptance: the missing-module focused RED was
   `24 failed, 1 passed`; adversarial RED was `4 failed, 26 passed`; the CI
   binding RED was `1 failed, 30 passed`; typed operational evidence RED was
-  `1 failed, 31 passed`; current focused GREEN is `32 passed`. The PF7.1/PF7.2
+  `1 failed, 31 passed`; final focused GREEN is `32 passed`. The PF7.1/PF7.2
   focused suites are `25`/`32` passed, the documentation/traceability/source-
   lock gate is `222 passed`, and the full `tests/v4` regression is `1639
-  passed in 273.30s`. The task remains `implemented-candidate` until the
-  frozen-tree review, exact lock freeze, commit, push and exact-SHA CI
-  acceptance are recorded.
+  passed in 272.20s`. PF7.2/PF7.3 are implemented-verified for bounded
+  static/non-live evidence at implementation `647e727656907a6da83448271a6c339c08b9fbd2`.
+  Exact-head push run `50972493174`
+  (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50972493174`)
+  and pull-request run `50972497819`
+  (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50972497819`)
+  are terminal `success` at the full SHA with all five required jobs green.
 - A delegated read-only plan review was attempted but unavailable because
   agent-thread capacity was exhausted; no delegated approval is claimed. The
-  coordinator must perform and record the independent adversarial review.
+  coordinator performed the independent adversarial/code/spec audit on the
+  frozen implementation, fixture, specification, CI selector and coordinator
+  bindings; no blocker remained. This acceptance does not authorize PF8,
+  runtime, database/DDL, credentials, venue, Docker, release, deployment,
+  strategy qualification, production or cutover work.
 
 ## Current PF7.1 task state
 
 - The user approved the exact bounded static/non-live `V4-PF7.1` amendment: `nui/sdk/api_contract.py`; `tests/v4/test_pf7_api_contract.py`; `tests/v4/fixtures/pf7_api_contract_cases.json`; `docs/superpowers/specs/2026-12-21-v4-pf7-api-contract.md`; the existing `.github/workflows/ci.yml` governance selector; one canonical `README.md` specification link; exact hashes in `config/v4/fleet.lock.yaml`; and coordinator closeout paths `AGENT_MEMORY.md`, `SESSION_MEMORY.md`, `CHANGELOG.md` and `docs/NT_V4_V3_MODERNISATION_PLAN.md`. No PF7.2/PF7.3, route activation, database/DDL, credentials, venue, Docker, release, deployment, strategy qualification, production or cutover action is authorized.
 - TDD RED was recorded before the pure seam: the focused test collection failed because `nui.sdk.api_contract` was absent. After the initial implementation, independent review findings were converted to RED coverage; the correction RED was `10 failed, 15 passed`, and focused GREEN is now `25 passed`. The seam validates versioned projection states, same-source export parity, typed command/recovery receipts and fail-closed identity/state rules without persistence, transport, accounting arithmetic or dispatch.
-- The independent read-only reviewer found and the coordinator corrected two P1 gaps: export conversion now revalidates the complete envelope and export rows preserve the complete read-only source identity. Fresh payloads must contain exportable metric mappings, and fixtures cover `queued`, `claimed`, `dispatched`, `uncertain`, `verified` and `failed` command states. PF7.1 is implemented-verified at `0891ca84677dc1a7fce4d4f48eabdd458ea14c5d`; focused evidence is `25 passed`, the final `tests/v4` regression is `1607 passed`, documentation/traceability is `9 passed`, source-lock is `156 passed`, and exact-head push/PR runs `50935250172`/`50935257637` are terminal-success across all five required jobs. Documentation/lock-only coordinator receipt `a73b826b97c0c7b5ef1989b220c77362e4776c3f` is also accepted by exact-head push/PR runs `50944421726`/`50944429675`, terminal-success across all five required jobs. A fresh delegated post-correction review was unavailable because agent-thread capacity was exhausted; the coordinator's final audit found no blocker. The next exact task is separately approved PF7.2/PF7.3 or PF8 work; no runtime effect is authorized.
+- The independent read-only reviewer found and the coordinator corrected two P1 gaps: export conversion now revalidates the complete envelope and export rows preserve the complete read-only source identity. Fresh payloads must contain exportable metric mappings, and fixtures cover `queued`, `claimed`, `dispatched`, `uncertain`, `verified` and `failed` command states. PF7.1 is implemented-verified at `0891ca84677dc1a7fce4d4f48eabdd458ea14c5d`; focused evidence is `25 passed`, the final `tests/v4` regression is `1607 passed`, documentation/traceability is `9 passed`, source-lock is `156 passed`, and exact-head push/PR runs `50935250172`/`50935257637` are terminal-success across all five required jobs. Documentation/lock-only coordinator receipt `a73b826b97c0c7b5ef1989b220c77362e4776c3f` is also accepted by exact-head push/PR runs `50944421726`/`50944429675`, terminal-success across all five required jobs. A fresh delegated post-correction review was unavailable because agent-thread capacity was exhausted; the coordinator's final audit found no blocker. PF7.2/PF7.3 are now separately accepted as bounded static/non-live evidence; the next task still requires explicit approval and no runtime effect is authorized.
 
 ## Current authority
 
@@ -128,7 +136,7 @@
 - Independent adversarial review rounds identified and corrected static gaps in receipt binding, exact writer inventory, manifest/snapshot binding, labeled unknown-writer rejection, ordering assertions, explicit readiness denial and unknown-state classification. The final read-only review approved the frozen bounded static/non-live snapshot. Runtime-only qualifications remain deferred: actual V3 process/restart-policy/credential fencing, authoritative DB identity, projection execution, uncertain-command reconciliation, complete venue-delta ingestion/tie-out, RPO/RTO and restore-copy equivalence.
 - PF6.4 is implemented-verified for bounded static/non-live evidence at coordinator acceptance commit `da8f78a918c3bd90bafad485f822ada9b8f0d973`. Exact-head push run `50835799429` (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50835799429`) and pull-request run `50835810253` (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50835810253`) both target the full SHA, are terminal `success`, and have all five required jobs green: `m2b-fixture-contract`, `Classify baseline v2 CI route`, `Lint scripts + compose`, `Migration test suite` and `Accounting release contract`.
 - The first candidate failure at `40ac89b19386fbb87edb6284c9d3f33f3a0c4374` remains retained as a repository assertion receipt. Its legacy confirmation RED was reproduced and corrected with a comment-only `Type 'restore' to proceed` marker; the non-interactive `NT_V4_RESTORE_APPROVAL` gate remains unchanged. The final frozen local evidence is focused PF6.4/legacy/source-lock `6 passed`, documentation/source-lock/governance `234 passed in 98.56s`, and full `tests/v4` `1582 passed in 273.43s`. Lagrange approved the exact two-file correction review; a second staged-snapshot review did not return and is not treated as approval; the coordinator audit found no blocker.
-- The fleet lock is repinned to the accepted coordinator-record hashes and all PF6.4 files. `G-CONTRACT` includes PF6.4 static evidence only and authorizes no runtime effect. The direct verifier's pre-existing shared-worktree ignored `runtime_dirt` remains untouched. PF6.5+ and runtime, database/DDL, credentials, venue, Docker, deployment, release, strategy qualification and cutover work remain unapproved; the next task requiring explicit approval is the smallest PF7.1 authoritative API/receipt batch.
+- The fleet lock is repinned to the accepted coordinator-record hashes and all PF6.4 files. `G-CONTRACT` includes PF6.4 static evidence only and authorizes no runtime effect. The direct verifier's pre-existing shared-worktree ignored `runtime_dirt` remains untouched. PF6.5+ and runtime, database/DDL, credentials, venue, Docker, deployment, release, strategy qualification and cutover work remain unapproved; PF7.1 and PF7.2/PF7.3 are now accepted as separate bounded static/non-live evidence batches, and the next task requires explicit approval.
 
 ## PF6.4 candidate CI correction — 2026-12-21
 
@@ -186,7 +194,7 @@
 ## Gates and next work
 
 - `G-SOURCE`: accept PF0 on one exact SHA with locks/governance/docs/tests and exact-SHA CI.
-- `G-CONTRACT`: PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1, PF5.2, PF5.3, PF6.1, PF6.2 and PF6.3 static evidence are accepted; PF6.4 is implemented-candidate pending exact-SHA acceptance; this gate authorizes no effects.
+- `G-CONTRACT`: PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1, PF5.2, PF5.3, PF6.1, PF6.2, PF6.3, PF6.4, PF7.1, PF7.2 and PF7.3 static evidence are accepted; this gate authorizes no effects.
 - `G-CORE`: PF0–PF11 pass end to end on one signed immutable isolated platform using the platform-owned synthetic strategy.
 - `G-EXTERNAL`: separately authorized M2B Task 13 P1Y evidence passes. The six-month pilot is optional and non-substituting unless policy is amended.
 - `G-STRATEGY`: every exact strategy/version/config/account binding passes parity, lifecycle, data, risk, accounting, recovery and ownership checks.
@@ -198,7 +206,7 @@
 - Snapshot HEAD/upstream/divergence, all worktrees and tracked/untracked/ignored state before every task. Treat concurrent/dirty work as owned by others; never clean, reset, rebase, amend, force-push or broadly stage.
 - Use exact owned paths, focused discovery, minimal implementation, tests, independent adversarial review, isolated verification, documentation and handover. Stop if a needed path/action is outside approval.
 - Accept CI only when `headSha` equals the pushed full SHA and every required job succeeds. V3 remains the operational fallback until final cutover and observation are explicitly accepted.
-- PF0 is accepted through PF0.4 and `G-SOURCE` is satisfied for the bounded offline source foundation. PF1.1–PF1.3, PF2.1–PF2.2, PF3.1–PF3.3, PF4.1–PF4.2, PF5.1–PF5.3 and PF6.1–PF6.3 are implemented-verified only for their bounded static/non-live seams; PF6.4 is implemented-candidate pending exact-SHA acceptance; `G-CONTRACT` includes only accepted evidence batches and authorizes no effects. None satisfy `G-CORE`. PF2.3+, PF3.4+, PF5.4+, PF6.4 runtime qualification, and all runtime/external/release/cutover work remain unapproved.
+- PF0 is accepted through PF0.4 and `G-SOURCE` is satisfied for the bounded offline source foundation. PF1.1–PF1.3, PF2.1–PF2.2, PF3.1–PF3.3, PF4.1–PF4.2, PF5.1–PF5.3, PF6.1–PF6.4 and PF7.1–PF7.3 are implemented-verified only for their bounded static/non-live seams; `G-CONTRACT` includes only accepted evidence batches and authorizes no effects. None satisfy `G-CORE`. PF2.3+, PF3.4+, PF5.4+, PF6.5+, runtime qualification, and all runtime/external/release/cutover work remain unapproved.
 
 ## Current PF5.1 task state
 

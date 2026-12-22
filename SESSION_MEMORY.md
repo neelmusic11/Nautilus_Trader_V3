@@ -1,5 +1,55 @@
 # SESSION_MEMORY
 
+## PF7.2/PF7.3 implementation exact-SHA acceptance and coordinator closeout — 2026-12-22T09:33:22+04:00
+
+- Outcome: the bounded static/non-live `V4-PF7.2` and `V4-PF7.3` security,
+  RBAC-evidence, health/readiness and alert-receipt contract is
+  `implemented-verified` at implementation commit
+  `647e727656907a6da83448271a6c339c08b9fbd2`. The pure stdlib-only seam
+  consumes already-observed evidence and has no route, authentication,
+  persistence, database, credential, process, venue, Docker, release,
+  deployment, production or cutover effect.
+- Worktree is
+  `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`,
+  branch `codex/nt-v4-m2b1-validation`, local and remote HEAD are both
+  `647e727656907a6da83448271a6c339c08b9fbd2`, relation `0/0`, and tracked
+  bytes were clean before this coordinator-only closeout edit. `origin/main`
+  remains `31176d2b5eba2296f90227227a68d0dce847a92f`; `origin/maintenance/v3`
+  remains `e16afce4d9010f7a17404e0555cfd38a9bf7d486`. The shared ignored
+  inventory is 1211 entries and was not cleaned or deleted.
+- Exact-head push run `50972493174`
+  (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50972493174`)
+  and pull-request run `50972497819`
+  (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50972497819`)
+  both target the full implementation SHA, are terminal `success`, and have
+  all five required jobs green: `Classify baseline v2 CI route`,
+  `m2b-fixture-contract`, `Lint scripts + compose`, `Migration test suite` and
+  `Accounting release contract`.
+- Local evidence before this record update: focused PF7.2/PF7.3 `32 passed`,
+  adjacent PF7.1 `25 passed`, final documentation/traceability/source-lock
+  gate `222 passed`, full `tests/v4` `1639 passed in 272.20s`, Ruff check and
+  format, Python compilation, JSON/YAML/spec parsing, conflict-marker scan,
+  secret-shaped scan and `git diff --check` passed. The direct source-lock
+  verifier reported only the known shared-worktree `runtime_dirt` residual;
+  no ignored artifact was removed. The coordinator independently audited the
+  frozen implementation/spec/fixture/CI selector and found no blocker;
+  delegated review could not be spawned because agent-thread capacity was
+  exhausted and no delegated approval is claimed.
+- Coordinator-only moving paths are `AGENT_MEMORY.md`, `SESSION_MEMORY.md`,
+  `CHANGELOG.md`, `docs/NT_V4_V3_MODERNISATION_PLAN.md`,
+  `docs/superpowers/specs/2026-12-22-v4-pf7-security-observability-contract.md`,
+  `docs/superpowers/plans/2026-12-22-v4-pf7-security-observability-contract.md`
+  and `config/v4/fleet.lock.yaml`; implementation, fixture, focused test,
+  README and CI-selector bytes are frozen and unchanged after exact-SHA CI.
+  The fleet lock is repinned to these record edits, and the final
+  governance/source-lock/doc gates have passed; this documentation/lock-only
+  receipt still requires its scoped commit, push and exact-SHA CI acceptance.
+- Actions not performed: merge or ready transition; GitHub settings mutation;
+  tag/release; image build/publication; Docker/Compose startup; database
+  migration/restore; credentials or exchange/demo/paper/live access; network
+  acquisition; deployment; production mutation; strategy qualification;
+  cutover; unrelated cleanup.
+
 ## PF7.2/PF7.3 approved task start and implementation candidate — 2026-12-22T07:54:09+04:00
 
 - User approval is explicit for the bounded static/non-live `V4-PF7.2` and

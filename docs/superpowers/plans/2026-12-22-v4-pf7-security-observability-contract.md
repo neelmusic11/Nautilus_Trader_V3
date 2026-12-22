@@ -86,19 +86,19 @@ Expected result: all focused cases pass with no runtime side effects.
 
 - [x] Put exactly one machine-readable JSON contract block in the specification, binding PF7.2/PF7.3 requirements, cases, deny outcomes, and non-mutating guarantees to the fixture and implementation.
 - [x] Add only the focused test variable and conditional governance selection to the existing CI lane.
-- [ ] Add canonical README links and repin exact SHA-256 hashes after all task bytes are frozen.
-- [ ] Add a new canonical-plan amendment recording the explicit approval, exact paths, static-only status, and prohibited effects. Do not mark runtime, release, or deployment gates satisfied.
-- [ ] Reconcile durable memory and session handover with exact commands, review state, hashes, receipts, and actions not performed.
+- [x] Add canonical README links and repin exact SHA-256 hashes after all task bytes are frozen.
+- [x] Add a new canonical-plan amendment recording the explicit approval, exact paths, static-only status, and prohibited effects. Do not mark runtime, release, or deployment gates satisfied.
+- [x] Reconcile durable memory and session handover with exact commands, review state, hashes, receipts, and actions not performed.
 
 ## Chunk 5: Review, regression, and acceptance
 
-- [ ] Run focused tests, JSON/spec parsing, Ruff, format, compilation, conflict-marker scan, secret-shaped scan, and `git diff --check`.
-- [ ] Run the bounded PF1.1–PF7.3 governance/source-lock regression and then the full `tests/v4` suite.
-- [ ] Obtain an independent read-only adversarial review of the frozen implementation, fixture, specification, CI selector, and coordinator records. Convert findings to RED tests before correction.
-- [ ] Re-run all affected tests after the final correction and before byte freeze.
-- [ ] Stage only the exact owned paths and inspect cached name-status, stat, check, and full diff.
-- [ ] Create one bounded implementation commit, push explicitly, and accept only exact-head push and pull-request CI with every required job terminal-success.
-- [ ] Record the final receipt and stop before PF8, runtime activation, database/DDL, credentials, venue, Docker, release, deployment, strategy qualification, or cutover work.
+- [x] Run focused tests, JSON/spec parsing, Ruff, format, compilation, conflict-marker scan, secret-shaped scan, and `git diff --check`.
+- [x] Run the bounded PF1.1–PF7.3 governance/source-lock regression and then the full `tests/v4` suite.
+- [x] Obtain an independent read-only adversarial review of the frozen implementation, fixture, specification, CI selector, and coordinator records. Convert findings to RED tests before correction. Delegated review capacity was unavailable; the coordinator's independent frozen-tree audit found no blocker.
+- [x] Re-run all affected tests after the final correction and before byte freeze.
+- [x] Stage only the exact owned paths and inspect cached name-status, stat, check, and full diff.
+- [x] Create one bounded implementation commit, push explicitly, and accept only exact-head push and pull-request CI with every required job terminal-success.
+- [x] Record the final receipt and stop before PF8, runtime activation, database/DDL, credentials, venue, Docker, release, deployment, strategy qualification, or cutover work.
 
 ## Verification commands
 
