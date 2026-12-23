@@ -329,3 +329,85 @@ def test_reject_well_formed_tar_substitutions(source, change):
             altered.addfile(entry, io.BytesIO(data))
     with pytest.raises(ValueError):
         api()["verify_context"](output.getvalue(), policy)
+
+
+@pytest.mark.parametrize("line", [
+    "import ntv4.runtime.absent",
+    "from ntv4.runtime.absent import Missing",
+    "from .absent import Missing",
+    "from . import absent",
+    "from ..marketdata import missing",
+    "from ... import outside",
+    "from nui.sdk.api_contract import build_projection_envelope",
+    "def lazy():\n    import sdk.unlisted as local",
+    "import os, ops.instrument_provider.client",
+    "from strategies import live",
+    "import ntv4.runtime.native_host.child",
+])
+@pytest.mark.parametrize("stage", ["assemble", "inspect"])
+def test_undeclared_packaged_import_rejected_in_both_directions(source, line, stage):
+    repo, _ = source
+    data = (line + "\n").encode()
+    (repo / HOST).write_bytes(data)
+    policy = snapshot(repo)
+    policy["files"][HOST] = digest(data)
+    if stage == "assemble":
+        with pytest.raises(ValueError, match="packaged import"):
+            assemble(repo, policy)
+        return
+    tool = api()
+    payload = {path: (data if name == HOST else INPUTS[name])
+               for name, path in tool["_destinations"](policy).items()}
+    raw = tool["_pack"](payload, policy)
+    with pytest.raises(ValueError, match="packaged import"):
+        tool["verify_context"](raw, policy)
+
+
+def test_declared_modules_not_imported_or_executed(source):
+    repo, _ = source
+    sample = b"import sdk.api_contract\nfrom . import native_host\nraise RuntimeError()\n"
+    (repo / HOST).write_bytes(sample)
+    policy = snapshot(repo)
+    policy["files"][HOST] = digest(sample)
+    raw = assemble(repo, policy)
+    api()["verify_context"](raw, policy)
+
+
+@pytest.mark.parametrize("sample", [
+    b"# coding: unicode_escape\n# appears inert\\nimport ntv4.runtime.absent\n",
+    b"#!/usr/bin/python3\n# coding=unicode_escape\n# text\\nimport strategies\n",
+])
+def test_archive_cannot_reinterpret_a_comment_as_an_import(source, sample):
+    repo, _ = source
+    (repo / HOST).write_bytes(sample)
+    policy = snapshot(repo)
+    policy["files"][HOST] = digest(sample)
+    with pytest.raises(ValueError, match="packaged import"):
+        assemble(repo, policy)
+
+
+def test_relative_product_imports_resolve_within_exact_package_tree():
+    tool = api()
+    inputs = {
+        "ntv4/runtime/__init__.py": b"from .native_host import NativeHost\n",
+        HOST: b"from ..marketdata import source\n",
+        "ntv4/marketdata/source.py": b"from ..runtime.native_host import NativeHost\n",
+    }
+    policy = {
+        "remote": REMOTE, "commit": "a" * 40, "tree": "b" * 40,
+        "files": {name: digest(data) for name, data in inputs.items()},
+    }
+    payload = {"app/" + name: data for name, data in inputs.items()}
+    tool["verify_context"](tool["_pack"](payload, policy), policy)
+
+
+def test_independent_inspector_rejects_non_utf8_encoding():
+    tool = api()
+    data = b"# coding: latin-1\n# \xe9\n"
+    policy = {
+        "remote": REMOTE, "commit": "a" * 40, "tree": "b" * 40,
+        "files": {HOST: digest(data)},
+    }
+    archive = tool["_pack"]({"app/" + HOST: data}, policy)
+    with pytest.raises(ValueError, match="packaged import"):
+        tool["verify_context"](archive, policy)

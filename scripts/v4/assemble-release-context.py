@@ -5,6 +5,7 @@ CLI: pass the canonical policy on stdin and its independent SHA-256 as
 """
 
 import argparse
+import ast
 import hashlib
 import io
 import json
@@ -13,6 +14,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import tokenize
 from pathlib import Path
 
 
@@ -90,6 +92,55 @@ def _pack(payload, policy):
     return out.getvalue()
 
 
+def _check_packaged_imports(payload):
+    """Check static product modules at their /app locations, never on sys.path."""
+    roots = {"ntv4", "nui", "sdk", "ops", "strategies"}
+    modules = {}
+    packages = set()
+    for name, data in payload.items():
+        if not name.endswith(".py"):
+            continue
+        parts = tuple(name.removeprefix("app/").removesuffix(".py").split("/"))
+        for i in range(1, len(parts)):
+            packages.add(parts[:i])
+        modules[parts] = data
+
+    def require(path):
+        if path not in modules and path not in packages:
+            raise ValueError("missing packaged import")
+
+    for parts, data in modules.items():
+        if parts in packages:
+            raise ValueError("ambiguous packaged import")
+        try:
+            encoding, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
+            if encoding not in ("utf-8", "utf-8-sig"):
+                raise ValueError("expected UTF-8")
+            tree = ast.parse(data.decode(encoding))
+        except (SyntaxError, ValueError, RecursionError) as exc:
+            raise ValueError("invalid packaged import source") from exc
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    path = tuple(alias.name.split("."))
+                    if path[0] in roots:
+                        require(path)
+            elif isinstance(node, ast.ImportFrom):
+                if node.level >= len(parts):
+                    raise ValueError("packaged import outside package")
+                path = tuple(node.module.split(".")) if node.module else ()
+                if node.level:
+                    path = parts[:-node.level] + path
+                if path[0] not in roots:
+                    continue
+                require(path)
+                # Names taken from a package must be explicit submodules.
+                # Attribute existence on a declared leaf is a runtime check.
+                if path in packages:
+                    for alias in node.names:
+                        require((*path, alias.name))
+
+
 def verify_context(raw: bytes, policy: dict) -> None:
     """Check exact context bytes against an already independently pinned policy."""
     paths = _destinations(policy)
@@ -122,6 +173,7 @@ def verify_context(raw: bytes, policy: dict) -> None:
     # Reproduction also checks metadata, padding, inventory, exclusions and EOF.
     if raw != _pack(payload, policy):
         raise ValueError("noncanonical context")
+    _check_packaged_imports(payload)
 
 
 def _git(repo, *args):
@@ -224,7 +276,9 @@ def assemble_context(repo: Path, raw_policy: bytes, policy_sha256: str) -> bytes
     # Exact round trip also rejects duplicate JSON keys and trailing whitespace.
     if _canonical(policy) != raw_policy:
         raise ValueError("noncanonical policy")
-    return _pack(_sources(repo, policy, paths), policy)
+    payload = _sources(repo, policy, paths)
+    _check_packaged_imports(payload)
+    return _pack(payload, policy)
 
 
 def main():

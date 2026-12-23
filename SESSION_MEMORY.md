@@ -1,5 +1,132 @@
 # SESSION_MEMORY
 
+## 2026-12-23T11:28:03+04:00 Asia/Dubai — PF10.2 offline acceptance and PF10.1 correction freeze
+
+PF10.2 offline preflight, quiescence and restore-delta subset: implemented-verified at
+`c5b2a53219ca10ea20f02ed7e8857ffab5f332b2`. Both
+[push 51265939049](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51265939049)
+and [pull_request 51265948193](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51265948193)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers the
+synthetic offline checks only, not a backup, restore, host, upgrade or
+rollback. No release artifacts were signed, built, published or deployed.
+
+Same parent and validation branch as below; upstream 0/0. No concurrent
+files. Nine correction paths plus common CHANGELOG.md. Ordered nine-path
+trial SHA-256 `c03c470af740045e187551846e5eb6e9f0e13a879ea6650fd66a9d9f2dde37a1`.
+In /tmp/ntv4-pf9-fixpost.I7Y5crT4, 2,329 broad tests passed
+in 318.14s, 448 release/restore/CI passed in 47.47s, docs 9 passed,
+development lock and both snapshots matched. Use the same commands below.
+Repin after this receipt and retest before staging. No new authority.
+No merge, release, deployment, image publication, DB, credentials,
+venue access, production or authority transfer.
+
+### Separate offline work, not part of either revision
+
+Keep the reviewed code in its own bounded integration batches. Temporary
+section numbers refer to isolated plans. No task below has exact-head
+acceptance on this parent. Recreate the tests before transferring code,
+merge only the required CI selections, repin and rerun on each parent.
+
+- PF10.3 §§20.29–20.29.3 in /tmp/ntv4-pf9-deps.okk1HABH: 424 monitoring,
+  904 release/restore, 9 docs and 2,753 broad tests in 333.23s. Two
+  approvals on 6b0e4d6419b0fa0ca6956e78a9777fee85516b0634b395e3b309aa37d35eba19.
+- PF10.2 §20.38 in /tmp/ntv4-pf9-onpack.cBwyTqAw: synthetic source-free online
+  bundle/preflight, 123 focused, 526 combined, 2,407 broad. No extraction.
+  The §20.38.1 outer archive check in /tmp/ntv4-pf9-archive.vQXZlqU7 passed
+  151 focused and 554 combined with two independent approvals on
+  295beacc5c95c867ce32e611ce58e3f428bcfccad4950f79b07a300cad5dc177.
+- PF3.1 transaction and identity corrections in /tmp/ntv4-pf9-journal.gbuQB9vk;
+  PF3.3 restart and PF6.3 replay in /tmp/ntv4-pf9-matrix.21gM5G3K. Isolated
+  integration with PF11.1 in /tmp/ntv4-pf9-hedge.VJaF6Pvg passed 3,191
+  broad tests. Includes synthetic XEUR cash and hedged perpetual
+  simulations. No host or venue qualification.
+- PF2.2 §20.40 in /tmp/ntv4-pf9-ready.H6bDLbcl: false readiness on missing
+  bindings and inconsistent windows/checkpoints corrected. 44 focused
+  passed, 1,293 PF2/M2B, 2,315 broad and 23 original receipts unchanged.
+  Two approvals on 4ac39d6a9b9b138f7588c6da73f14f86c72dd9905c406dbc8c6b0195f7169dd5.
+  PF11.1 §20.41 in /tmp/ntv4-pf9-feed.E3OjR3Wj builds on these checks.
+  38 input cases, 183 core, 191 isolated, 698 combined and 3,243 broad
+  passed in the final trial; two approvals on
+  09041432b28975f60a027634a0e94c8afcfa3dbf0c99526c91e55b899e0b28f5.
+- Do not infer layout approval for the manager from development authority.
+  Current runner SDK destination stays unchanged. No aliases or duplicate
+  package trees. Keep incompatible contexts blocked.
+
+Correction verification commands (isolated clean-base copy, exact files):
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py tests/v4/test_release_context.py tests/v4/test_installer.py --tb=short
+ruff check --no-cache scripts/v4/assemble-release-context.py tests/v4/test_release_context.py scripts/v4/verify-release-manifest.py tests/v4/test_release_manifest.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_pf6_restore.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_github_governance.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+git diff --check
+~~~
+
+## 2026-12-23T10:29:38+04:00 Asia/Dubai — PF10.1 correction candidate
+
+Same parent and branch below. Shared RED: 23 failed (DID NOT RAISE),
+184 deselected. GREEN: 23 passed, 184 deselected and all 207 in 47.98s.
+Four-file digest `e44188f709201e5d533a42fcd5f7822b7d81e15b25b8ccbcdd579cafac9be11f`.
+Unchanged across review and test runs. Both pairs received two read-only
+approvals each (52 and 110 cases). Combined reviewer passed 207 and ten
+archive probes (three controls, seven rejections). No scope expansion.
+No layout amendment applied. Clarified the PostgreSQL backup requirement
+in the guide after focused tests. Coordinator files need fresh regression.
+Earlier isolated trials and later corrections are not part of parent CI.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py tests/v4/test_release_context.py tests/v4/test_installer.py --tb=short -k 'undeclared_packaged_import or (contradictory_material and installer)'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py tests/v4/test_release_context.py tests/v4/test_installer.py --tb=short
+ruff check --no-cache scripts/v4/assemble-release-context.py tests/v4/test_release_context.py scripts/v4/verify-release-manifest.py tests/v4/test_release_manifest.py
+sha256sum scripts/v4/assemble-release-context.py tests/v4/test_release_context.py scripts/v4/verify-release-manifest.py tests/v4/test_release_manifest.py | sha256sum
+git diff --check
+~~~
+
+Repin the development overlay and run isolated regressions after any docs
+updates. Stage nothing before both PF10.2 runs pass. No live actions.
+
+## 2026-12-23T10:28:06+04:00 Asia/Dubai — PF10.2 push and PF10.1 follow-up
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation on codex/nt-v4-m2b1-validation
+HEAD and origin c5b2a53219ca10ea20f02ed7e8857ffab5f332b2 (upstream 0/0).
+PF10.2 parent 5fbf2676bd1a5fbcbbbc256d1e78a28bb91b70c1. Exact 13-path
+freeze 6079bac5afc96d0f10d11c9fadeca3580daf1a358fbeb6af07b3c19c5432cf5d.
+Reviewed and committed only those files, checked the staged diff, tree,
+secret/conflict scan and all 13 blobs, then used
+`git push origin HEAD:refs/heads/codex/nt-v4-m2b1-validation`.
+Push 51265939049 and pull_request 51265948193 pending. No acceptance until both
+are successful for this exact SHA including all five jobs.
+
+Final isolated verification, using the commands below: 256 preflight,
+quiescence and restore-delta tests; 420 release/restore/governance;
+9 documentation; 2,301 V4/docs/CLI. Ruff, both Bash syntax checks and
+source lock passed (canonical
+`0b88d23cd06ad31f5b9d78d2003149ee94c7dfe68bc8f66e72f08c437007324d`).
+Independent integration reviewer approved the same 13 paths with 265
+passes. Clarify in the guide that backup evidence requires PostgreSQL
+running and healthy, whereas shutdown requires all roles exited.
+No operational actions performed. G-SOURCE and G-CONTRACT remain bounded;
+G-CORE, G-EXTERNAL, G-STRATEGY, G-RELEASE and G-CUTOVER are not met.
+
+Same validation branch clean at start, remote PR 156 open draft, 28
+worktrees, main 0/110 and maintenance/v3 11/110. Same remote bases.
+Ignored 1,584 unchanged (status hash below). No concurrent paths. Tree
+`7e1cc7b072fc7900e14aa8457ef0fd2ecae5d1c0`. Final regression: 378.78s;
+420 passed in 52.49s and 256 in 13.15s. No file movement during tests.
+CI: [push](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51265939049)
+and [pull_request](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51265948193).
+
+Start PF10.1 corrections, plan §§20.28.2–3 (trial labels §§20.36–37).
+Owned: `scripts/v4/assemble-release-context.py`, `tests/v4/test_release_context.py`, `scripts/v4/verify-release-manifest.py`, `tests/v4/test_release_manifest.py`.
+Coordinator: plan, guide, memories, accepted milestone changelog and
+development lock. No settings, CI selection or destination changes.
+Reproduce missing import and installer substitution cases before applying
+reviewed fixes. Do not push over parent CI.
+
 ## 2026-12-23T10:20:21+04:00 Asia/Dubai — PF10.1 offline acceptance and PF10.2 freeze
 
 PF10.1 offline integrity subset: implemented-verified at

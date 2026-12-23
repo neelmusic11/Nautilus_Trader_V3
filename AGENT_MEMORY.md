@@ -6,15 +6,18 @@ The user approved NT-V4 development through the end of cutover with input
 reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
-integrity subset is accepted, not the full release task. Next: PF10.2
-offline verification under §§20.27–28.1. It requires corroborating
+integrity subset is accepted, not the full release task. Next: PF10.1
+corrections in §§20.28.2–3, followed by PF10.3 synthetic monitoring.
+The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
 nor a matching inventory may authorize a switch, restart or restore.
 Standing approval does not authorize operational actions,
 release, credentials, exchange access, database changes, production or live
 cutover. Prior receipts and task approvals below are historical.
-PF10.1 preparation is limited to the offline checks in §§20.24–20.26. Real
+PF10.1 preparation includes §§20.24–26 and offline corrections in
+§§20.28.2–3. Require static product imports at declared destinations and
+installer bytes matching the independently reviewed preflight. Real
 release engineering still needs current protection re-attestation,
 reviewer independence and a trusted signer. Integrity checks cannot confer trust.
 
@@ -29,6 +32,18 @@ trusted key remains unprovisioned. Online installation comes
 first. The offline bundle must be ready before the final cutover rehearsal.
 These decisions do not authorize key access, signing, publication, GitHub
 settings changes, deployment or production actions.
+
+## PF10.2 offline acceptance
+
+PF10.2 offline preflight, quiescence and restore-delta subset: implemented-verified at
+`c5b2a53219ca10ea20f02ed7e8857ffab5f332b2`. Both
+[push 51265939049](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51265939049)
+and [pull_request 51265948193](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51265948193)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers the
+synthetic offline checks only, not a backup, restore, host, upgrade or
+rollback. No release artifacts were signed, built, published or deployed.
 
 ## PF10.1 offline acceptance
 

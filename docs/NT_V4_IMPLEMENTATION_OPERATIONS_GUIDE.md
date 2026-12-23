@@ -529,6 +529,29 @@ and probe executables are outstanding, as are the real account-independent
 runtime, secret provisioning, backup and restore evidence. Retain the
 previous accepted V3 fallback unchanged.
 
+#### PF10.1 platform import check
+
+The synthetic assembler and archive verifier compare explicit static
+product imports with exact module paths in the context under `app/`.
+They do not import the included code. For namespace packages supply the
+referenced child modules. Source files must be UTF-8. Do not substitute
+host modules, search paths, production strategies or implicit aliases.
+A selected `nui/manager/v4_dashboard.py` importing `nui.sdk.api_contract`
+does not resolve to `app/sdk/api_contract.py` merely because the filename
+matches. Keep that layout blocked until the image's actual package layout
+is declared, tested and reviewed. This pre-check cannot validate external
+dependencies, imported attributes, dynamic loading or actual image startup.
+
+#### PF10.1 reviewed preflight identity
+
+The offline verifier checks the synthetic `installer` against
+`scripts/v4/install.sh` in the separately trusted verifier checkout.
+The manifest and its matching provenance are not by themselves evidence
+that an installer was reviewed. Never execute the candidate copy, or
+derive the verifier or its checkout from that payload. This check is
+separate from public-key provisioning, detached signature verification
+and any future approved installation workflow.
+
 ### 13.3 Fresh-machine installation layout
 
 Primary proposed target is Ubuntu 24.04 LTS x86_64 with Docker Engine/Compose; arm64 is supported only after its clean-host gate. Support online installation first. The offline bundle is required before final cutover rehearsal. Neither installation path should need a source repository or Git/Python/Node/Rust/Cargo.
@@ -600,9 +623,10 @@ whitespace. For the approved profile:
   observed immutable `image_id` (sha256-prefixed), Boolean `writer`.
 - Observation: same inventory plus `attempt`, `purpose`, `baseline_sha256`.
   Each row adds restart policy `restart`, `state`, `health` and `exit_code`.
-  All must have restart disabled, exit code zero and cleanly exited state
-  with no remaining health claim. Only backup permits the healthy running
-  PostgreSQL process. No other consumers or writers may remain active.
+  Every role must have restart disabled and exit code zero. For backup,
+  PostgreSQL must be running and healthy; all other roles must be exited
+  with no health claim. For shutdown every role, including PostgreSQL,
+  must be exited with no health claim.
 
 A match compares supplied facts only. It cannot establish the identity or
 freshness of the capture, stop anything, authorize state changes or make

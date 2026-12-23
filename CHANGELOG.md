@@ -5,6 +5,18 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 offline installation checks (2026-12-23)
+
+PF10.2 offline preflight, quiescence and restore-delta subset: implemented-verified at
+`c5b2a53219ca10ea20f02ed7e8857ffab5f332b2`. Both
+[push 51265939049](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51265939049)
+and [pull_request 51265948193](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51265948193)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers the
+synthetic offline checks only, not a backup, restore, host, upgrade or
+rollback. No release artifacts were signed, built, published or deployed.
+
 ## [Unreleased] — NT V4 offline release checks (2026-12-23)
 
 PF10.1 offline integrity subset: implemented-verified at

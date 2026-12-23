@@ -519,6 +519,8 @@ def verify_integrity(raw: bytes, expected_sha256: str, payload: Path) -> dict:
         or attestation["predicate"]["runDetails"]["builder"]["id"] != data["builder"]
     ):
         raise ValueError("payload provenance subject mismatch")
+    if files["installer"] != _file_hash(ROOT / "scripts/v4/install.sh"):
+        raise ValueError("installer does not match reviewed preflight material")
     _verify_topology(files, data["images"])
     image_digests = set()
     for name, image in data["images"].items():

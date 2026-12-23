@@ -224,9 +224,9 @@ def sample(directory, wheel_case=None):
 
     context, context_files = source_context()
     add("platform.tar", context)
+    add("installer", (ROOT / "scripts/v4/install.sh").read_bytes())
     for name in (
         "toolchain.json",
-        "installer",
         "release-notes.md",
         "platform-payload.tar",
     ):
@@ -706,6 +706,7 @@ def test_internal_subject_contradictions(check, tmp_path, case):
     [
         "fleet",
         "Cargo.lock",
+        "installer",
         "config.schema.json",
         "synthetic-config.json",
         "migration-compatibility.json",
@@ -718,6 +719,7 @@ def test_contradictory_material_even_with_matching_attestation(check, tmp_path, 
     else:
         wrong = {
             "Cargo.lock": b"not the locked Cargo.lock",
+            "installer": b"substituted preflight",
             "config.schema.json": b"{}",
             "synthetic-config.json": b'{"desired_state":"RUNNING"}',
             "migration-compatibility.json": b'{"allowed_adoption_states":["fresh"]}',

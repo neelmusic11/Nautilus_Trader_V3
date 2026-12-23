@@ -209,7 +209,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: 090668bac64029ec6abe9527c8fe4e3030edbffa5356bcd417d7e210b40d4fed
+  candidate_plan_sha256: 3eceb8e2eef790f83e31f9a7df2dae2265a7b6f308d131522bdd0cf85f5e583e
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -277,13 +277,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: b6203d4459b7f7e2e3a25c5ef184da94267f564832d522f0f7d60c10f032254c
+        sha256: 1948b72c182d34a0a06d918c9720f5f6eb78ff872fe2aa3982bd9f95c8c2adb4
       - path: CHANGELOG.md
-        sha256: ec8bdd27f0f42cad4a7a7a8df7d3b3f572d40af7bc070a33036d2e9625cc1574
+        sha256: 8ce14abc5cbd8fa16a185eda0bea1be39a617095b8b536c9fc1ac6688009b396
       - path: README.md
         sha256: 9530b7467c4102d06caea9d9d482749b4255dec0c3654611d4a1d91dc2832e5c
       - path: SESSION_MEMORY.md
-        sha256: 4830881613e5aa44171750c29a06f174992b5fd754a2cbce36934147ed67c708
+        sha256: b88e7d89e121ea2db3fdb59a0db8d1a315f93fb2ca780564c439ca476dbfd2fc
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -301,9 +301,9 @@ sources:
       - path: docker-compose.yml
         sha256: 6831b96f2ed109221a0c4e5cf6f99be3f02b37fc89c55d59962b951d97cd2aef
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
-        sha256: 1116d75644e1cc906cd8dde7a35bdc4117f407c27549cc2aa21f81b3be5b70b9
+        sha256: b9e5c65c21f5f03a27803d7a87d95234fb1f0b18a024f79980474b894319b36a
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: 090668bac64029ec6abe9527c8fe4e3030edbffa5356bcd417d7e210b40d4fed
+        sha256: 3eceb8e2eef790f83e31f9a7df2dae2265a7b6f308d131522bdd0cf85f5e583e
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -509,13 +509,13 @@ sources:
       - path: scripts/v4-m2b-validate.py
         sha256: cd85cbef8904738f73eeee82547c25dbbbb4f3d0fb5261bd4168eebd08f05950
       - path: scripts/v4/assemble-release-context.py
-        sha256: 56462bd7ed4b41c12a6b6ff41c82e5f88e54797ed94c20d0168bd7ccb678bfd3
+        sha256: 08744e0cce029a369ae6c42f38124705eacdc6d6865dbc04615a0901f9eb35b3
       - path: scripts/v4/check-quiescence.sh
         sha256: 792d87a98af41a1dfd2f51d93ce0bc06fee48a7a0cc20e51c8c2e7484074ba26
       - path: scripts/v4/install.sh
         sha256: f30d88514b7dfa8acaff793a61dd9b09176becac08481889c833aa9d1537487d
       - path: scripts/v4/verify-release-manifest.py
-        sha256: 2a650b96a9c99aecf6da865e7074dbe24b3de6206ed4adad68bc25ac132e847f
+        sha256: 80dbf81cf4c5c40cd34e48c1206a0492f13c635631f5fba768098fd7454624cb
       - path: scripts/verify-v4-source-lock.py
         sha256: 62e4cf53e80354c5c7987ecd16e1daba3cec9614ac5410b721661e56cb8958bf
       - path: tests/accounting/test_release_lane.py
@@ -739,9 +739,9 @@ sources:
       - path: tests/v4/test_release_compose.py
         sha256: d5f6a43b7f4d7c0cca224a399f0ea69d0dc51d0dc6a8f77d50b7ea1e42d9905b
       - path: tests/v4/test_release_context.py
-        sha256: 96fd7592089296b16c60936ae62c1201d4371d03ca7c7244c835228791bf1553
+        sha256: 000b226c1b80b536eca770cfc3bdc38aef62d6655fd568469f8b75dd6303d494
       - path: tests/v4/test_release_manifest.py
-        sha256: b9a78636ae4104f847fe3ed1ef063c0c48699ace869ea416e81f18c73c7c62ee
+        sha256: 274123752e35903ce932892bada681b13eed016076c29f843eab0a1d2635ec11
       - path: tests/v4/test_restore_delta.py
         sha256: 3b2c5a6a7a64a53f62fddc0a11efd9d5eb1b78275301e579f4cf33e5f736fe94
       - path: tests/v4/test_restore_reconciliation_contract.py
