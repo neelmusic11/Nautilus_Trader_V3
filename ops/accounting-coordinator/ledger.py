@@ -9,7 +9,10 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass, field
-from decimal import Decimal, ROUND_DOWN
+from decimal import (
+    MAX_EMAX, MIN_EMIN, ROUND_DOWN, ROUND_HALF_EVEN, Context, Decimal,
+    Inexact, InvalidOperation, Overflow, localcontext,
+)
 from typing import Iterable, Mapping
 
 
@@ -99,9 +102,20 @@ def sum_exact_amounts(amounts: Iterable[ExactAmount]) -> ExactAmount:
         raise TypeError("sum_exact_amounts requires ExactAmount values")
     if not materialized or any(not amount.is_known for amount in materialized):
         return ExactAmount.unknown()
-    return ExactAmount.known(
-        sum((amount.value for amount in materialized), Decimal("0"))
+    values = [amount.value for amount in materialized if amount.value]
+    if not values:
+        return ExactAmount.known(Decimal("0"))
+    # Cover the aligned coefficients plus a carry bound for every partial sum.
+    # The caller's context must neither round an amount nor absorb our flags.
+    high = max(value.adjusted() for value in values)
+    low = min(value.as_tuple().exponent for value in values)
+    arithmetic = Context(
+        prec=high - low + 1 + len(str(len(values))),
+        rounding=ROUND_HALF_EVEN, Emin=MIN_EMIN, Emax=MAX_EMAX,
+        capitals=1, clamp=0, flags=[], traps=[Inexact, InvalidOperation, Overflow],
     )
+    with localcontext(arithmetic):
+        return ExactAmount.known(sum(values, Decimal("0")))
 
 
 def derive_venue_identity(
@@ -456,7 +470,7 @@ def validate_economic_root_lineage(
             if (
                 not root.amount.is_known
                 or not parent.amount.is_known
-                or root.amount.value != -parent.amount.value
+                or root.amount.value != parent.amount.value.copy_negate()
             ):
                 raise ValueError("correction lineage is not an exact inverse")
         if root.reclassifies_root is not None:
@@ -481,7 +495,7 @@ def validate_economic_root_lineage(
             raise ValueError(f"transfer group {group_id} has unknown amount")
         if len({(leg.currency, leg.asset) for leg in legs}) != 1:
             raise ValueError(f"transfer group {group_id} currency or asset differs")
-        if sum((leg.amount.value for leg in legs), Decimal("0")) != Decimal("0"):
+        if legs[0].amount.value != legs[1].amount.value.copy_negate():
             raise ValueError(f"transfer group {group_id} is not balanced")
         if not any(leg.amount.value > 0 for leg in legs) or not any(
             leg.amount.value < 0 for leg in legs

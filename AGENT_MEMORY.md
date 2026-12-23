@@ -7,8 +7,8 @@ reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
 integrity and review evidence subsets are accepted, not the full release
-task. Next: PF4.1/PF5.3 structural admission (§§20.47–48, 50, 55, 69 and
-69.1), then PF5.1 exact journal arithmetic (§20.72).
+task. Next: PF5.1 exact journal arithmetic (§20.72), then PF5.2
+calculator evidence (§§20.49, 49.1, 51, 56–57, 74, 74.1 and 77–78.1).
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -55,6 +55,22 @@ and current CI acceptance. A run URL, ID and commit alone do not establish
 a successful conclusion. The two-run receipt requires external provenance
 and current attempts; never treat a normalized map as proof that the
 source contained no duplicate or omitted jobs.
+
+## PF4.1/PF5.3 structural admission acceptance
+
+PF4.1/PF5.3 §§20.47–48, 50, 55, 69 and 69.1 structural admission correction: implemented-verified at
+`d471a11a79b27c3095d862b9c33eaadf56f80deb`. Both
+[push 51402449829](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51402449829)
+and [pull_request 51402463148](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51402463148)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies the
+static v3 request and proof, evidence age, product/mode and loss consistency,
+reference integrity and distinct position events. It does not verify a
+signature, calculator provenance, an active lease or runtime admission.
+Follow-up probes found that matching identity copies could still pair
+S11 with futures or S2/S7 with either product. These receipts do not
+cover launch-roster enforcement. Keep activation blocked.
 
 ## PF4.2 risk stop evidence acceptance
 
@@ -566,3 +582,9 @@ PF4.1/PF5.3 admission references must be exact printable text and nonzero
 Git or digest values where applicable. Matching placeholders, controls
 and unpaired surrogates do not establish identity.
 Require distinct event identities for signal, intent, order and position.
+
+PF5.1 §20.72 economic-root sums need private precision for all aligned
+digits plus carry. Check corrections and transfer legs with exact sign
+reversal; unary minus and running totals in the caller's context can
+round a nonzero difference away. Only the pure PF5.1 validators change.
+Preserve the single ledger input pin in the static Task 4.7 list.

@@ -5,6 +5,22 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 structural admission evidence (2026-12-23)
+
+PF4.1/PF5.3 §§20.47–48, 50, 55, 69 and 69.1 structural admission correction: implemented-verified at
+`d471a11a79b27c3095d862b9c33eaadf56f80deb`. Both
+[push 51402449829](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51402449829)
+and [pull_request 51402463148](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51402463148)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies the
+static v3 request and proof, evidence age, product/mode and loss consistency,
+reference integrity and distinct position events. It does not verify a
+signature, calculator provenance, an active lease or runtime admission.
+Follow-up probes found that matching identity copies could still pair
+S11 with futures or S2/S7 with either product. These receipts do not
+cover launch-roster enforcement. Keep activation blocked.
+
 ## [Unreleased] — NT V4 risk stop evidence (2026-12-23)
 
 PF4.2 §§20.46 and 20.46.1 risk stop correction: implemented-verified at

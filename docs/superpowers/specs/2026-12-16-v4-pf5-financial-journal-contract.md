@@ -221,3 +221,15 @@ admission, runtime deployment, release and cutover remain later gates.
 Rollback is limited to the PF5.1 pure ledger seam, fixture, test and contract
 documentation. No database rows, venue state, process state or credentials are
 created or changed by this contract.
+
+### Exact monetary checks (§20.72)
+
+Sum complete economic-root amounts without inheriting caller precision,
+exponent bounds, flags or rounding. Allow for the aligned integer and
+fractional digits plus carry, including cancellations. A zero's exponent
+does not change the required precision. Empty or incomplete input stays
+unknown; known values cancelling exactly produce a known zero.
+Compare an inverse directly using sign reversal without arithmetic
+rounding for corrections and both legs of each transfer. Never use a
+tolerance or a display-rounded value. These are pure PF5.1 checks only;
+no change to journal storage, wallet calculation or writer semantics.

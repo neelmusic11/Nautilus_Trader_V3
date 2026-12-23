@@ -1,5 +1,392 @@
 # SESSION_MEMORY
 
+## 2026-12-23T22:56:40+04:00 Asia/Dubai — PF4.1/PF5.3 accepted; PF5.1 journal arithmetic freeze
+
+PF4.1/PF5.3 §§20.47–48, 50, 55, 69 and 69.1 structural admission correction: implemented-verified at
+`d471a11a79b27c3095d862b9c33eaadf56f80deb`. Both
+[push 51402449829](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51402449829)
+and [pull_request 51402463148](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51402463148)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies the
+static v3 request and proof, evidence age, product/mode and loss consistency,
+reference integrity and distinct position events. It does not verify a
+signature, calculator provenance, an active lease or runtime admission.
+Follow-up probes found that matching identity copies could still pair
+S11 with futures or S2/S7 with either product. These receipts do not
+cover launch-roster enforcement. Keep activation blocked.
+
+Same SHA and upstream 0/0. Both events passed all 16 selected steps.
+Before this receipt both copies matched the eight-path freeze
+6a464ada06612074e439dae5f7eaa1ae4e172c173af8bd20f745cefe77534e6d.
+40 focused, 55 journal, 446 related, the one context control and
+the one list-only pin test passed. Correct 0.01 and exact inverse at
+precisions 4, 28 and 60. Checked 1200 independent integer-scaled sums
+in both orders and 160 rotations with altered default and active Decimal
+contexts. Flags preserved. Ruff and bash -n clean. No V3 writer change.
+Broad: 3831 passed in 371.16s (0:06:11). Documentation, development lock and diff
+checks passed. Independent review approved. Repin after this record;
+repeat all frozen tests and independent review before exact staging.
+No service control, database action, credential or venue access.
+
+### PF6.3 isolated discovery — not covered by the above CI
+
+- PF6.3 §§20.79–79.1 command history (isolated only) (54 paths, /tmp/ntv4-pf9-causal.RD8OztZ4).
+  Parent 6e61d7cb87a5b29912f6e54e4e68407c971c8176. RED failed/passed: 7/4, backward phases and unproven suppression 7/14; then 21 focused, 134 replay, 1,229 adjacent, 2,649 core, 385 optional-dependency isolated; 4,372 histories: 128 controls, 4,244 denials.
+  Broad: 5211 passed in 452.65s (0:07:32); integration reviewer 1229 passed.
+  Sorted path digest a7de2fbbd41e12306a1b8610bfc92174a778ff4cdca71aa52e46465db71423db.
+
+Independent review reproduced two high findings. A replay could assert
+persistence before intent, or show two distinct attempts without retry
+proof, yet pass after reconciliation and approval. Both reviewers then
+approved 134 cases each without movement. Integration reviewer approved
+1,229. Exact redelivery still counts once; no invented dispatch for an
+observed fill. All 46 payload paths outside the three replay files
+matched the §20.78.1 trial. The 54-path aggregate was
+7c93a610c8f3c529f43ee4509d5dd0b5fb803a14e215a841e1c8f33bca69a7f7. Reproduce
+on the actual PF6.2 parent before promotion. No actual command or retry.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_recovery_adversarial.py --tb=short -k dispatch_history
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_recovery_adversarial.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_reconciliation.py --tb=short tests/v4/platform/test_restart_state.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/test_pf7_api_contract.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_restart_state.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/platform/test_synthetic_native_execution.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_lifecycle_commands.py tests/v4/test_pf5_financial_admission.py tests/v4/test_execution_authority.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_journal.py --tb=short tests/v4/platform/test_onboarding.py tests/v4/platform/test_cli_lifecycle.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/test_pf7_api_contract.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+ruff check --no-cache nui/manager/recovery_ops.py tests/v4/test_pf6_recovery_adversarial.py
+python3 -B -c 'from tests.v4.test_pf6_recovery_adversarial import _explicit_resume,recovery_ops
+for indexes in ((0,1,2),(1,2),(1,0,2),(1,2,0),(0,1,2,2),(0,2,1)):
+ replay=_explicit_resume()
+ ev=replay["events"]
+ replay["events"]=[dict(ev[i],sequence=j,event_id=f"ev{j}") for j,i in enumerate((*indexes,3,4,5,6),1)]
+ d=recovery_ops.evaluate_recovery_replay(replay)
+ print(indexes,d["readiness"],d["uncertain"],d["observed_dispatch_attempts"],d["reasons"],d["runtime_effect"])'
+python3 -B -c 'from itertools import product
+from re import fullmatch
+from tests.v4.test_pf6_recovery_adversarial import _dispatch_history,recovery_ops
+n=good=0
+for size in range(7):
+ for xs in product(range(3),repeat=size):
+  stages="".join("IPD"[x] for x in xs)
+  expected=fullmatch(r"(?:I+(?:P+D?)?)?",stages) is not None
+  for state in ("NONE","OPEN","FILLED","CANCELED"):
+   replay=_dispatch_history(xs)
+   replay["events"][-2]["command_state"]=state
+   d=recovery_ops.evaluate_recovery_replay(replay)
+   assert (d["readiness"]=="READY")==expected==d["converged"]==d["protective_orders_retained"]==(not d["uncertain"]), (stages,state,d)
+   assert d["observed_dispatch_attempts"]==xs.count(2)
+   assert not any(d[k] for k in ("duplicate_dispatch_suppressed","runtime_effect","venue_mutation","redispatch_allowed","auto_cancel_allowed","auto_resume"))
+   n+=1
+   good+=expected
+print(n,"histories",good,"positive controls",n-good,"denied; no effects")'
+python3 -B -c 'from tests.v4.test_pf6_recovery_adversarial import _explicit_resume,recovery_ops as ops
+from itertools import combinations
+from copy import deepcopy
+n=0
+for mode in ("HEDGING","NETTING"):
+ a=_explicit_resume()
+ a["account_mode"]=mode
+ for i,row in enumerate(a["events"]):
+  for key in ("account_uid","account_mode","strategy_id","owner_id","accounting_epoch","config_identity","source_identity"):
+   for v in (None,True,"other",a[key],a[key]+" "):
+    d=deepcopy(a)
+    d["events"][i][key]=v
+    r=ops.evaluate_recovery_replay(d)
+    assert (r["readiness"]=="READY")== (v==a[key]), (key,i,v,r)
+    n+=1
+ for width in range(1,7):
+  for inds in combinations(range(7),width):
+   d=deepcopy(a)
+   d["events"]=[d["events"][i] for i in inds]
+   r=ops.evaluate_recovery_replay(d)
+   assert r["readiness"]=="STOPPED",(inds,r)
+   n+=1
+ for i in range(7):
+  d=deepcopy(a)
+  d["events"].insert(i,deepcopy(d["events"][i]))
+  r=ops.evaluate_recovery_replay(d)
+  assert r["readiness"]=="READY" and r["duplicate_events_suppressed"]==1
+  n+=1
+print(n,"identity, missing-history and duplicate checks passed")'
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys,pytest
+class Guard:
+ @staticmethod
+ def find_spec(name,*args):
+  if name.split(".")[0] in ("psycopg","redis","docker","fastapi","strategies"):
+   raise ModuleNotFoundError(name)
+sys.meta_path.insert(0,Guard())
+raise SystemExit(pytest.main(["-q","-p","no:cacheprovider","--tb=short","tests/v4/test_pf6_recovery_adversarial.py"]))'
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys,pytest
+class Guard:
+ @staticmethod
+ def find_spec(name,*args):
+  if name.split(".")[0] in ("psycopg","redis","docker","fastapi","strategies"):
+   raise ModuleNotFoundError(name)
+sys.meta_path.insert(0,Guard())
+raise SystemExit(pytest.main(["-q","-p","no:cacheprovider","--tb=short","tests/v4/platform/test_synthetic_native_execution.py","tests/v4/platform/test_core_platform_e2e.py","tests/v4/platform/test_core_platform_adversarial.py"]))'
+sha256sum nui/manager/recovery_ops.py tests/v4/test_pf6_recovery_adversarial.py docs/superpowers/specs/2026-12-21-v4-pf6-recovery-adversarial-contract.md | sha256sum
+git diff --check
+~~~
+
+### 2026-12-23T22:45:17+04:00 Asia/Dubai — separate offline rehearsals, no shared implementation or CI claim
+
+- PF11.1 §§20.80–20.80.4 native resting stops (54 paths, /tmp/ntv4-pf9-legstops.eS7K9KCV).
+  Parent 6e61d7cb87a5b29912f6e54e4e68407c971c8176. RED failed/passed: 9/0, 10/9, 17/19, 8/36, 6/44 and 3/51, then 54 focused, 431 platform, 1281 related, 2703 integrated, 439 dependency-light; low coverage note followed separately.
+  Broad: 5265 passed in 399.37s (0:06:39); integration reviewer 1281 passed.
+  Sorted path digest bbaeab291db4a325f18dd85e440572d8f7dd5038c28c5cd21ef832310436d368.
+
+- PF11.1 §20.80.5 synthetic protection test sensitivity (54 paths, /tmp/ntv4-pf9-stopcuts.DwN26bM7).
+  Parent 6e61d7cb87a5b29912f6e54e4e68407c971c8176. RED failed/passed: mutant 0/9 then 9/0 expected; unmodified 54 focused, 431 platform, 1281 related, 2703 integrated, 439 dependency-light.
+  Broad: 5265 passed in 415.29s (0:06:55); integration reviewer 1281 passed.
+  Sorted path digest d5ed00c0b7cd5703c5736a92c7fa951c95e1c3722f808f954ea7d1cab45349e3.
+
+- PF11.1 §§20.81 and 20.81.1 native stop fill capture (54 paths, /tmp/ntv4-pf9-stopfills.mkABdIfn).
+  Parent 6e61d7cb87a5b29912f6e54e4e68407c971c8176. RED failed/passed: 6/2; two mutations each 0/8 then 6/2 expected; 8 focused, 54 resting, 439 platform, 1289 related, 2711 integrated, 447 dependency-light.
+  Broad: 5273 passed in 397.43s (0:06:37); integration reviewer 1289 passed.
+  Sorted path digest 7c37f0da8b5f1d2f97b54e60dfbcff7f5f9880bdb082d28ed01aee314def935d.
+
+- PF5.1–6.4 ordered synthetic rehearsal (26 paths, /tmp/ntv4-pf9-sequence.5seDowUy).
+  Parent d471a11a79b27c3095d862b9c33eaadf56f80deb. RED failed/passed: 25/30 + 1 stale digest, 128/29, 56/127, 57/13, 42/25, 106/28 and 109/15; then 55 journal, 157 calculator, 183 admission, 70 reconciliation, 67 recovery, 134 replay, 124 restore.
+  Broad: 4363 passed in 403.35s (0:06:43); integration reviewer 1418 passed.
+  Sorted path digest c4019b5ed65918458384abfce2bb9a6d8778de363768b3b01b61c45df8ecdcb7.
+
+- PF7.1–7.3, PF2.1 §20.76 and PF8.1 ordered synthetic rehearsal (39 paths, /tmp/ntv4-pf9-orderedops.1Kfqd2pL).
+  Parent d471a11a79b27c3095d862b9c33eaadf56f80deb. RED failed/passed: 164/37, 156/28, 5/44 and 103/126; then 201 API, 184 controls, 49 host, 137 supervisor, 92 onboarding. Initial adjacent selector absent PF11 modules (exit 4); adjusted suite passed 607 before remaining overlays, 759 frozen.
+  Broad: 4826 passed in 407.75s (0:06:47); integration reviewer 2801 passed.
+  Sorted path digest 657017512c7c23bc0436cf5287db504636b778854b8c322e61d9a769c655461a.
+
+A fourth synthetic bar crossed each or both accepted stop orders. The
+actor returned only two opening executions despite three or four native
+fills. Include executed stops from the native cache. Review reproduced
+gaps in coverage of the surviving leg and native event IDs. After the
+test change, each in-memory substitution failed six affected cases,
+with two controls passing. Both reviewers approved eight tests each.
+These are simulator observations, not live stop execution or readiness.
+
+The two latest trials agree on all 43 prerequisite task files. The six
+PF11-specific files remain isolated. Reproduce RED on each actual parent
+and rerun frozen checks; do not copy coordinator files across revisions.
+The lease matrix used synthetic observations only: 864 combinations
+across three entry points, 1296 authority-store denials, 1293 stale
+lease denials and three controls, no dispatch. No DB fencing claim.
+Exact per-phase commands are in each isolated session record.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py --tb=short -k native_stop_fills
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py --tb=short -k native_resting_stops
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py --tb=short tests/v4/test_pf5_financial_journal.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_synthetic_native_execution.py tests/v4/test_pf4_risk_stops.py tests/v4/platform/test_restart_state.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_restart_state.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/platform/test_synthetic_native_execution.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_lifecycle_commands.py tests/v4/test_pf5_financial_admission.py tests/v4/test_execution_authority.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_journal.py --tb=short tests/v4/platform/test_onboarding.py tests/v4/platform/test_cli_lifecycle.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/test_pf7_api_contract.py
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys,pytest
+class Guard:
+ @staticmethod
+ def find_spec(name,*args):
+  if name.split(".")[0] in ("psycopg","redis","docker","fastapi","strategies"):
+   raise ModuleNotFoundError(name)
+sys.meta_path.insert(0,Guard())
+raise SystemExit(pytest.main(["-q","-p","no:cacheprovider","--tb=short","tests/v4/platform/test_synthetic_native_execution.py","tests/v4/platform/test_core_platform_e2e.py","tests/v4/platform/test_core_platform_adversarial.py"]))'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf7_api_contract.py --tb=short tests/v4/test_dashboard_projection.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/test_pf5_financial_admission.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf7_operational_controls_contract.py --tb=short tests/v4/test_rbac_contract.py tests/v4/platform/test_cli_lifecycle.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_onboarding.py tests/v4/test_pf7_api_contract.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py tests/v4/test_alert_contract.py tests/v4/test_health_contract.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_supervisor_lifecycle.py --tb=short tests/v4/platform/test_onboarding.py tests/v4/platform/test_cli_lifecycle.py tests/test_ntv3_cli_lifecycle.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf5_financial_admission.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf2_native_host.py --tb=short tests/v4/test_pf2_data_readiness.py tests/v4/platform/test_onboarding.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf5_financial_admission.py tests/v4/test_execution_authority.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf4_risk_admission.py tests/v4/test_pf5_financial_admission.py --tb=short tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_journal.py tests/v4/test_execution_authority.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf2_native_host.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_restore.py --tb=short tests/v4/test_restore_delta.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py
+python3 -B -c 'from itertools import product
+from tests.v4.test_pf5_financial_admission import _calculator_bound_case
+from ntv4.risk_admission import evaluate_account_bound_admission as basic, evaluate_financial_admission as proof, evaluate_calculator_bound_admission as bound
+from collections import Counter
+from copy import deepcopy
+base,p,kwargs=_calculator_bound_case()
+stats=Counter()
+for db,state,offset,stale,owner,cas,gen in product([True,False],["ACTIVE","REVOKED","EXPIRED"],[-1,0,1],["","generation","version","owner_id","state","expires_at_ns"],[False,True],[False,True],[False,True]):
+ r=deepcopy(base)
+ r["database_available"]=db
+ a,b=r["durable_lease"],r["presented_lease"]
+ for lease in [a,b]:
+  lease["expires_at_ns"]=r["now_ns"]+offset
+  lease["state"]=state
+  if owner:lease["owner_id"]+=".other"
+  if gen:lease["generation"]+=1
+ if cas:r["expected_lease_version"]+=1
+ if stale:b[stale]=b[stale]+(1 if type(b[stale])==int else ".other")
+ ok=db and state=="ACTIVE" and offset>0 and not (stale or owner or cas or gen)
+ for d in [basic(r),proof(r,p),bound(r,p,**kwargs)]:
+  assert d.entry_admitted is ok and not d.venue_dispatch, (state,offset,stale,cas,d.reason)
+  stats[d.reason.value]+=1
+print(sum(stats.values()),stats)'
+sha256sum nui/manager/commands.py nui/manager/order_reconciler.py docs/superpowers/specs/2026-12-12-v4-pf3-native-state-restart-contract.md nui/manager/recovery_ops.py tests/v4/test_pf6_recovery_adversarial.py docs/superpowers/specs/2026-12-21-v4-pf6-recovery-adversarial-contract.md tests/v4/test_pf4_risk_stops.py docs/superpowers/specs/2026-12-15-v4-pf4-risk-stop-protection-contract.md ntv4/risk_admission.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf5_financial_admission.py tests/v4/fixtures/risk_admission_cases.json docs/superpowers/specs/2026-12-15-v4-pf4-account-admission-contract.md docs/superpowers/specs/2026-12-16-v4-pf5-financial-admission-contract.md nui/sdk/pnl_calculator.py tests/v4/test_pf5_pnl_calculator.py docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md nui/sdk/operational_controls_contract.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/fixtures/pf7_operational_controls_cases.json docs/superpowers/specs/2026-12-22-v4-pf7-security-observability-contract.md tests/v4/fixtures/native_state_restart_cases.json tests/v4/test_pf6_reconciliation.py docs/superpowers/specs/2026-12-17-v4-pf6-reconciliation-contract.md tests/v4/test_pf6_recovery.py docs/superpowers/specs/2026-12-21-v4-pf6-recovery-contract.md nui/sdk/api_contract.py tests/v4/test_pf7_api_contract.py docs/superpowers/specs/2026-12-21-v4-pf7-api-contract.md scripts/restore.sh tests/v4/test_pf6_restore.py docs/superpowers/specs/2026-12-21-v4-pf6-restore-contract.md tests/v4/platform/test_supervisor_lifecycle.py nui/sdk/supervisor_onboarding_contract.py docs/superpowers/specs/2026-12-22-v4-pf8-supervisor-onboarding-cli-contract.md tests/v4/platform/test_onboarding.py tests/v4/platform/test_restart_state.py ops/accounting-coordinator/ledger.py tests/v4/test_pf5_financial_journal.py docs/superpowers/specs/2026-12-16-v4-pf5-financial-journal-contract.md scripts/test-accounting-release.sh ntv4/runtime/native_host.py tests/v4/test_pf2_native_host.py | sha256sum
+sha256sum .github/workflows/ci.yml tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/platform/fixtures/synthetic_accounting.py tests/v4/platform/fixtures/synthetic_hedging.py tests/v4/test_github_governance.py | sha256sum
+git ls-files -m -o --exclude-standard -z | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum
+git diff --check
+~~~
+
+### PF4.1/PF5.3 launch roster — separate isolated trial only
+
+- PF4.1/PF5.3 §20.82 strategy and product (40 paths, /tmp/ntv4-pf9-launchscope.uYzUbfH9).
+  Parent d471a11a79b27c3095d862b9c33eaadf56f80deb. RED failed/passed: 21/190 then 28 focused, 211 admission, 969 adjacent, 1077 controls, 993 supervisor; 68 roster checks and 2592 lease decisions, no dispatch.
+  Broad: 4854 passed in 365.42s (0:06:05); integration reviewer 969 passed.
+  Sorted path digest 0bdb5fcc9dffea7532b8f6b161adf9b54e8206d3ef22a696e541210cb2f04def.
+
+The earlier structural correction rejected mode/product conflicts but
+accepted 18/18 consistently relabelled combinations across both gates,
+including 11 contrary to PF1.2. Keep launch blocked. §20.82 in the trial
+adds only the seven PF1.2 matches, without test exceptions. The S11 ID
+on a synthetic Spot record proves neither eligibility nor leverage.
+Two reviewers approved 211 tests each. Substituting an always-valid
+Spot instrument check still failed three negatives. No shared promotion
+of this trial; reproduce on its actual parent before staging. No runtime
+or qualification. PF10 synthetic review-binding recheck in the ledger
+clone: 41 passed, 171 deselected without any actual key material.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf4_risk_admission.py tests/v4/test_pf5_financial_admission.py --tb=short -k launch_strategy
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf4_risk_admission.py tests/v4/test_pf5_financial_admission.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf4_risk_admission.py tests/v4/test_pf5_financial_admission.py --tb=short tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_journal.py tests/v4/test_execution_authority.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf2_native_host.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py
+python3 -B -c 'from tests.v4.test_pf5_financial_admission import _request,_proof,_spot_case,evaluate_account_bound_admission as first,evaluate_financial_admission as full
+from tests.v4.test_execution_authority import _contract
+count=passed=0
+for binding in _contract()["scope"]["launch_bindings"]:
+ admitted=set(binding["strategies"])
+ for s in ["S1_V1C","S3","S4","S5","S6","S8","S11","S1","S2","S7","X","Ｓ１１","s1_v1c","s11","S11.V1","S11_","SyntheticSpotActor"]:
+  r,p=_spot_case() if binding["venue"]=="BINANCE_SPOT" else (_request(),_proof())
+  for obj in [r["durable_identity"],r["presented_identity"],r["financial_evidence"]["identity"],p["identity"],p["signal"],p["intent"],p["native_order"],*p["economic_events"],p["position"],p["journal"],p["projection"]]:
+   obj["strategy_id"]=s
+  for d in [first(r),full(r,p)]:
+   assert not d.venue_dispatch and d.entry_admitted is (s in admitted),s
+   count+=1
+   passed+=d.entry_admitted
+print(count,passed,count-passed,"no dispatch")'
+sha256sum ntv4/risk_admission.py tests/v4/test_pf5_financial_admission.py docs/superpowers/specs/2026-12-15-v4-pf4-account-admission-contract.md docs/superpowers/specs/2026-12-16-v4-pf5-financial-admission-contract.md | sha256sum
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=short -k review_binding
+~~~
+
+## 2026-12-23T22:07:39+04:00 Asia/Dubai — PF5.1 §20.72 journal arithmetic integration candidate
+
+Same authority, parent and paths as below. Tests before code:
+Baseline 15 journal, 406 related and one list-only pin passed. At
+precision 28, cancellation produced 0.10 for 0.01, denied the exact
+inverse and accepted the rounded one. RED 25 failed, 30 passed.
+After the pure ledger change the list-only test failed once, specifically
+on the ledger digest. Replaced only 0335f5eca0b6b4fac373fa6a6a45b21b301420f3b56a0c1c7716d7dce728809e
+with e65c197174d20f1674cae5d4b1771f8bf4ba7dceb27590e40452caf9dfcac240 in
+scripts/test-accounting-release.sh; no operational script invocation.
+After applying the reviewed changes:
+40 focused, 55 journal, 446 related, the one context control and
+the one list-only pin test passed. Correct 0.01 and exact inverse at
+precisions 4, 28 and 60. Checked 1200 independent integer-scaled sums
+in both orders and 160 rotations with altered default and active Decimal
+contexts. Flags preserved. Ruff and bash -n clean. No V3 writer change.
+Four-path SHA-256 75ba75e6b72908d6bbe47803085896a111b5d47d1d824fa13e744f53fab44ade.
+Independent review in the earlier isolated trial passed 354 tests, no movement.
+Only coordinator records and exact development pins subsequently
+changed. Recheck the eight paths in /tmp/ntv4-pf9-dcactual.Q5wy5y5B.
+Await parent exact receipts before staging. No runtime or DB effect.
+
+## 2026-12-23T22:07:11+04:00 Asia/Dubai — PF4.1/PF5.3 push and PF5.1 journal integration start
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation, local and remote d471a11a79b27c3095d862b9c33eaadf56f80deb,
+upstream 0/0, origin/main 0/121, origin/maintenance/v3 11/121. Clean before this record.
+Ignored-name inventory f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+PF4.1/PF5.3 §§20.47–48, 50, 55, 69 and 69.1 implemented-candidate; twelve paths
+7d0c72ea1ac5c0ca507442963518b827503a5639c4bb24198a11204847c4d302,
+tree afe32b5fffa5878a7bd4bc256e2a7cafd7f5495b. Scoped commit and explicit push confirmed.
+Frozen isolated checks: 24 focused, 140 admission, 707 related and
+9 documentation tests passed. Ruff clean. Seven invalid evidence
+requests, seven zero proof references and six reused position events
+denied. 768 restart cases, one joint intent, no entry or dispatch.
+Broad: 3791 passed in 415.66s (0:06:55). Final independent reviewer approved,
+140 + 9 passed without skips or movement. Eleven content pins and
+candidate plan digest matched, no trust changes. Development lock
+passed, release ineligible and images not built. Exact scope, cached
+diff, conflict and secret-pattern checks passed. G-SOURCE and G-CONTRACT
+unchanged; G-CORE, G-EXTERNAL, G-STRATEGY, G-RELEASE and G-CUTOVER unmet.
+Await exact [push 51402449829](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51402449829) and [PR 51402463148](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51402463148).
+No staging until both receipts pass.
+
+PF5.1 §20.72 approved; in progress. ops/accounting-coordinator/ledger.py, tests/v4/test_pf5_financial_journal.py, docs/superpowers/specs/2026-12-16-v4-pf5-financial-journal-contract.md, scripts/test-accounting-release.sh, docs/NT_V4_V3_MODERNISATION_PLAN.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml. CHANGELOG.md only for prior verified receipts.
+Reviewed four-path payload 75ba75e6b72908d6bbe47803085896a111b5d47d1d824fa13e744f53fab44ade in
+/tmp/ntv4-pf9-rootdigits.wDfP55ws. Reproduce RED against actual parent; verify
+stale Task 4.7 pin before updating only the ledger digest. No writer,
+script execution beyond the isolated list-only test, DB, runtime,
+credential, release, image or venue action. Rollback per §20.72.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_journal.py --tb=short -k exact_context
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_journal.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_journal.py --tb=short tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_admission.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf3_execution_events.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/accounting/test_release_lane.py::test_phase4_task47_manifest_records_every_rollout_input --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_journal.py --tb=short -k exact_context_respects
+ruff check --no-cache ops/accounting-coordinator/ledger.py tests/v4/test_pf5_financial_journal.py
+bash -n scripts/test-accounting-release.sh
+python3 -B -c 'from decimal import Decimal,localcontext
+from tests.v4.test_pf5_financial_journal import _fixture,_load_ledger
+from dataclasses import replace
+L=_load_ledger()
+amt=lambda s:L.ExactAmount.known(Decimal(s))
+fixture=_fixture()
+case=next(c for c in fixture["lineage_cases"] if c["id"]=="exact_compensation")
+base,correction=map(L.EconomicRoot.from_mapping,case["roots"])
+for prec in (4,28,60):
+ with localcontext() as c:
+  c.prec=prec
+  x="1234567890123456789012345678.91"
+  y="-1234567890123456789012345678.90"
+  print("prec",prec,"sum",L.sum_exact_amounts([amt(x),amt(y)]).value)
+  for candidate in ["-"+x,"-1234567890123456789012345679"]:
+   try: L.validate_economic_root_lineage([replace(base,amount=amt(x)),replace(correction,amount=amt(candidate))])
+   except ValueError: print(candidate,"denied")
+   else: print(candidate,"accepted")'
+python3 -B -c 'from decimal import Decimal,localcontext,ROUND_FLOOR,ROUND_CEILING,ROUND_HALF_EVEN,Inexact,Rounded,Overflow
+from tests.v4.test_pf5_financial_journal import _load_ledger
+from random import Random
+rng=Random(5172)
+L=_load_ledger()
+n=0
+for prec in (2,7,28,60):
+ for mode in (ROUND_FLOOR,ROUND_CEILING,ROUND_HALF_EVEN):
+  with localcontext() as c:
+   c.prec,c.rounding,c.Emin,c.Emax=prec,mode,-3,3
+   for sig in (Inexact,Rounded,Overflow): c.traps[sig]=True
+   c.clear_flags()
+   for _ in range(100):
+    terms=[(rng.randint(-10**38,10**38),rng.randint(-75,75)) for i in range(rng.randrange(1,20))]
+    terms += [(-a,b) for a,b in terms[:len(terms)//2]]
+    values=[L.ExactAmount.known(Decimal(str(a)+"e"+str(b))) for a,b in terms]
+    exact=Decimal(str(sum(a*10**(b+75) for a,b in terms))+"e-75")
+    assert L.sum_exact_amounts(values).value==exact==L.sum_exact_amounts(reversed(values)).value
+    assert not any(c.flags.values()) and c.rounding==mode and c.prec==prec
+    n+=1
+print(n,"independent integer-scaled sums checked in both orders; no caller flags changed")'
+python3 -B -c 'import decimal as d
+from tests.v4.test_pf5_financial_journal import _load_ledger
+ledger=_load_ledger()
+amt=ledger.ExactAmount.known
+terms=[amt(d.Decimal(x)) for x in ("1e120","-1e-70","9.003","-1e120","1e-70")]
+expected=amt(d.Decimal("9.003"))
+n=0
+for rounding in (d.ROUND_CEILING,d.ROUND_FLOOR,d.ROUND_DOWN,d.ROUND_UP,d.ROUND_HALF_EVEN,d.ROUND_HALF_DOWN,d.ROUND_HALF_UP,d.ROUND_05UP):
+ for prec in (1,4,28,56):
+  for ctx in (d.DefaultContext,d.getcontext()):
+   ctx.prec,ctx.rounding,ctx.Emin,ctx.Emax=prec,rounding,-7,7
+   ctx.clear_flags()
+   for sig in ctx.traps:ctx.traps[sig]=True
+  for i in range(len(terms)):
+   assert ledger.sum_exact_amounts(terms[i:]+terms[:i])==expected
+   assert not any(d.getcontext().flags.values())
+   n+=1
+print(n,"rotations under changed default and active contexts exact, caller flags clear")'
+sha256sum ops/accounting-coordinator/ledger.py tests/v4/test_pf5_financial_journal.py docs/superpowers/specs/2026-12-16-v4-pf5-financial-journal-contract.md scripts/test-accounting-release.sh | sha256sum
+git diff --check
+~~~
+
 ## 2026-12-23T21:59:12+04:00 Asia/Dubai — PF4.2 accepted; PF4.1/PF5.3 admission freeze
 
 PF4.2 §§20.46 and 20.46.1 risk stop correction: implemented-verified at

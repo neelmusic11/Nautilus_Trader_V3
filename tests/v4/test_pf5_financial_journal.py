@@ -5,7 +5,8 @@ from __future__ import annotations
 import importlib.util
 import inspect
 import json
-from decimal import Decimal
+from dataclasses import replace
+from decimal import MAX_EMAX, ROUND_FLOOR, Decimal, Inexact, Overflow, localcontext
 from pathlib import Path
 import re
 import sys
@@ -447,3 +448,81 @@ def test_existing_coordinator_and_repository_remain_the_only_write_boundary():
     assert "append_strategy_attribution_event" in repository_source
     assert "create_order" not in main_source
     assert "submit_order" not in main_source
+
+
+@pytest.mark.parametrize("precision", [4, 28, 60])
+@pytest.mark.parametrize("trap", [False, True])
+@pytest.mark.parametrize("values,expected", [
+    (("1234567890123456789012345678.91", "-1234567890123456789012345678.90"), "0.01"),
+    (("99999999999999999999.999999999999999999", "1E-18"), "1E20"),
+    (("1E120", "1E-120", "-1E120"), "1E-120"),
+    (("9999",) * 101, "1009899"),
+    (("1E-40", "-1E-40"), "0"),
+])
+def test_exact_context_independent_sum(precision, trap, values, expected):
+    ledger = _load_ledger()
+    amounts = [ledger.ExactAmount.known(Decimal(v)) for v in values]
+    with localcontext() as ctx:
+        ctx.prec = precision
+        ctx.traps[Inexact] = trap
+        ctx.clear_flags()
+        for sequence in (amounts, reversed(amounts)):
+            assert ledger.sum_exact_amounts(iter(sequence)).value == Decimal(expected)
+        assert ctx.prec == precision and ctx.traps[Inexact] is trap
+        assert not any(ctx.flags.values())
+
+
+@pytest.mark.parametrize("kind", ["transfer", "correction"])
+@pytest.mark.parametrize("rounded", [False, True])
+@pytest.mark.parametrize("trap", [False, True])
+def test_exact_context_independent_inverse(kind, rounded, trap):
+    ledger = _load_ledger()
+    data = _fixture()
+    if kind == "transfer":
+        case = next(c for c in data["transfer_cases"] if c["id"] == "paired_transfer_is_balanced")
+        base = next(c["root"] for c in data["root_cases"] if c["id"] == case["base_root_case"])
+        roots = [base, {**base, **case["counterpart"]}]
+    else:
+        roots = next(c["roots"] for c in data["lineage_cases"] if c["id"] == "exact_compensation")
+    first, second = map(ledger.EconomicRoot.from_mapping, roots)
+    known = ledger.ExactAmount.known
+    first = replace(first, amount=known(Decimal("-1234567890123456789012345678.91")))
+    inverse = "1234567890123456789012345679" if rounded else "1234567890123456789012345678.91"
+    second = replace(second, amount=known(Decimal(inverse)))
+    with localcontext() as ctx:
+        ctx.prec = 28
+        ctx.traps[Inexact] = trap
+        ctx.clear_flags()
+        if rounded:
+            with pytest.raises(ValueError, match="not balanced|not an exact inverse"):
+                ledger.validate_economic_root_lineage([first, second])
+        else:
+            assert ledger.validate_economic_root_lineage([first, second]) == (
+                first.root_id, second.root_id,
+            )
+        assert not any(ctx.flags.values())
+
+
+def test_exact_context_zero_exponent_does_not_set_precision():
+    ledger = _load_ledger()
+    known = ledger.ExactAmount.known
+    zero = known(Decimal((0, (0,), MAX_EMAX)))
+    cent = known(Decimal("0.01"))
+    assert ledger.sum_exact_amounts([zero, cent]) == cent
+    assert ledger.sum_exact_amounts([zero]).canonical_value() == "0"
+    assert ledger.sum_exact_amounts([zero, ledger.ExactAmount.unknown()]).value is None
+
+
+def test_exact_context_respects_existing_flags_and_tight_limits():
+    ledger = _load_ledger()
+    known = ledger.ExactAmount.known
+    amounts = [known(Decimal(v)) for v in ("1E120", "0.001", "-1E120")]
+    with localcontext() as ctx:
+        ctx.prec, ctx.Emin, ctx.Emax, ctx.rounding = 2, -2, 2, ROUND_FLOOR
+        ctx.traps[Overflow] = True
+        ctx.clear_flags()
+        ctx.flags[Inexact] = True
+        flags, traps = dict(ctx.flags), dict(ctx.traps)
+        assert ledger.sum_exact_amounts(amounts).value == Decimal("0.001")
+        assert dict(ctx.flags) == flags and dict(ctx.traps) == traps
+        assert (ctx.prec, ctx.Emin, ctx.Emax, ctx.rounding) == (2, -2, 2, ROUND_FLOOR)
