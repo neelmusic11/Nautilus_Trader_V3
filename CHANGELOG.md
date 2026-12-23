@@ -5,6 +5,18 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 synthetic review and CI evidence (2026-12-23)
+
+PF10.1 §§20.42–20.42.1 synthetic review and CI evidence: implemented-verified at
+`4b1bd46e37309cbcd49cae9a1203121a02fd4f91`. Both
+[push 51314583370](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51314583370)
+and [pull_request 51314595618](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51314595618)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers only
+synthetic consistency with independent pins. No actual signature,
+identity verification, publication, release or installation was qualified.
+
 ## [Unreleased] — NT V4 synthetic bundle checks (2026-12-23)
 
 PF10.2 §§20.38, 20.38.1 and 20.45 synthetic transport: implemented-verified at

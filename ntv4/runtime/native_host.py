@@ -9,9 +9,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
 from enum import Enum
+import math
 import re
 from pathlib import PurePosixPath
+from types import MappingProxyType
 from typing import Any
 
 
@@ -24,8 +27,54 @@ _SHA40 = re.compile(r"^[0-9a-f]{40}$")
 _SHA64 = re.compile(r"^[0-9a-f]{64}$")
 _ACCOUNT_TYPES = frozenset({"SPOT", "USDT_FUTURES"})
 _SECRET_CONFIG_KEYS = frozenset(
-    {"api_key", "api_secret", "password", "secret", "token"}
+    {
+        "apikey", "apisecret", "password", "secret", "token",
+        "privatekey", "accesstoken", "clientsecret", "secretkey", "passphrase",
+        "refreshtoken", "apisecretkey", "apipassphrase",
+    }
 )
+
+
+def _freeze_config(value: Any) -> Any:
+    """Bound expanded work as well as depth: YAML aliases can share subtrees."""
+    remaining = 100_000
+
+    def snapshot(value: Any, depth: int) -> Any:
+        nonlocal remaining
+        remaining -= 1
+        if remaining < 0:
+            raise ValueError("strategy_config exceeds expanded size limit")
+        if depth > 64:
+            raise ValueError("strategy_config is cyclic or too deep")
+        if value is None or type(value) in (str, int, bool):
+            return value
+        if type(value) is float and math.isfinite(value):
+            return value
+        if type(value) is Decimal and value.is_finite():
+            return value
+        if type(value) in (list, tuple):
+            return tuple(snapshot(item, depth + 1) for item in value)
+        if type(value) in (dict, MappingProxyType):
+            frozen = {}
+            for key, item in value.items():
+                if type(key) is not str or not key or key != key.strip():
+                    raise ValueError("invalid strategy_config field")
+                if re.sub(r"[-._\s]", "", key.casefold()) in _SECRET_CONFIG_KEYS:
+                    raise ValueError("strategy_config cannot contain credential material")
+                frozen[key] = snapshot(item, depth + 1)
+            return MappingProxyType(frozen)
+        raise TypeError("unsupported strategy_config value")
+
+    return snapshot(value, 0)
+
+
+def _native_config_copy(value: Any) -> Any:
+    """Native configuration owns fresh, plain containers on every assembly."""
+    if type(value) is MappingProxyType:
+        return {key: _native_config_copy(item) for key, item in value.items()}
+    if type(value) is tuple:
+        return [_native_config_copy(item) for item in value]
+    return value
 
 
 class HostMode(str, Enum):
@@ -185,17 +234,9 @@ class NativeHostConfig:
         if len(set(instruments)) != len(instruments):
             raise ValueError("instrument_ids must be unique")
         object.__setattr__(self, "instrument_ids", instruments)
-        if not isinstance(self.strategy_config, Mapping):
+        if type(self.strategy_config) not in (dict, MappingProxyType):
             raise TypeError("strategy_config must be a mapping")
-        strategy_config = dict(self.strategy_config)
-        secret_keys = {
-            key.lower()
-            for key in strategy_config
-            if isinstance(key, str) and key.lower() in _SECRET_CONFIG_KEYS
-        }
-        if secret_keys:
-            raise ValueError("strategy_config cannot contain credential material")
-        object.__setattr__(self, "strategy_config", strategy_config)
+        object.__setattr__(self, "strategy_config", _freeze_config(self.strategy_config))
         if self.credential_ref is not None:
             credential_ref = _required_text(self.credential_ref, "credential_ref")
             if not credential_ref.startswith("secret://"):
@@ -297,7 +338,7 @@ class NativeHost:
         from nautilus_trader.model.identifiers import TraderId
 
         account_type = BinanceAccountType[self.config.account_type]
-        strategy_values = dict(self.config.strategy_config)
+        strategy_values = _native_config_copy(self.config.strategy_config)
         configured_oms_type = strategy_values.get("oms_type")
         if (
             configured_oms_type is not None

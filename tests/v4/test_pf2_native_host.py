@@ -211,6 +211,97 @@ def test_enabled_live_assembly_requires_a_secret_reference_but_never_contains_se
     assert "binance/s1-v1c/current" in config.credential_ref
 
 
+def test_strategy_snapshot_is_detached_and_read_only():
+    layers = [{"period": 20, "symbols": ["ALPHA", "BETA"]}]
+    config = _config(strategy_config={"layers": layers})
+    layers[0]["period"] = 99
+    layers[0]["symbols"].clear()
+    layers.append({"period": 100})
+    frozen = config.strategy_config
+    assert len(frozen["layers"]) == 1
+    assert frozen["layers"][0]["period"] == 20
+    assert tuple(frozen["layers"][0]["symbols"]) == ("ALPHA", "BETA")
+    with pytest.raises(TypeError):
+        frozen["layers"] = ()
+    with pytest.raises(TypeError):
+        frozen["layers"][0]["period"] = 1
+    with pytest.raises(TypeError):
+        frozen["layers"][0]["symbols"][0] = "changed"
+    assert replace(config, fencing_generation=2).strategy_config == frozen
+
+
+@pytest.mark.parametrize("field", [
+    "api_key", "API_SECRET", "secret", "password", "Token", "apiKey", "api-secret",
+    "private_key", "accessToken", "client_secret", "secretKey", "passphrase",
+    "refresh_token", "api_secret_key", "api_passphrase", "api.secret",
+])
+def test_strategy_snapshot_checks_nested_credential_fields(field):
+    with pytest.raises(ValueError, match="credential material") as exc:
+        _config(strategy_config={"layers": [{"nested": {field: "synthetic-marker"}}]})
+    assert "synthetic-marker" not in str(exc.value)
+
+
+@pytest.mark.parametrize("value", [
+    {1: False}, {"": True}, {" token ": None}, {1, 2}, bytearray(), object(),
+    float("nan"), float("inf"),
+])
+def test_strategy_snapshot_rejects_ambiguous_values(value):
+    with pytest.raises((ValueError, TypeError), match="strategy_config"):
+        _config(strategy_config={"nested": value})
+
+
+def test_strategy_snapshot_limits_repeated_alias_expansion():
+    # A small input graph must not expand without bound during copying.
+    tree = [0]
+    for _ in range(16):
+        tree = [tree, tree]
+    with pytest.raises(ValueError, match="strategy_config"):
+        _config(strategy_config={"nested": tree})
+
+
+def test_strategy_snapshot_allows_small_shared_values():
+    from decimal import Decimal
+    from types import MappingProxyType
+
+    data = {"limit": Decimal("1.2300")}
+    shared = MappingProxyType(data)
+    config = _config(strategy_config={"a": shared, "b": shared})
+    data.clear()
+    assert config.strategy_config["a"]["limit"] == Decimal("1.2300")
+    assert config.strategy_config["b"]["limit"] == Decimal("1.2300")
+
+
+def test_strategy_snapshot_rejects_cycles():
+    items = []
+    items.append(items)
+    with pytest.raises(ValueError, match="strategy_config"):
+        _config(strategy_config={"nested": items})
+
+
+def test_strategy_snapshot_independent_native_config_copies():
+    from decimal import Decimal
+
+    pytest.importorskip("nautilus_trader")
+    amount = Decimal("1.23000000000000000100")
+    host = _symbols().NativeHost(_config(
+        enable_live=True, credential_ref="secret://synthetic/reference",
+        strategy_config={
+            "layers": [{"period": 20, "enabled": False, "weight": 0.5, "amount": amount}],
+        },
+    ))
+    first = host.build_live_node_config().strategies[0].config
+    first["layers"][0]["period"] = 90
+    first["layers"].clear()
+    second = host.build_live_node_config().strategies[0].config
+    layer, = second["layers"]
+    assert layer == {"period": 20, "enabled": False, "weight": 0.5, "amount": amount}
+    assert type(layer["period"]) is int and type(layer["weight"]) is float
+    assert layer["enabled"] is False
+    assert type(layer["amount"]) is Decimal and layer["amount"].as_tuple() == amount.as_tuple()
+    assert second["oms_type"] == "HEDGING"
+    assert host.config.strategy_config["layers"][0]["period"] == 20
+
+
 @requires_native_host
 def test_strategy_config_cannot_carry_credential_material() -> None:
     with pytest.raises(ValueError, match="credential material"):

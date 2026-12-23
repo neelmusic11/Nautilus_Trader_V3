@@ -911,3 +911,18 @@ jobs and the selected 16 steps in their own jobs. This does not check
 all steps, workflow bytes, current protection or later release jobs.
 Never use it in place of exact-SHA verification, independent review,
 host qualification or publication controls.
+
+### PF2.1 strategy configuration snapshots
+
+Supply a non-secret configuration tree with plain dictionaries, lists
+or tuples and scalar strings, booleans, integers, finite decimals or
+floats, or null. Use exact, nonempty field names with no surrounding
+whitespace. The host stores read-only mappings and tuples and passes new
+plain dictionaries and lists to each native configuration. Supply no
+more than 64 levels or 100,000 expanded values, including containers
+and repeated aliases. Do not use cyclic data.
+
+Known credential fields are denied at every depth. This check cannot
+identify arbitrary sensitive content under other names. Keep credentials
+out of the strategy configuration entirely. This snapshot is not proof
+of a signed file, deployed configuration, lease or execution authority.

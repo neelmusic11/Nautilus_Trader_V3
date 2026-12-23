@@ -6,8 +6,9 @@ The user approved NT-V4 development through the end of cutover with input
 reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
-integrity subset is accepted, not the full release task. Next: PF10.1
-review and CI evidence (§§20.42–20.42.1), then PF2.1 configuration isolation.
+integrity and review evidence subsets are accepted, not the full release
+task. Next: PF2.1 configuration isolation (§20.44), then PF2.2 readiness
+evidence corrections.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -54,6 +55,18 @@ and current CI acceptance. A run URL, ID and commit alone do not establish
 a successful conclusion. The two-run receipt requires external provenance
 and current attempts; never treat a normalized map as proof that the
 source contained no duplicate or omitted jobs.
+
+## PF10.1 synthetic reviewer and CI evidence acceptance
+
+PF10.1 §§20.42–20.42.1 synthetic review and CI evidence: implemented-verified at
+`4b1bd46e37309cbcd49cae9a1203121a02fd4f91`. Both
+[push 51314583370](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51314583370)
+and [pull_request 51314595618](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51314595618)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers only
+synthetic consistency with independent pins. No actual signature,
+identity verification, publication, release or installation was qualified.
 
 ## PF10.2 synthetic transport acceptance
 
@@ -423,3 +436,7 @@ correction, not runtime, signing, release or deployment.
 - The user explicitly approved the bounded static/non-live `V4-PF5.1` batch and subsequently the exact `V4-PF5.2` batch plus its one-line Task 4.5 manifest amendment. PF5.2 is now accepted only as pure journal-derived calculation/report/export evidence; PF5.3 is separately approved only for its section-20.15 static proof batch, while PF5.4+, DDL/database execution, credentials, venue, Docker, runtime activation, deployment, release, strategy qualification and cutover remain unapproved.
 - The PF5.1 pure seam is implemented-verified at correction/acceptance commit `ef3726c06398b259a9b9d16fac99d39e48c2a8ac`: `ExactAmount` distinguishes known zero from unknown and treats empty aggregation as unknown; `EconomicRoot` binds fact class/event/method/version, exact source evidence, deterministic missing-ID fallback `nt-v4-venue-identity/v1`, composite replay/conflict identity, balanced two-leg transfers, manual suspense, and append-only correction/reclassification lineage including cycle rejection. Existing protected repository functions remain the only accounting persistence boundary; no runtime caller was added.
 - TDD/review evidence: the initial seam RED and focused GREEN were recorded before implementation; independent review found six bounded semantic blockers, each was converted into fixture/test RED coverage and corrected. The candidate's exact-head CI exposed the existing accounting release lane's stale Task 4.7 `ledger.py` manifest entry; the user then approved the exact amendment to `scripts/test-accounting-release.sh`. After the one-entry correction, the manifest assertion is `1 passed`, the focused PF5.1 suite is `15 passed` (`16 passed` with the manifest assertion), and the PF5.1/accounting/PF3/PF4 regression is `213 passed`. Exact-head push run `49763872104` and pull-request run `49763882828` both target the full correction SHA, are terminal `success`, and have all five required jobs green. The documentation/lock-only coordinator receipt `50cf594bc746ff1f591d33fe7201321a7c18df9d` is also accepted by exact-head push run `49776990725` and pull-request run `49777002253`, both terminal `success` across all five required jobs. The earlier candidate failures `49743216514`/`49743225893` are retained as the real stale-manifest finding; no CI hiding change was made. PF5.1 is implemented-verified static/non-live; PF5.2+ and all runtime effects remain unapproved.
+
+PF2.1 configuration snapshots are not file or runtime attestation.
+Keep credentials separate. Nested field checks cover defined names only;
+never rely on them to identify arbitrary sensitive material.

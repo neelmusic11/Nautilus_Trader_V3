@@ -1,5 +1,106 @@
 # SESSION_MEMORY
 
+## 2026-12-23T15:51:27+04:00 Asia/Dubai — PF10.1 acceptance; PF2.1 configuration freeze
+
+PF10.1 §§20.42–20.42.1 synthetic review and CI evidence: implemented-verified at
+`4b1bd46e37309cbcd49cae9a1203121a02fd4f91`. Both
+[push 51314583370](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51314583370)
+and [pull_request 51314595618](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51314595618)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers only
+synthetic consistency with independent pins. No actual signature,
+identity verification, publication, release or installation was qualified.
+
+Same SHA and upstream 0/0. Both events passed all 16 selected steps.
+Before this receipt the seven PF2.1 paths matched in both copies at
+0185828478491294d2c8dd363534b2c24bb90fb2e7e88de1fbb87025a539674f.
+29 focused, 39 host without skips, 218 related and 9 docs passed.
+3,036 broad passed in 363.79s. Development lock and Ruff passed.
+Independent reviewer reproduced 39 host and 9 docs without findings.
+Repin and rerun frozen checks with final review before staging.
+No node creation, credentials or operational effects.
+Additional synthetic probe (seed 2044): 512 alias/copy and exact Decimal
+cases, four size/depth boundaries passed on the same host snapshot.
+
+Isolated trials during the parent wait (not part of this commit, no
+qualification or CI claim). Preserve the candidates and their local
+SESSION_MEMORY commands for scoped integration after dependency gates:
+
+- PF4.1/PF5.3 §20.55 /tmp/ntv4-pf9-product.tZcRtCvK:
+  six paths 6d2dd5684718a6858268492f21d9a4610d1ae17bc8d3db70873d9e025a046c0c, 2,397 broad.
+- PF5.2 §§20.56–57 /tmp/ntv4-pf9-lossview.IOLH2OcT:
+  three paths 71f4555adf6a3f1a0fd545be4a802a0c77667eb392e9b4188bfa884ce7d280b1, 2,846 broad.
+  Monetary contexts and aggregate loss view; offline comparisons only.
+- PF11.1 /tmp/ntv4-pf9-combo.WlIXF2CN: through §20.56 only,
+  43 paths f5ba83dbfec765f2143a56e6d5b51bf25f2dd6ea08c0bf0916551963acd032e1, 3,966 broad.
+  Cross-check review: 381 passed, no qualification. Zero-margin Spot
+  still cannot yield an ordinary COMPLETE report. Do not infer admission.
+- PF5.3 §20.58 /tmp/ntv4-pf9-tied.9dBiYMnv: calculator-to-proof
+  cross-check: 2,954 broad passed, three paths
+  b79c3333698869454fe2cb7325f528077a2f8b0496ec8d72b42649bf631913a6.
+  Independent Spot check denied unavailable leverage. No actual
+  signature verification, runtime change or wiring.
+  Frozen parent states above remained unchanged. Integrate §20.58 only
+  after both §20.55 and §20.57; rerun against the actual parent.
+- PF11.1 combined /tmp/ntv4-pf9-joined.XVpCNKh6:
+  76b8733f68178cade65e14c5e752a451f3214628e2225eb89fc95dc0ac43dbef,
+  4026 passed in 415.99s (0:06:55). All 38 payload paths reconciled; 441 reviewer
+  checks passed. Still synthetic only, not clean-host evidence.
+
+## 2026-12-23T14:55:43+04:00 Asia/Dubai — PF2.1 §20.44 integration candidate
+
+Same scope, parent, branch and authority as below. Reproduced 29 host
+snapshot failures including changed nested values on the shared parent.
+29 focused, 39 host (no skips) and 218 related passed with the reviewed
+implementation. Ruff and diff passed. Host and test still match
+c92ec6157f358bbff0c31fb27a67abfbf6db4515b71d5ec83eec220140fc15da.
+Only coordinator documentation and development pins changed subsequently.
+Repeat the recorded gates in /tmp/ntv4-pf9-hostactual.TaTNZIZJ.
+Parent CI pending. No staging before both runs pass. Repeat freeze and
+checks after parent receipt. No trading node or operational changes.
+
+## 2026-12-23T14:55:12+04:00 Asia/Dubai — PF10.1 push; PF2.1 §20.44 integration start
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation, local and remote 4b1bd46e37309cbcd49cae9a1203121a02fd4f91,
+upstream 0/0, main 0/114, maintenance/v3 11/114. Clean before this record.
+Ignored inventory SHA-256 f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+PF10.1 §§20.42 and 20.42.1 implemented-candidate. Frozen eight-path
+SHA-256 3cc414a1bc48ba389d328ee347f7264b23f4b73e3f73aa7439cb07d84c1c2a9f,
+exact tree f25446cb5a8a85d517a82fa5206957bea168eeb6. Scoped commit and explicit
+push confirmed; awaiting both exact runs:
+[push 51314583370](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51314583370)
+[pull_request 51314595618](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51314595618)
+
+Eight cached paths matched the freeze. Diff, scope, conflict/secret,
+Ruff and development lock checks passed. The final isolated precommit
+run passed 102 binding, 212 manifest, 1,158 related and 9 docs; broad
+3,007 in 379.85s. Independent reviewer confirmed 102 and 9 on the same
+hashes without findings. The verifier checks synthetic consistency only.
+No actual signing, key access, release, runtime or qualification.
+
+PF2.1 approved; in progress. Scope §20.44 exactly ntv4/runtime/native_host.py, tests/v4/test_pf2_native_host.py, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml, plus CHANGELOG.md only for prior acceptance.
+Independent reviewers approved c92ec6157f358bbff0c31fb27a67abfbf6db4515b71d5ec83eec220140fc15da
+(39 host checks each). Local isolated evidence in /tmp/ntv4-pf9-hostcfg.CN4CtzCW
+with 39 host, 218 related and 2,358 broad checks. Reproduce RED on
+the actual parent, transfer reviewed native configuration isolation,
+rerun offline and isolated. Native configuration only. No node, credential
+access, real accounts or operational effects. No staging until both
+parent runs pass. Roll back scoped code, tests, coordinator records and pins.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf2_native_host.py --tb=short -k strategy_snapshot
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf2_native_host.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/platform/test_onboarding.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/test_pf4_risk_admission.py --tb=short
+sha256sum ntv4/runtime/native_host.py tests/v4/test_pf2_native_host.py | sha256sum
+python3 -B -m ruff check --no-cache ntv4/runtime/native_host.py tests/v4/test_pf2_native_host.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+git diff --check
+~~~
+
 ## 2026-12-23T14:47:59+04:00 Asia/Dubai — PF10.2 acceptance; PF10.1 review evidence freeze
 
 PF10.2 §§20.38, 20.38.1 and 20.45 synthetic transport: implemented-verified at
