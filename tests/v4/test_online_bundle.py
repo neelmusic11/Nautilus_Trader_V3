@@ -1,0 +1,228 @@
+"""Synthetic PF10.2 distribution; inspect bytes only, never run or extract them."""
+
+import gzip
+from hashlib import sha256
+from pathlib import Path
+import runpy
+import tarfile
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts/v4/assemble-online-bundle.py"
+FIXTURE = runpy.run_path(str(ROOT / "tests/v4/test_release_manifest.py"))
+PUBLIC = FIXTURE["VECTOR_PUBLIC"]
+SIGNATURE = FIXTURE["VECTOR_SIGNATURE"]
+canonical = FIXTURE["canonical_json_bytes"]
+MIB = 1 << 20
+
+
+def digest(data):
+    return sha256(data).hexdigest()
+
+
+def assembler():
+    assert SCRIPT.is_file(), "missing online assembler"
+    return runpy.run_path(str(SCRIPT))["assemble_online"]
+
+
+def inputs(directory, manifest):
+    raw = canonical(manifest)
+    return raw, digest(raw), directory, SIGNATURE, PUBLIC, digest(PUBLIC)
+
+
+def stub_signature(build, monkeypatch, raw):
+    calls = []
+
+    def record(document, signature, public, fingerprint):
+        assert (document, signature, public, fingerprint) == (
+            raw,
+            SIGNATURE,
+            PUBLIC,
+            digest(PUBLIC),
+        )
+        calls.append(document)
+
+    monkeypatch.setitem(build.__globals__, "verify_detached", record)
+    return calls
+
+
+def expected_files(directory, raw):
+    selected = [
+        "installer",
+        "compose.release.yml",
+        "compose.pinned.yml",
+        "config.schema.json",
+        "synthetic-config.json",
+        "migration-compatibility.json",
+        "release-notes.md",
+        *(name + ".spdx.json" for name in FIXTURE["IMAGES"]),
+    ]
+    files = {
+        "release-manifest.json": raw,
+        "release-manifest.sig": SIGNATURE,
+        "release-verification.pub": PUBLIC,
+        **{"payload/" + name: (directory / name).read_bytes() for name in selected},
+    }
+    files["SHA256SUMS"] = b"".join(
+        f"{digest(files[name])}  {name}\n".encode("ascii") for name in sorted(files)
+    )
+    return files
+
+
+def test_exact_reproducible_online_profile(tmp_path, monkeypatch):
+    build = assembler()
+    manifest = FIXTURE["sample"](tmp_path)
+    manifest["version"] = "4.2.1-rc.3"
+    args = inputs(tmp_path, manifest)
+    calls = stub_signature(build, monkeypatch, args[0])
+    expected = expected_files(tmp_path, args[0])
+    name, compressed = build(*args)
+    assert name == "nt-v4-4.2.1-rc.3-online-linux-amd64.tar.gz"
+    assert (name, compressed) == build(*args)
+    assert calls == [args[0], args[0]]
+    assert compressed[:8] == b"\x1f\x8b\x08\x00\x00\x00\x00\x00"
+    raw = gzip.decompress(compressed)
+    assert len(expected) == 22
+    offset = 0
+    for path, body in sorted(expected.items()):
+        header = tarfile.TarInfo(path)
+        header.mode = 0o644
+        header.size = len(body)
+        assert raw[offset : offset + 512] == header.tobuf(tarfile.USTAR_FORMAT)
+        offset += 512
+        padded = (len(body) + 511) // 512 * 512
+        assert raw[offset : offset + padded] == body.ljust(padded, b"\0")
+        offset += padded
+    assert len(raw) % tarfile.RECORDSIZE == 0
+    assert len(raw) >= offset + 1024 and not any(raw[offset:])
+
+    # Independently materialize only fixture bytes already compared above.
+    # The target gets neither the source tree nor the build inventory.
+    staged = tmp_path / "online"
+    for rel, content in expected.items():
+        target = staged / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    trusted_key = tmp_path / "independent-public"
+    trusted_key.write_bytes(PUBLIC)
+    host = runpy.run_path(str(ROOT / "tests/v4/test_installer.py"))
+    archive = tmp_path / name
+    archive.write_bytes(compressed)
+    checked = host["invoke"](
+        'bash -p "$@"', host["INSTALL"], "--archive-identity-only",
+        "v" + manifest["version"], digest(compressed), archive,
+    )
+    assert checked.returncode == 0 and not checked.stderr
+    assert checked.stdout == "ARCHIVE_MATCH installed=false release_eligible=false\n"
+    host["assert_preflight"](
+        tmp_path,
+        host["INSTALL"],
+        "ok",
+        None,
+        "--online-preflight-only",
+        "v" + manifest["version"],
+        args[1],
+        trusted_key,
+        digest(PUBLIC),
+        staged,
+    )
+
+
+def test_detached_verification_uses_independent_trust(tmp_path):
+    build = assembler()
+    verify = build.__globals__["verify_detached"]
+    verify(b"r", SIGNATURE, PUBLIC, digest(PUBLIC))
+    raw, pin, _, sig, key, fingerprint = inputs(tmp_path, FIXTURE["sample"](tmp_path))
+    # The published signature is valid for b"r", never for this manifest.
+    with pytest.raises(ValueError, match="signature"):
+        build(raw, pin, tmp_path, sig, key, fingerprint)
+    for signature, public, trusted in (
+        (sig, key, "0" * 64),
+        (sig[:-1], key, fingerprint),
+        (sig, key[:-1], digest(key[:-1])),
+    ):
+        with pytest.raises(ValueError, match="public verification material"):
+            build(raw, pin, tmp_path, signature, public, trusted)
+
+
+@pytest.mark.parametrize("case", ["pin", "noncanonical", "missing", "extra", "omitted"])
+def test_full_verification_before_selection(tmp_path, monkeypatch, case):
+    build = assembler()
+    raw, pin, *_ = inputs(tmp_path, FIXTURE["sample"](tmp_path))
+    if case == "pin":
+        pin = "0" * 64
+    elif case == "noncanonical":
+        raw += b"\n"
+        pin = digest(raw)
+    elif case == "missing":
+        (tmp_path / "manager.spdx.json").unlink()
+    elif case == "extra":
+        (tmp_path / "unexpected").write_bytes(b"extra")
+    else:
+        (tmp_path / "platform-payload.tar").write_bytes(b"altered, not shipped")
+    stub_signature(build, monkeypatch, raw)
+    with pytest.raises(ValueError):
+        build(raw, pin, tmp_path, SIGNATURE, PUBLIC, digest(PUBLIC))
+
+
+@pytest.mark.parametrize("name", ["installer", "runner.spdx.json", "release-notes.md"])
+def test_selected_bytes_rechecked_after_verification(tmp_path, monkeypatch, name):
+    build = assembler()
+    args = inputs(tmp_path, FIXTURE["sample"](tmp_path))
+    stub_signature(build, monkeypatch, args[0])
+    verify = build.__globals__["verify_integrity"]
+
+    def change_after_check(raw, pin, directory):
+        result = verify(raw, pin, directory)
+        path = directory / name
+        path.write_bytes(b"x" * path.stat().st_size)
+        return result
+
+    monkeypatch.setitem(build.__globals__, "verify_integrity", change_after_check)
+    with pytest.raises(ValueError, match="digest"):
+        build(*args)
+
+
+@pytest.mark.parametrize("size", [MIB, MIB + 1])
+def test_selected_file_limit_on_verified_material(tmp_path, monkeypatch, size):
+    build = assembler()
+    manifest = FIXTURE["sample"](tmp_path)
+    files = manifest["files"]
+    notes = tmp_path / "release-notes.md"
+    notes.write_bytes(b"a" * size)
+    proof = tmp_path / "payload.intoto.json"
+    old = files[notes.name]
+    files[notes.name] = digest(notes.read_bytes())
+    proof.write_bytes(
+        proof.read_bytes().replace(old.encode(), files[notes.name].encode())
+    )
+    files[proof.name] = digest(proof.read_bytes())
+    args = inputs(tmp_path, manifest)
+    stub_signature(build, monkeypatch, args[0])
+    if size == MIB:
+        build(*args)
+    else:
+        with pytest.raises(ValueError, match="limit"):
+            build(*args)
+
+
+def test_aggregate_includes_inventory(tmp_path, monkeypatch):
+    build = assembler()
+    args = inputs(tmp_path, FIXTURE["sample"](tmp_path))
+    stub_signature(build, monkeypatch, args[0])
+    size = sum(map(len, expected_files(tmp_path, args[0]).values()))
+    assert build.__globals__["TOTAL_LIMIT"] == 16 * MIB
+    monkeypatch.setitem(build.__globals__, "TOTAL_LIMIT", size)
+    build(*args)
+    monkeypatch.setitem(build.__globals__, "TOTAL_LIMIT", size - 1)
+    with pytest.raises(ValueError, match="limit"):
+        build(*args)
+
+
+def test_manifest_size_limit(tmp_path):
+    build = assembler()
+    raw = b" " * (MIB + 1)
+    with pytest.raises(ValueError, match="limit"):
+        build(raw, digest(raw), tmp_path, SIGNATURE, PUBLIC, digest(PUBLIC))

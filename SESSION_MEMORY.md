@@ -1,5 +1,161 @@
 # SESSION_MEMORY
 
+## 2026-12-23T13:42:30+04:00 Asia/Dubai — PF10.3 acceptance and PF10.2 transport freeze
+
+PF10.3 §§20.29–20.29.3 synthetic monitoring: implemented-verified at
+`a946814cbf0500b8e9450d4c3b61f35ca8368f86`. Both
+[push 51289272245](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51289272245)
+and [pull_request 51289284225](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51289284225)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers the
+synthetic service and dependency checks, the role-local readiness probe
+and simulated delivery only. No installed probe, host or external paging
+was verified. Trading, activation and release remain disabled.
+
+Same branch and scope below, no concurrent edits. Upstream 0/0.
+After documenting GNU cmp the updated 12-file trial matched at
+2a572f2bd32ddebad9f6bbb53ccb658363161defd6edeb59e6aac4c717bf4c36 in the shared tree and
+/tmp/ntv4-pf9-transport.lNWMwEsA. Nine docs and lock checks passed.
+Repin and rerun the commands below on the frozen integration after
+this receipt. Exact staging, cached review, scoped commit, explicit push
+and both CI runs still required. No real artifact, install or host action.
+No readiness, release or cutover authority.
+
+Both runs were attempt 1; gh run view and the run API confirmed
+five completed jobs and 16 selected successful steps on each event.
+
+### Separate local work, not part of this commit
+
+Local trial references only, not committed implementations. Each SHA-256
+is for the ordered implementation paths in the trial notes, not the full
+tree. Recheck before transfer, retest on the actual parent, integrate one
+bounded task at a time and require independent review and exact-head CI.
+The PF3.3/PF4.2 edits to commands.py overlap: preserve both. Never copy
+trial coordinator files, CI or lock over newer branch state.
+
+- PF10.1 §§20.42–20.42.1 in /tmp/ntv4-pf9-runproof.uHU0ytry
+  24f884987af5b3535b283343417b15dfca9dab07012a99e57e42d9f1bca0cdff
+- PF2.1 §§20.44 in /tmp/ntv4-pf9-hostcfg.CN4CtzCW
+  c92ec6157f358bbff0c31fb27a67abfbf6db4515b71d5ec83eec220140fc15da
+- PF2.2 §§20.40 in /tmp/ntv4-pf9-ready.H6bDLbcl
+  4ac39d6a9b9b138f7588c6da73f14f86c72dd9905c406dbc8c6b0195f7169dd5
+- PF3.1 §§20.31,20.31.2 in /tmp/ntv4-pf9-journal.gbuQB9vk
+  59ac1b8cc39413e725fd8395b6d4979a8d32667487c4e193c62567c5ae1ce623
+- PF3.3 §§20.32 in /tmp/ntv4-pf9-matrix.21gM5G3K
+  ea61d8b447448cf8971f2be180fa0265dda98202d7851a4817abe7ca0505d911
+- PF4.2 §§20.46 in /tmp/ntv4-pf9-stopfix.bXj5FoOG
+  fcfcfe07b4cee49c1ba15dae165d7676b9aaf0f61f3b52c59723da3fe5cd2937
+- PF4.1/PF5.3 §§20.47,20.48,20.50 in /tmp/ntv4-pf9-age.yavZJx8W
+  dea40ee2e184a4a2aa195754cc71bd69ec0a589e83a592f0c8d6a17cc518f355
+- PF5.2 §§20.49,20.51 in /tmp/ntv4-pf9-precision.KW8kQxqV
+  efb26bd6557cc0497b420a69a235800281005e7397d8df85db9d2db4dfe10819
+- PF6.3 §§20.34 in /tmp/ntv4-pf9-matrix.21gM5G3K
+  f779765ab38c6068f9c6f55d7b8962dd6dbd50fd295060ae51a4e1260e670b63
+- PF11.1 §§20.30,20.31.1,20.33,20.35,20.39,20.41,20.43,20.52 in /tmp/ntv4-pf9-markrun.XuwLUK9d
+  41bbe5f54ac19843b29ab567d94094dca142ec234c37bc6dcfa7b803b722f8d3
+
+The compatibility clone /tmp/ntv4-pf9-recheck.RPM8XleE matched
+7e04b86db729c00d44bfd479bb206e20343ee6078b716ae1ac465402e44edc2c (53 paths).
+Local checks: 1,115 platform, 1,162 release, 232 import-isolated, 9
+documentation, 3,806 broad; isolated development lock check passed.
+Independent delta review approved. Its PF11.1 paths also include
+synthetic_hedging.py and the separate fixture-process CI/governance
+checks. PF10.1 review and CI binding separately passed 61 focused,
+212 manifest, 550 adjacent, 9 docs and 2,431 broad. No exact-head
+claims for these local trials. The manager package destination under
+§12.5 still needs an explicit decision. Keep the runner layout and
+reject unresolved imports.
+
+## 2026-12-23T12:54:17+04:00 Asia/Dubai — PF10.2 integrated review
+
+Same branch, parent and paths below. Frozen local pre-receipt aggregate
+21950f5c7ea5ba7f401d8bf9c3616e248a9be3fd84a871a8da635777a1ca3827 matched in both copies
+before and after 197 focused (49.91s), 1,056 combined (96.47s), 9 docs
+and 2,905 broad (378.77s). Development lock passed at
+cdb5b1da51eaa7c6dcffd794d5c357e3e86cc2b4111da48d21bb6163e40d7271.
+Independent reviewer confirmed 197 and 9 on unchanged files. Added
+missing GNU cmp prerequisite to guide after those runs; no implementation
+movement. Recheck docs and lock, then repeat frozen regression after
+parent CI acceptance. Both parent runs still at 3/5. Nothing staged.
+No external effects, release assets or new gate evidence.
+
+## 2026-12-23T12:47:10+04:00 Asia/Dubai — PF10.2 transport integration candidate
+
+Branch and parent below, no concurrent paths. Four RED on the parent:
+archive and online preflight modes denied usage and two scripts missing.
+Four GREEN in 1.31s, 196 focused, 1,055 combined; two read-only approvals.
+Added the agreed-but-wrong manifest pin case and documented case-sensitive
+staging. 46 offline, 197 focused in 44.25s, 1,056 combined in 87.03s,
+9 docs. Bash syntax, Ruff and diff clean. Both reviewers reapproved,
+46 each, including the independent manifest-byte check. Seven reviewed
+script/test/CI paths SHA-256 1c6a6a872cd37df34f3f1721e878240607ac325897d0f8979814de882305bba6.
+Only session and development lock changed afterwards. Repin and repeat
+gates in /tmp/ntv4-pf9-transport.lNWMwEsA on the same base.
+
+Both PF10.3 CI runs still pending at 3/5. No staging or new push until
+accepted. No actual bundle, extraction, network acquisition, image,
+key provisioning, install, host or venue operation. Roll back only the
+scoped delta and matching pins. No change to release or cutover gates.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider 'tests/v4/test_installer.py::test_archive_identity_only[match]' 'tests/v4/test_installer.py::test_online_preflight_only[ok-None]' tests/v4/test_online_bundle.py::test_exact_reproducible_online_profile tests/v4/test_offline_bundle.py::test_offline_inventory_is_not_installation_authority --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_offline_bundle.py --tb=short -k agreed_wrong_manifest_pin
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_pf6_restore.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_github_governance.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py
+ruff check --no-cache tests/v4/test_installer.py scripts/v4/assemble-online-bundle.py tests/v4/test_online_bundle.py scripts/v4/verify-offline-bundle.py tests/v4/test_offline_bundle.py
+sha256sum scripts/v4/install.sh tests/v4/test_installer.py scripts/v4/assemble-online-bundle.py tests/v4/test_online_bundle.py scripts/v4/verify-offline-bundle.py tests/v4/test_offline_bundle.py .github/workflows/ci.yml | sha256sum
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+bash -n scripts/v4/install.sh
+git diff --check
+~~~
+
+## 2026-12-23T12:42:34+04:00 Asia/Dubai — PF10.3 push; PF10.2 transport start
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+on codex/nt-v4-m2b1-validation. PF10.3 implemented-candidate,
+HEAD and remote a946814cbf0500b8e9450d4c3b61f35ca8368f86,
+tree c7f86b6daf71b23d0bb340fe10ac01664a744c2a; draft PR #156 remains open.
+Upstream 0/0, main 0/112, maintenance/v3 11/112. Clean tracked and
+untracked state, no concurrent edits, 28 worktrees. 1,584 ignored names
+SHA-256 f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+
+Final PF10.3 checks below repeated after receipt, lock and byte freeze:
+53eda5eb66e1f3b1cfe3dd69a9ba2a7c9da4f805a6187f3db4de973bd9a1ffb8.
+424 passed in 1.53s, 904 in 55.39s, 9 docs and 2,753 broad in 349.57s.
+Lock d4eaf53ea40b8a776fe54231a2b3a25b3185dbc266c1cc035c5c32bda936725d,
+Ruff, diff, exact-path cached review, conflict and secret-pattern checks
+passed. Final reviewer confirmed 424 + 9, hashes unchanged. Committed
+and explicitly pushed the 13 scoped paths. Checked git ls-remote and
+gh run list --commit a946814cbf0500b8e9450d4c3b61f35ca8368f86.
+Exact CI pending on that SHA, no conclusion yet:
+[push 51289272245](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51289272245),
+[pull_request 51289284225](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51289284225).
+Require both terminal with all five jobs. No gate transition.
+
+PF10.2 §§20.38, 20.38.1 and 20.45 under §20.23: synthetic transport only.
+Reproduce RED before integration. Use six reviewed source/test files from
+/tmp/ntv4-pf9-parts.0K238sQx; add just two CI selections.
+No download, archive extraction, release artifacts, actual signing keys,
+image actions, Docker, DB, venue, installation, switch, deployment or
+cutover. No staging until frozen checks, review and parent CI pass.
+Exact ownership, including subsequent coordinator closeout:
+- scripts/v4/install.sh
+- tests/v4/test_installer.py
+- scripts/v4/assemble-online-bundle.py
+- tests/v4/test_online_bundle.py
+- scripts/v4/verify-offline-bundle.py
+- tests/v4/test_offline_bundle.py
+- .github/workflows/ci.yml
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+- AGENT_MEMORY.md
+- SESSION_MEMORY.md
+- config/v4/fleet.lock.yaml
+- CHANGELOG.md
+
 ## 2026-12-23T12:35:30+04:00 Asia/Dubai — PF10.1 correction acceptance and PF10.3 freeze
 
 PF10.1 §§20.28.2–3 offline correction: implemented-verified at

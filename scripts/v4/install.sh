@@ -83,9 +83,86 @@ nt_payload() {
     done
 }
 
+# Check each component before descending. Never substitute a resolved path.
+nt_online_path() {
+    local rest=$1 prefix= part
+    [[ $rest == /* ]] || return 1
+    while [[ -n $rest ]]; do
+        rest=${rest#/}
+        part=${rest%%/*}
+        [[ -n $part && $part != . && $part != .. ]] || return 1
+        prefix+=/$part
+        [[ ! -L $prefix && -e $prefix ]] || return 1
+        rest=${rest#"$part"}
+    done
+}
+
+# Stationary, preverified inputs only. Bound the entire stage before reading it.
+nt_online_stage() (
+    local stage=$1 path
+    for path in "$stage" "$stage/payload"; do
+        [[ -d $path && ! -L $path && -r $path && -x $path ]] || return 1
+    done
+    shopt -s dotglob nullglob
+    local -a top=("$stage"/*) files=(
+        "$stage/release-manifest.json" "$stage/release-manifest.sig"
+        "$stage/release-verification.pub" "$stage/SHA256SUMS" "$stage"/payload/*
+    )
+    [[ ${#top[@]} == 5 && ${#files[@]} == 22 ]] || return 1
+    for path in "${files[@]}"; do
+        [[ -f $path && ! -L $path ]] || return 1
+    done
+    stat -c %s -- "${files[@]}" |
+        awk '$0 !~ /^[1-9][0-9]*$/ || $1>1048576 {exit 1}
+             {total+=$1} END {if (NR!=22 || total>16777216) exit 1}'
+)
+
+# Reproduce the list from verified digests. Never interpret paths in SHA256SUMS.
+nt_online_sums() {
+    local stage=$1 rows=$2 manifest_hash=$3 public_hash=$4 signature file digest
+    signature=$(sha256sum < "$stage/release-manifest.sig") || return 1
+    {
+        printf '%s  release-manifest.json\n' "$manifest_hash" || return 1
+        printf '%s  release-manifest.sig\n' "${signature%% *}" || return 1
+        printf '%s  release-verification.pub\n' "$public_hash" || return 1
+        while read -r file digest; do
+            printf '%s  payload/%s\n' "$digest" "$file" || return 1
+        done <<< "$rows" || return 1
+    } | sort -k2 | awk '{print} END {if (NR!=21) exit 1}' | cmp -s -- - "$stage/SHA256SUMS"
+}
+
 nt_preflight() (
-    [[ $# == 8 && $1 == --preflight-only ]] || nt_fail USAGE
-    local tag=$2 manifest=$3 expected=$4 sig=$5 pub=$6 pin=$7 root=$8
+    local tag manifest expected sig pub pin root stage
+    local rc_tag='^v4\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[1-9][0-9]*$'
+    if [[ ${1-} == --archive-identity-only ]]; then
+        # Compare stationary compressed bytes only, before staging or host checks.
+        [[ $# == 4 ]] || nt_fail ARCHIVE
+        local archive=$4 info
+        tag=$2 expected=$3
+        [[ $tag =~ $rc_tag && $expected =~ ^[0-9a-f]{64}$ &&
+           ${archive##*/} == "nt-v4-${tag#v}-online-linux-amd64.tar.gz" ]] || nt_fail ARCHIVE
+        nt_online_path "$archive" && [[ -f $archive && -r $archive ]] || nt_fail ARCHIVE
+        info=$(stat -c '%h:%s' -- "$archive" 2>/dev/null) || nt_fail ARCHIVE
+        [[ $info =~ ^1:([1-9][0-9]{0,7})$ ]] &&
+            (( BASH_REMATCH[1] >= 20 && BASH_REMATCH[1] <= 17 * 1024 * 1024 )) || nt_fail ARCHIVE
+        printf '\x1f\x8b\x08' | cmp -s -n 3 -- - "$archive" || nt_fail ARCHIVE
+        nt_hash_matches "$archive" "$expected" 2>/dev/null || nt_fail ARCHIVE
+        printf '%s\n' 'ARCHIVE_MATCH installed=false release_eligible=false'
+        return
+    fi
+    if [[ $# == 8 && $1 == --preflight-only ]]; then
+        tag=$2 manifest=$3 expected=$4 sig=$5 pub=$6 pin=$7 root=$8
+    elif [[ $# == 6 && $1 == --online-preflight-only ]]; then
+        tag=$2 expected=$3 pub=$4 pin=$5 stage=$6
+        nt_online_path "${BASH_SOURCE[0]}" || nt_fail INSTALLER
+        nt_online_path "$pub" || nt_fail SIGNATURE
+        nt_online_path "$stage" && nt_online_stage "$stage" || nt_fail STAGE
+        manifest=$stage/release-manifest.json sig=$stage/release-manifest.sig root=$stage/payload
+        [[ -f $pub && ! -L $pub && ! $pub -ef $stage/release-verification.pub ]] &&
+            cmp -s -- "$pub" "$stage/release-verification.pub" || nt_fail SIGNATURE
+    else
+        nt_fail USAGE
+    fi
     local raw canonical rows minimum available work os arch
     [[ $expected =~ ^[0-9a-f]{64}$ && -f $manifest && ! -L $manifest ]] || nt_fail MANIFEST
     # Bounded private copies in volatile storage. No extraction or persistent state.
@@ -105,9 +182,9 @@ nt_preflight() (
     # Only the independently pinned compact ASCII profile is admitted here.
     canonical=$(jq -eScs 'if length==1 then .[0] else error("count") end' <<< "$raw" 2>/dev/null) || nt_fail MANIFEST
     [[ $canonical == "$raw" ]] || nt_fail MANIFEST
-    [[ $tag =~ ^v4\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[1-9][0-9]*$ ]] || nt_fail TAG
+    [[ $tag =~ $rc_tag ]] || nt_fail TAG
     jq -e --arg tag "$tag" '("v" + .version) == $tag' <<< "$raw" >/dev/null 2>&1 || nt_fail TAG
-    rows=$(jq -er '
+    rows=$(jq -er --arg mode "$1" '
         def digest: type=="string" and test("^[0-9a-f]{64}\\z");
         def image: type=="string" and test("^sha256:[a-f0-9]{64}\\z");
         def inventory:
@@ -145,7 +222,11 @@ nt_preflight() (
             has("synthetic-config.json") and has("migration-compatibility.json")) and
           all(.files | to_entries[];
             (.key|test("^[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,254}\\z")) and (.value|digest))
-        ) | .files | to_entries[] | .key+" "+.value' <<< "$raw" 2>/dev/null) || nt_fail PROFILE
+        ) | .files | to_entries[] |
+        select($mode=="--preflight-only" or (.key | endswith(".spdx.json") or
+          IN("installer","compose.release.yml","compose.pinned.yml","config.schema.json",
+             "synthetic-config.json","migration-compatibility.json","release-notes.md"))) |
+        .key+" "+.value' <<< "$raw" 2>/dev/null) || nt_fail PROFILE
 
     os=$(nt_os) || nt_fail HOST
     arch=$(nt_arch) || nt_fail HOST
@@ -158,6 +239,11 @@ nt_preflight() (
     [[ $available =~ ^[1-9][0-9]{0,17}$ && $minimum =~ ^[1-9][0-9]{0,15}$ ]] || nt_fail SPACE
     (( available >= 50000000000 && available >= minimum )) || nt_fail SPACE
     nt_payload "$root" "$rows" "$work" || nt_fail PAYLOAD
+    if [[ $1 == --online-preflight-only ]]; then
+        [[ ! ${BASH_SOURCE[0]} -ef $root/installer ]] &&
+            cmp -s -- "${BASH_SOURCE[0]}" "$root/installer" || nt_fail INSTALLER
+        nt_online_sums "$stage" "$rows" "$expected" "$pin" || nt_fail CHECKSUMS
+    fi
     # Pin the exact reviewed PF10.1 synthetic templates, including every
     # migration identity. Never parse an untrusted adoption document.
     jq -e '.files["synthetic-config.json"]=="1ce96ea3737e956eb0d235d1ae4b1156be07d0e136cb02c296cf60f885659ca2" and

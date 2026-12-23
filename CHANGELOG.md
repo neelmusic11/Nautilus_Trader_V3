@@ -5,6 +5,19 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 offline monitoring checks (2026-12-23)
+
+PF10.3 §§20.29–20.29.3 synthetic monitoring: implemented-verified at
+`a946814cbf0500b8e9450d4c3b61f35ca8368f86`. Both
+[push 51289272245](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51289272245)
+and [pull_request 51289284225](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51289284225)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers the
+synthetic service and dependency checks, the role-local readiness probe
+and simulated delivery only. No installed probe, host or external paging
+was verified. Trading, activation and release remain disabled.
+
 ## [Unreleased] — NT V4 offline package identity corrections (2026-12-23)
 
 PF10.1 §§20.28.2–3 offline correction: implemented-verified at

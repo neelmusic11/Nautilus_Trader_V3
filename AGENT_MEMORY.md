@@ -6,8 +6,8 @@ The user approved NT-V4 development through the end of cutover with input
 reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
-integrity subset is accepted, not the full release task. Next: PF10.3
-synthetic monitoring in §§20.29–20.29.3, then PF10.2 online identity checks.
+integrity subset is accepted, not the full release task. Next: PF10.2
+transport checks (§§20.38 and 20.45), then PF10.1 reviewer binding.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -38,6 +38,24 @@ services and consumer dependencies. Liveness alone does not establish
 readiness. Simulated receipts cannot clear live incidents. Real collectors,
 installed probes, authenticated alert delivery and host qualification remain
 outstanding. No readiness or trading authority is granted.
+
+PF10.2 offline distribution requires independently pinned part inventory
+and complete ordered component hashes. Transport identity does not prove
+OCI content or qualify offline installation. Retain the online-first
+sequence; actual offline evidence is due before final cutover rehearsal.
+
+## PF10.3 synthetic monitoring acceptance
+
+PF10.3 §§20.29–20.29.3 synthetic monitoring: implemented-verified at
+`a946814cbf0500b8e9450d4c3b61f35ca8368f86`. Both
+[push 51289272245](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51289272245)
+and [pull_request 51289284225](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51289284225)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers the
+synthetic service and dependency checks, the role-local readiness probe
+and simulated delivery only. No installed probe, host or external paging
+was verified. Trading, activation and release remain disabled.
 
 ## PF10.1 offline correction acceptance
 

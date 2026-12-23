@@ -583,7 +583,8 @@ directory, `/dev/shm` for private bounded snapshots, and independently authentic
 and fingerprint. There is no credential discovery or key enrollment.
 
 Only the primary Ubuntu 24.04 x86_64 profile is in scope. The check needs
-Bash, GNU core utilities, awk, jq, OpenSSL with Ed25519 verification,
+Bash, GNU core utilities, GNU `cmp` (diffutils), awk, jq,
+OpenSSL with Ed25519 verification,
 and Docker and Compose client tools. It requires at least the greater of
 the manifest minimum and 50,000,000,000 available bytes at the checked
 locations. That floor is provisional; database, catalog and backup capacity
@@ -604,6 +605,75 @@ key or credential. A positive check prints `PREFLIGHT_ONLY installed=false
 release_eligible=false`. Review and update the pinned migration map,
 configuration, schema and Compose template hashes when the underlying
 approved contract changes. Keep V3 unaffected.
+
+#### PF10.2 online distribution trial
+
+Separate the full PF10.1 artifact inspection from the staged target
+preflight. A synthetic Linux amd64 trial uses the reviewed
+`scripts/v4/assemble-online-bundle.py` on the verifier side. The full
+build inventory stays there. The resulting online archive must not
+include platform source, wheels, toolchains, credentials, images or
+a second copy of any file. It is not an approved Release asset.
+
+For a previously staged, immutable and independently verified test set,
+the trusted preflight interface is
+`bash -p /absolute/path/to/trusted/install.sh --online-preflight-only TAG MANIFEST_SHA256 TRUSTED_PUBLIC_KEY TRUSTED_PUBLIC_KEY_SHA256 STAGED_DIRECTORY`.
+Use case-sensitive Linux filesystems for every input and ancestor,
+including the outer archive. Case-folded directories are unsupported:
+path lookup alone cannot establish the stored spelling. Do not continue
+if that precondition is unknown. Use canonical absolute paths to the
+trusted script, independently supplied
+public key and staged directory. No symlinks, dot components, repeated or
+trailing separators. Keep the trusted inputs physically separate from the
+candidate. Require exactly 21 checksum rows. The staged public copy must
+match the out-of-band key. It cannot establish trust, nor can a checksum
+list authenticate a signature. The installer is compared as data. Do
+not execute anything from the bundle.
+
+Require the signed manifest to cover the full inspected inventory,
+including files omitted from the target. The staged set carries just
+the manifest, detached signature, public verification material,
+checksums, preflight, reviewed templates and configuration, migration
+compatibility, release notes and per-image SBOMs. A valid check confers
+no permission to fetch, unpack, pull images, change state or install.
+Real signing, distribution, safe staging and supported-host qualification
+are still outstanding.
+
+#### Check the outer archive before staging
+
+For a stationary synthetic input, use the independently distributed
+trusted script and the verifier's exact outer SHA-256:
+`bash -p /absolute/trusted/install.sh --archive-identity-only TAG ARCHIVE_SHA256 ABSOLUTE_ARCHIVE_PATH`.
+The archive must be a single-link regular file at its canonical path,
+with the exact RC version and online Linux amd64 basename. Bound the
+compressed bytes at 17 MiB; the separate 16 MiB content limit still
+applies. Compare the compressed bytes before any decompression. A digest
+from inside the archive, or one computed from the received bytes alone,
+is not an independent pin.
+
+`ARCHIVE_MATCH` reports identity only. It does not authenticate a signer,
+validate the archive's contents, unpack it, check the host, or grant
+installation authority. Require separate verified provenance, controlled
+staging and the complete preflight. No download or extraction is part
+of this check.
+
+#### Offline part checks on the verification side
+
+The offline trial requires an immutable synthetic-core RC and full
+verifier-side payload, not a target installation. Supply separate pins
+for the manifest and canonical `nt-v4-synthetic-offline/1` index to
+`scripts/v4/verify-offline-bundle.py:verify_parts`. Keep the index outside
+the stationary, absolute, link-free directory of opaque parts. Use one
+component for each image, numbered from part01 without gaps. Every part
+must be nonempty and **strictly smaller** than 1,900,000,000 bytes.
+The component SHA-256 covers ordered concatenation. Bind both the image
+index and Linux amd64 digest; do not infer one from the transport hash.
+
+A match proves only byte identity against the supplied pins. It cannot
+authenticate the pins or signer, inspect compressed contents, establish
+OCI equivalence, load images or authorize installation. The online bundle
+comes first. Actual offline packaging and host tests remain required
+before the final cutover rehearsal.
 
 ### 13.5 Offline quiescence evidence
 
