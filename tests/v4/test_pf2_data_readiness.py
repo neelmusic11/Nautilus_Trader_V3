@@ -126,6 +126,119 @@ def _receipt(case: dict[str, Any]):
     )
 
 
+def _pair():
+    case = _cases()[0]
+    request, evidence = case["request"], case["evidence"]
+    request["subscription_ids"].append("sub.other")
+    request["streams"].append(dict(request["streams"][0], stream_id="other"))
+    evidence["streams"].append(dict(evidence["streams"][0], stream_id="other"))
+    evidence["subscriptions"].append(
+        {"subscription_id": "sub.other", "stream_id": "other", "active": True}
+    )
+    return case
+
+
+def _bound(case, bindings):
+    api = _symbols()
+    return api.evaluate_data_readiness(
+        api.DataReadinessRequest.from_dict(case["request"]),
+        api.DataReadinessEvidence.from_dict(case["evidence"]),
+        subscription_bindings=bindings,
+    )
+
+
+@pytest.mark.parametrize("uncovered", [True, False])
+def test_multistream_requires_independent_bindings(uncovered):
+    case = _pair()
+    if uncovered:
+        rows = case["evidence"]["subscriptions"]
+        rows[1]["stream_id"] = rows[0]["stream_id"]
+    assert "subscription_mismatch" in _receipt(case).reasons
+
+
+def test_subscription_binding_is_exact_unordered_and_part_of_decision():
+    case = _pair()
+    first, second = case["evidence"]["subscriptions"]
+    a, b = case["request"]["subscription_ids"]
+    stream = case["request"]["streams"][0]["stream_id"]
+    bindings = {a: stream, b: "other"}
+    original = _bound(case, bindings)
+    assert original.activation_allowed
+    case["evidence"]["subscriptions"].reverse()
+    assert _bound(case, {b: "other", a: stream}).decision_fingerprint == original.decision_fingerprint
+    first["stream_id"], second["stream_id"] = "other", stream
+    assert "subscription_mismatch" in _bound(case, bindings).reasons
+    mapped = _bound(case, {a: "other", b: stream})
+    assert mapped.activation_allowed and mapped.decision_fingerprint != original.decision_fingerprint
+    first["stream_id"] = stream
+    assert not _bound(case, {a: stream, b: stream}).activation_allowed
+
+
+def test_window_alignment_checks_both_endpoints():
+    request = _cases()[0]["request"]
+    for field in ("window_start_ns", "window_end_exclusive_ns", "retention_end_ns"):
+        request[field] += 1
+    with pytest.raises(ValueError, match="align"):
+        _symbols().DataReadinessRequest.from_dict(request)
+
+
+@pytest.mark.parametrize("opening", [1, 4_000_000_000])
+def test_matching_backfill_lists_must_refer_to_actual_window_opens(opening):
+    case = _cases()[0]
+    row = case["evidence"]["streams"][0]
+    row["backfill_requested_open_ns"] = row["backfill_completed_open_ns"] = [opening]
+    assert "backfill_incomplete" in _receipt(case).reasons
+
+
+def test_resume_must_use_a_stream_boundary():
+    case = next(c for c in _cases() if c["id"] == "ready.restart_after_interruption")
+    row = case["evidence"]["streams"][0]
+    row["cursor_previous_next_open_ns"] = row["resumed_from_open_ns"] = 1
+    assert "restart_unproven" in _receipt(case).reasons
+
+
+def test_claimed_warmup_cannot_exceed_observations():
+    case = _cases()[0]
+    case["request"]["streams"][0]["warmup_observations"] = 5
+    case["evidence"]["streams"][0]["warmup_observations"] = 5
+    assert "warmup_insufficient" in _receipt(case).reasons
+
+
+def test_sparse_evidence_does_not_expand_the_expected_window(monkeypatch):
+    api = _symbols()
+    case = _cases()[0]
+    request = case["request"]
+    request["retention_end_ns"] = request["window_end_exclusive_ns"] = 10**15
+
+    class GuardedRange:
+        def __init__(self, *args):
+            self.values = range(*args)
+
+        def __contains__(self, item):
+            return item in self.values
+
+        def __len__(self):
+            return len(self.values)
+
+        def __iter__(self):
+            pytest.fail("expanded a missing history instead of comparing coverage")
+
+    monkeypatch.setattr(api, "range", GuardedRange, raising=False)
+    assert "coverage_incomplete" in _receipt(case).reasons
+
+
+@pytest.mark.parametrize("previous,resumed", [
+    (1, 1), (1_000_000_000, 2_000_000_000), (None, 4_000_000_001),
+    (1_000_000_000, 1_000_000_000), (1, None),
+])
+def test_complete_cannot_mask_unproven_checkpoint(previous, resumed):
+    case = _cases()[0]
+    row = case["evidence"]["streams"][0]
+    row["cursor_previous_next_open_ns"] = previous
+    row["resumed_from_open_ns"] = resumed
+    assert "restart_unproven" in _receipt(case).reasons
+
+
 def test_readiness_module_exists() -> None:
     _require(readiness is not None, "PF2.2 readiness seam is not implemented")
 

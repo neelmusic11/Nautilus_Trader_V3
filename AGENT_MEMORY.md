@@ -7,8 +7,8 @@ reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
 integrity and review evidence subsets are accepted, not the full release
-task. Next: PF2.1 configuration isolation (§20.44), then PF2.2 readiness
-evidence corrections.
+task. Next: PF2.2 readiness evidence (§20.40), then PF3.1 native
+execution evidence and replay corrections.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -55,6 +55,19 @@ and current CI acceptance. A run URL, ID and commit alone do not establish
 a successful conclusion. The two-run receipt requires external provenance
 and current attempts; never treat a normalized map as proof that the
 source contained no duplicate or omitted jobs.
+
+## PF2.1 native configuration isolation acceptance
+
+PF2.1 §20.44 native configuration isolation: implemented-verified at
+`bb7569f418ddfe13162553c63241ce0fd6fc256d`. Both
+[push 51326460421](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51326460421)
+and [pull_request 51326470679](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51326470679)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers frozen
+configuration trees and detached native configuration copies only.
+It does not establish credential safety for arbitrary content, file
+identity, a running node or execution authority.
 
 ## PF10.1 synthetic reviewer and CI evidence acceptance
 
@@ -440,3 +453,8 @@ correction, not runtime, signing, release or deployment.
 PF2.1 configuration snapshots are not file or runtime attestation.
 Keep credentials separate. Nested field checks cover defined names only;
 never rely on them to identify arbitrary sensitive material.
+
+PF2.2 fixed-duration readiness must bind required subscriptions to
+streams independently for multi-stream inputs. A complete acquisition
+label does not override gaps, unsupported warm-up or contradictory
+checkpoint evidence. Readiness is not execution authority.

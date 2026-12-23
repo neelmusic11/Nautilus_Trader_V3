@@ -5,6 +5,19 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 native configuration isolation (2026-12-23)
+
+PF2.1 §20.44 native configuration isolation: implemented-verified at
+`bb7569f418ddfe13162553c63241ce0fd6fc256d`. Both
+[push 51326460421](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51326460421)
+and [pull_request 51326470679](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51326470679)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers frozen
+configuration trees and detached native configuration copies only.
+It does not establish credential safety for arbitrary content, file
+identity, a running node or execution authority.
+
 ## [Unreleased] — NT V4 synthetic review and CI evidence (2026-12-23)
 
 PF10.1 §§20.42–20.42.1 synthetic review and CI evidence: implemented-verified at

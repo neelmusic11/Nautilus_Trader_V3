@@ -926,3 +926,15 @@ Known credential fields are denied at every depth. This check cannot
 identify arbitrary sensitive content under other names. Keep credentials
 out of the strategy configuration entirely. This snapshot is not proof
 of a signed file, deployed configuration, lease or execution authority.
+
+### PF2.2 fixed-window evidence for synthetic checks
+
+Supply a trusted request independently of the observed data. For multiple
+streams pass `subscription_bindings` to `evaluate_data_readiness` as an
+independently declared mapping of required subscription ID to stream ID.
+Do not infer pairings from tuple order or observed subscriptions. Require
+all streams to be covered. Check the decision and evidence identities
+separately. Fixed-duration intervals start and end on the stream grid;
+backfills and warm-up must be supported by the supplied observations.
+A positive result does not enable execution, prove a genuine data source,
+or authenticate a live subscription.

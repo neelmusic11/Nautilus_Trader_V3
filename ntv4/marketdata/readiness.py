@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 import hashlib
+from itertools import pairwise
 import json
 import re
 
@@ -228,7 +229,7 @@ class DataReadinessRequest:
         if end <= start:
             raise ValueError("window_end_exclusive_ns must be after window_start_ns")
         for stream in self.streams:
-            if (end - start) % stream.duration_ns:
+            if start % stream.duration_ns or end % stream.duration_ns:
                 raise ValueError("window must align to every stream duration")
         if self.finality_policy != FINALITY_POLICY:
             raise ValueError("unsupported finality_policy")
@@ -723,42 +724,45 @@ def _check_stream(
     ):
         _add_reason(reasons, ReadinessReason.RETENTION_INSUFFICIENT)
 
-    expected_opens = tuple(
-        range(
-            request.window_start_ns,
-            request.window_end_exclusive_ns,
-            requirement.duration_ns,
-        )
-    )
+    # Only the supplied history contributes to memory usage.
+    start, end = request.window_start_ns, request.window_end_exclusive_ns
+    expected_count = (end - start) // requirement.duration_ns
     actual_opens = observed.observed_open_ns
-    if actual_opens != tuple(sorted(actual_opens)) or len(set(actual_opens)) != len(
-        actual_opens
-    ):
+    valid_opens = {
+        opening for opening in actual_opens
+        if start <= opening < end and opening % requirement.duration_ns == 0
+    }
+    if any(left >= right for left, right in pairwise(actual_opens)):
         _add_reason(reasons, ReadinessReason.COVERAGE_ORDER_INVALID)
-    if len(actual_opens) != len(expected_opens) or set(actual_opens) != set(
-        expected_opens
-    ):
+    if len(actual_opens) != expected_count or len(valid_opens) != expected_count:
         _add_reason(reasons, ReadinessReason.COVERAGE_INCOMPLETE)
+    elif observed.warmup_observations > len(valid_opens):
+        _add_reason(reasons, ReadinessReason.WARMUP_INSUFFICIENT)
     requested_backfill = set(observed.backfill_requested_open_ns)
     completed_backfill = set(observed.backfill_completed_open_ns)
-    if not completed_backfill.issubset(requested_backfill) or (
-        requested_backfill - completed_backfill
-    ):
+    if requested_backfill != completed_backfill or not completed_backfill <= valid_opens:
         _add_reason(reasons, ReadinessReason.BACKFILL_INCOMPLETE)
 
     if request.finality_policy != FINALITY_POLICY:
         _add_reason(reasons, ReadinessReason.FINALITY_UNPROVEN)
-    if evidence.acquisition_state == "resumed" and (
-        observed.resumed_from_open_ns is None
-        or observed.cursor_previous_next_open_ns != observed.resumed_from_open_ns
-    ):
+    previous = observed.cursor_previous_next_open_ns
+    resumed = observed.resumed_from_open_ns
+    if evidence.acquisition_state == "resumed":
+        if resumed not in valid_opens or previous != resumed:
+            _add_reason(reasons, ReadinessReason.RESTART_UNPROVEN)
+    elif resumed is not None:
+        _add_reason(reasons, ReadinessReason.RESTART_UNPROVEN)
+    elif previous is not None and previous < end and previous not in valid_opens:
         _add_reason(reasons, ReadinessReason.RESTART_UNPROVEN)
 
 
 def evaluate_data_readiness(
-    request: DataReadinessRequest, evidence: DataReadinessEvidence
+    request: DataReadinessRequest,
+    evidence: DataReadinessEvidence,
+    *,
+    subscription_bindings: dict[str, str] | None = None,
 ) -> DataReadinessReceipt:
-    """Evaluate immutable offline evidence and fail closed on any gap."""
+    """Evaluate offline evidence; multiple streams need independent ID bindings."""
 
     if type(request) is not DataReadinessRequest:
         raise TypeError("request must be an exact DataReadinessRequest")
@@ -784,21 +788,32 @@ def evaluate_data_readiness(
         _add_reason(reasons, ReadinessReason.IDENTITY_MISMATCH)
     if set(request.dependency_ids) != set(evidence.dependency_ids):
         _add_reason(reasons, ReadinessReason.DEPENDENCY_MANIFEST_MISMATCH)
-    if set(request.subscription_ids) != {
-        item.subscription_id for item in evidence.subscriptions
-    }:
-        _add_reason(reasons, ReadinessReason.SUBSCRIPTION_MISMATCH)
     expected_stream_ids = {item.stream_id for item in request.streams}
+    expected_subscriptions = set(request.subscription_ids)
+    observed_bindings = {
+        item.subscription_id: item.stream_id for item in evidence.subscriptions
+    }
+    bindings = None
+    if type(subscription_bindings) is dict and all(
+        type(key) is str and type(value) is str
+        for key, value in subscription_bindings.items()
+    ):
+        bindings = subscription_bindings.copy()
+    if (
+        observed_bindings.keys() != expected_subscriptions
+        or set(observed_bindings.values()) != expected_stream_ids
+        or (
+            (len(expected_stream_ids) > 1 or subscription_bindings is not None)
+            and bindings != observed_bindings
+        )
+    ):
+        _add_reason(reasons, ReadinessReason.SUBSCRIPTION_MISMATCH)
     evidence_streams = {item.stream_id: item for item in evidence.streams}
     if set(evidence_streams) != expected_stream_ids:
         _add_reason(reasons, ReadinessReason.STREAM_MANIFEST_MISMATCH)
-    expected_subscriptions = set(request.subscription_ids)
     for subscription in evidence.subscriptions:
-        if subscription.subscription_id in expected_subscriptions:
-            if subscription.stream_id not in expected_stream_ids:
-                _add_reason(reasons, ReadinessReason.SUBSCRIPTION_MISMATCH)
-            if not subscription.active:
-                _add_reason(reasons, ReadinessReason.SUBSCRIPTION_INACTIVE)
+        if subscription.subscription_id in expected_subscriptions and not subscription.active:
+            _add_reason(reasons, ReadinessReason.SUBSCRIPTION_INACTIVE)
     if evidence.acquisition_state == "interrupted":
         _add_reason(reasons, ReadinessReason.ACQUISITION_INTERRUPTED)
     if evidence.acquisition_state == "resumed" and evidence.checkpoint_generation <= 1:
@@ -826,6 +841,8 @@ def evaluate_data_readiness(
         "activation_allowed": activation_allowed,
         "reasons": reasons,
     }
+    if len(expected_stream_ids) > 1:
+        decision_payload["subscription_bindings"] = bindings
     return DataReadinessReceipt(
         schema_version=READINESS_SCHEMA_VERSION,
         fixture_id=request.fixture_id,

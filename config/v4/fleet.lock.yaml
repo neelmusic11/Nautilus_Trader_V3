@@ -209,7 +209,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: f10be56216b158aabc9c70419fb03abdf2b00cd8498293ef64e9d63f091689d6
+  candidate_plan_sha256: b8123b3620b94c2f28f40449ae54ad23f08487e55d5b2e4f4e12a4b400873c37
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -277,13 +277,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: 67c822779cd1c33991e9f1be226ed3947c72abffe3773879667d2fb27af46c97
+        sha256: d630a84c63d1f3f3eb8a27c0f7d73a4c2f78f272a736c0dda7a6907e88ee0ecc
       - path: CHANGELOG.md
-        sha256: 97ab4225ff155d66d43ffe1d234f26a26e8c562228289a4428b1da9c81a9d33f
+        sha256: 81ddb2e81fefc5a2189a4ae1ed30a2809daaea40c9c9aa5e12804169a39698cb
       - path: README.md
         sha256: 9530b7467c4102d06caea9d9d482749b4255dec0c3654611d4a1d91dc2832e5c
       - path: SESSION_MEMORY.md
-        sha256: 750d3d3112cd13304d13a607513d5219af958722ebfc46b1a47da9f21e1c166e
+        sha256: 87a3ae99d01ef703350f237c4a84abf7dcc7e4fdfa4f34da84a771005eef0d2e
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -301,9 +301,9 @@ sources:
       - path: docker-compose.yml
         sha256: 6831b96f2ed109221a0c4e5cf6f99be3f02b37fc89c55d59962b951d97cd2aef
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
-        sha256: 0aedea75cb7aba2f805eb8aca45157830d0127b551dc706d07b64ae61619f74c
+        sha256: 3a8873240d1bd988b8416082ad1631879422ed4611851793ec05dc83347b8ece
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: f10be56216b158aabc9c70419fb03abdf2b00cd8498293ef64e9d63f091689d6
+        sha256: b8123b3620b94c2f28f40449ae54ad23f08487e55d5b2e4f4e12a4b400873c37
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -391,7 +391,7 @@ sources:
       - path: ntv4/marketdata/binance_public.py
         sha256: be8a98868ba8a30c1fec6237b2e8287aee733c168f7154683b3097957cd39857
       - path: ntv4/marketdata/readiness.py
-        sha256: 4410c3718ff7714866d65b873617430c0cda44889b3a349aa198fdeac693621e
+        sha256: ecc56bdd6e3ce64d02b8aec8a752f25105a6699f8035ef3ebb83edad6da48745
       - path: ntv4/risk_admission.py
         sha256: 6282543178a2c1c512d2cd2a453483aca04a9b3a573a74b994b75916ca04eca8
       - path: ntv4/runtime/__init__.py
@@ -719,7 +719,7 @@ sources:
       - path: tests/v4/test_online_bundle.py
         sha256: ae68c81e968ea65027f88195c450e0bf4cd5a72d7598aa4efd7c5444701b41b9
       - path: tests/v4/test_pf2_data_readiness.py
-        sha256: ed64bfc846d2c704d46af5d09caf5b797c22445b2d3e752c59730d8af41afcac
+        sha256: cfb3804dfcd34fd2e65d405f3158facc00bd53b0a27db19a20140e60cf944a25
       - path: tests/v4/test_pf2_native_host.py
         sha256: d72c120b3deb4c2bee29edfac8c773e125cdcd1f028bfa27c29d4a57ca05eff3
       - path: tests/v4/test_pf3_execution_events.py

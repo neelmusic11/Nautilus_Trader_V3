@@ -1,5 +1,123 @@
 # SESSION_MEMORY
 
+## 2026-12-23T16:48:03+04:00 Asia/Dubai — PF2.1 acceptance; PF2.2 fixed-window freeze
+
+PF2.1 §20.44 native configuration isolation: implemented-verified at
+`bb7569f418ddfe13162553c63241ce0fd6fc256d`. Both
+[push 51326460421](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51326460421)
+and [pull_request 51326470679](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51326470679)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers frozen
+configuration trees and detached native configuration copies only.
+It does not establish credential safety for arbitrary content, file
+identity, a running node or execution authority.
+
+Same SHA, upstream 0/0. Both events passed all 16 selected steps.
+Before this receipt both copies matched seven-path freeze
+512d7a455072981c6417db4388fb8201f7632f7a2ea01c7dea347b1c37249d22.
+44 readiness, 23 unchanged v1 receipts, 9 documentation passed.
+PF2/M2B: 1322 passed in 271.68s (0:04:31). Broad: 3050 passed in 396.86s (0:06:36).
+Ruff, development lock and diff checks passed. Independent reviewer
+reproduced 44 readiness and 9 docs without findings. Repin after receipt,
+repeat frozen regression, review, exact-path staging and cached diff.
+No subscription, catalog, live data or execution authority.
+
+Offline work prepared while waiting for the parent (not in this commit;
+use only after rechecking hashes, paths and current-parent tests):
+
+- PF3.1 native fields, simulated transaction + exact v1 replay:
+  /tmp/ntv4-pf9-exactreplay.IM2HC2v0
+  661b9a1892bcfec3cc48868c7f62a96843516d379f7e872182a5e43044d686d1
+  3259 passed in 453.40s (0:07:33).
+- PF3.2 lifecycle receipts, generation and claimant:
+  /tmp/ntv4-pf9-lifecycle.3YYgkdBi
+  451f4904e785d76bb2cec9c7bc898300694a88f3fccf6c6dc5a13afd12c1f428
+  3121 passed in 422.79s (0:07:02).
+- PF3.3 contradictory KILLED and REDUCING observations:
+  /tmp/ntv4-pf9-latches.IayviJvi
+  533691d8b4fd9d7c46fd47af2789b28613c595643a9dfa59da18a19093fef587
+  4181 passed in 428.27s (0:07:08).
+- PF11.1 synthetic RECONCILE command and side tie-out:
+  /tmp/ntv4-pf9-observed.qcciTOos
+  3a86446f77c457327a11c9a67b9c0a1c2722e674761632d0883e112c4f2e534a
+  4207 passed in 472.45s (0:07:52).
+- Combined 47-path compatibility snapshot:
+  /tmp/ntv4-pf9-unified.9DSmUbiO
+  42a555bbb65a66b337710d04c9290318190466bc34a012cc47df2af96d0dbf7d
+  4279 passed in 449.84s (0:07:29).
+
+Digests above use the following sorted inventory after exact scope review:
+
+~~~bash
+git ls-files -m -o --exclude-standard -z | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum
+~~~
+
+Source pins, task notes and commands are in the local copies. PF3.1 and PF3.2 based on bb7569f418ddfe13162553c63241ce0fd6fc256d;
+aggregate trials based on 2bdc39b23ea9eafcd0a8d55c0060cde639121255.
+The final combined trial passed 1,477 core, 1,273 release-adjacent,
+289 selected native, 258 dependency-isolated, 493 journal/synthetic
+and nine docs tests. Reviewer: 492 passed, one deliberate exclusion.
+These trials do not qualify any runtime, strategy or release. Never
+stage them wholesale or replace current coordinator files with them.
+
+## 2026-12-23T15:58:45+04:00 Asia/Dubai — PF2.2 §20.40 integration candidate
+
+Same branch, parent, authority and scope as below. RED: 14 new failures
+and 30 controls before implementation. Then 44 passed and all 23 v1
+fixture receipts matched parent including fingerprints. Ruff and diff
+passed. Two-path SHA-256 4ac39d6a9b9b138f7588c6da73f14f86c72dd9905c406dbc8c6b0195f7169dd5
+matches both independent reviews (44 passed each). No data acquisition.
+Only coordinator documentation and development pins changed afterward.
+Freeze the seven paths and repeat in /tmp/ntv4-pf9-rdactual.Sh2pM6xH.
+Parent acceptance pending. Keep unstaged until both exact runs pass,
+then record their receipts and repeat final verification and review.
+
+## 2026-12-23T15:58:17+04:00 Asia/Dubai — PF2.1 push and PF2.2 §20.40 integration start
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation, local and remote bb7569f418ddfe13162553c63241ce0fd6fc256d,
+upstream 0/0, origin/main 0/115, origin/maintenance/v3 11/115. Clean before this record.
+Ignored-name inventory f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+PF2.1 configuration isolation (§20.44): implemented-candidate.
+Eight exact staged paths matched 2e2cd287712a0c24fc24aed3925dd014863a3bf4d135cce8d274e0c59ad71a6a.
+Tree ad738adb689ee40abf317b37e406896212cae8b8. Final independent review approved.
+Final isolated 29 focused, 39 native host, 218 adjacent and 9 documentation
+checks passed; 3,036 broad passed in 354.23s. Ruff, diff, scope and
+source lock passed. Independent review reproduced 39 host and 9 docs.
+Scoped commit and explicit push confirmed. Await acceptance for
+[push 51326460421](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51326460421) and [PR 51326470679](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51326470679).
+No staging of the next task until both exact receipts pass.
+
+PF2.2 approved; in progress. Exact paths: tests/v4/test_pf2_data_readiness.py, ntv4/marketdata/readiness.py, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml. CHANGELOG.md only for earlier accepted evidence.
+30 parent tests passed. Isolated reviewed payload 4ac39d6a9b9b138f7588c6da73f14f86c72dd9905c406dbc8c6b0195f7169dd5
+in /tmp/ntv4-pf9-ready.H6bDLbcl (44 tests, 23 identical v1 receipts).
+Reproduce RED here before transferring the evaluator; rerun after
+coordinator freeze. Rollback only §20.40 and corresponding pins.
+No data acquisition, catalog mutation, credential, venue, DB or node.
+Release and deployment remain blocked.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf2_data_readiness.py --tb=short
+git show HEAD:ntv4/marketdata/readiness.py | PYTHONDONTWRITEBYTECODE=1 python3 -B -c 'import sys,types
+from tests.v4.test_pf2_data_readiness import _cases,_receipt
+name="old_pf22"
+old=types.ModuleType(name)
+sys.modules[name]=old
+exec(compile(sys.stdin.read(),"HEAD:readiness.py","exec"),old.__dict__)
+for c in _cases():
+ prior=old.evaluate_data_readiness(old.DataReadinessRequest.from_dict(c["request"]),old.DataReadinessEvidence.from_dict(c["evidence"]))
+ assert prior.to_dict()==_receipt(c).to_dict(), c["id"]
+print(len(_cases()), "identical v1 receipts")'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf2_data_readiness.py --tb=short tests/v4/test_pf2_native_host.py tests/v4/m2b tests/v4/test_source_lock.py
+ruff check --no-cache tests/v4/test_pf2_data_readiness.py ntv4/marketdata/readiness.py
+sha256sum tests/v4/test_pf2_data_readiness.py ntv4/marketdata/readiness.py | sha256sum
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+git diff --check
+~~~
+
 ## 2026-12-23T15:51:27+04:00 Asia/Dubai — PF10.1 acceptance; PF2.1 configuration freeze
 
 PF10.1 §§20.42–20.42.1 synthetic review and CI evidence: implemented-verified at
