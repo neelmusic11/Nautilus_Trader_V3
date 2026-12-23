@@ -1,5 +1,206 @@
 # SESSION_MEMORY
 
+## 2026-12-23T19:56:41+04:00 Asia/Dubai — PF3.2 accepted; PF3.3 native restart freeze
+
+PF3.2 §20.59 lifecycle evidence correction: implemented-verified at
+`6e61d7cb87a5b29912f6e54e4e68407c971c8176`. Both
+[push 51362183832](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51362183832)
+and [pull_request 51362196888](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51362196888)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies the pure
+intent and receipt checks, including claimant CAS, persistence evidence and
+reconciliation identity. It proves no live supervisor, database persistence,
+process transition, venue effect or deployment.
+
+Same SHA and upstream 0/0. Both events passed all 16 selected steps.
+Before this receipt both copies matched the ten-path freeze
+1dbd3fba4d56ef0d66d3c2bc809965de2f8f5612eb78912212c7d57c8a151256.
+4 additional protection cases, 350 lifecycle/restart and 528 related tests passed. Ruff clean.
+Broad: 3587 passed in 398.89s (0:06:38). Documentation, development lock and diff
+checks passed. Independent review approved. Repin after this record;
+repeat all frozen tests and independent review before exact staging.
+No service control, database action, credential or venue access.
+
+### Parallel isolated work — not staged or covered by this CI
+
+These development trials are local only. For scope, commands, rollback
+and exact deltas see each clone’s plan and SESSION_MEMORY. Recheck
+hashes, then reproduce RED against the actual parent; do not stage
+overlays. Counts overlap. Digests include inherited paths.
+
+- PF11.1 §20.70 (60 paths, /tmp/ntv4-pf9-fillcut.oBNSiFbg).
+  Parent 2bdc39b23ea9eafcd0a8d55c0060cde639121255. RED failed/passed: 28/4 after expansion, then 3/36; final 39 focused, 315 native, 1176 related, 1917 core.
+  Broad: 4940 passed in 418.94s (0:06:58); integration reviewer 1176 passed.
+  Sorted path digest 00cbe1636cc97451adfa8b391b72b71c1a8c61d4a27eb13edc0deac3484e6b30.
+- PF8.1 §20.71 (17 paths, /tmp/ntv4-pf9-onboard.vvhw5GfR).
+  Parent 8d46b1b866432724a0220bde3fd85073c5a2dc27. RED failed/passed: 24/43; final 27 focused, 68 onboarding, 642 related.
+  Broad: 3684 passed in 407.24s (0:06:47); integration reviewer 642 passed.
+  Sorted path digest e37137ad988da4d1a5710048ebbecf362fc16def55cc60df1ac951b291168982.
+- PF5.1 §20.72 (8 paths, /tmp/ntv4-pf9-rootdigits.wDfP55ws).
+  Parent 6e61d7cb87a5b29912f6e54e4e68407c971c8176. RED failed/passed: 24/29, then 1/38 extreme zero, plus parent overflow and stale ledger pin; 40 focused, 55 journal, 354 adjacent, 1 static manifest, 1200 two-order comparisons.
+  Broad: 3398 passed in 395.62s (0:06:35); integration reviewer 354 passed.
+  Sorted path digest c69f2e151d6f2901c7140fac22118dc43a6dc52c2bc4c50771cef0380d00b9a3.
+
+Combined local trial (before §20.72) /tmp/ntv4-pf9-joined.8CbyD4LW
+on 6e61d7cb87a5b29912f6e54e4e68407c971c8176. All 56 payload paths traced; 13 already
+matched HEAD, 39 from fillcut, three from onboard and one from rnactual.
+48-path sorted digest b97e7f171d28e28b1c5cd18f649229302de4ab031810cd81a8d47a587b92080f.
+4971 passed in 415.89s (0:06:55); 2409 core passed locally and independently.
+No movement or changes to trust. Does not include PF5.1 precision work.
+
+Follow-up including §20.72: /tmp/ntv4-pf9-exactcombined.RZdj1vas
+same HEAD; 52-path sorted digest 56a7c69115a7347b8f031ca062fd24b149bc818e43f2b07204035c890ac36070.
+25 failed and 30 passed with only the new tests, then the stale digest
+assertion failed until the exact ledger hash was updated. Full isolated
+regression: 5011 passed in 414.35s (0:06:54); 2449 core passed locally and
+independently, plus 9 docs and 1 list-only manifest check. No movement.
+No real build, restore, writer action, runtime qualification or release.
+
+Use the previous sorted path digest command (git ls-files -m -o).
+Keep §20.72 independent: ledger pin only in Task 4.7, never invoke a
+release or build lane. Merge §20.71 only with PF8.1 §20.67 or after it.
+Use §20.70 with PF11.1 synthetic accounting after §20.68. These checks
+confer no signing, authentication, real transport or trading authority.
+
+### Subsequent isolated corrections (not part of the shared branch)
+
+- PF11.1 §20.73 (52 paths, /tmp/ntv4-pf9-rootbridge.cN1zWNtC).
+  Parent 6e61d7cb87a5b29912f6e54e4e68407c971c8176. RED failed/passed: 30/2, then 8/34 for type substitutions; final 42 focused, 357 native, 1277 related, 2003 core.
+  Broad: 5053 passed in 397.17s (0:06:37); integration reviewer 1277 passed.
+  Sorted path digest 8950758ebbb389127788f884ba3e2d7152281d9188e8989688ab8b097d8264a1.
+- PF4.1/PF5.3 §§20.47–48, 50, 55 and 69–69.1 (18 paths, /tmp/ntv4-pf9-admitcut.7oDyrNEX).
+  Parent 6e61d7cb87a5b29912f6e54e4e68407c971c8176. RED failed/passed: 94/39 then 6/18 for position reuse; final 24 focused, 140 admission, 682 related.
+  Broad: 3766 passed in 412.76s (0:06:52); integration reviewer 682 passed.
+  Sorted path digest 60e54b48266f8683748bba22f37fa01d1c0c24af45d3d2a558f0b897d211e1f2.
+- PF5.3 §§20.58, 69.1 with PF11.1 §20.73 (52 paths, /tmp/ntv4-pf9-wholecut.GTy1kjuQ).
+  Parent 6e61d7cb87a5b29912f6e54e4e68407c971c8176. RED failed/passed: 9/18; final 27 focused, 183 admission, 826 related, 2501 core.
+  Broad: 5063 passed in 420.99s (0:07:00); integration reviewer 826 passed.
+  Sorted path digest e16ceab3ca2c3c5a52e8ee88d4026cd6c26dc545704ba35ffddd80aefb627974.
+
+Use admitcut for the six structural admission paths, superseding
+cleancut. The position may not reuse an upstream event identity.
+An invalid request may lack a binding despite the older docstring;
+correct that wording at integration. Keep the seam disabled.
+Use wholecut instead of idbound for the later three-path calculator
+comparison after PF5.2. Six structural files were accounted for;
+only the validator, financial proof tests and financial proof spec
+differ in the calculator overlay. Keep PF11 synthetic export separate.
+
+PF4.2 §20.46.1 is also in isolated development. Use only the four
+implementation/test/spec paths in /tmp/ntv4-pf9-protectcut.45FpeYk6,
+not the separate structural admission files it inherits. Producer checks
+for active native leg coverage must accompany the §20.46 stop evaluator.
+Initial RED 15 failed / 119 passed, then 1 failed / 23 passed for oversized
+generation. Both focused reviewers approved 139 tests each after fixes;
+the integration review passed 612, no movement. Four-path ordered digest
+a49d547b6efda59118b90b3d5b220d3d8ec9f14356b029a2abe4c3057bf20e92.
+See this trial's SESSION_MEMORY for commands and exact scope. Broad
+regression still pending at this snapshot. No runtime authority.
+
+## 2026-12-23T19:04:12+04:00 Asia/Dubai — PF3.3 review follow-up and second test freeze
+
+First isolated ten-path snapshot 67a3c5ad69052bdce7521e4f56d631c8650cc3bc9c10424b23ef7b86dae3351b.
+Broad: 3583 passed in 372.57s (0:06:12); 346 lifecycle and 9 documentation checks
+independently passed, approved with a low coverage observation. No movement.
+Promote the unmatched active protection check to the existing permanent
+restart test, including a flat inventory with an active stop. Against the
+unchanged parent in /tmp/ntv4-pf9-legred.316PsxsG both Restart and Resume
+queued incorrectly: all four new cases failed before the correction.
+No source change since review. 4 additional protection cases, 350 lifecycle/restart and 528 related tests passed. Ruff clean.
+Five-path payload 9a496c7d6ba5bffb5098760b7540aef67f8b2e9dc0990f6957ad2085dffa19a6.
+Use the previous commands plus the four-case selection below. Recheck all
+gates and independent review before adding the parent receipt. Same
+scope and restrictions. No staging or runtime action.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py --tb=short -k 'unobserved_leg or flat_with_active_stop'
+~~~
+
+## 2026-12-23T18:57:46+04:00 Asia/Dubai — PF3.3 native restart integration candidate
+
+Same authority, parent and paths as below. Tests before code:
+121 baseline passed; RED 206 failed, 140 passed in 1.59s.
+After applying the reviewed changes:
+43 focused, 346 lifecycle/restart, 524 related passed. Ruff clean.
+27 extra-leg denials with paired positive controls; 768 lifecycle/native
+combinations, two joint intents, none enabling entries or dispatch.
+Five-path SHA-256 bc5054fd8e5217181ab193c86ced6f44fa3a93758af1ec5fc54d3a9da1498a44.
+Both independent reviewers approved the preserved native-state changes;
+the split reviewer independently confirmed 346 lifecycle and nine
+documentation tests on the isolated PF3.2 + PF3.3 trial, no movement.
+Only coordinator records and exact development pins subsequently
+changed. Recheck the ten paths in /tmp/ntv4-pf9-rnactual.tkznTZTT.
+Await parent exact receipts before staging. No runtime or DB effect.
+
+## 2026-12-23T18:57:21+04:00 Asia/Dubai — PF3.2 push and PF3.3 native restart integration start
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation, local and remote 6e61d7cb87a5b29912f6e54e4e68407c971c8176,
+upstream 0/0, origin/main 0/118, origin/maintenance/v3 11/118. Clean before this record.
+Ignored-name inventory f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+PF3.2 §20.59 implemented-candidate; eleven paths
+6f7f64c1e9d4804c4e348e1f396f777e50015a158aa8c489b0cf363e1dfb4e1a,
+tree 8fc284a24ac556b713e44e0697ab3f18fba585d0. Scoped commit and explicit push confirmed.
+Frozen rerun: 85 focused, 121 lifecycle/restart and 269 related passed. Ruff clean. Nine docs passed.
+Broad: 3358 passed in 357.14s (0:05:57). 1,728 transitions (42 permitted, 1,686
+denied), inputs unchanged. Independent final review approved: 121 + 9
+passed, no skips, no movement. All ten development pins matched,
+DEVELOPMENT_CHECK_OK; release_eligible=false images=not_built.
+Exact scoped diff, cached checks, conflict and secret-pattern checks
+passed. No change to G-SOURCE or G-CONTRACT. G-CORE, G-EXTERNAL,
+G-STRATEGY, G-RELEASE and G-CUTOVER remain unmet. The separate
+PF3.3 native queued restart still needs its own correction below.
+Await exact [push 51362183832](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51362183832) and [PR 51362196888](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51362196888).
+No staging until both receipts pass.
+
+PF3.3 §§20.32, 20.32.1 approved; in progress. nui/manager/commands.py, nui/manager/order_reconciler.py, tests/v4/platform/test_restart_state.py, tests/v4/fixtures/native_state_restart_cases.json, docs/superpowers/specs/2026-12-12-v4-pf3-native-state-restart-contract.md, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml. CHANGELOG.md only for prior verified receipts.
+Reviewed five-path payload bc5054fd8e5217181ab193c86ced6f44fa3a93758af1ec5fc54d3a9da1498a44 in
+/tmp/ntv4-pf9-splitrn.2F38emzo. Reproduce RED against actual parent, then rerun
+frozen gates and independent review. Pure restart and preservation decisions only,
+no manager dispatch, startup, DB, credential, venue, release, deploy
+or production authority. Rollback per §§20.32 and 20.32.1.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py --tb=short -k 'native_observation or explicit_empty or preserves_native_state_at_every'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py --tb=short tests/v4/platform/test_supervisor_lifecycle.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf6_recovery.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+ruff check --no-cache nui/manager/commands.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py nui/manager/order_reconciler.py
+python3 -B -c 'from tests.v4.platform.test_restart_state import _fixture,commands,reconciler
+n=0
+for phase in sorted(commands.PF33_NATIVE_ORDER_PHASES):
+ e=reconciler.build_native_state_evidence(order_phase=phase,**_fixture()["preservation_case"]["native_input"])
+ for action,observed in [("restart","running"),("restart","stopped"),("resume","paused")]:
+  def evaluate(e): return commands.evaluate_native_restart_control(action,observed_state=observed,desired_state="RUNNING",native_state=e,operator_stop=False,risk_stop=False,supervisor_owned=True)
+  assert evaluate(e)["outcome"]=="queued" and not evaluate(e)["entry_ready"]
+  extra=dict(e["protection"][0],native_id="extra-protection",position_native_id="unobserved-position")
+  r=evaluate(dict(e,protection=e["protection"]+[extra]))
+  assert r["outcome"]=="blocked" and r["reason"]=="protection_not_attested" and not r["entry_ready"]
+  n+=1
+print(n,"extra protective-leg denials with matched positive controls")'
+python3 -B -c 'from tests.v4.platform.test_restart_state import _fixture,commands as c,reconciler
+from itertools import product
+e=reconciler.build_native_state_evidence(order_phase="filled",**_fixture()["preservation_case"]["native_input"])
+n=both=0
+for state,kill,op,owner,persist,gates,missing,pending in product(sorted(c.PF32_OBSERVED_STATES),*([[True,False]]*7)):
+ obs=state
+ data=dict(observed_state=obs,supervisor_owned=owner)
+ controls=dict(**data,persistence_succeeded=persist,reconciliation_complete=True,uncertain_commands=int(pending),gates_current=gates)
+ l=c.evaluate_lifecycle_control("restart",**controls,generation="g",expected_generation="g")
+ v=c.evaluate_native_restart_control("restart",**data,desired_state="RUNNING",native_state=dict(e,protection=[]) if missing else e,operator_stop=op,risk_stop=kill)
+ assert not l["entry_ready"] and not v["entry_ready"]
+ joint=l["outcome"]==v["outcome"]=="queued"
+ assert joint==(state in ("stopped","running") and owner and persist and gates and not(kill or op or missing or pending)), (state,l,v)
+ n+=1
+ both+=joint
+print(n,"evaluated",both,"joint intents; zero entry or dispatch authority")'
+sha256sum nui/manager/commands.py nui/manager/order_reconciler.py tests/v4/platform/test_restart_state.py tests/v4/fixtures/native_state_restart_cases.json docs/superpowers/specs/2026-12-12-v4-pf3-native-state-restart-contract.md | sha256sum
+git diff --check
+~~~
+
 ## 2026-12-23T18:50:33+04:00 Asia/Dubai — PF3.1 accepted; PF3.2 lifecycle freeze
 
 PF3.1 §§20.31 and 20.31.2–4 execution journal correction: implemented-verified at

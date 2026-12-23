@@ -988,3 +988,21 @@ Missing inventories or uncertainty require reconciliation, never blind
 retry. Bind the full receipt to the command ID, claimant, version and
 independently expected generation. Preserve KILLED, REDUCING, history and
 protection. This is not a runtime adapter or an undeploy instruction.
+
+### Synthetic restart and protection checks
+
+Supply restart and resume with explicit supervisor ownership and both
+stop flags. Persisted stops keep their fences even if other evidence is
+missing. Never infer a flat account from an omitted inventory. Require
+explicit lists of orders, open positions, protection and pending commands,
+plus an integer pending count, a fresh generation and complete reconciliation.
+A pending command or a missing protected leg blocks entry. Native status
+and phase must be supplied, not inferred from financial projections.
+
+### PF3.3 preservation decisions (§20.32.1)
+
+Do not use preserved native state or queued intent as admission. Require
+a separate current gate after restart. Resume from paused must not start
+a process. Restart is for running/stopped, not offline Start or implicit
+Resume. Preserve observed KILLED/REDUCING, protection and any operator
+fence even if other flags disagree. Do not retry through a contradiction.

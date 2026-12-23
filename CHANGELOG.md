@@ -5,6 +5,19 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 durable lifecycle evidence (2026-12-23)
+
+PF3.2 §20.59 lifecycle evidence correction: implemented-verified at
+`6e61d7cb87a5b29912f6e54e4e68407c971c8176`. Both
+[push 51362183832](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51362183832)
+and [pull_request 51362196888](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51362196888)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies the pure
+intent and receipt checks, including claimant CAS, persistence evidence and
+reconciliation identity. It proves no live supervisor, database persistence,
+process transition, venue effect or deployment.
+
 ## [Unreleased] — NT V4 journal replay and native identity (2026-12-23)
 
 PF3.1 §§20.31 and 20.31.2–4 execution journal correction: implemented-verified at

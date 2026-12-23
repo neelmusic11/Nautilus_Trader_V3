@@ -40,7 +40,9 @@ portfolio and native-risk authority.
       "native order/position/protection identifiers and statuses",
       "fresh reconciliation generation",
       "complete reconciliation flag",
-      "pending or uncertain native command evidence"
+      "pending or uncertain native command evidence",
+      "four explicit lists: orders, open positions, protection and pending_commands",
+      "integer uncertain_commands equal to the pending inventory length"
     ],
     "preserved_fields": ["native_id", "status", "phase", "position_native_id"],
     "active_protection_statuses": ["ACTIVE", "ACCEPTED", "OPEN", "PROTECTED", "WORKING"],
@@ -54,11 +56,13 @@ portfolio and native-risk authority.
     "success": {
       "outcome": "queued",
       "desired_state": "RUNNING",
-      "entry_ready": true,
+      "entry_ready": false,
       "venue_mutation": false
     },
     "requirements": [
-      "observed state is known",
+      "resume requires paused; restart requires running or stopped",
+      "observed KILLED and REDUCING remain latched regardless of flags",
+      "supervisor ownership and both stop flags supplied as explicit booleans",
       "desired state is RUNNING",
       "native authority is NautilusTrader",
       "native order phase is recognized",
@@ -106,6 +110,19 @@ portfolio and native-risk authority.
   `position_native_id` explicitly matches that open position and its status is
   active/attested; unrelated or cancelled/unknown stops do not permit entry
   readiness.
+- Lifecycle and order-phase vocabulary consists of ASCII tokens; do not
+  trim whitespace, strip control bytes or normalize Unicode into tokens.
+  For restart and resume, persisted stops precede missing snapshot or
+  control evidence. Simultaneous stops retain the operator fence and the
+  obligation to manage protection.
+- Both the producer and consumer require lists of typed native rows, with
+  unique IDs per list. Orders carry their phase. Positions describe open
+  exposure only, not closed history. Active protection links must cover
+  exactly the observed open IDs. A missing list does not mean empty.
+- A pending list is not terminal history. All rows are uncertain until
+  resolved. A missing or contradictory count blocks restart and resume,
+  as do missing stop flags or missing supervisor authority. This gate
+  checks evidence structure, not its authenticity, age or provenance.
 - Operator stops remain `STOPPED` and fence restart; risk stops remain
   `REDUCING` while protection is managed until flat or verifiably replaced.
 - The machine-readable cases are in
@@ -114,3 +131,15 @@ portfolio and native-risk authority.
 
 No database, credential, venue, Docker, deployment, release or cutover claim
 follows from this contract.
+
+## §20.32.1 — native preservation is not entry authority
+
+A successful preservation check means only that the request can be
+queued with the supplied native identities intact. No queued result
+grants entry readiness. Restart from running/stopped is distinct from
+Resume from paused. Resume must not dispatch a process restart; offline
+Start belongs to the supervisor. A KILLED or REDUCING observation blocks
+both actions even if flags disagree, evidence is absent, or RUNNING was
+requested. Keep protection managed and retain an explicit operator stop
+fence alongside the observed latch. This pure decision does not attest
+that a stop was persisted, a restart occurred or exposure is safe.

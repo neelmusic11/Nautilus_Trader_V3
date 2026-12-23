@@ -101,7 +101,8 @@ def _native_evidence_rows(
         seen.add(native_id)
         item = {"native_id": native_id, "status": status}
         if include_phase and raw.get("phase") is not None:
-            phase = str(raw["phase"]).strip().lower()
+            raw_phase = raw["phase"]
+            phase = raw_phase.lower() if type(raw_phase) is str and raw_phase.isascii() else ""
             if phase not in PF33_NATIVE_ORDER_PHASES:
                 raise ValueError(f"unknown_order_phase: {phase!r}")
             item["phase"] = phase
@@ -114,13 +115,53 @@ def _native_evidence_rows(
     return normalized
 
 
+# PF3.3 only: a pending inventory is not a history of terminal commands.
+_RESTART_STATUSES = {
+    "orders": {
+        "INITIALIZED", "DENIED", "EMULATED", "RELEASED", "SUBMITTED", "ACCEPTED",
+        "REJECTED", "CANCELED", "CANCELLED", "EXPIRED", "TRIGGERED", "PENDING_UPDATE",
+        "PENDING_CANCEL", "PARTIALLY_FILLED", "FILLED",
+    },
+    "positions": {"OPEN"},  # Closed history cannot justify active protection.
+    "protection": PF33_ACTIVE_PROTECTION_STATUSES | {
+        "PENDING", "INACTIVE", "CANCELED", "CANCELLED", "EXPIRED", "REJECTED", "FILLED",
+    },
+    "pending_commands": {"QUEUED", "CLAIMED", "PENDING", "DISPATCHED", "UNCERTAIN"},
+}
+
+
+def _valid_restart_id(value: object) -> bool:
+    return type(value) is str and bool(value) and value.isprintable() and value == value.strip()
+
+
+def _restart_rows(kind: str, rows: object) -> list[dict[str, str]]:
+    """Validate PF3.3 inventories before any coercion or empty fallback."""
+    if type(rows) is not list:
+        raise ValueError("explicit native inventory required")
+    for row in rows:
+        if type(row) is not dict:
+            raise ValueError("invalid native row")
+        if not _valid_restart_id(row.get("native_id")):
+            raise ValueError("invalid native identifier")
+        if kind == "protection" and not _valid_restart_id(row.get("position_native_id")):
+            raise ValueError("invalid protection position identifier")
+        status = row.get("status")
+        if type(status) is not str or not status.isascii() or status.upper() not in _RESTART_STATUSES[kind]:
+            raise ValueError("invalid native status")
+        if kind == "orders" and type(row.get("phase")) is not str:
+            raise ValueError("unknown_order_phase")
+    return _native_evidence_rows(
+        rows, include_phase=kind == "orders", include_position_id=kind == "protection",
+    )
+
+
 def build_native_state_evidence(
     *,
     order_phase: str,
-    native_orders: Iterable[Mapping[str, Any]],
-    native_positions: Iterable[Mapping[str, Any]],
-    native_protection: Iterable[Mapping[str, Any]],
-    pending_commands: Iterable[Mapping[str, Any]],
+    native_orders: list[dict[str, Any]],
+    native_positions: list[dict[str, Any]],
+    native_protection: list[dict[str, Any]],
+    pending_commands: list[dict[str, Any]],
     reconciliation_complete: bool,
     generation: str,
 ) -> dict[str, Any]:
@@ -130,37 +171,29 @@ def build_native_state_evidence(
     does not expose quantities, prices, PnL or a derived position book; those
     remain NautilusTrader/native projections and later accounting authorities.
     """
-    phase = str(order_phase or "").strip().lower()
+    phase = order_phase.lower() if type(order_phase) is str and order_phase.isascii() else ""
     if phase not in PF33_NATIVE_ORDER_PHASES:
         raise ValueError(f"unknown_order_phase: {phase!r}")
     if not isinstance(reconciliation_complete, bool):
         raise ValueError("reconciliation_complete must be boolean")
-    normalized_generation = str(generation or "").strip()
-    if not normalized_generation:
+    if not _valid_restart_id(generation):
         raise ValueError("generation is required")
 
-    orders = _native_evidence_rows(native_orders, include_phase=True)
-    positions = _native_evidence_rows(native_positions)
-    protection = _native_evidence_rows(
-        native_protection,
-        include_position_id=True,
-    )
-    commands = _native_evidence_rows(pending_commands)
-    uncertain_statuses = {"PENDING", "DISPATCHED", "UNCERTAIN"}
-    uncertain_commands = sum(
-        row["status"] in uncertain_statuses for row in commands
-    )
+    orders = _restart_rows("orders", native_orders)
+    positions = _restart_rows("positions", native_positions)
+    protection = _restart_rows("protection", native_protection)
+    commands = _restart_rows("pending_commands", pending_commands)
     return {
         "authority": "nautilus_trader",
         "position_authority": "nautilus_trader",
         "protection_authority": "nautilus_trader",
         "order_phase": phase,
-        "generation": normalized_generation,
+        "generation": generation,
         "orders": orders,
         "positions": positions,
         "protection": protection,
         "pending_commands": commands,
-        "uncertain_commands": uncertain_commands,
+        "uncertain_commands": len(commands),
         "reconciliation_complete": reconciliation_complete,
         "complete": reconciliation_complete,
     }

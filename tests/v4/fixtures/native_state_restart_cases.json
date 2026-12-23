@@ -38,7 +38,7 @@
     "expected": {
       "outcome": "queued",
       "desired_state": "RUNNING",
-      "entry_ready": true,
+      "entry_ready": false,
       "reconcile_before_entries": true,
       "native_state_preserved": true,
       "venue_mutation": false
