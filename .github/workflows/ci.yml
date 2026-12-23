@@ -892,6 +892,10 @@ jobs:
           if [[ -f "$pf8_onboarding_test" ]]; then
             governance_contracts+=("$pf8_onboarding_test")
           fi
+          governance_contracts+=(
+            tests/v4/test_dashboard_projection.py
+            tests/v4/test_dashboard_assets.py
+          )
           PYTHONDONTWRITEBYTECODE=1 python -m pytest -q \
             "${governance_contracts[@]}"
           python scripts/verify-v4-source-lock.py --check \
@@ -1109,7 +1113,7 @@ jobs:
       - name: Install Playwright test dependencies
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         run: |
-          npm install --no-save @playwright/test
+          npm install --no-save --ignore-scripts @playwright/test@1.65.0
           npx playwright install --with-deps chrome
 
       - name: Build and verify local manager migration image
@@ -1207,6 +1211,24 @@ jobs:
           path: |
             docs/sys_docs/_forensics/accounting/phase1/*.md
             docs/sys_docs/_forensics/accounting/phase2/*.md
+          if-no-files-found: error
+
+      - name: Verify V4 read-only dashboard on isolated loopback
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        id: pf9
+        run: |
+          npm --prefix tests/ui ci --ignore-scripts --no-audit --no-fund
+          tests/ui/node_modules/.bin/playwright test --config tests/ui/playwright.config.js \
+            v4_dashboard.spec.js --output tmp/pf9-results --trace on
+
+      - name: Retain V4 dashboard synthetic evidence
+        if: ${{ always() && (steps.pf9.outcome == 'success' || steps.pf9.outcome == 'failure') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pf9-dashboard-${{ github.sha }}
+          path: |
+            tmp/screenshots/NTV4Dashboard/**/*.png
+            tmp/pf9-results/**/trace.zip
           if-no-files-found: error
 
   m2b-fixture-contract:

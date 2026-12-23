@@ -2,7 +2,7 @@
 
 **Status:** controlled workflow; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1 and PF4.2 static/non-live contracts are implemented-verified. PF3.1 is accepted at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` by exact-head push run `48777190720`; coordinator receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is exact-head green in push run `48788405456`, across all five required jobs. PF3.2 is accepted at `29c99d1d9ac859836c972ff9c5363fb0e1634f1d` by exact-head push run `48830169276` and pull-request run `48830182428`, both green across all five required jobs. PF3.3 is accepted at `d5714031d3fca85c7ba75f09aaccb18e852f264b` by exact-head push run `48900788908` and pull-request run `48900797619`, both green across all five required jobs. PF4.2 is accepted at `9f77c02f5992fab99be78b34261daf6edae8bc20` by exact-head push run `49689420380` and pull-request run `49689427750`, both green across all five required jobs. The coordinator closeout remains documentation/lock-only and has no schema adoption, database write, process-control, venue, credential or production-runtime effect.
 **Canonical design:** `NT_V4_V3_MODERNISATION_PLAN.md` in this planning workspace  
-**Implementation authority:** only the exact approved tasks, files and non-live checks recorded in canonical-plan sections 20.6–20.12
+**Implementation authority:** standing development approval in canonical plan §20.23. Operational and production decisions remain separate. Earlier milestone summaries are historical.
 
 PF3.3 is implemented-verified as a static/non-live batch at
 `d5714031d3fca85c7ba75f09aaccb18e852f264b`; exact-head push run `48900788908`
@@ -10,6 +10,49 @@ and pull-request run `48900797619` are terminal-success across all five
 required jobs. It has no runtime effect.
 
 This guide consolidates the intended user/developer/operator workflow. It contains no live credentials and does not authorize service, database, account or exchange actions. Commands marked **proposed** do not exist until their implementation task is approved and completed.
+
+## PF9 read-only dashboard
+
+The separate V4 entry point is `/static/v3/v4.html` on the manager's existing
+static mount. It only reads `GET /api/v4/dashboard`. The normal V3 home page
+and V3 command bus are independent. The static shell carries no account
+information. Viewing the projection requires an authenticated subject and
+an explicit `dashboard:read` scope. A trusted server adapter must supply
+`app.state.v4_dashboard_reader(subject)`, filter by authorized account and
+strategy **before** returning evidence, and return only safe display fields.
+Its response must bind `subject`, `strategy_ids` and the PF7.1 `envelope`
+to signed-journal evidence. The reader must authenticate that evidence.
+The route checks its declared source, reader binding and strategy references,
+and rejects arbitrary diagnostic messages. It does not verify signatures.
+No live reader or scope issuance is installed by this change. Existing users
+without scope see a denial. A missing reader returns unknown. Do not use
+the synthetic test server to serve real data.
+
+Check the source, epoch, journal watermark, UTC as-of and calculator version.
+Fresh describes the age of the projection, not trading readiness. Polls follow
+a 1.5-second start-to-start cadence with a 1.8-second request timeout.
+At ten seconds the view suppresses old figures.
+Missing evidence, errors and denied access are not zero balances. Never infer
+flatness or restart safety from an empty table. Open a strategy by name for its
+scoped observations and command receipts. Under Reconciliation, View reveals
+the supplied check detail. An uncertain receipt requires reconciliation, not a
+retry. Journal JSON exports the visible snapshot with its timestamp, method
+and watermark. Treat the export as sensitive financial data. No control
+here changes trading state.
+
+For offline verification on a machine with cached dependencies and Chrome:
+
+```bash
+npm --prefix tests/ui ci --offline --ignore-scripts --no-audit --no-fund
+tests/ui/node_modules/.bin/playwright test --config tests/ui/playwright.config.js v4_dashboard.spec.js --output tmp/pf9-results --trace on
+```
+
+This selected test uses synthetic PF7 receipts on loopback. Inspect
+`tmp/screenshots/NTV4Dashboard/` and `tmp/pf9-results/` for screenshots
+and traces. Compare the read-only states to §20.23 and the existing Obsidian
+theme. CI retains the synthetic evidence as a revision-labelled artifact.
+Release-topology browser qualification is separate. Roll back the dedicated
+page, route, adapter, tests and corresponding CI and lock entries together.
 
 ## 1. Operating principles
 
@@ -49,6 +92,17 @@ Update session memory at meaningful milestones with exact files, commands/result
 Never reuse production volumes, DSNs, secret files, account keys or host paths in the first three classes.
 
 ## 4. Source and build provenance
+
+On 2026-12-23 the user designated `msaineelesh` as the NT-V4 release
+reviewer **only if independent of both the release author and signer**.
+Verify this separation for every release; if it fails, require another
+designated independent reviewer. Use offline signing by a designated
+custodian and distribute the public verification key through a separate
+trusted channel. An embedded key cannot authenticate itself. The custodian
+and actual trusted key are not yet designated. Online installation comes
+first. The offline bundle must be ready before the final cutover rehearsal.
+These decisions do not authorize key access, signing, publication, GitHub
+settings changes, deployment or production actions.
 
 The development-only fleet lock (`config/v4/fleet.lock.yaml`) binds:
 

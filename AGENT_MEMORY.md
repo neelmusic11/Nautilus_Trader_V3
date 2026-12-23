@@ -1,6 +1,39 @@
 # AGENT_MEMORY
 
-## Current PF8.1 task state
+## Standing development authority — 2026-12-23
+
+The user approved NT-V4 development through the end of cutover with input
+reserved for important decisions. §20.23 supersedes the earlier per-task
+development limits. Follow dependency and evidence gates. PF9.1/PF9.2 are
+the next development tasks. This does not authorize operational actions,
+release, credentials, exchange access, database changes, production or live
+cutover. Prior receipts and task approvals below are historical.
+PF10.1 preparation is limited to the offline checks in §20.24. Real
+release engineering still needs current protection re-attestation,
+reviewer independence and a trusted signer. Integrity checks cannot confer trust.
+
+On 2026-12-23 the user designated `msaineelesh` as the NT-V4 release
+reviewer **only if independent of both the release author and signer**.
+Verify this separation for every release; if it fails, require another
+designated independent reviewer. Use offline signing by a designated
+custodian and distribute the public verification key through a separate
+trusted channel. An embedded key cannot authenticate itself. The custodian
+and actual trusted key are not yet designated. Online installation comes
+first. The offline bundle must be ready before the final cutover rehearsal.
+These decisions do not authorize key access, signing, publication, GitHub
+settings changes, deployment or production actions.
+
+## PF8.1 bounded correction accepted
+
+PF8.1 correction `bcddfb14fe8779a03d2ae41924d49336491b4cd5` passed
+[push 51234558008](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51234558008)
+and [PR 51234564969](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51234564969).
+Both runs were terminal-success at that exact head across Classify baseline
+v2 CI route, Lint scripts + compose, Migration test suite, m2b-fixture-contract
+and Accounting release contract. This accepts only the bounded static
+correction, not runtime, signing, release or deployment.
+
+## PF8.1 historical authority and acceptance criteria
 
 - Baseline `08ca383d03e19d4b710f3f3239252a8264655343` passed exact-SHA push
   [run 51222974960](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51222974960)
@@ -250,9 +283,9 @@
 - PF3.1 is implemented-verified as a static/non-live seam at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78`, exact-head push run `48777190720`, with coordinator receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` accepted by run `48788405456`: the platform module normalizes native `event.id` identity, partial/final fills, order/position/protection state and explicit external attribution; the writer replays idempotently and rejects same-ID conflicts through the existing `events` table. The strategy bridge writes through that seam without creating an order/position authority or mutating native state. Local focused platform/writer tests pass `55`; strategy bridge safety/isolation tests pass `24`; the final bounded gate passes `212`; the source/contract adversarial checks pass `6`. No database, credential, venue, Docker, deployment, release or cutover effect exists.
 - PF3.2 is implemented-verified at `29c99d1d9ac859836c972ff9c5363fb0e1634f1d`: the pure helper in `nui/manager/commands.py` exposes the six-state command graph, expected-version CAS transition and typed lifecycle evaluator; focused tests and the machine-readable fixture/spec cover supervisor-owned offline Start, non-flattening durable Stop fencing, pause persistence failure, fresh reconciliation gates, typed non-mutating evidence and stale CAS denial. Focused GREEN is `15 passed`; the dependency-light static loader also passes under `python3 -S`; Ruff check, focused-test format and diff checks pass. The complete local approved static gate passes `298 passed in 109.48s`, and the lock-sensitive documentation/source subset passes `180 passed in 103.51s` after final hash repinning. Independent follow-up review approved the two corrected coordinator pointers. Coordinator receipt `2bf22f5ec817916a623aa5e34a117480790d7009` is exact-head CI-green in push run `48841649386` and pull-request run `48841659877`, both across all five required jobs. Final coordinator documentation/lock reconciliation commit `2819deebb8e827c189632a35f7f150ef7d9104e1` is exact-head CI-green in push run `48853996053` and pull-request run `48854007884`, both across all five required jobs. The legacy commands module retains pre-existing whole-file formatter drift and was not reformatted. No database, process, credential, venue, Docker, deployment, release or cutover effect exists.
 - Superseded PF3.2 push run `48818447403` at prior candidate SHA `9b7584f1b41c76cc43612bfd1f642cc7cd2e2b4d` is retained transparently as terminal `failure` in the migration governance step; its available CLI failure log was empty/unavailable. No CI change was made to hide or bypass that receipt. The accepted corrective SHA is independently evidenced by push run `48830169276` and pull-request run `48830182428`.
-- The separate PF1.1 push run `48433893354` failed only during Playwright OS/font package installation on a changed Ubuntu runner image; the complete PR workflow for the same SHA passed. This runner-only incident is retained as evidence, was not reproduced, and did not trigger a CI change.
+- PF1.1 coordinator receipt `679f0384a9179bdb0fe58c77ec13a24f69ed64b8` passed all five jobs in [PR run 48433898598](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/48433898598). The separate PF1.1 push run [48433893354](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/48433893354) failed only during Playwright OS/font package installation on a changed Ubuntu runner image; the complete PR workflow for the same SHA passed. This runner-only incident is retained as evidence, was not reproduced, and did not trigger a CI change.
 - The existing V3 release workflow still permits partial publication if a later image/attestation leg fails. Global release serialization and `overwrite_files: false` are fixed in `PF0.2`; the build-once/draft/qualify/promote redesign remains the separately approved future release-engineering work in plan section 12.6. Do not claim release readiness.
-- Current NUI/deployment code is V3/static evidence only. Start cannot start an offline runner, stop is not a durable stopped state, `reconcile_now` is acknowledgement-only, pause persistence warnings can report success, recovery operation state is process-local, and direct container stop/auth boundaries are unsafe.
+- These legacy V3 limitations remain outside the read-only V4 dashboard: Start cannot start an offline runner, stop is not a durable stopped state, `reconcile_now` is acknowledgement-only, pause persistence warnings can report success, recovery operation state is process-local, and direct container stop/auth boundaries are unsafe.
 - Release eligibility remains blocked on source/governance integration, exact schema/adoption contracts, complete platform implementation, Task 13 P1Y external qualification, strategy compatibility, separately approved demo/paper evidence, immutable release qualification, backup/restore and financial tie-out, exclusive authority, qualified V3 fallback and tested delta-preserving rollback.
 
 ## Gates and next work

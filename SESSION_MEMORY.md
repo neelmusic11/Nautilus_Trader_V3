@@ -1,5 +1,171 @@
 # SESSION_MEMORY
 
+## 2026-12-23T08:07:09+04:00 Asia/Dubai — PF8.1 accepted and PF9 candidate freeze
+
+PF8.1 correction `bcddfb14fe8779a03d2ae41924d49336491b4cd5` passed
+[push 51234558008](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51234558008)
+and [PR 51234564969](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51234564969).
+Both runs were terminal-success at that exact head across Classify baseline
+v2 CI route, Lint scripts + compose, Migration test suite, m2b-fixture-contract
+and Accounting release contract. This accepts only the bounded static
+correction, not runtime, signing, release or deployment.
+
+Branch `codex/nt-v4-m2b1-validation`, upstream 0/0 at the above SHA.
+Worktree `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`.
+Owned paths are §20.23, no concurrent dirt. Both reviewers approved
+unchanged implementation bytes below. Isolated offline npm install and
+14/14 browser checks produced 82 screenshots and 14 traces. Final freeze
+includes the seven coordinator paths and 13 reviewed files. Repin the
+development lock and run the focused commands below, plus
+`PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py`,
+`PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme`,
+`python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB`
+on the isolated copy and compare the digests. Stage only these files after
+all checks pass. Commit, push and require exact-head CI before accepting the
+read-only PF9 scope. PF10.1 is next under standing development approval.
+G-SOURCE and G-CONTRACT are bounded only. G-CORE, G-EXTERNAL, G-STRATEGY,
+G-RELEASE and G-CUTOVER remain unmet. No database, credential, exchange,
+release, deployment, production, runtime control or cutover authority.
+
+## 2026-12-23T08:00:23+04:00 Asia/Dubai — release decisions
+
+On 2026-12-23 the user designated `msaineelesh` as the NT-V4 release
+reviewer **only if independent of both the release author and signer**.
+Verify this separation for every release; if it fails, require another
+designated independent reviewer. Use offline signing by a designated
+custodian and distribute the public verification key through a separate
+trusted channel. An embedded key cannot authenticate itself. The custodian
+and actual trusted key are not yet designated. Online installation comes
+first. The offline bundle must be ready before the final cutover rehearsal.
+These decisions do not authorize key access, signing, publication, GitHub
+settings changes, deployment or production actions.
+
+No changes to the release trust configuration. PF8.1 exact-head CI
+is pending. PF9 code and PF10.1 isolated trial code remain unchanged.
+
+## 2026-12-23 07:51 Asia/Dubai — independent PF10.1 trial review
+
+The reviewer approved the exact six-file integrity trial digest below after
+correction. `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_source_lock.py tests/v4/test_compose_safety.py tests/v4/test_github_governance.py` passed 239 in 91.70 seconds with
+no movement. The isolated verifier passed in development mode only.
+On that same trial, `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py`
+passed 1959 in 259.04 seconds, with the unchanged reviewed six-file hash.
+This does not replace PF9's isolated branch verification.
+Additional negatives rejected missing/extra subjects, wrong
+builder, peer-image bases, substituted topology and malformed repositories.
+It does not establish signer, registry, archive, process or deployment trust.
+Rechecked original PF1.1 history with `gh run view`: the coordinator receipt
+at `679f0384a9179bdb0fe58c77ec13a24f69ed64b8` is accepted on all five
+PR jobs (48433898598). Push 48433893354 retains its accounting-runner
+installation failure. No PF1.1 task or CI job was repeated.
+
+## 2026-12-23 07:50 Asia/Dubai — PF10.1 isolated integrity trial
+
+- The main worktree still contains PF9 and coordinator records only.
+  Local and remote branch heads `bcddfb14fe8779a03d2ae41924d49336491b4cd5`.
+  PF10.1 preparation only in `/tmp/ntv4-pf9-manifest.M4deyYZC` from that baseline
+  plus a copy of PF9. No staging or publishing the trial as a release.
+- Trial paths: `schemas/v4/release-manifest.schema.json`, `scripts/v4/verify-release-manifest.py`, `tests/v4/test_release_manifest.py`, `tests/v4/test_source_lock.py`, `deploy/v4/compose.release.yml`, `tests/v4/test_release_compose.py`, `.github/workflows/ci.yml`
+  plus that copy's development lock. Transfer only the reviewed scoped
+  delta. Never copy its older PF9 coordinator records back to the branch.
+- RED included one missing verifier, five missing topology failures and 17
+  wrong-reason cases with a simulated unconditional unsigned-tag refusal.
+  Worker hashes matched. Coordinator reran 18 source-lock checks including
+  the unsigned-tag control. Independent review exposed separate reads,
+  missing base-image binding, reused indexes and wheels (4 RED), then
+  swapped wheel/installer and circular base references (3 RED).
+- `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py tests/v4/test_release_compose.py` passed 53 at
+  `a4cc72dea8977eac037a70088059c8da4a3bb78baa52f8ac3db8b8476db4ef74` (first six paths in the order above).
+  `docker compose --project-name ntv4-core-offline --env-file /dev/null -f deploy/v4/compose.release.yml config --quiet`
+  passed with eleven synthetic digest variables. Missing or blank values
+  rejected in all 22 checks. No Docker startup, image or registry operation.
+  Earlier trial lock mismatch was corrected in each separate copy. New
+  broader test and review pending. No eligibility, signatures, archive
+  content or runtime claims. Release trust and bundle decisions outstanding.
+
+## 2026-12-23 07:39 Asia/Dubai — PF10.1 preparatory offline checks
+
+Standing approval §20.23. Exact development paths in §20.24. PF9 task
+bytes remain frozen; PF10.1 will be prepared in a separate local copy
+and integrated only after the PF9 commit. Baseline `bcddfb14fe8779a03d2ae41924d49336491b4cd5`,
+same worktree and branch, upstream 0/0, main 0/107, maintenance 11/107.
+Only PF9 and its coordinator records in progress, ignored inventory 1584
+entries with sorted status hash 5318247b699fbbdaa62637575cb1948e8c8576ae6d9fa91154bc74b20897803f.
+No external or operational effects. PF8.1 CI is still pending.
+
+## 2026-12-23 07:35 Asia/Dubai — PF9 review disposition
+
+- Same worktree, branch and upstream as below. Two review regressions
+  reproduced in Chrome: table definitions inherited aggregate scope and
+  export survived 403 headers until denial body arrival. Corrected with
+  field-only metadata and immediate removal of the previous payload.
+- Both independent reviewers approved unchanged 13-path SHA-256
+  `509f93293ee2054e48c0caef2f53f96aef4b3fee5a04c843d1d075a6d45bb338`
+  using the ordered command below. Each reran the 129 focused checks.
+  Coordinator repeated 129 passed and 14 Chrome flows with traces passed.
+  Five in-process FastAPI ASGI probes passed using injected claims only:
+  denied scope, absent reader, synthetic exclusion, authorized fixture and
+  cross-subject denial. No authentication service or real provider tested.
+  The browser uses only the separate loopback fixture. V3 test selection
+  passed `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/accounting/test_release_lane.py::test_playwright_keeps_identity_repair_and_adds_accounting`.
+- PF8.1 CI is still pending. Dashboard implementation files are frozen.
+  Coordinator documentation and final fleet-lock digests remain in progress.
+  PF10.1 inventory discovery only. No G-CORE or release evidence inferred.
+
+## 2026-12-23 07:33 Asia/Dubai — PF9 read-only review corrections
+
+- Same branch, HEAD, paths and authority as below. No unrelated tracked
+  changes. Earlier snapshot passed 1889 isolated tests but is superseded.
+  The first independent reviews blocked on reader binding, synthetic data,
+  incomplete rows, raw diagnostics, polling, definitions and browser isolation.
+- RED included 7 API failures with 120 passes and a 2344ms interval. Added
+  subject and strategy binding, source restrictions, typed display metadata,
+  diagnostic allow-list, deadline-based polling and browser scope checks.
+  Export is a copy of displayed journal evidence, not a new calculation.
+- At `b478cfc8d1f4430787755dd065144cca099a15fa7f82266c040546d0748eaa41`
+  using `sha256sum nui/manager/routers/dashboard.py nui/manager/v4_dashboard.py tests/v4/test_dashboard_projection.py nui/manager/static/v3/v4.html nui/manager/static/v3/v4.css nui/manager/static/v3/v4.js tests/ui/v4_dashboard.spec.js tests/ui/v4_fixture_server.py tests/ui/package.json tests/ui/package-lock.json tests/ui/playwright.config.js .github/workflows/ci.yml tests/v4/test_dashboard_assets.py | sha256sum`, 12 Chrome tests
+  passed with traces. The previous 11/12 run missed Stale before Error.
+  Earlier synthetic valuation moved expiry away from timeout; four repeats
+  passed. The new manual flow `reviewed_reconciliation` shows UNCERTAIN
+  first and displays the check detail. On narrow screens long tables scroll
+  within their region. No external reference image was supplied.
+- Lock inventory now also includes the browser package lock as a material.
+  Re-review and isolated final gates pending. No change to gate authority.
+
+## 2026-12-23 07:25 Asia/Dubai — PF9.1 and PF9.2 implemented-candidate
+
+- Same worktree, branch, upstream 0/0 and HEAD bcddfb14fe8779a03d2ae41924d49336491b4cd5.
+  §20.23 owns the exact 13 application, fixture, test and CI paths plus seven
+  coordinator paths. No unrelated changes. New ignored browser dependencies,
+  screenshots and traces retained. No production or credentialed reader.
+- Initial RED: three static failures, one missing-page browser failure.
+  Mobile UNCERTAIN initially outside viewport (one failed). Statistics and
+  invalid inputs RED: five failed, 107 passed plus one browser failure.
+  At 13-path digest b72cb3d192a2aa4a3e64c5fe784ff0c458d4074b76f500da72b9cfb0d241cc3e:
+  `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_dashboard_projection.py tests/v4/test_dashboard_assets.py tests/v4/test_pf7_api_contract.py tests/v4/test_github_governance.py` passed 112 and
+  `tests/ui/node_modules/.bin/playwright test --config tests/ui/playwright.config.js v4_dashboard.spec.js --output tmp/pf9-results --trace on` passed 10.
+  MCP Playwright manual_reconciliation on loopback exposed the narrow-screen
+  issue. Automated mobile retest showed the outcome first. No standalone
+  design image supplied. Compare to §20.23, root §4F and the V3 Obsidian theme.
+- Independent reviews, isolated verification, documentation, repin, staging,
+  commit, push and exact-SHA acceptance pending. Earlier reviews over changing
+  files are discovery only. PF8.1 runs below still pending. No operational
+  effects or change in gate state.
+
+## 2026-12-23 07:11 Asia/Dubai — PF9.1/PF9.2 scope and PF8.1 push
+
+- User approved development through cutover, with important decisions reserved.
+  §20.23 lists boundaries, ownership and acceptance. PF9 development is in
+  progress. PF8.1 acceptance must be checked before PF9 integration.
+- Branch and worktree below. Clean at `bcddfb14fe8779a03d2ae41924d49336491b4cd5`,
+  pushed, upstream 0/0, main 0/107, maintenance 11/107. No concurrent dirt.
+  Ignored status unchanged. PF8.1 passed 168 focused and 1822 isolated
+  broader tests. Original moving-state run of 1810 excluded. Isolated lock
+  passed using clean local copies of pinned strategy and both observer trees
+  with the three explicit strategy-root flags. Shared ignored artifacts preserved.
+  Push 51234558008 and PR 51234564969 were running at PF9 discovery.
+  All runtime, release, exchange, DB and production gates remain closed.
+
 ## PF8.1 correction review and freeze — 2026-12-23T07:02+04:00 Asia/Dubai
 
 - Same worktree, branch, authority and path list as below. No concurrent dirt.

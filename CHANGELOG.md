@@ -7,11 +7,19 @@ Dates: UTC
 
 ## [Unreleased] — NT V4 PF8.1 supervisor, onboarding and CLI contract (2026-12-23)
 
-**Review correction (candidate)** prevents queued commands from admitting
+**Review correction (static acceptance)** prevents queued commands from admitting
 entries and requires explicit reconciliation and zero exposure for a verified
 exit. It binds onboarding evidence to the full manifest and validates immutable
 CLI targets. The CLI rejects files that claim their own signature verification.
 Use an explicit manager URL until a trusted installer is available.
+
+PF8.1 correction `bcddfb14fe8779a03d2ae41924d49336491b4cd5` passed
+[push 51234558008](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51234558008)
+and [PR 51234564969](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51234564969).
+Both runs were terminal-success at that exact head across Classify baseline
+v2 CI route, Lint scripts + compose, Migration test suite, m2b-fixture-contract
+and Accounting release contract. This accepts only the bounded static
+correction, not runtime, signing, release or deployment.
 
 **Previous static receipt** at implementation commit
 `8f9b8604702ffa9b7fa8076f393eea1aa832ace6` and coordinator receipt
