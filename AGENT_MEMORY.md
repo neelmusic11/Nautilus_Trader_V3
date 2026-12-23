@@ -7,8 +7,8 @@ reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
 integrity and review evidence subsets are accepted, not the full release
-task. Next: PF5.2 calculator evidence including §§20.77–78.1, then PF4.1/PF5.3
-launch and calculator evidence (§§20.58, 69.1, 82).
+task. Next: PF4.1/PF5.3 launch and calculator evidence (§§20.58, 69.1, 82),
+then PF6.1 native reconciliation (§§20.61 and 20.88).
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -55,6 +55,19 @@ and current CI acceptance. A run URL, ID and commit alone do not establish
 a successful conclusion. The two-run receipt requires external provenance
 and current attempts; never treat a normalized map as proof that the
 source contained no duplicate or omitted jobs.
+
+## PF5.2 calculator acceptance
+
+PF5.2 §§20.49, 20.49.1, 20.51, 20.56–57, 20.74, 20.74.1, 20.77, 20.78 and 20.78.1 calculator: implemented-verified at
+`990ea51615439a04aa578b80b2365df101372d9a`. Both
+[push 51427362266](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51427362266)
+and [pull_request 51427373651](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51427373651)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies exact
+offline calculator values, marked equity, typed observations, replay
+ordering and percentage holds. It does not qualify source completeness,
+post-loss display policy, a live balance or operational admission.
 
 ## PF5.1 journal arithmetic acceptance
 
@@ -631,3 +644,17 @@ with its then-current peak and includes the terminal net mark. Worst
 amount and percentage can occur at different times. Never restore
 percentage availability after nonpositive replay equity. Replay is not
 a verified history of marks or an authenticated breach.
+
+PF5.3 structural comparisons alone cannot establish authentic amounts.
+A calculator cross-check requires independently supplied source context,
+all six canonical values and freshness of the underlying evidence at the
+decision instant. Static comparison does not authenticate the inputs or
+authorize a runtime consumer.
+PF5.3 §20.69.1: the position event must be distinct from upstream
+signal, intent and order events. Deny collisions before calculation.
+Economic IDs and native fact IDs retain their respective namespaces.
+
+PF4.1/PF5.3 §20.82: the static launch check is closed over the PF1.2
+strategy/product pairs. A matching identity in every record is not enough.
+No synthetic bypass, runtime admission, strategy qualification or signed
+fleet evidence is implied.

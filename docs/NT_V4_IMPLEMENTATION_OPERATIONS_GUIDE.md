@@ -1127,3 +1127,33 @@ Keep comparison disabled and investigate the underlying observations.
 Do not infer a real breach, recovery or a new accounting epoch from this
 view. Only a complete independently verified marked series can support
 the §7.6 method.
+
+### PF5.3 independent comparison (offline only)
+
+Use the stricter calculator-bound check only with independently verified
+input facts and a trusted binding for the account, epoch, journal root and
+native base asset. Never copy those from the projection being checked.
+For this bounded model require exactly one marked USDT position, with
+one realized component per fill and matching commission and funding.
+Require the entire cut as references for every comparison value.
+Enforce PF4 first, compare the six exact strings and recheck the capital
+and mark clocks at decision time. Structural fixture success alone does
+not establish any amount. Unavailable inputs or discrepancies block.
+Do not use the older structural result as a fallback. No live consumer,
+trust provider, signed proof, record ingestion or release import closure
+is established. Keep runtime entry disabled.
+
+### Distinct position evidence (§20.69.1)
+
+Do not recycle the event identity of a signal, intent or native order
+as the evidence of position change. A matching calculator result cannot
+repair that lineage. Keep structural checks and the stricter offline
+calculator comparison separate; neither verifies venue signatures.
+
+### PF4.1/PF5.3 launch profile (§20.82)
+
+For a product evidence mismatch, compare the exact strategy identifier
+and mode with PF1.2 as well as checking the instrument and account type.
+Do not relabel a strategy, reuse another identity or infer eligibility
+from this format check. Independently prove source, authorization,
+exclusive ownership and the qualified manifest before any operation.

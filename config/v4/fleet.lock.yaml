@@ -209,7 +209,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: a0b8ab88d5fce71b9ac7c519a939745ab18c91e5b1b4d20ff1f04ce758d2ea76
+  candidate_plan_sha256: b5e1fc94b201b62a25b53e3c08bf182b74b7d54951386f193849bf8a8bf482eb
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -277,13 +277,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: a4dce7f1bd6bebe346a7c7e2b3bc4a63d935da7bd9929172e280e307f003edf7
+        sha256: c67362122cf1b252fe2750526be7f8669de862cd6b301c838b676a9695df9b26
       - path: CHANGELOG.md
-        sha256: e9587033b6f8611c16d61451bfb1baeb19bab7a3c40a4926a1f0a7f2bbfc24da
+        sha256: eca62057bf661631e64385ba1b4556c6a73d49844e30a45ebc2627973d435cd2
       - path: README.md
         sha256: 9530b7467c4102d06caea9d9d482749b4255dec0c3654611d4a1d91dc2832e5c
       - path: SESSION_MEMORY.md
-        sha256: aa8a8084700198a243d36d0a0899a1bf7786681c0785d381c9439c8d98b58fb3
+        sha256: 097db881d5a566f5301fddeaf2fca46f103fbda68880d565791ecee9635fc95b
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -301,9 +301,9 @@ sources:
       - path: docker-compose.yml
         sha256: 6831b96f2ed109221a0c4e5cf6f99be3f02b37fc89c55d59962b951d97cd2aef
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
-        sha256: b7a147c591a475c8c7a239351bdfa9d1d27b2d40137d969266467828f16a36ce
+        sha256: aa93b5831c5adbb5a6532386b5752d9a66287a360bbdb46315a31bc73a27025a
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: a0b8ab88d5fce71b9ac7c519a939745ab18c91e5b1b4d20ff1f04ce758d2ea76
+        sha256: b5e1fc94b201b62a25b53e3c08bf182b74b7d54951386f193849bf8a8bf482eb
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -333,11 +333,11 @@ sources:
       - path: docs/superpowers/specs/2026-12-12-v4-pf3-native-state-restart-contract.md
         sha256: 023f236524b1c451307bbaef30f97a95596fae9cd6b0c3c6532b2c3712a83d04
       - path: docs/superpowers/specs/2026-12-15-v4-pf4-account-admission-contract.md
-        sha256: 5c07848d35c0c90cfdfaddb89d6382ab7df573fbc3895a36d65d3d28e29d8f60
+        sha256: 1f27a93950cbcf7ab35030102c2e716ccc0b632eb27a930ffc7842c0e1b9f8d6
       - path: docs/superpowers/specs/2026-12-15-v4-pf4-risk-stop-protection-contract.md
         sha256: 3bc98d105410aa20a722e5426c47955ff2336461394405a2d6fcd8043456daee
       - path: docs/superpowers/specs/2026-12-16-v4-pf5-financial-admission-contract.md
-        sha256: 167eb73dd8cfc8208532dfe535cac73210220f96fd419c9d3e07effaf5b053f7
+        sha256: 30be3e9b32d64d85b4eff6b03775c629af51a14eadbc6426f8af946b6c5c3a47
       - path: docs/superpowers/specs/2026-12-16-v4-pf5-financial-journal-contract.md
         sha256: b188062580dc5666f9c2745ae89aadbbc10194f8ad8b6af6019e71d1194f16db
       - path: docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md
@@ -393,7 +393,7 @@ sources:
       - path: ntv4/marketdata/readiness.py
         sha256: ecc56bdd6e3ce64d02b8aec8a752f25105a6699f8035ef3ebb83edad6da48745
       - path: ntv4/risk_admission.py
-        sha256: 245beef2830a000305bfb81465ea421b13002bf39b1f2ddc592aed9a01c4817e
+        sha256: f050aacd3333f05db0f6e904799900ae5f8191bb3faa632688dbdf12de2f19e9
       - path: ntv4/runtime/__init__.py
         sha256: 735739633fb6d0c731197aa0317fbbdf6da16048a29c65262f23c2b5ec9f2b0c
       - path: ntv4/runtime/health.py
@@ -729,7 +729,7 @@ sources:
       - path: tests/v4/test_pf4_risk_stops.py
         sha256: faebca92727c63b98ae4a7998c6ebb61c2e8b7c2d5ac348c3d3e9564167e4b7a
       - path: tests/v4/test_pf5_financial_admission.py
-        sha256: 62553348ac7ef6aef967797bb51ff87840c09d32d0c2681b4a0083031d07257c
+        sha256: 6ad483015af7dd997e6d4e9a9761e28405a8e802ffa2925f9d0e7ab8c341c5fe
       - path: tests/v4/test_pf5_financial_journal.py
         sha256: 43d28ebf82b876504a3d98ac7530a00a6c2413e2a4aedee97caba476836e70bd
       - path: tests/v4/test_pf5_pnl_calculator.py

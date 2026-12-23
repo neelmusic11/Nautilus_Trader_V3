@@ -1,5 +1,282 @@
 # SESSION_MEMORY
 
+## 2026-12-24T01:13:14+04:00 Asia/Dubai — PF5.2 accepted; PF4.1/PF5.3 launch and calculator evidence freeze
+
+PF5.2 §§20.49, 20.49.1, 20.51, 20.56–57, 20.74, 20.74.1, 20.77, 20.78 and 20.78.1 calculator: implemented-verified at
+`990ea51615439a04aa578b80b2365df101372d9a`. Both
+[push 51427362266](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51427362266)
+and [pull_request 51427373651](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51427373651)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies exact
+offline calculator values, marked equity, typed observations, replay
+ordering and percentage holds. It does not qualify source completeness,
+post-loss display policy, a live balance or operational admission.
+
+Same SHA and upstream 0/0. Both events passed all 16 selected steps.
+Before this receipt both copies matched the 9-path freeze
+08b45a4482080ed9bb2c746c5c156f3a2f18d07d1555297e4eb805912bd5b193.
+GREEN 211 admission tests including 43 calculator-bound and 28
+launch cases, 157 calculator and 959 related tests passed. Ruff clean.
+Checked 68 roster decisions, 98 calculator/strategy combinations and
+2,592 lease outcomes. No dispatch. Exact PF1.2 launch bindings are
+necessary, not sufficient. The existing zero-margin cash Spot comparison
+remains unavailable. No access to any actual account or external source.
+Broad: 4043 passed in 392.81s (0:06:32). Documentation, development lock and diff
+checks passed. Independent review approved. Repin after this record;
+repeat all frozen tests and independent review before exact staging.
+No service control, database action, credential or venue access.
+
+### Separate compatibility rehearsals, not integrated here
+
+These isolated snapshots exercise later corrections, including synthetic
+PF11 tests in the combined copies. No PF11 acceptance. Counts overlap.
+Broad runs use the tests/v4, installer/docs and CLI command below.
+Sorted path digests use sha256sum over each sorted file list, then
+sha256sum over its output. No shared files moved during these checks.
+
+- PF2.2, PF5.2 and PF10.2 §§20.85–87 combined isolated compatibility (48 paths, /tmp/ntv4-pf9-allcuts.yaGBcVdp).
+  Parent e868c388dc0f279a0d5137026e2170bef2b0bea8. Cross-check: no new implementation, previously reviewed RED/green payloads; 2853 core + 35 archive and 447 dependency-light, 9 docs, 2048 integer checks, 98 mixed roster cases.
+  Broad: 5455 passed in 428.53s (0:07:08); integration reviewer 2888 passed.
+  Sorted path digest 6f99bad6f8c1d063e295cd70720013d80d2d3f9d33c289408c95574b3b805bed.
+  Independent reviewer: 2,887 passed, one initially deselected. The
+  omitted PF3.1 static bridge test passed separately, zero skipped.
+  Confirmed both local source copies and pinned Git object at strategy
+  bb498649f9ecee152c397d2d7f8a731496609905 matched SHA-256
+  549ac3113a5094dc1507127f011cc4a58e45bd0454ce3a200befc7bc11c151b0.
+  No strategy was run by the bridge check. No host, release or gate claim.
+
+- PF6.1 §§20.61 and 20.88 ordered native reconciliation and activity context (12 paths, /tmp/ntv4-pf9-activitycut.mEMbeMbG).
+  Parent 990ea51615439a04aa578b80b2365df101372d9a. RED failed/passed: 57/13 then 70, 32/2 then 34 focused, 104 reconciliation, 634 related, 9 docs and 15024 pagination cases.
+  Broad: 4141 passed in 396.79s (0:06:36); integration reviewer 643 passed.
+  Sorted path digest 2043dc69e185a8cd694a74f4bbc0c75161b54dc597b862d59db51549fd560501.
+
+- PF6.1 §20.88 synthetic compatibility over §§20.85–87 (48 paths, /tmp/ntv4-pf9-activitycore.lhZdaT5i).
+  Parent e868c388dc0f279a0d5137026e2170bef2b0bea8. RED failed/passed: 32/2 on reviewed input; 34 new cases, 2887 platform, 447 dependency-light, 9 docs, 15024 pagination.
+  Broad: 5489 passed in 428.20s (0:07:08); integration reviewer 2887 passed.
+  Sorted path digest bc508677461c13acbd561a8f2e96e7ee426ae11f8ce97a5a38fe5523ec48ac16.
+  In the disposable combined copy only the PF6.1 paragraph followed
+  PF2.2. Integration uses the PF6.1 heading. No new runtime authority.
+
+- PF10.1 §§20.83, 20.83.1 and 20.89 synthetic material and platform identities (8 paths, /tmp/ntv4-pf9-metacut.LjdeKeog).
+  Parent 990ea51615439a04aa578b80b2365df101372d9a. RED failed/passed: §20.83 11/0; §20.89 31/0 then 31 passed, three undeclared-index failures then 35 passed; oversized guard removed survived then two mutations caught; 36 focused, 1386 substitutions denied.
+  Broad: 4027 passed in 433.16s (0:07:13); integration reviewer 267 passed.
+  Sorted path digest c56247cbc5470f3f706d2f3c0583ea7ec1002dc2c6dd87027a27d747cb19fa79.
+  First post-finding review crossed a lock repin (35 passed, 1 failed).
+  A fixture with the prior lock reproduced the material mismatch.
+  On frozen inputs 36 focused and 267 + 9 integration checks passed
+  independently. No movement in the repeated reviews or final regressions.
+
+- PF8.1 §§20.90 and 20.90.1 single-minute data-bound onboarding (11 paths, /tmp/ntv4-pf9-readycmd.8n6JLq6a).
+  Parent 990ea51615439a04aa578b80b2365df101372d9a. RED failed/passed: 61 missing, then 61 passed; observed order 3 failed/9 passed; 76 focused, 168 onboarding, 62 readiness, 159 denials, 6 mutations, 5 static sources and two omitted-dependency refusals.
+  Broad: 4191 passed in 362.81s (0:06:02); integration reviewer 230 passed.
+  Sorted path digest a81a7cc7a9d362abfd86c67e6bf465f53857a48a1834b34d1275faa8ba4bc914.
+
+- PF5.2 §§20.91 and 20.91.1 synthetic capital and gross ceilings (12 paths, /tmp/ntv4-pf9-capcut.QzbCjkwk).
+  Parent 990ea51615439a04aa578b80b2365df101372d9a. RED failed/passed: 89/0 then 89 passed; 2 Inexact errors normalized; timestamp guards 2/2; 94 focused, 289 calculator, 741 related, 2048 policy and 2048 ceiling comparisons.
+  Broad: 4175 passed in 389.01s (0:06:29); integration reviewer 741 + 9 passed.
+  Sorted path digest 97473507117072829b97c7b5849d2be7bca2a96653d6c5c849b43dbfeb3f070f.
+
+- PF10.1, PF8.1 and PF5.2 §§20.89–91 compatibility over the PF6.1 rehearsal (49 paths, /tmp/ntv4-pf9-jointcuts.8sgGadp2).
+  Parent e868c388dc0f279a0d5137026e2170bef2b0bea8. Cross-check: no additional implementation; combined frozen checks, 3057 platform, 1177 related, 447 dependency-isolated, 9 docs, 1386 metadata substitutions, 159 readiness denials and 4096 arithmetic comparisons.
+  Broad: 5695 passed in 444.73s (0:07:24); integration reviewer 3057 passed.
+  Sorted path digest 73f4531e151bb1653b417ae07f4b8ac4320fab50bf34641fab0d5c04121c6428.
+  Cross-check only. No branch, runtime or qualification effect.
+
+## 2026-12-24T00:11:13+04:00 Asia/Dubai — PF4.1/PF5.3 §§20.58, 20.69.1 and 20.82 integration candidate
+
+Same authority, parent and paths as below. Tests before implementation:
+Parent: 140 PF4/PF5 admission tests passed. RED: 77 failed, 134
+passed. 21 coherent substitutions violated PF1.2 launch bindings and
+56 cases required the missing calculator-bound comparison.
+After applying the reviewed changes:
+GREEN 211 admission tests including 43 calculator-bound and 28
+launch cases, 157 calculator and 959 related tests passed. Ruff clean.
+Checked 68 roster decisions, 98 calculator/strategy combinations and
+2,592 lease outcomes. No dispatch. Exact PF1.2 launch bindings are
+necessary, not sufficient. The existing zero-margin cash Spot comparison
+remains unavailable. No access to any actual account or external source.
+4-path SHA-256 ab6e64a90b00a7c96838431103a713c82561707461fc66a9fdff5655e8a6640e.
+Earlier combined offline rehearsal passed 4043 broad tests. Independent
+review passed 968 checks in overlapping suites. No movement.
+Recheck all 9 task and coordinator files in /tmp/ntv4-pf9-ccactual.LQT8Fin9.
+No staging until parent exact receipts pass. No operational effect.
+
+## 2026-12-24T00:10:44+04:00 Asia/Dubai — PF5.2 §§20.49, 20.49.1, 20.51, 20.56–57, 20.74, 20.74.1, 20.77, 20.78 and 20.78.1 push and PF4.1/PF5.3 launch and calculator evidence integration start
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation, local and remote 990ea51615439a04aa578b80b2365df101372d9a,
+upstream 0/0, origin/main 0/123, origin/maintenance/v3 11/123. Clean before this record.
+Ignored-name inventory f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+PF5.2 §§20.49, 20.49.1, 20.51, 20.56–57, 20.74, 20.74.1, 20.77, 20.78 and 20.78.1 implemented-candidate; nine paths
+a0a2472db2458a825ddc6221b1b7241ffd3e0e25669c34e1beab620164572322,
+tree 83c2e2a7e21d1cd1d35f9bd97adbdf4f8cd3aaf7. Scoped commit and explicit push confirmed.
+Frozen isolated checks: 157 calculator, 538 related, 9 docs plus
+114 focused, 17 scale, 11 record-boundary and 16 drawdown (overlap).
+360 permutations, 2,688 marked comparisons, 2,000 drawdown comparisons.
+Ruff, development lock and diff checks passed. Independent reviewer
+approved 157 + 9, no skips or movement. Broad: 3972 passed in 368.18s (0:06:08).
+All nine cached files matched the reviewed snapshot. No capital display
+decision after nonpositive equity, admission or runtime activation.
+Await exact [push 51427362266](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51427362266) and [PR 51427373651](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51427373651).
+No staging until both receipts pass.
+
+PF4.1/PF5.3 §§20.58, 20.69.1 and 20.82 approved; in progress. ntv4/risk_admission.py, tests/v4/test_pf5_financial_admission.py, docs/superpowers/specs/2026-12-15-v4-pf4-account-admission-contract.md, docs/superpowers/specs/2026-12-16-v4-pf5-financial-admission-contract.md, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml. CHANGELOG.md only for prior verified receipts.
+Reviewed candidate ab6e64a90b00a7c96838431103a713c82561707461fc66a9fdff5655e8a6640e in
+/tmp/ntv4-pf9-boundlaunch.VAZsULmU. Reproduce RED against actual parent; rerun
+frozen gates and independent review. Static only, no writer, DB, runtime,
+credential, signing, image, release, deployment or venue action. Rollback per PF4.1/PF5.3 §§20.58, 20.69.1 and 20.82.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf4_risk_admission.py tests/v4/test_pf5_financial_admission.py --tb=short -k 'calculator_bound or denies_position_reuse_before_calculation'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf4_risk_admission.py tests/v4/test_pf5_financial_admission.py --tb=short -k launch_strategy
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf4_risk_admission.py tests/v4/test_pf5_financial_admission.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf4_risk_admission.py tests/v4/test_pf5_financial_admission.py --tb=short tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_journal.py tests/v4/test_execution_authority.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf2_native_host.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+ruff check --no-cache ntv4/risk_admission.py tests/v4/test_pf5_financial_admission.py tests/v4/test_pf4_risk_admission.py
+python3 -B -c 'from tests.v4.test_pf5_financial_admission import _request,_proof,evaluate_financial_admission,evaluate_account_bound_admission
+for step,key in [("signature","ref_sha256"),("journal","root_sha256"),("projection","journal_root_sha256"),("identity","source_commit"),("identity","source_tree"),("identity","config_sha256"),("identity","deployment_digest")]:
+ r,p=_request(),_proof()
+ assert evaluate_account_bound_admission(r).status.value=="ALLOW"
+ p[step][key]="0"*len(p[step][key])
+ d=evaluate_financial_admission(r,p)
+ print(step,key,d.status.value,d.reason.value,d.entry_admitted,d.venue_dispatch)
+ assert d.status.value=="DENY" and not d.entry_admitted and not d.venue_dispatch'
+python3 -B -c 'from tests.v4.test_pf5_financial_admission import _proof, _request, _spot_case, evaluate_financial_admission
+for spot in [False,True]:
+ for step in ["signal","intent","native_order"]:
+  r,p=_spot_case() if spot else (_request(),_proof())
+  p["position"]["event_identity"]=p[step]["event_identity"]
+  d=evaluate_financial_admission(r,p)
+  print(spot,step,d.status.value,d.reason.value,d.venue_dispatch)'
+python3 -B -c 'from dataclasses import replace
+from types import SimpleNamespace
+from tests.v4.test_pf5_financial_admission import _calculator_bound_case
+from ntv4.risk_admission import evaluate_calculator_bound_admission as bound
+from nui.sdk.pnl_calculator import calculate
+for field in ("control","capital","valuation","both"):
+ r,p,ctx=_calculator_bound_case()
+ cut=ctx["calculator_input"]
+ pos,=cut.positions
+ def stripped(record):
+  return SimpleNamespace(**{key:x for key,x in vars(record).items() if key not in ("source_identity","payload_hash")})
+ try:
+  if field in ("capital","both"):
+   cut=replace(cut,capital=stripped(cut.capital))
+  if field in ("valuation","both"):
+   cut=replace(cut,positions=(replace(pos,valuation=stripped(pos.valuation)),))
+  ctx["calculator_input"]=cut
+  d=bound(r,p,**ctx)
+  print(field,calculate(cut).status,d.status.value,d.reason.value,d.venue_dispatch)
+ except (ValueError,TypeError) as ex: print(field,type(ex).__name__,ex)'
+python3 -B -c 'from tests.v4.test_pf5_financial_admission import _proof, _request, evaluate_financial_admission
+for case in ("control","expired","gain_haircut","margin","missing_loss","zero_source","hidden","wrong_product"):
+ r,p=_request(),_proof()
+ m=p["projection"]["metrics"]
+ if case=="expired":
+  r["now_ns"]=r["financial_evidence"]["as_of_ns"]+30_000_000_000
+  for k in ("durable_lease","presented_lease"):r[k]["expires_at_ns"]=r["now_ns"]+1
+ if case=="gain_haircut":m["negative_upnl"]["value"]="1"
+ if case=="margin":m["margin_used"]["value"]="-1"
+ if case=="missing_loss":m["unrealized_pnl"]["value"]="-1"
+ if case=="zero_source":
+  for obj in [r["durable_identity"],r["presented_identity"],r["financial_evidence"]["identity"],p.get("identity",{})]:obj["source_commit"]="0"*40
+ if case=="hidden":p["signal"]["event_identity"]+="\x00suffix"
+ if case=="wrong_product":
+  for obj in [p[k] for k in ("signal","intent","native_order","position","journal","projection")]+p["economic_events"]:obj["instrument_id"]="OTHER.BINANCE"
+ d=evaluate_financial_admission(r,p)
+ assert d.venue_dispatch is False
+ print(case,d.status.value,d.reason.value)'
+python3 -B -c 'from tests.v4.test_pf5_financial_admission import _calculator_bound_case
+from ntv4.risk_admission import evaluate_calculator_bound_admission
+for name in [None,"signal","intent","native_order"]:
+ r,p,cut=_calculator_bound_case()
+ if name:p["position"]["event_identity"]=p[name]["event_identity"]
+ d=evaluate_calculator_bound_admission(r,p,**cut)
+ print(name,d.status.value,d.reason.value,d.venue_dispatch)'
+python3 -B -c 'from tests.v4.test_pf5_financial_admission import _request, _proof, evaluate_financial_admission
+for request,proof in [({}, _proof()),(_request(), None),(_request(),{}),(_request(),_proof())]:
+ d=evaluate_financial_admission(request,proof)
+ print(d.reason.value, "bound" if d.binding else "unbound")
+ assert (d.binding is None)==(d.reason.value=="INVALID_REQUEST") and not d.venue_dispatch'
+python3 -B -c 'from tests.v4.test_pf5_financial_admission import _request,_proof,_spot_case,evaluate_account_bound_admission,evaluate_financial_admission
+for spot in [False,True]:
+ for s in ("S1_V1C","S3","S4","S5","S6","S8","S11","S2","S7"):
+  r,p=_spot_case() if spot else (_request(),_proof())
+  for obj in [r["durable_identity"],r["presented_identity"],r["financial_evidence"]["identity"],p["identity"],p["signal"],p["intent"],p["native_order"],*p["economic_events"],p["position"],p["journal"],p["projection"]]:
+   obj["strategy_id"]=s
+  a,b=evaluate_account_bound_admission(r),evaluate_financial_admission(r,p)
+  print("spot" if spot else "futures",s,a.status.value,b.status.value,b.reason.value,b.venue_dispatch)'
+python3 -B -c 'from tests.v4.test_pf5_financial_admission import _request,_proof,_spot_case,evaluate_account_bound_admission as first,evaluate_financial_admission as full
+from tests.v4.test_execution_authority import _contract
+count=passed=0
+for binding in _contract()["scope"]["launch_bindings"]:
+ admitted=set(binding["strategies"])
+ for s in ["S1_V1C","S3","S4","S5","S6","S8","S11","S1","S2","S7","X","Ｓ１１","s1_v1c","s11","S11.V1","S11_","SyntheticSpotActor"]:
+  r,p=_spot_case() if binding["venue"]=="BINANCE_SPOT" else (_request(),_proof())
+  for obj in [r["durable_identity"],r["presented_identity"],r["financial_evidence"]["identity"],p["identity"],p["signal"],p["intent"],p["native_order"],*p["economic_events"],p["position"],p["journal"],p["projection"]]:
+   obj["strategy_id"]=s
+  for d in [first(r),full(r,p)]:
+   assert not d.venue_dispatch and d.entry_admitted is (s in admitted),s
+   count+=1
+   passed+=d.entry_admitted
+print(count,passed,count-passed,"no dispatch")'
+python3 -B -c 'from itertools import product
+from tests.v4.test_pf5_financial_admission import _calculator_bound_case
+from ntv4.risk_admission import evaluate_account_bound_admission as basic, evaluate_financial_admission as proof, evaluate_calculator_bound_admission as bound
+from collections import Counter
+from copy import deepcopy
+base,p,kwargs=_calculator_bound_case()
+stats=Counter()
+for db,state,offset,stale,owner,cas,gen in product([True,False],["ACTIVE","REVOKED","EXPIRED"],[-1,0,1],["","generation","version","owner_id","state","expires_at_ns"],[False,True],[False,True],[False,True]):
+ r=deepcopy(base)
+ r["database_available"]=db
+ a,b=r["durable_lease"],r["presented_lease"]
+ for lease in [a,b]:
+  lease["expires_at_ns"]=r["now_ns"]+offset
+  lease["state"]=state
+  if owner:lease["owner_id"]+=".other"
+  if gen:lease["generation"]+=1
+ if cas:r["expected_lease_version"]+=1
+ if stale:b[stale]=b[stale]+(1 if type(b[stale])==int else ".other")
+ ok=db and state=="ACTIVE" and offset>0 and not (stale or owner or cas or gen)
+ for d in [basic(r),proof(r,p),bound(r,p,**kwargs)]:
+  assert d.entry_admitted is ok and not d.venue_dispatch, (state,offset,stale,cas,d.reason)
+  stats[d.reason.value]+=1
+print(sum(stats.values()),stats)'
+python3 -B -c 'from dataclasses import replace
+from collections import Counter
+from tests.v4.test_pf5_financial_admission import _calculator_bound_case
+from tests.v4.test_execution_authority import _contract
+from ntv4.risk_admission import evaluate_calculator_bound_admission
+strategies=set(next(row["strategies"] for row in _contract()["scope"]["launch_bindings"] if row["venue"]=="BINANCE_USDT_M"))
+assert strategies=={"S1_V1C","S3","S4","S5","S6","S8"}
+counts=Counter()
+for strategy in sorted(strategies|{"S11","S7","S2","S1","S1_V1C.1","s3","S４","SyntheticSpotActor"}):
+    for test in ("matched","other_journal","other_position","other_epoch","other_root","other_uid","other_amount"):
+        r,p,k=_calculator_bound_case()
+        for obj in (r["durable_identity"],r["presented_identity"],r["financial_evidence"]["identity"],p["identity"],p["signal"],p["intent"],p["native_order"],*p["economic_events"],p["position"],p["journal"],p["projection"]):
+            obj["strategy_id"]=strategy
+        c=k["calculator_input"]
+        k["calculator_input"]=replace(c,
+            journal_facts=tuple(replace(f,strategy_id="S9" if test=="other_journal" else strategy) for f in c.journal_facts),
+            positions=tuple(replace(m,strategy_id="S9" if test=="other_position" else strategy) for m in c.positions))
+        if test=="other_epoch": k["accounting_epoch"]+=".replacement"
+        if test=="other_root": k["journal_root_sha256"]="6"*64
+        if test=="other_uid": k["account_uid"]+=".replacement"
+        if test=="other_amount": p["projection"]["metrics"]["realized_pnl"]["value"]="3.01"
+        decision=evaluate_calculator_bound_admission(r,p,**k)
+        assert not decision.venue_dispatch
+        assert decision.entry_admitted is (strategy in strategies and test=="matched"),(strategy,test,decision.reason)
+        counts[decision.reason.value]+=1
+print(sum(counts.values()),counts,"zero dispatch")'
+sha256sum ntv4/risk_admission.py tests/v4/test_pf5_financial_admission.py docs/superpowers/specs/2026-12-15-v4-pf4-account-admission-contract.md docs/superpowers/specs/2026-12-16-v4-pf5-financial-admission-contract.md | sha256sum
+git diff --check
+~~~
+
 ## 2026-12-24T00:03:41+04:00 Asia/Dubai — PF5.1 accepted; PF5.2 calculator freeze
 
 PF5.1 §20.72 journal arithmetic correction: implemented-verified at

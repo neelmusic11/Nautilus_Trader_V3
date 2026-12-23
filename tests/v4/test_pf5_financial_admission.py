@@ -454,7 +454,7 @@ def test_product_binding_required_proof_context(field, change):
     ("MARGIN", "NETTING", "BTCUSDT.BINANCE"),
 ])
 def test_product_binding_rejects_incompatible_profiles(product, mode, instrument):
-    request, proof = _request(), _proof()
+    request, proof = _spot_case() if product == "SPOT" else (_request(), _proof())
     _account_mode(request, proof, mode)
     _lineage_instrument(proof, instrument)
     request["financial_evidence"].update(account_type=product, instrument_id=instrument)
@@ -472,8 +472,8 @@ def _spot_case(*, funding=False, fee=True, fill=True):
     _account_mode(request, proof, "NETTING")
     _lineage_instrument(proof, instrument)
     request["financial_evidence"].update(account_type="SPOT", instrument_id=instrument)
-    # Synthetic cash identity; do not relabel the futures strategy as Spot.
-    owner = dict(account_uid="synthetic-spot", strategy_id="SyntheticSpotActor")
+    # Exercise the PF1.2 Spot identifier, never a real account or strategy.
+    owner = dict(account_uid="synthetic-spot", strategy_id="S11")
     for identity in (
         request["durable_identity"], request["presented_identity"],
         request["financial_evidence"]["identity"], proof["identity"],
@@ -499,6 +499,40 @@ def _spot_case(*, funding=False, fee=True, fill=True):
     for metric in proof["projection"]["metrics"].values():
         metric["source_ids"] = facts.copy()
     return request, proof
+
+
+@pytest.mark.parametrize("strategy", [
+    "S1_V1C", "S3", "S4", "S5", "S6", "S8", "S11",
+    "S2", "S7", "S1", "s11", "S11-extra", "SyntheticSpotActor", "unknown",
+])
+@pytest.mark.parametrize("spot", [False, True])
+def test_launch_strategy_matches_pf12_even_when_every_copy_agrees(strategy, spot):
+    from tests.v4.test_execution_authority import _contract
+
+    request, proof = _spot_case() if spot else (_request(), _proof())
+    for record in (
+        request["durable_identity"], request["presented_identity"],
+        request["financial_evidence"]["identity"], proof["identity"],
+        proof["signal"], proof["intent"], proof["native_order"],
+        *proof["economic_events"], proof["position"], proof["journal"], proof["projection"],
+    ):
+        record["strategy_id"] = strategy
+    venue = "BINANCE_SPOT" if spot else "BINANCE_USDT_M"
+    mode = request["durable_identity"]["account_mode"]
+    allowed = any(
+        binding["venue"] == venue and binding["account_mode"] == mode
+        and strategy in binding["strategies"]
+        for binding in _contract()["scope"]["launch_bindings"]
+    )
+    for decision in (
+        evaluate_account_bound_admission(request),
+        evaluate_financial_admission(request, proof),
+    ):
+        assert decision.entry_admitted is allowed
+        assert decision.reason.value == (
+            "ADMITTED_TO_NATIVE_RISK" if allowed else "PF5_EVIDENCE_MISMATCH"
+        )
+        assert not decision.venue_dispatch
 
 
 def test_product_binding_spot_chain_replay_without_funding():
@@ -553,6 +587,204 @@ def test_product_binding_checks_futures_type_after_authority(earlier):
         assert not decision.entry_admitted and not decision.venue_dispatch
 
 
+def _calculator_bound_case():
+    from decimal import Decimal
+    from nui.sdk.pnl_calculator import (
+        CalculatorInput, CapitalSnapshot, JournalFact, PositionMark, ValuationEvidence,
+    )
+
+    request, proof = _request(), _proof()
+    request["now_ns"] = 20_000_000
+    for key in ("durable_lease", "presented_lease"):
+        request[key]["expires_at_ns"] = 60_000_000_000
+    for item in (request["financial_evidence"], proof, proof["projection"]):
+        item["as_of_ns"] = 20_000_000
+    for key, value in {
+        "capital": "1000", "margin_used": "50", "realized_pnl": "3",
+        "unrealized_pnl": "-2", "negative_upnl": "-2", "net_pnl": "0.85",
+    }.items():
+        proof["projection"]["metrics"][key]["value"] = value
+
+    generation, strategy = "generation-1", "S1_V1C"
+    facts = tuple(
+        JournalFact("journal:" + kind + ":1", "native:" + kind + ":1", strategy,
+                    component, Decimal(value), "USDT", 10, "hash-" + kind, generation)
+        for kind, component, value in (
+            ("fill", "TRADE_REALIZED_PNL", "3"), ("fee", "COMMISSION", "-0.1"),
+            ("funding", "FUNDING", "-0.05"),
+        )
+    )
+    mark = ValuationEvidence("BTC", "USDT", Decimal(99), 18, 19, "mark", "hash", generation)
+    position = PositionMark("position:1", strategy, "BTCUSDT-PERP.BINANCE", "BTC",
+                            "LONG", Decimal(2), Decimal(100), mark.price, "USDT", mark)
+    capital = CapitalSnapshot(Decimal(1000), Decimal(1000), Decimal(50), 20, "balance",
+                              "hash", generation)
+    cut = CalculatorInput(20, "journal-watermark-1", generation, facts, (position,), capital)
+    return request, proof, dict(base_asset="BTC", account_uid="binance-s1-v1c", accounting_epoch="epoch-2026-12-15-01",
+                                journal_root_sha256="5" * 64, calculator_input=cut)
+
+
+def test_calculator_bound_exact_cut_and_no_dispatch():
+    from ntv4.risk_admission import evaluate_calculator_bound_admission
+
+    request, proof, context = _calculator_bound_case()
+    decision = evaluate_calculator_bound_admission(request, proof, **context)
+    assert decision.entry_admitted and not decision.venue_dispatch
+    assert decision == evaluate_financial_admission(request, proof)
+    request["seam_enabled"] = False
+    context["calculator_input"] = None
+    denied = evaluate_calculator_bound_admission(request, proof, **context)
+    assert denied.reason.value == "ADMISSION_DISABLED" and not denied.venue_dispatch
+
+
+@pytest.mark.parametrize("field", [
+    "capital", "margin_used", "realized_pnl", "net_pnl", "coherent_loss",
+    "account_uid", "accounting_epoch", "journal_root_sha256", "one_ns",
+    "missing", "generation", "watermark", "position", "instrument", "extra_leg",
+    "strategy", "missing_fact", "extra_fact", "duplicate", "root", "component",
+    "stale_mark", "unknown_margin", "wrong_id", "omitted_source", "scale",
+    "unrealized_pnl", "negative_upnl",
+])
+def test_calculator_bound_substitution(field):
+    from dataclasses import replace
+    from ntv4.risk_admission import evaluate_calculator_bound_admission
+
+    request, proof, context = _calculator_bound_case()
+    metrics = proof["projection"]["metrics"]
+    cut = context["calculator_input"]
+    first, *rest = cut.journal_facts
+    position, = cut.positions
+    if field in ("unrealized_pnl", "negative_upnl"):
+        metrics[field]["value"] = "-2.0"
+    elif field in metrics:
+        metrics[field]["value"] = "999999.99"
+    elif field == "coherent_loss":
+        for key in ("unrealized_pnl", "negative_upnl"):
+            metrics[key]["value"] = "-1"
+        metrics["net_pnl"]["value"] = "1.85"
+    elif field == "scale":
+        metrics["capital"]["value"] = "1000.00"
+    elif field == "omitted_source":
+        metrics["net_pnl"]["source_ids"] = [first.identity]
+    elif field in context:
+        context[field] = "6" * 64
+    elif field == "one_ns":
+        for item in (request["financial_evidence"], proof, proof["projection"]):
+            item["as_of_ns"] += 1
+        request["now_ns"] += 1
+    elif field == "missing":
+        context["calculator_input"] = None
+    else:
+        changes = {
+            "generation": dict(
+                source_generation="new",
+                journal_facts=tuple(replace(f, generation="new") for f in cut.journal_facts),
+                positions=(replace(position, valuation=replace(position.valuation, generation="new")),),
+                capital=replace(cut.capital, generation="new"),
+            ),
+            "watermark": dict(journal_watermark="old"),
+            "position": dict(positions=(replace(position, identity="other"),)),
+            "instrument": dict(positions=(replace(position, instrument_id="other"),)),
+            "extra_leg": dict(positions=(position, replace(position, identity="extra", entry_price=position.mark_price))),
+            "strategy": dict(positions=(replace(position, strategy_id="other"),)),
+            "missing_fact": dict(journal_facts=tuple(rest)),
+            "extra_fact": dict(journal_facts=(*rest, first, replace(first, identity="other"))),
+            "duplicate": dict(journal_facts=(first, first, *rest)),
+            "root": dict(journal_facts=(replace(first, economic_root="other"), *rest)),
+            "component": dict(journal_facts=(replace(first, component="CORRECTION"), *rest)),
+            "wrong_id": dict(journal_facts=(replace(first, identity="other"), *rest)),
+            "stale_mark": dict(valuation_max_age_ms=1),
+            "unknown_margin": dict(capital=replace(cut.capital, margin_used=None)),
+        }[field]
+        context["calculator_input"] = replace(cut, **changes)
+    assert evaluate_financial_admission(request, proof).entry_admitted
+    decision = evaluate_calculator_bound_admission(request, proof, **context)
+    assert decision.status is AdmissionStatus.DENY
+    unbound = {"missing", "strategy", "stale_mark", "unknown_margin"}
+    expected = "PF5_CALCULATOR_UNBOUND" if field in unbound else "PF5_PROJECTION_NOT_TIED"
+    assert decision.reason.value == expected
+    assert not decision.entry_admitted and not decision.venue_dispatch
+
+
+@pytest.mark.parametrize("source,delta,admitted", [
+    ("capital", -1, True), ("capital", 0, False), ("capital", 1, False),
+    ("mark", -1, True), ("mark", 0, True), ("mark", 1, False),
+])
+def test_calculator_bound_age_at_decision(source, delta, admitted):
+    from dataclasses import replace
+    from ntv4.risk_admission import evaluate_calculator_bound_admission
+
+    request, proof, context = _calculator_bound_case()
+    cut = context["calculator_input"]
+    if source == "capital":
+        cut = replace(cut, capital=replace(cut.capital, as_of_ms=0))
+        request["now_ns"] = 30_000_000_000 + delta
+    else:
+        cut = replace(cut, valuation_max_age_ms=10)
+        request["now_ns"] = 28_000_000 + delta
+    context["calculator_input"] = cut
+    assert evaluate_financial_admission(request, proof).entry_admitted
+    result = evaluate_calculator_bound_admission(request, proof, **context)
+    assert result.entry_admitted is admitted and not result.venue_dispatch
+    if not admitted:
+        assert result.reason.value == "PF5_EVIDENCE_STALE"
+
+
+@pytest.mark.parametrize("disabled", [True, False])
+def test_calculator_bound_preserves_earlier_denial(disabled):
+    from ntv4.risk_admission import evaluate_calculator_bound_admission
+
+    request, proof, context = _calculator_bound_case()
+    if disabled:
+        request["seam_enabled"] = False
+    else:
+        request["now_ns"] = request["durable_lease"]["expires_at_ns"]
+    proof["projection"]["metrics"]["capital"]["value"] = 1000.0
+    result = evaluate_calculator_bound_admission(request, proof, **context)
+    assert result.reason.value == ("ADMISSION_DISABLED" if disabled else "STALE_LEASE")
+    assert not result.entry_admitted and not result.venue_dispatch
+
+
+@pytest.mark.parametrize("substitution", ["base", "quote"])
+def test_calculator_bound_mark_asset_substitution(substitution):
+    from dataclasses import replace
+    from decimal import Decimal
+    from ntv4.risk_admission import evaluate_calculator_bound_admission
+
+    request, proof, context = _calculator_bound_case()
+    cut = context["calculator_input"]
+    leg, = cut.positions
+    if substitution == "base":
+        leg = replace(leg, base_asset="ETH", valuation=replace(leg.valuation, asset="ETH"))
+    else:
+        leg = replace(leg, quote_currency="USD", valuation=replace(leg.valuation, quote_currency="USD"),
+                      conversion=replace(leg.valuation, asset="USD", price=Decimal(1),
+                                         source_identity="fx", payload_hash="hash-fx"))
+    context["calculator_input"] = replace(cut, positions=(leg,))
+    result = evaluate_calculator_bound_admission(request, proof, **context)
+    assert result.reason.value == "PF5_PROJECTION_NOT_TIED"
+    assert not result.entry_admitted and not result.venue_dispatch
+
+
+def test_calculator_bound_component_swap_preserves_all_values():
+    from dataclasses import replace
+    from ntv4.risk_admission import evaluate_calculator_bound_admission
+    from nui.sdk.pnl_calculator import calculate_admission_values
+
+    request, proof, context = _calculator_bound_case()
+    cut = context["calculator_input"]
+    fill, fee, funding = cut.journal_facts
+    swapped = replace(cut, journal_facts=(
+        fill, replace(fee, component=funding.component), replace(funding, component=fee.component),
+    ))
+    original = calculate_admission_values(cut, strategy_id=fill.strategy_id)
+    assert calculate_admission_values(swapped, strategy_id=fill.strategy_id).values == original.values
+    context["calculator_input"] = swapped
+    result = evaluate_calculator_bound_admission(request, proof, **context)
+    assert result.reason.value == "PF5_PROJECTION_NOT_TIED"
+    assert not result.entry_admitted and not result.venue_dispatch
+
+
 @pytest.mark.parametrize("field,value", [
     ("livenode_id", "node\x00x"), ("livenode_id", "node\nx"),
     ("credential_version", "v\u200bx"), ("deployment_id", "x\ud800y"),
@@ -562,11 +794,14 @@ def test_product_binding_checks_futures_type_after_authority(earlier):
     ("signature_ref_sha256", "0" * 64), ("journal_root_sha256", "0" * 64),
 ])
 def test_admission_reference_rejects_matching_invalid_copies(field, value):
-    request, proof = _request(), _proof()
+    from ntv4.risk_admission import evaluate_calculator_bound_admission
+
+    request, proof, cut = _calculator_bound_case()
     evidence = request["financial_evidence"]
     if field == "signature_ref_sha256":
         evidence[field] = proof["signature"]["ref_sha256"] = value
     elif field == "journal_root_sha256":
+        cut[field] = value
         evidence[field] = proof["journal"]["root_sha256"] = proof["projection"][field] = value
     else:
         for identity in (
@@ -576,6 +811,7 @@ def test_admission_reference_rejects_matching_invalid_copies(field, value):
             identity[field] = value
     for decision in (
         evaluate_account_bound_admission(request), evaluate_financial_admission(request, proof),
+        evaluate_calculator_bound_admission(request, proof, **cut),
     ):
         assert decision.reason.value == "INVALID_REQUEST"
         assert decision.status is AdmissionStatus.DENY
@@ -593,19 +829,20 @@ def test_admission_reference_requires_printable_lineage(step):
 
 
 def test_admission_reference_preserves_printable_text_and_leading_zeroes():
-    request, proof = _request(), _proof()
+    from ntv4.risk_admission import evaluate_calculator_bound_admission
+
+    request, proof, cut = _calculator_bound_case()
     for identity in (
         request["durable_identity"], request["presented_identity"],
         request["financial_evidence"]["identity"], proof["identity"],
     ):
-        identity.update(
-            livenode_id="node-β", source_commit="0" * 39 + "1", config_sha256="0" * 63 + "1",
-        )
+        identity.update(livenode_id="node-β", source_commit="0" * 39 + "1", config_sha256="0" * 63 + "2")
     decision = evaluate_financial_admission(request, proof)
+    assert decision == evaluate_calculator_bound_admission(request, proof, **cut)
     assert decision.status is AdmissionStatus.ALLOW and not decision.venue_dispatch
     assert decision.binding.identity["livenode_id"] == "node-β"
     assert decision.binding.identity["source_commit"] == "0" * 39 + "1"
-    assert decision.binding.identity["config_sha256"] == "0" * 63 + "1"
+    assert decision.binding.identity["config_sha256"] == "0" * 63 + "2"
 
 
 @pytest.mark.parametrize("spot", [False, True])
@@ -628,3 +865,22 @@ def test_admission_reference_requires_mapping_before_authority():
         assert decision.status is AdmissionStatus.DENY
         assert decision.reason.value == reason
         assert not decision.entry_admitted and not decision.venue_dispatch
+
+
+@pytest.mark.parametrize("step", ["signal", "intent", "native_order"])
+def test_admission_reference_denies_position_reuse_before_calculation(step, monkeypatch):
+    from ntv4.risk_admission import evaluate_calculator_bound_admission
+    from nui.sdk import pnl_calculator
+
+    request, proof, context = _calculator_bound_case()
+    assert evaluate_calculator_bound_admission(request, proof, **context).entry_admitted
+    proof["position"]["event_identity"] = proof[step]["event_identity"]
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("duplicate position event reached calculator")
+
+    monkeypatch.setattr(pnl_calculator, "calculate_admission_values", unexpected)
+    decision = evaluate_calculator_bound_admission(request, proof, **context)
+    assert decision.status is AdmissionStatus.DENY
+    assert decision.reason.value == "PF5_EVENT_CHAIN_INVALID"
+    assert not decision.entry_admitted and not decision.venue_dispatch

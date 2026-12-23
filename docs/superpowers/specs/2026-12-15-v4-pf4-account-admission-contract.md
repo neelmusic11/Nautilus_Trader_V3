@@ -163,3 +163,14 @@ do not trim or normalize. Reserve all-zero Git and digest strings for
 missing references and reject them even when all copies agree. Leading
 zeroes in nonzero references are significant. This is a format guard,
 not verification of the underlying identity, signature or source.
+
+### Launch strategy and product (§20.82)
+
+After the identity, lease and native-risk gates, the synthetic launch
+check also enforces PF1.2’s exact strategy bindings. Only `S1_V1C`,
+`S3`, `S4`, `S5`, `S6` and `S8` use USDT_FUTURES/HEDGING. Only
+`S11` uses SPOT/NETTING. A conflicting pair or unlisted identifier,
+including S2 and S7, returns `PF5_EVIDENCE_MISMATCH` even if all
+identity copies agree. Do not normalize names or exempt test actors.
+The generic host is unchanged. This necessary check cannot attest a
+strategy, an instrument, the fleet manifest or an exclusive account.

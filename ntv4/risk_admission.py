@@ -889,9 +889,13 @@ def _launch_product_matches(mode: str, evidence: Mapping[str, Any]) -> bool:
     # comes from independent financial evidence, not from the signal.
     product = evidence["account_type"]
     instrument = evidence["instrument_id"]
+    # PF1.2 launch bindings, not a strategy registry or account attestation.
+    strategy = evidence["identity"]["strategy_id"]
     if product == "USDT_FUTURES" and mode == "HEDGING":
+        if strategy not in {"S1_V1C", "S3", "S4", "S5", "S6", "S8"}:
+            return False
         return re.fullmatch(r"[A-Z0-9]+USDT-PERP\.BINANCE", instrument) is not None
-    if product == "SPOT" and mode == "NETTING":
+    if product == "SPOT" and mode == "NETTING" and strategy == "S11":
         return re.fullmatch(r"[A-Z0-9]+\.BINANCE", instrument) is not None
     return False
 
@@ -1016,3 +1020,110 @@ def evaluate_financial_admission(
         return _deny(error.reason, base.binding)
 
     return base
+
+
+def _snapshot_proof(value: Any, depth: int = 0) -> Any:
+    """Copy only the bounded JSON vocabulary used by a PF5 proof."""
+    if depth > 5:
+        raise ValueError("excess proof nesting")
+    if type(value) is dict and all(type(key) is str for key in value):
+        return {key: _snapshot_proof(item, depth + 1) for key, item in value.items()}
+    if type(value) is list:
+        return [_snapshot_proof(item, depth + 1) for item in value]
+    if type(value) in (str, int, bool) or value is None:
+        return value
+    raise TypeError("expected plain proof data")
+
+
+def evaluate_calculator_bound_admission(
+    request: AdmissionRequest | Mapping[str, Any],
+    proof: Mapping[str, Any],
+    *,
+    account_uid: str,
+    accounting_epoch: str,
+    journal_root_sha256: str,
+    base_asset: str,
+    calculator_input: object,
+) -> AdmissionDecision:
+    """Cross-check a synthetic single-position proof against an independent cut.
+
+    The caller supplies verified facts and their enclosing account, epoch
+    and root. This does not authenticate those inputs or enable execution.
+    """
+    if isinstance(request, Mapping):
+        try:
+            request = AdmissionRequest.from_dict(request)
+        except (TypeError, ValueError):
+            return AdmissionDecision.deny_invalid_request()
+    decision = evaluate_account_bound_admission(request)
+    if decision.status is not AdmissionStatus.ALLOW:
+        return decision
+
+    # Compare the same snapshot that passed the structural checks.
+    try:
+        snapshot = _snapshot_proof(proof)
+        _validate_pf5_financial_proof(request, snapshot)
+    except _PF5ValidationError as error:
+        return _deny(error.reason, decision.binding)
+    except (TypeError, ValueError, RuntimeError):
+        return _deny(AdmissionReason.INVALID_REQUEST, decision.binding)
+
+    from nui.sdk.pnl_calculator import calculate_admission_values
+
+    identity = snapshot["identity"]
+    claimed = snapshot["projection"]
+    mismatch = _deny(AdmissionReason.PF5_PROJECTION_NOT_TIED, decision.binding)
+    if (
+        type(account_uid) is not str or account_uid != identity["account_uid"]
+        or type(accounting_epoch) is not str or accounting_epoch != identity["accounting_epoch"]
+        or type(journal_root_sha256) is not str or journal_root_sha256 != claimed["journal_root_sha256"]
+    ):
+        return mismatch
+
+    try:
+        view = calculate_admission_values(calculator_input, strategy_id=identity["strategy_id"])
+    except (ArithmeticError, AttributeError, TypeError, ValueError):
+        return _deny(AdmissionReason.PF5_CALCULATOR_UNBOUND, decision.binding)
+    report = view.projection
+    if (
+        report.calculator_id != claimed["calculator_id"]
+        or report.calculator_version != claimed["calculator_version"]
+        or report.source_generation != claimed["source_generation"]
+        or report.journal_watermark != claimed["journal_watermark"]
+        or report.as_of_ms * 1_000_000 != claimed["as_of_ns"]
+    ):
+        return mismatch
+    positions = calculator_input.positions
+    if (
+        len(positions) != 1
+        or positions[0].identity != snapshot["position"]["position_id"]
+        or positions[0].instrument_id != claimed["instrument_id"]
+        or type(base_asset) is not str or positions[0].base_asset != base_asset
+        or positions[0].quote_currency != "USDT" or positions[0].conversion is not None
+    ):
+        return mismatch
+
+    now = request.now_ns
+    if now - calculator_input.capital.as_of_ms * 1_000_000 >= PF5_EVIDENCE_MAX_AGE_NS:
+        return _deny(AdmissionReason.PF5_EVIDENCE_STALE, decision.binding)
+    mark = positions[0].valuation
+    if now > (mark.valuation_time_ms + calculator_input.valuation_max_age_ms) * 1_000_000:
+        return _deny(AdmissionReason.PF5_EVIDENCE_STALE, decision.binding)
+
+    # Bounded example: one realized component per fill, plus independent
+    # commission and funding components. No synthetic balancing entries.
+    components = {"FILL": "TRADE_REALIZED_PNL", "FEE": "COMMISSION", "FUNDING": "FUNDING"}
+    expected = {
+        event["journal_id"]: (event["native_event_id"], components[event["kind"]])
+        for event in snapshot["economic_events"]
+    }
+    facts = calculator_input.journal_facts
+    actual = {fact.identity: (fact.economic_root, fact.component) for fact in facts}
+    if len(actual) != len(facts) or actual != expected:
+        return mismatch
+
+    for key in PF5_REQUIRED_METRICS:
+        metric = claimed["metrics"][key]
+        if metric["value"] != view.values[key] or set(metric["source_ids"]) != expected.keys():
+            return mismatch
+    return decision
