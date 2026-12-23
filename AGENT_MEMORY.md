@@ -6,8 +6,8 @@ The user approved NT-V4 development through the end of cutover with input
 reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
-integrity subset is accepted, not the full release task. Next: PF10.2
-transport checks (§§20.38 and 20.45), then PF10.1 reviewer binding.
+integrity subset is accepted, not the full release task. Next: PF10.1
+review and CI evidence (§§20.42–20.42.1), then PF2.1 configuration isolation.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -43,6 +43,30 @@ PF10.2 offline distribution requires independently pinned part inventory
 and complete ordered component hashes. Transport identity does not prove
 OCI content or qualify offline installation. Retain the online-first
 sequence; actual offline evidence is due before final cutover rehearsal.
+
+PF10.1 review evidence must bind the exact manifest, independent public-key
+fingerprint and common-namespace author, reviewer and signer identities.
+Do not accept display names, a self-asserted record or lock review as proof
+of release independence. Synthetic binding cannot confer eligibility.
+
+PF10.1 synthetic CI consistency is separate from both payload integrity
+and current CI acceptance. A run URL, ID and commit alone do not establish
+a successful conclusion. The two-run receipt requires external provenance
+and current attempts; never treat a normalized map as proof that the
+source contained no duplicate or omitted jobs.
+
+## PF10.2 synthetic transport acceptance
+
+PF10.2 §§20.38, 20.38.1 and 20.45 synthetic transport: implemented-verified at
+`2bdc39b23ea9eafcd0a8d55c0060cde639121255`. Both
+[push 51301956777](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51301956777)
+and [pull_request 51301964984](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51301964984)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers the
+synthetic online archive, independently pinned outer identity and staged
+preflight, and the offline multipart inventory only. No OCI contents,
+installer execution on a target, release or deployment were qualified.
 
 ## PF10.3 synthetic monitoring acceptance
 

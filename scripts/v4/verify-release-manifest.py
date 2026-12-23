@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from ntv4.validation.canonical import (  # noqa: E402
+    MAX_JSON_COUNT,
     canonical_json_bytes,
     load_json_strict,
     require_canonical_utc_timestamp,
@@ -550,6 +551,161 @@ def verify_integrity(raw: bytes, expected_sha256: str, payload: Path) -> dict:
         del body
     return {
         "integrity_checked": True,
+        "manifest_sha256": expected_sha256,
+        "signature_verified": False,
+        "release_eligible": False,
+    }
+
+
+# Ordinary development CI only. No inference from a successful job name:
+# a conditional route can omit the steps required for this profile.
+_CI_STEPS = {
+    "Classify baseline v2 CI route": [
+        "Classify baseline v2 CI route"
+    ],
+    "m2b-fixture-contract": [
+        "Run the complete fixture contract without network"
+    ],
+    "Lint scripts + compose": [
+        "bash -n every shell script",
+        "docker compose config validation"
+    ],
+    "Accounting release contract": [
+        "Run the accounting release lane",
+        "Run isolated accounting fixture regressions",
+        "Run the Phase 2 accounting release lane",
+        "Retain revision-labelled accounting evidence",
+        "Verify V4 read-only dashboard on isolated loopback",
+        "Retain V4 dashboard synthetic evidence"
+    ],
+    "Migration test suite": [
+        "Run static-only migration tests",
+        "Checkout fleet-locked strategy-main V4 provenance",
+        "Checkout pinned pristine Nautilus V4 provenance",
+        "Run V4 governance and fleet source-lock contracts",
+        "Post Checkout pinned pristine Nautilus V4 provenance",
+        "Post Checkout fleet-locked strategy-main V4 provenance"
+    ]
+}
+
+
+def check_ci_binding(
+    raw: bytes,
+    payload: Path,
+    *,
+    expected_sha256: str,
+    receipt: bytes,
+    receipt_sha256: str,
+    push: tuple[int, int],
+    pull_request: tuple[int, int],
+) -> dict:
+    """Compare a pinned, losslessly normalized result for the selected steps.
+
+    The external collector must reject ambiguous names before normalization
+    and independently verify the complete job set, current IDs and attempts.
+    This is not an authenticated check of GitHub or a release workflow.
+    """
+    for pin in (push, pull_request):
+        if (
+            type(pin) is not tuple
+            or len(pin) != 2
+            or any(type(n) is not int or not 0 < n <= MAX_JSON_COUNT for n in pin)
+        ):
+            raise ValueError("invalid CI run identity")
+    if push[0] == pull_request[0]:
+        raise ValueError("repeated CI run")
+    if (
+        type(raw) is not bytes
+        or type(receipt) is not bytes
+        or hashlib.sha256(receipt).hexdigest() != require_sha256(receipt_sha256)
+    ):
+        raise ValueError("unexpected CI evidence")
+
+    verify_integrity(raw, expected_sha256, payload)
+    data = load_json_strict(raw)
+    if data["ci"]["run_id"] not in (push[0], pull_request[0]):
+        raise ValueError("unbound CI run")
+    ok = {"status": "completed", "conclusion": "success"}
+    jobs = {
+        name: {**ok, "steps": {key: ok for key in steps}}
+        for name, steps in _CI_STEPS.items()
+    }
+    runs = [
+        {
+            **ok,
+            "event": event,
+            "headSha": data["source"]["commit"],
+            "databaseId": number,
+            "attempt": attempt,
+            "url": f"{data['source']['remote']}/actions/runs/{number}",
+            "workflow": ".github/workflows/ci.yml",
+            "workflowName": "CI — lint + migration test suite",
+            "jobs": jobs,
+        }
+        for event, (number, attempt) in (("push", push), ("pull_request", pull_request))
+    ]
+    expected = {
+        "schema": "nt-v4-synthetic-ci/1",
+        "manifest_sha256": expected_sha256,
+        "runs": runs,
+    }
+    if receipt != canonical_json_bytes(expected):
+        raise ValueError("CI evidence mismatch")
+    return {
+        "ci_binding_checked": True,
+        "manifest_sha256": expected_sha256,
+        "signature_verified": False,
+        "release_eligible": False,
+    }
+
+
+def check_review_binding(
+    raw: bytes,
+    payload: Path,
+    *,
+    expected_sha256: str,
+    review: bytes,
+    review_sha256: str,
+    author_id: int,
+    reviewer_id: int,
+    signer_id: int,
+    trusted_key_sha256: str,
+) -> dict:
+    """Check synthetic consistency, not authentication or release permission.
+
+    The caller must supply independent pins and resolve the three principals
+    in one namespace. Neither the payload nor the review supplies these facts.
+    """
+    principals = (author_id, reviewer_id, signer_id)
+    if (
+        any(type(value) is not int or not 0 < value <= MAX_JSON_COUNT for value in principals)
+        or reviewer_id in (author_id, signer_id)
+    ):
+        raise ValueError("invalid or conflicting review principals")
+    if require_sha256(trusted_key_sha256) == "0" * 64:
+        raise ValueError("missing review key fingerprint")
+    expected = canonical_json_bytes(
+        {
+            "schema": "nt-v4-synthetic-review/1",
+            "decision": "approved",
+            "manifest_sha256": require_sha256(expected_sha256),
+            "reviewer": "msaineelesh",
+            "custodian": "neelesh",
+            "author_id": author_id,
+            "reviewer_id": reviewer_id,
+            "signer_id": signer_id,
+            "trusted_key_sha256": trusted_key_sha256,
+        }
+    )
+    if (
+        type(review) is not bytes
+        or review != expected
+        or hashlib.sha256(review).hexdigest() != require_sha256(review_sha256)
+    ):
+        raise ValueError("review record mismatch")
+    verify_integrity(raw, expected_sha256, payload)
+    return {
+        "review_binding_checked": True,
         "manifest_sha256": expected_sha256,
         "signature_verified": False,
         "release_eligible": False,

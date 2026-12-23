@@ -875,3 +875,39 @@ Rules:
 - a fresh host proposes a 50,000,000,000-byte free-space install gate, warning at 30,000,000,000 and nonessential-write stop at 20,000,000,000, subject to measured database/catalog retention qualification.
 
 The observed source sizes and current wheel assets fit GitHub's documented repository/Release-asset model, but account-wide Actions/Packages headroom is unknown and must be checked before each candidate build. The current Free plan is therefore adequate for source plus durable Release assets under this design, not proof of unlimited CI/package capacity. More importantly, the observed private repositories cannot enforce the required branch/tag protection, and private native artifact attestation is unavailable at this tier. For the current personal repositories, GitHub Pro is the minimum recommended protection tier; Team applies if moved to an organization, while native private artifact attestations currently require Enterprise Cloud. Capacity and governance are separate: production release remains blocked until protection and a verified manifest signer exist.
+
+#### PF10.1 independent review evidence
+
+The synthetic `check_review_binding` function compares an exact canonical
+review to a separately supplied review digest, candidate digest, public-key
+fingerprint and three positive principal IDs from one identity namespace.
+The expected reviewer is `msaineelesh` and the offline custodian is
+`neelesh`. An external identity authority must resolve aliases before this
+comparison. Never infer the IDs from display names, the candidate, the
+review itself or an existing fleet-lock reviewer assignment.
+
+A conflict between the reviewer and the release author or signer requires
+a newly designated independent reviewer. If the record, identity mapping
+or trust pins are missing or uncertain, stop. The check does not verify
+that the named people took any action, establish the currency of an
+approval, or authenticate the key. It cannot authorize signing, publishing
+or installation. Signature verification and current governance evidence
+remain separate requirements.
+
+#### PF10.1 ordinary CI evidence
+
+Use `check_ci_binding` only on a normalized synthetic snapshot, never as
+a GitHub client or release approval. The independent collector supplies
+the exact manifest and receipt digests and current (run ID, attempt) for
+each event. Inspect both run URLs, head SHAs and job/step results at
+source. Reject incomplete pagination, ambiguity, stale attempts, duplicate
+jobs or steps, a change in workflow or scope, and unexpected or missing
+jobs **before** creating name-keyed maps. A digest is not authentication.
+
+The synthetic profile has exactly one push then one pull-request run.
+The manifest cites one of them. Both must match the source commit,
+repository and ordinary CI workflow, with terminal success on all five
+jobs and the selected 16 steps in their own jobs. This does not check
+all steps, workflow bytes, current protection or later release jobs.
+Never use it in place of exact-SHA verification, independent review,
+host qualification or publication controls.

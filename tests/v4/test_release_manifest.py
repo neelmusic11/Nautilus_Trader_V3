@@ -487,6 +487,298 @@ def test_wheel_expansion_limits(check, tmp_path, monkeypatch, case, limit):
         check(raw, digest(raw), tmp_path)
 
 
+@pytest.fixture
+def ci_case(tmp_path):
+    raw = canonical_json_bytes(sample(tmp_path))
+    profile = {
+        "Classify baseline v2 CI route": [
+            "Classify baseline v2 CI route"
+        ],
+        "m2b-fixture-contract": [
+            "Run the complete fixture contract without network"
+        ],
+        "Lint scripts + compose": [
+            "bash -n every shell script",
+            "docker compose config validation"
+        ],
+        "Accounting release contract": [
+            "Run the accounting release lane",
+            "Run isolated accounting fixture regressions",
+            "Run the Phase 2 accounting release lane",
+            "Retain revision-labelled accounting evidence",
+            "Verify V4 read-only dashboard on isolated loopback",
+            "Retain V4 dashboard synthetic evidence"
+        ],
+        "Migration test suite": [
+            "Run static-only migration tests",
+            "Checkout fleet-locked strategy-main V4 provenance",
+            "Checkout pinned pristine Nautilus V4 provenance",
+            "Run V4 governance and fleet source-lock contracts",
+            "Post Checkout pinned pristine Nautilus V4 provenance",
+            "Post Checkout fleet-locked strategy-main V4 provenance"
+        ]
+    }
+    ok = {"status": "completed", "conclusion": "success"}
+    remote = "https://github.com/neelmusic11/Nautilus_Trader_V3"
+    receipt = {
+        "schema": "nt-v4-synthetic-ci/1",
+        "manifest_sha256": digest(raw),
+        "runs": [
+            {
+                **ok,
+                "event": event,
+                "headSha": "a" * 40,
+                "databaseId": number,
+                "attempt": attempt,
+                "url": f"{remote}/actions/runs/{number}",
+                "workflow": ".github/workflows/ci.yml",
+                "workflowName": "CI — lint + migration test suite",
+                "jobs": {
+                    name: {**ok, "steps": {step: ok.copy() for step in steps}}
+                    for name, steps in profile.items()
+                },
+            }
+            for event, number, attempt in (("push", 1234, 2), ("pull_request", 5678, 1))
+        ],
+    }
+    verify = runpy.run_path(str(SCRIPT))["check_ci_binding"]
+
+    def check(body=None, **overrides):
+        evidence = canonical_json_bytes(receipt) if body is None else body
+        args = {
+            "expected_sha256": digest(raw),
+            "receipt": evidence,
+            "receipt_sha256": digest(evidence),
+            "push": (1234, 2),
+            "pull_request": (5678, 1),
+            **overrides,
+        }
+        return verify(raw, tmp_path, **args)
+
+    return check, receipt
+
+
+def test_ci_binding_is_not_qualification(ci_case, tmp_path):
+    check, receipt = ci_case
+    assert check() == {
+        "ci_binding_checked": True,
+        "manifest_sha256": receipt["manifest_sha256"],
+        "signature_verified": False,
+        "release_eligible": False,
+    }
+    (tmp_path / "installer").write_bytes(b"changed after CI")
+    with pytest.raises(ValueError):
+        check()
+
+
+@pytest.mark.parametrize("index", [0, 1])
+@pytest.mark.parametrize("field,value", [
+    ("headSha", "b" * 40), ("status", "in_progress"), ("conclusion", "cancelled"),
+    ("url", "https://example.invalid/runs/1234"), ("workflow", "other.yml"),
+    ("workflowName", "other"), ("event", "schedule"), ("attempt", 4),
+    ("databaseId", 2345), ("unexpected", True),
+])
+def test_ci_binding_rejects_rehashed_run_drift(ci_case, index, field, value):
+    check, receipt = ci_case
+    receipt["runs"][index][field] = value
+    with pytest.raises(ValueError, match="CI"):
+        check()
+
+
+@pytest.mark.parametrize("index", [0, 1])
+@pytest.mark.parametrize("case", [
+    "missing", "duplicate", "extra", "skipped", "pending", "no_steps", "wrong_job",
+    "failed_step", "pending_step", "skipped_step", "no_job", "manifest",
+])
+def test_ci_binding_requires_complete_success(ci_case, index, case):
+    check, receipt = ci_case
+    runs = receipt["runs"]
+    jobs = runs[index]["jobs"]
+    job = jobs["Accounting release contract"]
+    key = "Verify V4 read-only dashboard on isolated loopback"
+    step = job["steps"][key]
+    if case == "missing":
+        runs.pop(index)
+    elif case == "duplicate":
+        runs.append(runs[index])
+    elif case == "extra":
+        jobs["other"] = job
+    elif case == "skipped":
+        job["conclusion"] = "skipped"
+    elif case == "pending":
+        job["status"] = "queued"
+    elif case == "no_steps":
+        job["steps"] = {}
+    elif case == "wrong_job":
+        jobs["Migration test suite"]["steps"][key] = job["steps"].pop(key)
+    elif case == "pending_step":
+        step["status"] = "in_progress"
+    elif case in ("failed_step", "skipped_step"):
+        step["conclusion"] = "failure" if case == "failed_step" else "skipped"
+    elif case == "no_job":
+        del jobs["m2b-fixture-contract"]
+    else:
+        receipt["manifest_sha256"] = "b" * 64
+    with pytest.raises(ValueError, match="CI"):
+        check()
+
+
+@pytest.mark.parametrize("pin", [(True, 1), (0, 1), (1234, False), (1234, 0), (2**53, 1), [1234, 2], None])
+def test_ci_binding_requires_valid_independent_id_and_attempt(ci_case, pin):
+    check, _ = ci_case
+    with pytest.raises(ValueError, match="invalid CI run identity"):
+        check(push=pin)
+
+
+@pytest.mark.parametrize("index", [0, 1])
+@pytest.mark.parametrize("name", [
+    "Retain revision-labelled accounting evidence",
+    "Retain V4 dashboard synthetic evidence",
+])
+@pytest.mark.parametrize("missing", [True, False])
+def test_ci_binding_needs_each_retention_step(ci_case, index, name, missing):
+    check, receipt = ci_case
+    steps = receipt["runs"][index]["jobs"]["Accounting release contract"]["steps"]
+    if missing:
+        del steps[name]
+    else:
+        steps[name]["conclusion"] = "skipped"
+    with pytest.raises(ValueError, match="CI evidence mismatch"):
+        check()
+
+
+def test_ci_binding_rejects_replay_even_with_matching_pins(ci_case):
+    check, receipt = ci_case
+    original = canonical_json_bytes(receipt)
+    with pytest.raises(ValueError):
+        check(receipt_sha256="f" * 64)
+    with pytest.raises(ValueError):
+        check(original + b"\n")
+    first, second = receipt["runs"]
+    second.update(databaseId=1234, url=first["url"])
+    with pytest.raises(ValueError, match="repeated CI run"):
+        check(pull_request=(1234, 1))
+    second.update(databaseId=9999, url=first["url"].replace("1234", "9999"))
+    first.update(databaseId=5678, url=first["url"].replace("1234", "5678"))
+    with pytest.raises(ValueError, match="unbound CI run"):
+        check(push=(5678, 2), pull_request=(9999, 1))
+    second.update(databaseId=1234, url=first["url"].replace("5678", "1234"))
+    assert check(push=(5678, 2), pull_request=(1234, 1))["ci_binding_checked"] is True
+
+
+@pytest.fixture
+def review_case(tmp_path):
+    raw = canonical_json_bytes(sample(tmp_path))
+    pins = {
+        "author_id": 101,
+        "reviewer_id": 102,
+        "signer_id": 103,
+        "trusted_key_sha256": digest(b"synthetic fingerprint input"),
+    }
+    receipt = {
+        "schema": "nt-v4-synthetic-review/1",
+        "decision": "approved",
+        "manifest_sha256": digest(raw),
+        "reviewer": "msaineelesh",
+        "custodian": "neelesh",
+        **pins,
+    }
+    verify = runpy.run_path(str(SCRIPT))["check_review_binding"]
+
+    def check(record=None, **overrides):
+        evidence = canonical_json_bytes(receipt) if record is None else record
+        args = {
+            **pins,
+            "expected_sha256": digest(raw),
+            "review": evidence,
+            "review_sha256": digest(evidence),
+            **overrides,
+        }
+        return verify(raw, tmp_path, **args)
+
+    return check, receipt
+
+
+def test_review_binding_is_not_authentication(review_case, tmp_path):
+    check, receipt = review_case
+    assert check() == {
+        "review_binding_checked": True,
+        "manifest_sha256": receipt["manifest_sha256"],
+        "signature_verified": False,
+        "release_eligible": False,
+    }
+    # Only the reviewer is required to be independent of both other roles.
+    receipt["author_id"] = receipt["signer_id"]
+    assert check(author_id=receipt["signer_id"])["release_eligible"] is False
+    (tmp_path / "installer").write_bytes(b"changed after review")
+    with pytest.raises(ValueError):
+        check(author_id=receipt["signer_id"])
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("schema", "nt-v4-synthetic-review/2"),
+        ("decision", "withdrawn"),
+        ("reviewer", "neelesh"),
+        ("custodian", "msaineelesh"),
+        ("reviewer", "MSAINEELESH"),
+        ("manifest_sha256", "a" * 64),
+        ("trusted_key_sha256", "b" * 64),
+        ("author_id", 104),
+        ("reviewer_id", 104),
+        ("signer_id", 104),
+        ("release_eligible", True),
+        ("signature_verified", True),
+    ],
+)
+def test_review_binding_rejects_substitution(review_case, field, value):
+    check, receipt = review_case
+    receipt[field] = value
+    with pytest.raises(ValueError, match="review"):
+        check()
+
+
+@pytest.mark.parametrize("role", ["author_id", "reviewer_id", "signer_id"])
+@pytest.mark.parametrize("value", [True, False, 0, -1, "102", None, 2**53])
+def test_review_binding_requires_exact_principals(review_case, role, value):
+    check, receipt = review_case
+    receipt[role] = value if value != 2**53 else 1
+    with pytest.raises(ValueError, match="principal"):
+        check(**{role: value})
+
+
+@pytest.mark.parametrize("role", ["author_id", "signer_id"])
+def test_review_binding_denies_aliases(review_case, role):
+    check, receipt = review_case
+    receipt[role] = receipt["reviewer_id"]
+    with pytest.raises(ValueError, match="principal"):
+        check(**{role: receipt["reviewer_id"]})
+
+
+@pytest.mark.parametrize("field", ["reviewer", "custodian", "signer_id", "decision"])
+def test_review_binding_denies_missing_fields(review_case, field):
+    check, receipt = review_case
+    del receipt[field]
+    with pytest.raises(ValueError, match="review"):
+        check()
+
+
+def test_review_binding_requires_separate_pins_and_exact_bytes(review_case):
+    check, receipt = review_case
+    raw = canonical_json_bytes(receipt)
+    for invalid in (b"", b'{"decision":"approved",' + raw[1:], raw + b"\n", raw[:-1]):
+        with pytest.raises(ValueError, match="review"):
+            check(invalid)
+    for field in ("expected_sha256", "review_sha256", "trusted_key_sha256"):
+        for bad in ("", "0" * 64, "f" * 64, "A" * 64):
+            with pytest.raises(ValueError):
+                check(**{field: bad})
+    receipt["trusted_key_sha256"] = "0" * 64
+    with pytest.raises(ValueError):
+        check(trusted_key_sha256=receipt["trusted_key_sha256"])
+
+
 def test_core_integrity_does_not_authorize_release(check, tmp_path):
     data = sample(tmp_path)
     raw = canonical_json_bytes(data)
