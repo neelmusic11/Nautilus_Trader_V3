@@ -17,7 +17,9 @@ force-exit evidence, exact immutable targets and RBAC denial. Focused GREEN is
 `68 passed`; the final candidate-byte full `tests/v4` regression is `1678
 passed in 274.44s (0:04:34)`. No credentials,
 database/DDL, process, Docker, venue, deployment, release, production or
-cutover effect occurred. Exact-SHA CI acceptance remains pending.
+cutover effect occurred. Coordinator documentation/lock receipt
+`bb5b444d3252192cd5f6f564c8f2574b1ca8df47` is created; exact-SHA CI
+acceptance remains pending.
 
 ## [Unreleased] — NT V4 PF7.2/PF7.3 security and observability contract (2026-12-22)
 

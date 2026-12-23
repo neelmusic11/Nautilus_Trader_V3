@@ -1,5 +1,25 @@
 # SESSION_MEMORY
 
+## PF8.1 coordinator receipt — 2026-12-23T04:46:10+04:00 Asia/Dubai
+
+- Coordinator documentation/lock receipt commit
+  `bb5b444d3252192cd5f6f564c8f2574b1ca8df47`
+  (`docs(v4): record PF8 implementation candidate`) records the implementation
+  candidate `8f9b8604702ffa9b7fa8076f393eea1aa832ace6`, current status,
+  final local evidence and exact fleet hashes. The branch is clean and two
+  commits ahead of origin; no push or exact-SHA CI receipt exists yet.
+- The receipt-level focused PF8.1 gate is `68 passed`, the governance/docs/
+  source-lock/traceability gate is `165 passed in 96.90s`, and the full
+  candidate regression is `1678 passed in 274.44s (0:04:34)` from the frozen
+  implementation bytes. The only direct-verifier limitation remains the
+  preserved shared-worktree `runtime_dirt` guard; ignored artifacts were not
+  removed.
+- Exact next action is an explicit push of the current branch, followed by
+  exact-head push/PR CI inspection for the full SHA and all five required jobs.
+  Merge, tag/release, settings mutation, image publication, Docker startup,
+  DB migration/restore, credentials, exchange access, deployment, production
+  and cutover remain unperformed.
+
 ## PF8.1 implementation commit — 2026-12-23T04:42:41+04:00 Asia/Dubai
 
 - The frozen PF8.1 bounded static/non-live batch was committed as
