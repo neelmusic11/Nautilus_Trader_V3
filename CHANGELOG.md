@@ -5,6 +5,19 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 native restart preservation (2026-12-23)
+
+PF3.3 §§20.32 and 20.32.1 native restart correction: implemented-verified at
+`4473f251dd98c73a8a625c073a772a7d926648a4`. Both
+[push 51376753514](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51376753514)
+and [pull_request 51376771149](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51376771149)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies the pure
+restart and preservation checks, including explicit inventories, protective
+leg coverage and stop latches. A queued intent does not grant entry.
+No native process, live protection or database persistence is qualified.
+
 ## [Unreleased] — NT V4 durable lifecycle evidence (2026-12-23)
 
 PF3.2 §20.59 lifecycle evidence correction: implemented-verified at

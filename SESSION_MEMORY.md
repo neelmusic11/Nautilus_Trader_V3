@@ -1,5 +1,181 @@
 # SESSION_MEMORY
 
+## 2026-12-23T20:50:05+04:00 Asia/Dubai — PF3.3 accepted; PF4.2 risk stop freeze
+
+PF3.3 §§20.32 and 20.32.1 native restart correction: implemented-verified at
+`4473f251dd98c73a8a625c073a772a7d926648a4`. Both
+[push 51376753514](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51376753514)
+and [pull_request 51376771149](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51376771149)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies the pure
+restart and preservation checks, including explicit inventories, protective
+leg coverage and stop latches. A queued intent does not grant entry.
+No native process, live protection or database persistence is qualified.
+
+Same SHA and upstream 0/0. Both events passed all 16 selected steps.
+Before this receipt both copies matched the nine-path freeze
+3c9a4ddb5517b07759a808de0f8649003d5420e21b472926b0c2ed60f4e23d9b.
+88 strict stop and 24 coverage cases, 139 stop tests and 610 related
+passed on this parent. Ruff clean. All 4096 protection cases matched:
+215 exact, 3881 blocked, no dispatch. Of 768 combined restart cases
+one joint intent was permitted; none enabled entry or execution.
+Broad: 3699 passed in 410.26s (0:06:50). Documentation, development lock and diff
+checks passed. Independent review approved. Repin after this record;
+repeat all frozen tests and independent review before exact staging.
+No service control, database action, credential or venue access.
+
+### Isolated work (not covered by this CI)
+
+- PF4.2 producer with PF6.1 and PF11.1 (52 paths, /tmp/ntv4-pf9-nativeguard.sUS17BRg).
+  Parent 6e61d7cb87a5b29912f6e54e4e68407c971c8176. RED failed/passed: 18/121 then 24 focused, 139 stop, 1280 related, 2526 core, 4096 native protection cases.
+  Broad: 5088 passed in 446.31s (0:07:26); integration reviewer 1280 passed.
+  Sorted path digest 1fa093277f0f184973abed6f52a7f3b79627f9c09edac81899d136f31f95ff6e.
+
+Only the four PF4.2 implementation paths differ from wholecut outside coordinator files and lock. For PF6.1 recheck the reviewed PF6.1 function and spec/test delta in nativeguard, never replace the earlier PF4.2 producer. No staging, runtime or qualification here.
+
+- PF4.1/PF5.3 structural admission with updated stops and binding clarification (15 paths, /tmp/ntv4-pf9-proofcut.z3gk2VmW).
+  Parent 4473f251dd98c73a8a625c073a772a7d926648a4. RED failed/passed: 101/39 then 24 focused, 140 admission, 707 related, 6 position replay denials.
+  Broad: 3791 passed in 416.81s (0:06:56); integration reviewer 707 passed.
+  Sorted path digest 4c32086629e785a42f45058d57343bff91e4d8a0b873000708cd30bb32a96a18.
+
+- PF5.2 stable replay text and mixed token conflicts §§20.74–20.74.1 (52 paths, /tmp/ntv4-pf9-scalecut.Sd08isRe).
+  Parent 6e61d7cb87a5b29912f6e54e4e68407c971c8176. RED failed/passed: 6/2 then 8/9; 17 focused, 126 calculator, 550 related and 360 permutations.
+  Broad: 5105 passed in 397.59s (0:06:37); integration reviewer 550 passed.
+  Sorted path digest 8e0510477acb0cf1d854fd5b8bc83e8f0c161bbc41bbb3c52b3c9f130f16fb3e.
+
+For PF5.2 use the three calculator paths in scalecut, superseding the lossview payload. Keep §§20.74 and 20.74.1 together. The two RED results are distinct: scale permutations and typed token conflicts. Both reviewers reapproved with 126 passes each. The lock records in these trials are not for transfer.
+
+- PF11.1 §§20.75/20.75.1 synthetic hedge fee and early duplicate denial (52 paths, /tmp/ntv4-pf9-hedgefees.s8bnBkTP).
+  Parent 6e61d7cb87a5b29912f6e54e4e68407c971c8176. RED failed/passed: 15/0 then 3/16; duplicate guard mutation failed 1 as expected; 20 focused, 377 core, 801 related.
+  Broad: 5125 passed in 391.34s (0:06:31); integration reviewer 801 passed.
+  Sorted path digest 6647f7ae942e0ea7c96c7b297074f5d504afbf7d6899acf06b90e59e9e3acb85.
+
+The earlier 5124-pass trial preceded the consistent duplicate trade case. Use both core test files and the synthetic hedge fixture from hedgefees for PF11.1, retaining synthetic_accounting.py and the earlier governance and CI selection. Both reviewers approved 377 tests each, all 2563 cross-platform cases passed. The fixed-price commission check does not prove signed income, live ownership or strategy performance. No runtime or external qualification.
+
+- PF8.1 §20.71.1 reference parity (52 paths, /tmp/ntv4-pf9-manifestcut.WoQ4PeDv).
+  Parent 6e61d7cb87a5b29912f6e54e4e68407c971c8176. RED failed/passed: 8/16 then 24 focused, 92 onboarding, 965 related, 48 malformed rebinding denials.
+  Broad: 5149 passed in 404.61s (0:06:44); integration reviewer 965 passed.
+  Sorted path digest a16a57358364522b70910fdb42a43c6bc6ee0de8c5fd51fb2c58bdd7d04fb3a9.
+
+For PF8.1 use the three onboarding paths in manifestcut and retain the supervisor tests. Both focused reviews passed 92 each. Integration reviewer independently measured the three-path digest against its session record; coordinator confirmed a7fa7359a8ca4e79642d25c7748d4b919be41369523ad4d1aaf7919114ff4469 before and after. All 48 additional rebinding probes denied invalid references.
+
+PF2.1 §20.76 in /tmp/ntv4-pf9-hostrefs.vWDmpM9y at 4473f251dd98c73a8a625c073a772a7d926648a4 is a separate configuration-only follow-up. RED 5 failed/5 passed, then 10 focused, 49 host and 190 related passed. Both reviewers reapproved and the integration reviewer passed 190 tests. Seven paths feb8c0b9ead1552138f03f6369a0e8e626f05e0309212da824338d5479c5b681. Broad regression still pending at this freeze; recheck before integration. No host, credential or activation actions.
+
+## 2026-12-23T20:05:18+04:00 Asia/Dubai — PF4.2 persistent stop integration candidate
+
+Same authority, parent and paths as below. Tests before code:
+27 stop and 498 related passed on the parent. RED 92 failed, 47 passed
+with the new tests, including coercible reset authority and unrelated
+protection. No production path edited before RED.
+After applying the reviewed changes:
+88 strict stop and 24 coverage cases, 139 stop tests and 610 related
+passed on this parent. Ruff clean. All 4096 protection cases matched:
+215 exact, 3881 blocked, no dispatch. Of 768 combined restart cases
+one joint intent was permitted; none enabled entry or execution.
+Four-path SHA-256 a49d547b6efda59118b90b3d5b220d3d8ec9f14356b029a2abe4c3057bf20e92.
+Split review: 581 passed before §20.46.1. After the producer guard,
+two focused rereviews passed 139 each; independent integration review
+confirmed 612 related tests in the admission overlay, no movement.
+Only coordinator records and exact development pins subsequently
+changed. Recheck the nine paths in /tmp/ntv4-pf9-spactual.5qKqa6fo.
+Await parent exact receipts before staging. No runtime or DB effect.
+
+## 2026-12-23T20:04:57+04:00 Asia/Dubai — PF3.3 push and PF4.2 risk stop integration start
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation, local and remote 4473f251dd98c73a8a625c073a772a7d926648a4,
+upstream 0/0, origin/main 0/119, origin/maintenance/v3 11/119. Clean before this record.
+Ignored-name inventory f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+PF3.3 §§20.32, 20.32.1 implemented-candidate; eleven paths
+4b7ba6b36f9a3391942c6d2065c560c80535171fc9f12e0f17f0bf335eb3d955,
+tree e8282f6acc44fcb3b4307cbf240dd1ec40769458. Scoped commit and explicit push confirmed.
+Frozen isolated checks: 43 focused, 4 extra-leg, 350 lifecycle/restart,
+528 related and 9 documentation tests passed. Ruff clean. 27 unmatched
+protective-leg denials with positive controls. 768 combined checks,
+two queued intents, none granting entry or native dispatch.
+Broad: 3587 passed in 438.27s (0:07:18). Final independent reviewer approved, 350 + 9
+passed without skips or movement. All ten development pins matched.
+Development lock passed; no release eligibility or images. Exact scope,
+diff, conflict and secret-pattern checks passed. G-SOURCE and G-CONTRACT
+unchanged; G-CORE, G-EXTERNAL, G-STRATEGY, G-RELEASE and G-CUTOVER unmet.
+Await exact [push 51376753514](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51376753514) and [PR 51376771149](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51376771149).
+No staging until both receipts pass.
+
+PF4.2 §§20.46 and 20.46.1 approved; in progress. nui/manager/commands.py, tests/v4/test_pf4_risk_stops.py, docs/superpowers/specs/2026-12-15-v4-pf4-risk-stop-protection-contract.md, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml, nui/manager/order_reconciler.py. CHANGELOG.md only for prior verified receipts.
+Previous isolated trial finished after the PF3.3 freeze:
+- PF4.2 §§20.46 and 20.46.1 (18 paths, /tmp/ntv4-pf9-protectcut.45FpeYk6).
+  Parent 6e61d7cb87a5b29912f6e54e4e68407c971c8176. RED failed/passed: 15/119 then 1/23 after §20.46; final 24 focused, 139 stop, 612 related, 4096 active-coverage combinations.
+  Broad: 3791 passed in 417.05s (0:06:57); integration reviewer 612 passed.
+  Sorted path digest 68fe82efe7bf0207379c655426e2ce139f4f3f5a35792924958be9d250160694.
+
+Reviewed four-path payload a49d547b6efda59118b90b3d5b220d3d8ec9f14356b029a2abe4c3057bf20e92 in
+/tmp/ntv4-pf9-protectcut.45FpeYk6. Reproduce RED against actual parent, then rerun
+frozen gates and independent review. Pure risk-stop, protection and reset evidence only,
+no manager dispatch, startup, DB, credential, venue, release, deploy
+or production authority. Rollback per §§20.46 and 20.46.1.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf4_risk_stops.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf4_risk_stops.py --tb=short -k stop_evidence
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py --tb=short tests/v4/platform/test_supervisor_lifecycle.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf6_recovery_adversarial.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf4_risk_stops.py --tb=short -k coverage_origin
+python3 -B -c 'from tests.v4.test_pf4_risk_stops import _fixture,_reconciler,_commands
+r=_fixture()["base_request"]
+r.update(action="protection",observed_state="killed",desired_state="KILLED")
+r["stop_snapshot"].update(state="KILLED",terminal_latch=True,risk_stop=True)
+g=r["stop_snapshot"]["generation"]
+print("generation",g)
+p={"native_id":"leg","status":"OPEN"}
+s={"native_id":"stop","status":"ACTIVE","position_native_id":"leg"}
+for k,pp,ss,gg in [("good",[p],[s],g),("extra",[p],[s,dict(s,native_id="s2",position_native_id="other")],g),("closed",[dict(p,status="CLOSED")],[s],g),("confusable",[p],[dict(s,status="ACTıVE")],g),("id",[dict(p,native_id=2)],[dict(s,position_native_id="2")],g),("padded",[p],[s]," "+str(g))]:
+ cov=_reconciler().evaluate_native_protection_coverage(native_positions=pp,native_protection=ss,reconciliation_complete=True,generation=gg)
+ d=_commands().evaluate_risk_stop_control(**r,protection_evidence=cov)
+ print(k,cov["outcome"],d["protection_admitted"],d["entry_admitted"],d["native_dispatch"])'
+ruff check --no-cache nui/manager/commands.py tests/v4/test_pf4_risk_stops.py nui/manager/order_reconciler.py
+python3 -B -c 'from tests.v4.platform.test_restart_state import _fixture,commands as c,reconciler
+from itertools import product
+e=reconciler.build_native_state_evidence(order_phase="filled",**_fixture()["preservation_case"]["native_input"])
+n=both=0
+for state,kill,op,owner,persist,gates,missing,pending in product(sorted(c.PF32_OBSERVED_STATES),*([[True,False]]*7)):
+ obs=state
+ snap=dict(state="KILLED" if kill else "STOPPED" if op else "ACTIVE",persistent=True,operator_stop=op,risk_stop=kill,terminal_latch=kill,version=1,generation=1,evidence_id="test")
+ data=dict(observed_state=obs,supervisor_owned=owner)
+ controls=dict(**data,persistence_succeeded=persist,reconciliation_complete=True,uncertain_commands=int(pending),gates_current=gates)
+ r=c.evaluate_risk_stop_control("restart",**data,desired_state="RUNNING",stop_snapshot=snap)
+ l=c.evaluate_lifecycle_control("restart",**controls,generation="g",expected_generation="g")
+ v=c.evaluate_native_restart_control("restart",**data,desired_state="RUNNING",native_state=dict(e,protection=[]) if missing else e,operator_stop=op,risk_stop=kill)
+ assert not r["entry_admitted"] and not r["native_dispatch"] and not l["entry_ready"] and not v["entry_ready"]
+ joint=r["outcome"]=="allowed" and l["outcome"]==v["outcome"]=="queued"
+ assert joint==(state=="stopped" and owner and persist and gates and not(kill or op or missing or pending)), (state,r,l,v)
+ n+=1
+ both+=joint
+print(n,"evaluated",both,"joint intents; zero entry or dispatch authority")'
+python3 -B -c 'from tests.v4.test_pf4_risk_stops import _reconciler,_commands,_fixture
+from itertools import product
+c,r=_commands(),_reconciler()
+args=_fixture()["base_request"]
+args.update(action="protection",observed_state="killed",desired_state="KILLED")
+args["stop_snapshot"].update(state="KILLED",terminal_latch=True,risk_stop=True)
+n=attested=0
+for flags,states in product(product([0,1],repeat=3),product([None,"ACTIVE","OPEN","PROTECTED","WORKING","ACCEPTED","PENDING","REJECTED"],repeat=3)):
+ positions=[dict(native_id=str(i),status="OPEN") for i,v in enumerate(flags) if v]
+ stops=[dict(native_id="stop"+str(i),position_native_id=str(i),status=v) for i,v in enumerate(states) if v]
+ cov=r.evaluate_native_protection_coverage(native_positions=positions,native_protection=stops,generation=12,reconciliation_complete=True)
+ d=c.evaluate_risk_stop_control(**args,protection_evidence=cov)
+ ok=any(flags) and all((s in ("ACTIVE","OPEN","PROTECTED","WORKING","ACCEPTED") if flag else s is None) for flag,s in zip(flags,states))
+ assert cov["all_legs_qualified"] is ok and d["protection_admitted"] is ok
+ assert d["desired_state"]=="KILLED" and not (d["entry_admitted"] or d["native_dispatch"] or d["venue_mutation"])
+ n+=1
+ attested+=ok
+print(n,"checked",attested,"exact matches",n-attested,"blocked; no dispatch")'
+sha256sum nui/manager/order_reconciler.py tests/v4/test_pf4_risk_stops.py docs/superpowers/specs/2026-12-15-v4-pf4-risk-stop-protection-contract.md nui/manager/commands.py | sha256sum
+git diff --check
+~~~
+
 ## 2026-12-23T19:56:41+04:00 Asia/Dubai — PF3.2 accepted; PF3.3 native restart freeze
 
 PF3.2 §20.59 lifecycle evidence correction: implemented-verified at

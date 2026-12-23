@@ -72,6 +72,31 @@ venue-native protection is verifiably replaced. A plain `KILLED` state does
 not authorize an implicit flatten; an explicit reduce/protection intent still
 requires native authority and evidence.
 
+### Static clearance and conflict checks
+
+Use ASCII lifecycle tokens. Use literal Boolean `true` for explicit supervisor ownership on reset
+and restart, for reset authorization, and for native risk readiness on
+entry. Omission does not grant permission. The reset observation and
+desired state must both still identify the persisted KILLED state.
+A valid reset decision does not change it.
+
+A persisted ACTIVE record is necessary but insufficient: entry also
+requires observed RUNNING and desired RUNNING. A supervised restart
+requires OFFLINE or STOPPED observation and desired RUNNING, then native
+reconciliation before entry. Never infer a restart from a paused,
+reducing or killed node. Use positive ASCII decimal strings (digits
+with an optional fractional part), not JSON numbers, exponents or
+whitespace. This is a size check, not tick-size or venue qualification.
+
+A protection intent requires at least one exact, nonblank native leg,
+without duplicates in either list. Require the matching decimal-text
+generation and a non-mutating coverage observation. An empty book is
+not a protection intent. Require the producer's
+every_native_leg_protected reason and no conflicting native authority.
+Explicit reduce-only requires NautilusTrader authority and never releases
+a terminal stop. Denials must not return ACTIVE or RUNNING as the target.
+Report the persisted KILLED restart fence even without owner clearance.
+
 ## Native terminal-protection evidence
 
 `evaluate_native_protection_coverage` consumes only native observations:
@@ -137,3 +162,19 @@ Rollback is limited to reverting the PF4.2 pure helpers, fixture, tests and
 contract/governance documentation after preserving prior PF3/PF4.1 evidence.
 No runtime state exists to roll back, and no persisted stop or protection
 state is changed by this task.
+
+### Current native coverage (§20.46.1)
+
+For an attestation pass explicit lists of OPEN positions and current,
+active protective orders only. Use distinct, printable, unpadded native
+IDs per list and an exact position link on each order. Separate active
+stops may cover one position. Reject empty exposure, unmatched links,
+closed positions, mixed inactive evidence and non-ASCII status tokens.
+An empty inventory is not a positive terminal-protection attestation,
+even if a separate restart check proves flatness.
+
+Supply the exact printable reconciliation generation or a positive
+integer stop generation. Only the latter is rendered as decimal text.
+A stop decision still requires an exact match to its persisted generation.
+An opaque native generation does not establish that match by itself.
+A coverage result does not prove freshness, quantity or venue state.

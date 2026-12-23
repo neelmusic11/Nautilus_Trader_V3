@@ -7,8 +7,8 @@ reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
 integrity and review evidence subsets are accepted, not the full release
-task. Next: PF3.3 native restart evidence (§§20.32 and 20.32.1),
-then PF4.2 strict stop and native protection evidence (§§20.46, 20.46.1).
+task. Next: PF4.2 strict stop evidence (§§20.46 and 20.46.1), then PF4.1 and
+PF5.3 structural admission evidence.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -55,6 +55,19 @@ and current CI acceptance. A run URL, ID and commit alone do not establish
 a successful conclusion. The two-run receipt requires external provenance
 and current attempts; never treat a normalized map as proof that the
 source contained no duplicate or omitted jobs.
+
+## PF3.3 native restart evidence acceptance
+
+PF3.3 §§20.32 and 20.32.1 native restart correction: implemented-verified at
+`4473f251dd98c73a8a625c073a772a7d926648a4`. Both
+[push 51376753514](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51376753514)
+and [pull_request 51376771149](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51376771149)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies the pure
+restart and preservation checks, including explicit inventories, protective
+leg coverage and stop latches. A queued intent does not grant entry.
+No native process, live protection or database persistence is qualified.
 
 ## PF3.2 lifecycle evidence acceptance
 
@@ -518,3 +531,15 @@ PF3.3 native identity preservation does not confer entry readiness.
 Queued restart and resume are intents only. Observed KILLED and REDUCING
 survive inconsistent flags, retaining protection and operator fencing.
 Require explicit native inventories; missing evidence cannot prove flatness.
+
+PF4.2 does not establish current lease, snapshot freshness or native
+execution authority. A static reset decision never clears a KILLED latch.
+Require explicit supervisor ownership, literal Boolean clearance, matching
+lifecycle state, exact size strings and consistent non-mutating protection
+evidence. Do not infer an entry from an allowed reduction or protection.
+
+PF4.2 protection attestation requires a nonempty, exact match of
+native open legs to current active protection. A stale, malformed or
+unrelated row cannot be normalized into coverage. Legitimate multiple
+protective orders for a leg remain distinct. Never infer an entry,
+persistence or venue mutation from this check.

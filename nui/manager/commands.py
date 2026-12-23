@@ -18,6 +18,7 @@ import hashlib
 import uuid
 import threading
 import logging
+import re
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timezone, timedelta  # T-P2-05: timestamptz binds/age math
 
@@ -648,13 +649,13 @@ def evaluate_risk_stop_control(
     observed_state: str,
     desired_state: str,
     stop_snapshot: dict | None,
-    requested_quantity: str | int | float | None = None,
-    maximum_quantity: str | int | float | None = None,
-    native_risk_ready: bool = True,
+    requested_quantity: str | None = None,
+    maximum_quantity: str | None = None,
+    native_risk_ready: bool = False,
     native_authority: str = "",
     protection_evidence: dict | None = None,
     reset_authorized: bool = False,
-    supervisor_owned: bool = True,
+    supervisor_owned: bool = False,
 ) -> dict:
     """Evaluate PF4.2 stop and protection intent without runtime effects.
 
@@ -667,6 +668,8 @@ def evaluate_risk_stop_control(
     """
 
     def _blocked(reason: str, target: str = "STOPPED_OR_REDUCING", **extra: object) -> dict:
+        if target not in PF42_STOP_STATES or target == "ACTIVE":
+            target = "STOPPED_OR_REDUCING"
         result = {
             "outcome": "blocked",
             "reason": reason,
@@ -680,22 +683,19 @@ def evaluate_risk_stop_control(
         result.update(extra)
         return result
 
-    normalized_action = str(action or "").strip().lower()
-    if normalized_action == "reduce_only":
-        normalized_action = "exit"
-    normalized_observed = str(observed_state or "").strip().lower()
-    if normalized_observed not in PF32_OBSERVED_STATES:
-        return _blocked("invalid_observed_state")
+    def exact_text(value: object) -> bool:
+        return type(value) is str and bool(value) and value.isprintable() and value == value.strip()
 
-    if not isinstance(stop_snapshot, dict):
+    if type(stop_snapshot) is not dict:
         return _blocked("stop_state_unavailable")
-    state = str(stop_snapshot.get("state") or "").strip().upper()
+    state = stop_snapshot.get("state")
     version = stop_snapshot.get("version")
     generation = stop_snapshot.get("generation")
-    evidence_id = str(stop_snapshot.get("evidence_id") or "").strip()
+    evidence_id = stop_snapshot.get("evidence_id")
     bool_fields = ("operator_stop", "risk_stop", "terminal_latch", "persistent")
     if (
-        state not in PF42_STOP_STATES
+        not exact_text(state)
+        or state not in PF42_STOP_STATES
         or stop_snapshot.get("persistent") is not True
         or isinstance(version, bool)
         or not isinstance(version, int)
@@ -703,7 +703,7 @@ def evaluate_risk_stop_control(
         or isinstance(generation, bool)
         or not isinstance(generation, int)
         or generation <= 0
-        or not evidence_id
+        or not exact_text(evidence_id)
         or any(not isinstance(stop_snapshot.get(key), bool) for key in bool_fields)
         or stop_snapshot.get("terminal_latch") is not (state == "KILLED")
         or (
@@ -713,14 +713,37 @@ def evaluate_risk_stop_control(
     ):
         return _blocked("invalid_persisted_stop_state")
 
-    requested_target_state = str(desired_state or state).strip().upper() or state
+    if not exact_text(action) or not action.isascii():
+        return _blocked("invalid_control_input", state)
+    normalized_action = action.lower()
+    if normalized_action == "reduce_only":
+        normalized_action = "exit"
+    if normalized_action == "restart" and state == "KILLED":
+        return _blocked("terminal_killed_latch_persisted", "KILLED", restart_fenced=True)
+    if not exact_text(observed_state) or not observed_state.isascii():
+        return _blocked("invalid_observed_state", state)
+    normalized_observed = observed_state.lower()
+    if normalized_observed not in PF32_OBSERVED_STATES:
+        return _blocked("invalid_observed_state", state)
+    if not exact_text(desired_state) or not desired_state.isascii():
+        return _blocked("invalid_control_input", state)
+    requested_target_state = desired_state.upper()
+    if requested_target_state not in PF42_STOP_STATES | {"RUNNING"}:
+        return _blocked("invalid_control_input", state)
     target_state = state if state != "ACTIVE" else requested_target_state
+    if normalized_action in {"exit", "protection"}:
+        if "KILLED" in (state, requested_target_state, normalized_observed.upper()):
+            target_state = "KILLED"
+        elif state == "ACTIVE" and normalized_observed != "running":
+            target_state = "REDUCING"
     if normalized_action == "reset":
         if state != "KILLED":
             return _blocked("terminal_kill_latch_required", state)
-        if not supervisor_owned:
+        if supervisor_owned is not True:
             return _blocked("supervisor_required", "KILLED")
-        if not reset_authorized:
+        if normalized_observed != "killed" or requested_target_state != "KILLED":
+            return _blocked("inconsistent_reset_state", "KILLED")
+        if reset_authorized is not True:
             return _blocked("authorized_reset_required", "KILLED")
         return {
             "outcome": "reset_authorized",
@@ -736,16 +759,12 @@ def evaluate_risk_stop_control(
         }
 
     if normalized_action == "restart":
-        if not supervisor_owned:
+        if supervisor_owned is not True:
             return _blocked("supervisor_required", "STOPPED_OR_REDUCING")
-        if state == "KILLED":
-            return _blocked(
-                "terminal_killed_latch_persisted",
-                "KILLED",
-                restart_fenced=True,
-            )
         if state != "ACTIVE":
             return _blocked("persistent_stop_requires_explicit_resolution", state)
+        if normalized_observed not in {"offline", "stopped"} or target_state != "RUNNING":
+            return _blocked("inconsistent_restart_state")
         return {
             "outcome": "allowed",
             "reason": "restart_deferred_to_native_reconciliation",
@@ -765,13 +784,20 @@ def evaluate_risk_stop_control(
                 else "entry_blocked_by_persisted_stop"
             )
             return _blocked(reason, state)
+        if normalized_observed != "running" or target_state != "RUNNING":
+            return _blocked("inconsistent_entry_state")
         if native_authority != "nautilus_trader":
             return _blocked("native_authority_required", "STOPPED_OR_REDUCING")
         if native_risk_ready is not True:
             return _blocked("native_risk_not_ready", "STOPPED_OR_REDUCING")
+        if any(
+            type(value) is not str or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value)
+            for value in (requested_quantity, maximum_quantity)
+        ):
+            return _blocked("invalid_order_size")
         try:
-            requested = Decimal(str(requested_quantity))
-            maximum = Decimal(str(maximum_quantity))
+            requested = Decimal(requested_quantity)
+            maximum = Decimal(maximum_quantity)
         except (InvalidOperation, TypeError, ValueError):
             return _blocked("invalid_order_size")
         if (
@@ -796,6 +822,8 @@ def evaluate_risk_stop_control(
         }
 
     if normalized_action == "exit":
+        if native_authority != "nautilus_trader":
+            return _blocked("native_authority_required", target_state)
         return {
             "outcome": "allowed",
             "reason": "reduce_only_allowed_under_persisted_stop",
@@ -811,21 +839,30 @@ def evaluate_risk_stop_control(
     if normalized_action == "protection":
         if not isinstance(protection_evidence, dict):
             return _blocked("protection_not_attested", target_state)
+        try:
+            expected_generation = str(generation)
+        except ValueError:
+            return _blocked("protection_not_attested", target_state)
         required_ids = protection_evidence.get("required_position_ids")
         qualified_ids = protection_evidence.get("qualified_position_ids")
         missing_ids = protection_evidence.get("missing_position_ids")
         if (
-            protection_evidence.get("outcome") != "attested"
+            native_authority not in ("", "nautilus_trader")
+            or protection_evidence.get("outcome") != "attested"
+            or protection_evidence.get("reason") != "every_native_leg_protected"
             or protection_evidence.get("authority") != "nautilus_trader"
             or protection_evidence.get("protection_authority") != "nautilus_trader"
             or protection_evidence.get("complete") is not True
             or protection_evidence.get("all_legs_qualified") is not True
-            or str(protection_evidence.get("generation") or "") != str(generation)
+            or protection_evidence.get("generation") != expected_generation
+            or protection_evidence.get("venue_mutation") is not False
             or not isinstance(required_ids, list)
             or not isinstance(qualified_ids, list)
             or not isinstance(missing_ids, list)
-            or any(not isinstance(item, str) or not item for item in required_ids)
-            or any(not isinstance(item, str) or not item for item in qualified_ids)
+            or not required_ids
+            or any(not exact_text(item) for item in required_ids)
+            or any(not exact_text(item) for item in qualified_ids)
+            or len(qualified_ids) != len(required_ids)
             or len(set(required_ids)) != len(required_ids)
             or set(qualified_ids) != set(required_ids)
             or missing_ids != []

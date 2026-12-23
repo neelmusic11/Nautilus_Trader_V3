@@ -1006,3 +1006,24 @@ a separate current gate after restart. Resume from paused must not start
 a process. Restart is for running/stopped, not offline Start or implicit
 Resume. Preserve observed KILLED/REDUCING, protection and any operator
 fence even if other flags disagree. Do not retry through a contradiction.
+
+### PF4.2 stop evidence
+
+Treat the static stop evaluator as an evidence check only. Use exact
+Boolean authorization and ownership, positive plain decimal strings,
+ASCII lifecycle tokens and the current non-mutating protection receipt.
+A restart with a persisted KILLED latch remains fenced. Neither a reset
+decision nor entry eligibility updates the latch, creates a lease or
+dispatches a native action. Keep native reduce-only and protection
+intent separate from entry. Confirm actual authority and freshness
+independently; this evaluator cannot observe them.
+
+### Terminal-protection inventory (§20.46.1)
+
+Use only explicit lists of open positions and active protective orders
+linked by exact position IDs. Retain history separately; do not filter
+an ambiguous snapshot to make it pass. An unrelated active order or
+inactive row invalidates this attestation. Flatness needs independent
+proof. Keep managing protection until flat or verifiably replaced.
+An opaque generation may identify reconciliation, but stop admission
+still needs the exact, representable persisted generation.
