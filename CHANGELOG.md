@@ -5,6 +5,19 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 offline package identity corrections (2026-12-23)
+
+PF10.1 §§20.28.2–3 offline correction: implemented-verified at
+`fb69b45050355c7bef725c22f63c812e35abff33`. Both
+[push 51277451047](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51277451047)
+and [pull_request 51277458554](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51277458554)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers the
+static product import and installer identity checks only. It does not
+qualify the manager SDK layout or authorize any build, signature,
+publication, installation or deployment.
+
 ## [Unreleased] — NT V4 offline installation checks (2026-12-23)
 
 PF10.2 offline preflight, quiescence and restore-delta subset: implemented-verified at

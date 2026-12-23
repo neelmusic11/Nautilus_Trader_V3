@@ -1,5 +1,120 @@
 # SESSION_MEMORY
 
+## 2026-12-23T12:35:30+04:00 Asia/Dubai — PF10.1 correction acceptance and PF10.3 freeze
+
+PF10.1 §§20.28.2–3 offline correction: implemented-verified at
+`fb69b45050355c7bef725c22f63c812e35abff33`. Both
+[push 51277451047](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51277451047)
+and [pull_request 51277458554](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51277458554)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers the
+static product import and installer identity checks only. It does not
+qualify the manager SDK layout or authorize any build, signature,
+publication, installation or deployment.
+
+Same validation branch as below, upstream 0/0. No concurrent edits.
+PF10.3 scope below plus common AGENT_MEMORY.md and CHANGELOG.md.
+Prior 12-path snapshot 2dc46b735c56eb90dab0d91262198ab6bc6909e75a12c33bdf436751c25d8acb
+matched in /tmp/ntv4-pf9-dpcheck.yhrLmnS8 and the shared tree.
+2,753 broad passed in 330.92s, 904 in 52.61s, 424 in 1.50s, 9 docs;
+lock and diff checks passed. Independent integration reviewer approved
+unchanged snapshot with 424 + 9 passing. Repin and use commands below
+after this receipt, then stage only frozen bytes. No merge, release,
+settings, images, runtime, credentials, venue, deployment or cutover.
+
+### Local candidates outside this commit
+
+Only the shared files above are candidates for PF10.3. Recheck disk
+and parent before any reuse. These are temporary offline snapshots, not
+a source of release trust, CI acceptance or permission to activate:
+
+- PF10.2 §§20.38, 20.38.1, 20.45 in /tmp/ntv4-pf9-parts.0K238sQx:
+  45 part checks, 599 combined, 2,480 broad. Six transport paths
+  4f01a9030c1f30534e67308cb32aa34053bb37be78273212da982e1d4d0d8385.
+- PF10.1 §20.42 role pins in /tmp/ntv4-pf9-roles.66Dq925E, 151 manifest,
+  489 adjacent and 2,370 broad. The manager layout remains blocked.
+- PF2.1 §20.44 in /tmp/ntv4-pf9-hostcfg.CN4CtzCW: 39 focused, 218 adjacent,
+  2,358 broad. PF4.2 §20.46 in /tmp/ntv4-pf9-stopfix.bXj5FoOG: 114 focused,
+  258 adjacent and 2,416 broad. Preserve PF3.3 in commands.py.
+- PF11.1 §20.43 in /tmp/ntv4-pf9-tieout.krCsOnuq: 209 core, 217 isolated,
+  375 adjacent, 3,435 broad. With the separate transport, host and stop
+  changes: 3,637 broad in /tmp/ntv4-pf9-blend.pPTVzmpY on
+  dfdca97e74e674adbad7a98363069a0f74362459658a439d6d210ef656df41c5.
+- PF4.1/PF5.3 §20.47 in /tmp/ntv4-pf9-nodeid.EA791BHp: 54 admission,
+  99 adjacent, two approvals on the full identity and replay test change.
+  Combined trial in /tmp/ntv4-pf9-joined.rYW1U8CY, 983 platform and
+  217 isolated plus 3,643 broad passed. Independent comparison approved.
+- PF5.3 §20.48 in /tmp/ntv4-pf9-loss.IkwlxMSC: reject inconsistent loss or
+  margin claims on top of §20.47. 19 focused, 149 adjacent. No runtime
+  binding of PF5.2 to PF5.3 or Spot-specific financial proof yet.
+
+## 2026-12-23T11:37:35+04:00 Asia/Dubai — PF10.3 synthetic monitoring candidate
+
+Same branch, parent, scope and restrictions below. Reproduced three
+missing-module collection errors before implementation and separately
+confirmed missing relay. 424 passed in 1.47s, 904 combined in 53.45s;
+Ruff and diff check passed. Seven reviewed implementation/CI bytes
+6b0e4d6419b0fa0ca6956e78a9777fee85516b0634b395e3b309aa37d35eba19, unchanged.
+Two read-only approvals on that snapshot, 424 each, plus dependency
+interruption, timing, capture replay and identity challenges. All 16 paths
+are synthetic. No faults were injected on a live service. Guide clarified
+PF10.1 import policy and documented the new evidence after focused tests.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_pf6_restore.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_github_governance.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py tests/v4/test_pf7_operational_controls_contract.py
+ruff check --no-cache nui/sdk/synthetic_alerts.py tests/v4/test_synthetic_alerts.py nui/sdk/release_monitoring.py tests/v4/test_release_monitoring.py ntv4/runtime/health.py tests/v4/test_role_health.py
+sha256sum nui/sdk/synthetic_alerts.py tests/v4/test_synthetic_alerts.py nui/sdk/release_monitoring.py tests/v4/test_release_monitoring.py ntv4/runtime/health.py tests/v4/test_role_health.py .github/workflows/ci.yml | sha256sum
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+git diff --check
+~~~
+
+Repin and retest in isolation. Pending parent CI; no staging yet.
+
+## 2026-12-23T11:36:00+04:00 Asia/Dubai — PF10.1 correction push and PF10.3 integration
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation HEAD and origin fb69b45050355c7bef725c22f63c812e35abff33, upstream 0/0.
+Correction parent c5b2a53219ca10ea20f02ed7e8857ffab5f332b2, tree ea6e316c935f8d9eae623c96506a7d134f8c828f.
+Explicit scoped commit and git push origin HEAD:refs/heads/codex/nt-v4-m2b1-validation.
+Ordered ten-file freeze 4ac34757522151874e164651f89426a417b6669ce292cd51be5d7c043dfffefe.
+Final post-receipt tests using the commands below: 207 focused in
+51.76s, 448 release/restore/governance in 58.44s, docs 9, 2,329 broad in
+397.40s. Scope, secrets/conflict pattern scan, staged diff, all ten
+blobs and tree matched. No movement. Independent integration review
+approved 207 and 9 on these bytes. Clarify that package imports require
+explicit child modules even for regular packages. Development lock
+8f5a940763b8e8fb4e87743e519b3c143a5ca955aff860289468af096bce11d4;
+images not built, release ineligible. No changes to the SDK destination.
+28 worktrees; main 0/111, maintenance/v3 11/111. Ignored inventory
+1,584 unchanged (status SHA-256 5318247b699fbbdaa62637575cb1948e8c8576ae6d9fa91154bc74b20897803f).
+PR 156 open draft. Exact CI pending; no subsequent push before both pass:
+[push 51277451047](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51277451047)
+and [pull_request 51277458554](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51277458554).
+Offline archive trial also passed 2,435 broad on its own frozen bytes.
+
+Start PF10.3 under §§20.23 and 20.29–20.29.3. Shared tree initially clean.
+Reproduce RED before copying reviewed synthetic monitoring code. Paths:
+- nui/sdk/synthetic_alerts.py
+- tests/v4/test_synthetic_alerts.py
+- nui/sdk/release_monitoring.py
+- tests/v4/test_release_monitoring.py
+- ntv4/runtime/health.py
+- tests/v4/test_role_health.py
+- .github/workflows/ci.yml
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+- AGENT_MEMORY.md
+- SESSION_MEMORY.md
+- config/v4/fleet.lock.yaml
+- CHANGELOG.md
+
+No merge, release, signing, operational activation, real process, alert
+transport, DB, venue, image startup or production actions.
+
 ## 2026-12-23T11:28:03+04:00 Asia/Dubai — PF10.2 offline acceptance and PF10.1 correction freeze
 
 PF10.2 offline preflight, quiescence and restore-delta subset: implemented-verified at

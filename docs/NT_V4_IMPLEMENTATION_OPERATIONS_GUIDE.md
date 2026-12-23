@@ -533,8 +533,10 @@ previous accepted V3 fallback unchanged.
 
 The synthetic assembler and archive verifier compare explicit static
 product imports with exact module paths in the context under `app/`.
-They do not import the included code. For namespace packages supply the
-referenced child modules. Source files must be UTF-8. Do not substitute
+They do not import the included code. When importing names from any
+package, provide explicit child modules, even for a regular package
+with re-exports in `__init__.py`. The check does not evaluate exports.
+Source files must be UTF-8. Do not substitute
 host modules, search paths, production strategies or implicit aliases.
 A selected `nui/manager/v4_dashboard.py` importing `nui.sdk.api_contract`
 does not resolve to `app/sdk/api_contract.py` merely because the filename
@@ -661,6 +663,78 @@ different ID at that time is a new fact and must be appended exactly once.
 Do not shorten a capture to fit this profile. Treat a mismatch or absent
 proof as a stop. An inventory match still requires independent signed
 coverage, financial tie-out and operational recovery checks.
+
+### 13.6 Offline synthetic monitoring
+
+`nui/sdk/release_monitoring.py:assess_monitoring` takes a preverified
+PF10.1 synthetic manifest, the §13.5 baseline and its independent SHA-256,
+a redacted observation, a trusted evaluation time in epoch milliseconds,
+and optionally a PF7.3 synthetic critical-alert record. Supply already
+decoded, unambiguous evidence from a trusted collector. Invalid trust
+inputs are errors, never positive observations. The function doesn't
+collect, deliver, remediate or grant authority.
+
+- Bind the observation to `baseline_sha256` and `at_ms`. Report each of
+  the 15 service identities from §13.5 plus `observed_ms`, `log_ms`
+  (log-pipeline check), `state`, `ready`, `exit_code`, `restart` and
+  `restarts`. The migration must have exited successfully; all other
+  services must be running and ready. No proxy is in this isolated graph.
+  Do not import the V3 monitor or supply raw logs, inspect or secrets.
+- Require empty `strategies`, `authority=DISABLED`, no `venue_access` or
+  `auto_remediation`. Record `freshness_ms` per command, recovery,
+  accounting and market_data; `backup_ms` for the last verified recovery
+  point; `free_percent` for pgdata, backups, catalog and logs; and
+  `rate_remaining_percent` for the tightest observed budget. Synthetic
+  checks use less than 10 s for telemetry and at most 300 s for backup,
+  at least 10% storage free and a non-exhausted rate budget. These are
+  fixture limits, not production policy or evidence of an achieved RPO.
+- Require the matching critical alert ID. Local synthetic delivery,
+  acknowledgement and escalation evidence are separate from the fault.
+  Even a verified alert does not clear the incident. Trading readiness
+  and entry admission are always denied. Require independent monitoring
+  of the monitor, actual delivery drills and real interruption evidence
+  at qualification.
+
+#### Consumer dependency observations
+
+Require a `dependencies` map in every synthetic capture. Key each path
+as `consumer:target`; its exact fields are `source_id`, `target_id`
+(the pinned container IDs), `observed_ms` and Boolean `reachable`.
+Measure reachability at the consumer, including the eight long-lived
+service-health links and the eight writer-to-PostgreSQL paths. The
+one-shot migration is checked separately for a successful exit. Do not
+derive reachability from the target's own health check. Evidence must
+be no later than capture and less than ten seconds old at evaluation.
+A missing or interrupted path denies readiness even when both processes
+are alive. This evaluator never opens a connection or qualifies a host.
+
+#### Role-local readiness interface
+
+For the Linux synthetic profile, `ntv4/runtime/health.py` supplies the
+future `ntv4-health <role> --readiness` client and one-request responder.
+PID 1 must own the private Unix sequenced-packet listener at
+`/tmp/ntv4-health.sock` in that container, UID and GID 10001. The role
+accepts and closes each connection, checks its own actual dependencies
+with bounded time and returns an exact Boolean. A static true callback
+is not valid readiness. The client fails closed on timeout, an unexpected
+peer, mismatched role, malformed answer or stale challenge. This is not
+a trading probe. Migration is gated only on a successful exit.
+
+Only local socket-pair tests with simulated peers are authorized. No image
+has installed this client or supplied a qualified role or dependency
+check. Keep service readiness unavailable until those exist.
+
+#### Synthetic alert exercise
+
+Use `nui/sdk/synthetic_alerts.py:SyntheticRelay` only with trusted local
+monitor output and a controlled clock. Each incident starts without
+delivery evidence. Separate local primary and escalation consumers
+retrieve their own notices. Only the matching primary delivery may be
+acknowledged, once, by the deadline. Reassess the original capture using
+the PF7.3 receipt and the same as-of time. A different fault, a stale
+capture, a missing escalation or a late response cannot clear an incident.
+This exercise holds no bot configuration and makes no transport calls.
+It does not qualify real paging, operator identity or durable evidence.
 
 ## 14. UI verification
 
