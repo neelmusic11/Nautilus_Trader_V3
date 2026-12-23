@@ -1,5 +1,47 @@
 # AGENT_MEMORY
 
+## Current PF8.1 task state
+
+- The user approved the bounded static/non-live `V4-PF8.1` supervisor,
+  onboarding and CLI batch. Exact task paths are
+  `nui/sdk/supervisor_onboarding_contract.py`,
+  `tests/v4/platform/test_supervisor_lifecycle.py`,
+  `tests/v4/platform/test_cli_lifecycle.py`,
+  `tests/v4/platform/test_onboarding.py`,
+  `tests/v4/fixtures/pf8_supervisor_onboarding_cases.json` and
+  `docs/superpowers/specs/2026-12-22-v4-pf8-supervisor-onboarding-cli-contract.md`.
+  The approved existing-source seam is
+  `ntv3/strategy/_manager_client.py`, `ntv3/strategy/_lifecycle.py` and its
+  lifecycle regression test. Required coordinator bindings are the existing
+  selector in `.github/workflows/ci.yml`, one canonical `README.md` link,
+  exact `config/v4/fleet.lock.yaml` hashes and the plan, changelog and memory
+  closeout paths. No credentials, database/DDL, process control, Docker,
+  venue, deployment, release, strategy qualification, production or cutover
+  authority is included.
+- The pure evaluator is stdlib-only and has no I/O, persistence, dispatch,
+  process or venue effect. It fails closed on unsigned/malformed manager
+  targets, incomplete manifest/evidence, missing dependencies/data/warm-up,
+  native registration/account-mode/risk/source/config mismatches and
+  non-synthetic deployment. It returns disabled register/deploy outcomes,
+  truthful lifecycle receipts, supervisor-owned offline start, pause/stop/
+  resume/restart/remove semantics, typed force-exit evidence, exact immutable
+  CLI targets and RBAC denial. The manager client has no hard-coded localhost
+  default; implicit resolution requires a verified signed install config.
+- TDD evidence: the initial PF8.1 RED was `26 failed, 4 passed` before the
+  evaluator existed. After implementation and adversarial coverage, focused
+  GREEN is `68 passed` across the PF8.1 platform tests and the existing CLI
+  lifecycle regression. Ruff, compile, strict JSON parsing and `git diff
+  --check` are green. The final candidate-byte broad `tests/v4` regression is
+  `1678 passed in 274.44s (0:04:34)` after the documentation and fleet-lock
+  freeze.
+- Status is `implemented-candidate`; independent delegated review was
+  unavailable because the app agent-thread limit was full, so no delegated
+  approval is claimed. The coordinator's frozen-snapshot audit, final broader
+  rerun, exact hashes, explicit staging, commit, push and exact-head CI
+  receipt remain pending. The exact next task is to finish those gates and
+  then update this section to `implemented-verified` only after all five CI
+  jobs are terminal-success at the full pushed SHA.
+
 ## Current PF7.2/PF7.3 task state
 
 - The user explicitly approved the bounded static/non-live `V4-PF7.2` and
@@ -65,7 +107,7 @@
 ## Current authority
 
 - Current authority is reconciled to the newest verified evidence: PF0.2–PF0.4, PF1.1–PF1.3, PF2.1–PF2.2, PF3.1–PF3.3, PF4.1–PF4.2, PF5.1–PF5.3, PF6.1–PF6.4 and PF7.1–PF7.3 are implemented-verified only for their exact bounded static/non-live paths and exact-SHA evidence recorded in plan sections 20.6–20.21. The accepted PF7.2/PF7.3 receipt is `1df6d876283ff833853eb7dbc7ec55f17b05ab4c`, with exact-head push/PR runs `51002125997`/`51002132507` terminal-success across all five required jobs; the latest documentation/lock-only reconciliation is `fd5483acc1306a222a5661d2a9986ca9f6b9a5d4`, with exact-head push/PR runs `51015289676`/`51015300114` also terminal-success across all five required jobs.
-- PF6.2, PF6.3 and PF6.4 remain static/non-live evidence only; PF7.1, PF7.2 and PF7.3 are likewise accepted static/non-live contracts. PF8+, PF3.4+, PF5.4+, strategy qualification, release, deployment, credentials, exchange/demo/paper/live access, production mutation and cutover require separate approval. Runtime, DDL, database, Docker and venue effects remain prohibited.
+- PF6.2, PF6.3 and PF6.4 remain static/non-live evidence only; PF7.1, PF7.2 and PF7.3 are likewise accepted static/non-live contracts. PF8.1 is approved and remains an implementation candidate under the exact paths above; PF9+, PF3.4+, PF5.4+, strategy qualification, release, deployment, credentials, exchange/demo/paper/live access, production mutation and cutover require separate approval. Runtime, DDL, database, Docker and venue effects remain prohibited.
 - The older approval bullets below preserve historical task amendments; this reconciled authority supersedes any earlier statement that PF2.1/PF2.2 or PF4+/PF5+ were still unapproved or that PF5.3 remained a candidate.
 
 - The user's first `approved` message authorizes exactly `V4-PF0.2`, `V4-PF0.3`, `V4-PF0.4`, `V4-PF1.1`, `V4-PF1.2` and `V4-PF1.3`, their section-20.6 owned paths, isolated verification, scoped commits/push and exact-SHA CI. Later approvals add exactly the recorded PF0.3 compatibility paths, `config/v4/fleet.lock.yaml` to PF0.4, and `.github/workflows/ci.yml`, `config/v4/fleet.lock.yaml` and documentation-only `README.md` to PF1.1 and PF1.2. PF0.2 and PF0.3 are implemented-verified at pushed `8b70e0f993e2297d245a40ec8a041cd3d0577a2d` with green exact-SHA run `48229861275`; PF0.4 is implemented-verified at pushed `c76b8ee9931450574050b82043e22896a9a0a8de` with green exact-SHA run `48288606377`; the PF0 receipt closeout is exact-SHA green at `c6a58ac6bd37fa18e917a733fcfc81b4bb2a5f5e` in run `48300157162`.

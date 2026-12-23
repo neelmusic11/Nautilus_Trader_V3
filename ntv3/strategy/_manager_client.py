@@ -11,10 +11,11 @@ error→operator-message mapping stay consistent across the four verbs.
 No new dependency: this uses the stdlib `urllib`, matching the project's
 stdlib-only posture (the manager's own JWT is stdlib-hmac).
 
-Connection model (decided 2026-06-19)
-======================================
-- Manager URL: `--manager-url`, else env `NTV3_MANAGER_URL`, else
-  `http://localhost:8000`.
+Connection model (PF8.1 static/non-live boundary)
+=================================================
+- Manager URL: explicit `--manager-url`, then a verified signed install
+  manifest at `$NTV4_SIGNED_INSTALL_CONFIG`, then the explicit legacy
+  `$NTV3_MANAGER_URL` override. There is no implicit localhost fallback.
 - Auth: a manager-issued JWT access token via `--token`, else env `NTV3_TOKEN`.
   Sent as `Authorization: Bearer <token>`.
 - CSRF: the manager's `require_csrf_token` is a STATELESS double-submit check —
@@ -36,8 +37,11 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from typing import Optional, Tuple, Union
+from urllib.parse import urlsplit
 
-DEFAULT_MANAGER_URL = "http://localhost:8000"
+from nui.sdk.supervisor_onboarding_contract import resolve_signed_manager_url
+
+DEFAULT_MANAGER_URL = None
 _CSRF_COOKIE = "nautilus_csrf"
 _CSRF_HEADER = "X-CSRF-Token"
 DEFAULT_TIMEOUT_S = 30
@@ -75,8 +79,9 @@ def add_connection_args(parser: argparse.ArgumentParser) -> None:
         "--manager-url",
         default=None,
         help=(
-            "Manager base URL (default: $NTV3_MANAGER_URL or "
-            f"{DEFAULT_MANAGER_URL})."
+            "Explicit manager base URL override. Otherwise use a verified "
+            "$NTV4_SIGNED_INSTALL_CONFIG, then $NTV3_MANAGER_URL; there is "
+            "no implicit default."
         ),
     )
     parser.add_argument(
@@ -86,10 +91,54 @@ def add_connection_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def resolve_manager_url(arg: Optional[str]) -> str:
-    """`--manager-url` > $NTV3_MANAGER_URL > default. Trailing slash stripped."""
-    url = arg or os.environ.get("NTV3_MANAGER_URL") or DEFAULT_MANAGER_URL
+def _normalize_manager_url(value: str, *, source: str) -> str:
+    url = value.strip()
+    parsed = urlsplit(url)
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.netloc
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ManagerClientError(f"Invalid manager URL from {source}.")
     return url.rstrip("/")
+
+
+def resolve_manager_url(arg: Optional[str]) -> str:
+    """Resolve a manager URL without a hard-coded or implicit target.
+
+    An explicit CLI URL is an operator-supplied override. The normal implicit
+    source is a signed install manifest whose signature was verified by the
+    installer. The legacy environment variable remains an explicit development
+    override for existing offline CLI tests and local authoring.
+    """
+
+    if arg and arg.strip():
+        return _normalize_manager_url(arg, source="--manager-url")
+
+    install_config_path = os.environ.get("NTV4_SIGNED_INSTALL_CONFIG", "").strip()
+    if install_config_path:
+        try:
+            with open(install_config_path, encoding="utf-8") as handle:  # noqa: PTH123
+                install_config = json.load(handle)
+            return resolve_signed_manager_url(install_config)
+        except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            if isinstance(exc, ManagerClientError):
+                raise
+            raise ManagerClientError(
+                "The signed install config could not provide a verified manager URL."
+            ) from exc
+
+    env_url = os.environ.get("NTV3_MANAGER_URL", "").strip()
+    if env_url:
+        return _normalize_manager_url(env_url, source="$NTV3_MANAGER_URL")
+
+    raise ManagerClientError(
+        "No manager URL: provide --manager-url, a verified signed install config "
+        "via $NTV4_SIGNED_INSTALL_CONFIG, or an explicit $NTV3_MANAGER_URL."
+    )
 
 
 def resolve_token(arg: Optional[str]) -> Optional[str]:

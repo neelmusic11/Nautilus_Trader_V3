@@ -51,6 +51,8 @@ production, credential, exchange, release, or deployment action.
   — static versioned projections/exports and truthful command/recovery receipts; no route, database, dispatch or venue effect.
 - [NT V4 PF7.2/PF7.3 security and observability contract](docs/superpowers/specs/2026-12-22-v4-pf7-security-observability-contract.md)
   — static server-side authorization evidence, readiness truth and alert receipts; no route, database, credential, process, venue or auto-remediation effect.
+- [NT V4 PF8.1 supervisor, onboarding and CLI contract](docs/superpowers/specs/2026-12-22-v4-pf8-supervisor-onboarding-cli-contract.md)
+  — static supervisor lifecycle, synthetic onboarding and truthful CLI evidence only; no credentials, process, database, venue or deployment effect.
 - [NT V4 PF7.2/PF7.3 implementation plan](docs/superpowers/plans/2026-12-22-v4-pf7-security-observability-contract.md)
   — bounded implementation and verification plan for the static/non-live contract.
 - [AGENT_MEMORY.md](AGENT_MEMORY.md) and [SESSION_MEMORY.md](SESSION_MEMORY.md) —

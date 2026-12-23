@@ -79,7 +79,9 @@ def _install(monkeypatch, cap: _Capture, *, token="tok123"):
         monkeypatch.delenv("NTV3_TOKEN", raising=False)
     else:
         monkeypatch.setenv("NTV3_TOKEN", token)
-    monkeypatch.delenv("NTV3_MANAGER_URL", raising=False)
+    # The CLI now has no implicit localhost fallback. Keep this offline test
+    # explicit about its synthetic manager target.
+    monkeypatch.setenv("NTV3_MANAGER_URL", "http://localhost:8000")
 
 
 def _hdrs(req) -> dict:

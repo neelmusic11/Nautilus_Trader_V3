@@ -804,6 +804,9 @@ jobs:
           restore_test="tests/v4/test_pf6_restore.py"
           pf7_api_contract_test="tests/v4/test_pf7_api_contract.py"
           pf7_operational_controls_test="tests/v4/test_pf7_operational_controls_contract.py"
+          pf8_supervisor_lifecycle_test="tests/v4/platform/test_supervisor_lifecycle.py"
+          pf8_cli_lifecycle_test="tests/v4/platform/test_cli_lifecycle.py"
+          pf8_onboarding_test="tests/v4/platform/test_onboarding.py"
           governance_contracts=(
             tests/v4/test_github_governance.py
             tests/v4/test_source_lock.py
@@ -879,6 +882,15 @@ jobs:
           fi
           if [[ -f "$pf7_operational_controls_test" ]]; then
             governance_contracts+=("$pf7_operational_controls_test")
+          fi
+          if [[ -f "$pf8_supervisor_lifecycle_test" ]]; then
+            governance_contracts+=("$pf8_supervisor_lifecycle_test")
+          fi
+          if [[ -f "$pf8_cli_lifecycle_test" ]]; then
+            governance_contracts+=("$pf8_cli_lifecycle_test")
+          fi
+          if [[ -f "$pf8_onboarding_test" ]]; then
+            governance_contracts+=("$pf8_onboarding_test")
           fi
           PYTHONDONTWRITEBYTECODE=1 python -m pytest -q \
             "${governance_contracts[@]}"

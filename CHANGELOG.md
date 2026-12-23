@@ -5,6 +5,19 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 PF8.1 supervisor, onboarding and CLI contract (2026-12-23)
+
+**Status:** implemented-candidate, bounded static/non-live only. The approved
+batch adds a pure fail-closed supervisor/onboarding/CLI evidence seam, synthetic
+fixture cases, truthful manager URL resolution from a verified signed install
+config and no implicit localhost fallback. It covers disabled register/deploy,
+supervisor-owned offline start, pause/stop/resume/restart/remove, typed
+force-exit evidence, exact immutable targets and RBAC denial. Focused GREEN is
+`68 passed`; the final candidate-byte full `tests/v4` regression is `1678
+passed in 274.44s (0:04:34)`. No credentials,
+database/DDL, process, Docker, venue, deployment, release, production or
+cutover effect occurred. Exact-SHA CI acceptance remains pending.
+
 ## [Unreleased] — NT V4 PF7.2/PF7.3 security and observability contract (2026-12-22)
 
 **Status:** implemented-verified at

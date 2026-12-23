@@ -1,5 +1,51 @@
 # SESSION_MEMORY
 
+## PF8.1 implementation candidate — 2026-12-23T04:13:20+04:00 Asia/Dubai
+
+- Task: `V4-PF8.1`, bounded static/non-live supervisor, onboarding and CLI
+  contract. Authority is the user's explicit PF8.1 approval and the exact
+  section-20.22 amendment. Worktree is
+  `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`,
+  branch `codex/nt-v4-m2b1-validation`; task-start HEAD and remote were both
+  `32d54dbb5d30d859626bf479aad3b0ea038ebf2d`, relation `0/0`. The worktree
+  was clean before PF8.1 edits and the ignored inventory was 1211 entries;
+  concurrent worktrees were preserved.
+- Approved task paths are the PF8.1 pure evaluator, fixture, three platform
+  tests and specification, plus the existing manager lifecycle URL seam and
+  regression test. Proven coordinator additions are the existing CI
+  governance selector, one README link, exact fleet-lock hashes and the plan,
+  memory, changelog and session closeout records. No credentials, database/
+  DDL, process, Docker, venue, deployment, release, production or cutover
+  action is authorized or performed.
+- Discovery proved the three new tests would otherwise be absent from exact-
+  SHA CI, the specification would fail the committed-doc README gate and all
+  changed/new development-overlay bytes require fleet-lock hashes. The user
+  approved exactly those coordinator additions. The manager seam now fails
+  closed without a hard-coded localhost URL and accepts implicit resolution
+  only from a verified signed install config.
+- TDD RED before the evaluator: `26 failed, 4 passed` in the focused PF8.1
+  platform suite. Focused GREEN after implementation and the adversarial
+  correction cycle is `68 passed`; Ruff, compile, strict JSON parsing and
+  `git diff --check` are green. Final candidate-byte full `tests/v4` is
+  `1678 passed in 274.44s (0:04:34)` after the coordinator documentation/lock
+  bytes freeze.
+- Files currently moving are the PF8.1 implementation/spec/fixture/tests,
+  `ntv3/strategy/_manager_client.py`, `ntv3/strategy/_lifecycle.py`,
+  `tests/test_ntv3_cli_lifecycle.py`, `.github/workflows/ci.yml`, `README.md`,
+  the canonical plan, `AGENT_MEMORY.md`, this file and `CHANGELOG.md`.
+  `config/v4/fleet.lock.yaml` is not yet repinned. A delegated read-only
+  reviewer could not start because app agent-thread capacity was full; no
+  delegated approval is claimed. Coordinator audit and final frozen review
+  are pending. Nothing has been staged, committed, pushed or accepted by
+  exact-SHA CI yet.
+- Candidate bytes are frozen and the exact 16-path approved set is staged;
+  `git diff --cached --check` and the cached-path review passed. No commit,
+  push or exact-SHA CI receipt exists yet. The exact next actions are to
+  inspect the cached diff, create the bounded PF8.1 commit, push it explicitly
+  and accept the full-SHA CI receipt. Merge, tag/release, settings mutation,
+  image publication, Docker startup, DB migration/restore, credentials,
+  exchange access, deployment, production and cutover are not performed.
+
 ## PF7.2/PF7.3 current-head reconciliation — 2026-12-22T13:47:58+04:00
 
 - This bounded coordinator closeout began from the clean synchronized
