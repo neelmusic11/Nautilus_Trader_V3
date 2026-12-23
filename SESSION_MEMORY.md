@@ -1,5 +1,63 @@
 # SESSION_MEMORY
 
+## PF8.1 correction review and freeze — 2026-12-23T07:02+04:00 Asia/Dubai
+
+- Same worktree, branch, authority and path list as below. No concurrent dirt.
+  The first re-review left malformed URL handling and a denied KILLED receipt
+  to correct. RED 9 failed and 159 passed, then GREEN 168 passed with the
+  focused command below. First broader run was moving-state evidence.
+- Final eight-file digest (same command below)
+  `0e3a646dd7d76fdc2645b93ea77d195c824759e9544bb83264aa8a01c929d57c`.
+  Both independent reviewers approved these unchanged bytes. Maxwell ran
+  96 tests plus 126 KILLED combinations. Ampere ran 68 tests plus 24 receipt
+  checks. Both inspected scoped diffs and repeated the hash. Their selections
+  overlap. Coordinator checks include the temporary-file tests.
+- Freeze the 13 scoped files with fleet lock repinned. Final commands use
+  the prefix below with `tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py`
+  and isolated `python3 -B scripts/verify-v4-source-lock.py --check`.
+  Status at freeze is implemented-candidate pending final gates, staged diff,
+  scoped commit and push, then all five required jobs at the pushed SHA.
+  Keep G-SOURCE and earlier static G-CONTRACT evidence. G-CORE, G-EXTERNAL,
+  G-STRATEGY, G-RELEASE and G-CUTOVER remain open. No runtime or release effects.
+  PF9.1 and PF9.2 require separate approval.
+
+## PF8.1 correction candidate — 2026-12-23T07:00:05+04:00 Asia/Dubai
+
+- Same worktree, branch and upstream as the entry below. Independent
+  reviewers Maxwell and Ampere withheld approval of `08ca383` for the
+  lifecycle and onboarding/CLI defects. Both have the corrected files for
+  re-review. No change to the approval boundary or runtime gates.
+- Static command prefix for every pytest run below is
+  `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider`.
+  Focused arguments are `tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_cli_lifecycle.py tests/v4/platform/test_onboarding.py tests/test_ntv3_cli_lifecycle.py`.
+  RED before implementation was 77 failed and 68 passed. Additional RED
+  was 5 failed and 151 passed. Focused GREEN is 156 passed after the edits.
+  The aggregate SHA-256 of the eight corrected task files in the order
+  below is `01c6872c2d10eb988a5642dbada15d44edd64c7ab6777a8058ff69706298a2f4`.
+  Reproduce with `sha256sum docs/superpowers/specs/2026-12-22-v4-pf8-supervisor-onboarding-cli-contract.md ntv3/strategy/_manager_client.py nui/sdk/supervisor_onboarding_contract.py tests/v4/fixtures/pf8_supervisor_onboarding_cases.json tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_cli_lifecycle.py tests/v4/platform/test_onboarding.py tests/test_ntv3_cli_lifecycle.py | sha256sum`.
+- Changed files are those eight and the §20.22 plan, AGENT_MEMORY.md,
+  SESSION_MEMORY.md, CHANGELOG.md and config/v4/fleet.lock.yaml. No CI or
+  README changes needed. Pending final review, isolated checks, broader
+  regressions, commit, push and exact-SHA CI. Do not infer runtime authority.
+
+## PF8.1 independent review and correction — 2026-12-23T06:52:54+04:00 Asia/Dubai
+
+- Worktree `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`, branch
+  `codex/nt-v4-m2b1-validation`. Local and remote HEAD
+  `08ca383d03e19d4b710f3f3239252a8264655343`, upstream 0/0, main 0/106,
+  maintenance/v3 11/106. Clean before this entry, no concurrent changes.
+  Ignored status (C-sorted) SHA-256 `2a05b66cd3976af3d30a2cb24b83428773d5423108b5dbff535892f311726038`.
+- The previous status reconciliation was pushed. [Run 51222974960](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51222974960)
+  succeeded at that SHA (push, all five required jobs). PR 156 remains draft.
+  PF2.1 and PF2.2 have accepted static receipts. No PF2 replay.
+- Reopened PF8.1 within §20.22, approved and in progress. Baseline static
+  PF8/legacy CLI plus PF2 host and readiness passed 108 tests. In-memory
+  probes exposed start despite risk stop, admission on failed resume persistence,
+  and missing exposure counts treated as zero. Independent review requested.
+  Next run RED on the authorized platform tests, correct the evaluator and
+  CLI URL boundary, then review and freeze the fixture, spec, coordinator
+  records and lock. No runtime, database, venue or release authority.
+
 ## PF8.1 exact-SHA acceptance — 2026-12-23T05:41:15+04:00 Asia/Dubai
 
 - PF8.1 coordinator receipt `79ea79574fc91b56ecd0c6edf06831b67ab60e9a` is

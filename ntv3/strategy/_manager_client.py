@@ -13,9 +13,9 @@ stdlib-only posture (the manager's own JWT is stdlib-hmac).
 
 Connection model (PF8.1 static/non-live boundary)
 =================================================
-- Manager URL: explicit `--manager-url`, then a verified signed install
-  manifest at `$NTV4_SIGNED_INSTALL_CONFIG`, then the explicit legacy
-  `$NTV3_MANAGER_URL` override. There is no implicit localhost fallback.
+- Manager URL: explicit `--manager-url` or `$NTV3_MANAGER_URL` override.
+  A configured install manifest blocks environment fallback until trusted
+  verification is available. There is no implicit localhost fallback.
 - Auth: a manager-issued JWT access token via `--token`, else env `NTV3_TOKEN`.
   Sent as `Authorization: Bearer <token>`.
 - CSRF: the manager's `require_csrf_token` is a STATELESS double-submit check —
@@ -37,9 +37,8 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from typing import Optional, Tuple, Union
-from urllib.parse import urlsplit
 
-from nui.sdk.supervisor_onboarding_contract import resolve_signed_manager_url
+from nui.sdk.supervisor_onboarding_contract import normalize_manager_url
 
 DEFAULT_MANAGER_URL = None
 _CSRF_COOKIE = "nautilus_csrf"
@@ -79,9 +78,8 @@ def add_connection_args(parser: argparse.ArgumentParser) -> None:
         "--manager-url",
         default=None,
         help=(
-            "Explicit manager base URL override. Otherwise use a verified "
-            "$NTV4_SIGNED_INSTALL_CONFIG, then $NTV3_MANAGER_URL; there is "
-            "no implicit default."
+            "Explicit manager base URL override. $NTV3_MANAGER_URL is available "
+            "when no signed install config is selected. No implicit default."
         ),
     )
     parser.add_argument(
@@ -92,52 +90,27 @@ def add_connection_args(parser: argparse.ArgumentParser) -> None:
 
 
 def _normalize_manager_url(value: str, *, source: str) -> str:
-    url = value.strip()
-    parsed = urlsplit(url)
-    if (
-        parsed.scheme not in {"http", "https"}
-        or not parsed.netloc
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
-    ):
-        raise ManagerClientError(f"Invalid manager URL from {source}.")
-    return url.rstrip("/")
+    try:
+        return normalize_manager_url(value, allow_http=True)
+    except ValueError as exc:
+        raise ManagerClientError(f"Invalid manager URL from {source}.") from exc
 
 
 def resolve_manager_url(arg: Optional[str]) -> str:
-    """Resolve a manager URL without a hard-coded or implicit target.
-
-    An explicit CLI URL is an operator-supplied override. The normal implicit
-    source is a signed install manifest whose signature was verified by the
-    installer. The legacy environment variable remains an explicit development
-    override for existing offline CLI tests and local authoring.
-    """
-
-    if arg and arg.strip():
+    """Resolve explicit overrides without trusting a file's own verification flag."""
+    if arg is not None:
         return _normalize_manager_url(arg, source="--manager-url")
 
-    install_config_path = os.environ.get("NTV4_SIGNED_INSTALL_CONFIG", "").strip()
-    if install_config_path:
-        try:
-            with open(install_config_path, encoding="utf-8") as handle:  # noqa: PTH123
-                install_config = json.load(handle)
-            return resolve_signed_manager_url(install_config)
-        except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
-            if isinstance(exc, ManagerClientError):
-                raise
-            raise ManagerClientError(
-                "The signed install config could not provide a verified manager URL."
-            ) from exc
+    if "NTV4_SIGNED_INSTALL_CONFIG" in os.environ:
+        # Only the future trusted installer can establish this file's provenance.
+        raise ManagerClientError("Trusted signed install config verification is unavailable.")
 
-    env_url = os.environ.get("NTV3_MANAGER_URL", "").strip()
-    if env_url:
-        return _normalize_manager_url(env_url, source="$NTV3_MANAGER_URL")
+    if "NTV3_MANAGER_URL" in os.environ:
+        return _normalize_manager_url(os.environ["NTV3_MANAGER_URL"], source="$NTV3_MANAGER_URL")
 
     raise ManagerClientError(
-        "No manager URL: provide --manager-url, a verified signed install config "
-        "via $NTV4_SIGNED_INSTALL_CONFIG, or an explicit $NTV3_MANAGER_URL."
+        "No manager URL: provide --manager-url or $NTV3_MANAGER_URL. "
+        "Trusted signed install config verification is unavailable."
     )
 
 

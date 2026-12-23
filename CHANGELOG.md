@@ -7,12 +7,18 @@ Dates: UTC
 
 ## [Unreleased] — NT V4 PF8.1 supervisor, onboarding and CLI contract (2026-12-23)
 
-**Status:** implemented-verified at implementation commit
+**Review correction (candidate)** prevents queued commands from admitting
+entries and requires explicit reconciliation and zero exposure for a verified
+exit. It binds onboarding evidence to the full manifest and validates immutable
+CLI targets. The CLI rejects files that claim their own signature verification.
+Use an explicit manager URL until a trusted installer is available.
+
+**Previous static receipt** at implementation commit
 `8f9b8604702ffa9b7fa8076f393eea1aa832ace6` and coordinator receipt
 `79ea79574fc91b56ecd0c6edf06831b67ab60e9a`, bounded static/non-live only. The approved
 batch adds a pure fail-closed supervisor/onboarding/CLI evidence seam, synthetic
-fixture cases, truthful manager URL resolution from a verified signed install
-config and no implicit localhost fallback. It covers disabled register/deploy,
+fixture cases, synthetic manager URL evidence and no implicit localhost
+fallback. It covers disabled register/deploy,
 supervisor-owned offline start, pause/stop/resume/restart/remove, typed
 force-exit evidence, exact immutable targets and RBAC denial. Focused GREEN is
 `68 passed`; the final candidate-byte full `tests/v4` regression is `1678

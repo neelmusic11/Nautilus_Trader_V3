@@ -2,6 +2,15 @@
 
 ## Current PF8.1 task state
 
+- Baseline `08ca383d03e19d4b710f3f3239252a8264655343` passed exact-SHA push
+  [run 51222974960](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51222974960)
+  across all five required jobs. Subsequent independent review reopened
+  PF8.1 within §20.22. The correction requires observed persistence,
+  persistent stop clearance, explicit verified flatness and exact manifest
+  binding. The CLI must reject self-attested files until installer verification
+  exists. The next authorized step is acceptance of this bounded correction.
+  Earlier receipts below cover only the original static revision.
+
 - The user approved the bounded static/non-live `V4-PF8.1` supervisor,
   onboarding and CLI batch. Exact task paths are
   `nui/sdk/supervisor_onboarding_contract.py`,
@@ -34,7 +43,7 @@
   --check` are green. The final candidate-byte broad `tests/v4` regression is
   `1678 passed in 274.44s (0:04:34)` after the documentation and fleet-lock
   freeze.
-- Status is `implemented-verified` at implementation commit
+- The original static receipt covers implementation commit
   `8f9b8604702ffa9b7fa8076f393eea1aa832ace6` with coordinator receipt
   `79ea79574fc91b56ecd0c6edf06831b67ab60e9a`; independent delegated review
   was unavailable because the app agent-thread limit was full, so no

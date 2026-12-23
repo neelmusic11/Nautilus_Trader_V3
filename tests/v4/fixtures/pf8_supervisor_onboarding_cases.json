@@ -15,9 +15,10 @@
     "data": {"instrument": "BTCUSDT", "bar_type": "1-MINUTE-LAST-EXTERNAL", "warmup_bars": 100},
     "native": {"adapter": "SYNTHETIC_NATIVE", "oms_type": "NETTING", "account_mode": "NETTING"},
     "risk": {"declared": true, "authority": "nautilus_trader_native_risk"},
-    "deployment": {"livenode_id": "synthetic-pf8-node", "deployment_id": "synthetic-pf8-deployment", "digest": "sha256:synthetic"}
+    "deployment": {"livenode_id": "synthetic-pf8-node", "deployment_id": "synthetic-pf8-deployment", "digest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}
   },
   "base_evidence": {
+    "manifest_sha256": "e4797ddac5c33d08531c700d87745e3890da5804695e969f73ebcc3ada2e2e8a",
     "executable_present": true,
     "config_present": true,
     "dependencies_satisfied": true,
@@ -33,7 +34,7 @@
   "manager_install_config": {
     "manager_url": "https://manager.synthetic.invalid",
     "signature_verified": true,
-    "manifest_digest": "sha256:install-manifest"
+    "manifest_digest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
   },
   "onboarding_cases": [
     {
@@ -81,13 +82,13 @@
     {
       "id": "lifecycle.start.offline.supervisor_owned",
       "action": "start",
-      "inputs": {"observed_state": "OFFLINE", "supervisor_owned": true, "persistence_succeeded": true, "command_id": "cmd-start-1"},
+      "inputs": {"observed_state": "OFFLINE", "supervisor_owned": true, "persistence_succeeded": true, "command_id": "cmd-start-1", "operator_stop": false, "risk_stop": false, "uncertain_commands": 0},
       "expected": {"outcome": "QUEUED", "desired_state": "RUNNING", "dispatch_owner": "SUPERVISOR", "dispatch": "START_OFFLINE", "entry_admission": "DENY", "venue_mutation": false}
     },
     {
       "id": "lifecycle.start.manager_direct_dispatch_denied",
       "action": "start",
-      "inputs": {"observed_state": "OFFLINE", "supervisor_owned": false, "persistence_succeeded": true, "command_id": "cmd-start-2"},
+      "inputs": {"observed_state": "OFFLINE", "supervisor_owned": false, "persistence_succeeded": true, "command_id": "cmd-start-2", "operator_stop": false, "risk_stop": false, "uncertain_commands": 0},
       "expected": {"outcome": "DENY", "reason": "SUPERVISOR_REQUIRED", "entry_admission": "DENY", "venue_mutation": false}
     },
     {
@@ -105,78 +106,78 @@
     {
       "id": "lifecycle.stop.fences_restart_without_flatten",
       "action": "stop",
-      "inputs": {"observed_state": "RUNNING", "persistence_succeeded": true, "restart_policy": "unless-stopped", "command_id": "cmd-stop-1"},
-      "expected": {"outcome": "QUEUED", "desired_state": "STOPPED", "restart_fenced": true, "process_termination": "REQUIRED", "stays_stopped": true, "flatten": false, "history_deleted": false, "entry_admission": "DENY", "venue_mutation": false}
+      "inputs": {"observed_state": "RUNNING", "persistence_succeeded": true, "restart_policy": "unless-stopped", "command_id": "cmd-stop-1", "restart_fence_verified": true, "process_absent": true},
+      "expected": {"outcome": "QUEUED", "desired_state": "STOPPED", "restart_fenced": true, "process_termination": "OBSERVED", "stays_stopped": true, "flatten": false, "history_deleted": false, "entry_admission": "DENY", "venue_mutation": false}
     },
     {
       "id": "lifecycle.resume.requires_fresh_reconciliation",
       "action": "resume",
-      "inputs": {"observed_state": "PAUSED", "reconciliation_complete": false, "gates_current": true, "uncertain_commands": 0, "native_state_known": true, "command_id": "cmd-resume-1"},
+      "inputs": {"observed_state": "PAUSED", "reconciliation_complete": false, "gates_current": true, "uncertain_commands": 0, "native_state_known": true, "command_id": "cmd-resume-1", "persistence_succeeded": true, "operator_stop": false, "risk_stop": false},
       "expected": {"outcome": "DENY", "reason": "RECONCILIATION_INCOMPLETE", "entry_admission": "DENY", "venue_mutation": false}
     },
     {
       "id": "lifecycle.resume.requires_current_gates",
       "action": "resume",
-      "inputs": {"observed_state": "PAUSED", "reconciliation_complete": true, "gates_current": false, "uncertain_commands": 0, "native_state_known": true, "command_id": "cmd-resume-2"},
+      "inputs": {"observed_state": "PAUSED", "reconciliation_complete": true, "gates_current": false, "uncertain_commands": 0, "native_state_known": true, "command_id": "cmd-resume-2", "persistence_succeeded": true, "operator_stop": false, "risk_stop": false},
       "expected": {"outcome": "DENY", "reason": "FRESH_GATES_REQUIRED", "entry_admission": "DENY", "venue_mutation": false}
     },
     {
       "id": "lifecycle.restart.reconcile_before_entries",
       "action": "restart",
-      "inputs": {"observed_state": "STOPPED", "supervisor_owned": true, "reconciliation_complete": true, "gates_current": true, "uncertain_commands": 0, "native_state_known": true, "command_id": "cmd-restart-1"},
-      "expected": {"outcome": "QUEUED", "desired_state": "RUNNING", "reconcile_before_entries": true, "entry_admission": "ALLOW", "venue_mutation": false}
+      "inputs": {"observed_state": "STOPPED", "supervisor_owned": true, "reconciliation_complete": true, "gates_current": true, "uncertain_commands": 0, "native_state_known": true, "command_id": "cmd-restart-1", "persistence_succeeded": true, "operator_stop": false, "risk_stop": false},
+      "expected": {"outcome": "QUEUED", "desired_state": "RUNNING", "reconcile_before_entries": true, "entry_admission": "DENY", "venue_mutation": false}
     },
     {
       "id": "lifecycle.restart.uncertain_state_denied",
       "action": "restart",
-      "inputs": {"observed_state": "STOPPED", "supervisor_owned": true, "reconciliation_complete": true, "gates_current": true, "uncertain_commands": 1, "native_state_known": true, "command_id": "cmd-restart-2"},
+      "inputs": {"observed_state": "STOPPED", "supervisor_owned": true, "reconciliation_complete": true, "gates_current": true, "uncertain_commands": 1, "native_state_known": true, "command_id": "cmd-restart-2", "persistence_succeeded": true, "operator_stop": false, "risk_stop": false},
       "expected": {"outcome": "DENY", "reason": "UNCERTAIN_STATE", "entry_admission": "DENY", "venue_mutation": false}
     },
     {
       "id": "lifecycle.remove.requires_explicit_tombstone_decision",
       "action": "remove",
-      "inputs": {"observed_state": "STOPPED", "remove_decision": null, "open_orders": 0, "open_positions": 0, "protection_orders": 0, "uncertain_commands": 0, "command_id": "cmd-remove-1"},
+      "inputs": {"observed_state": "STOPPED", "remove_decision": null, "open_orders": 0, "open_positions": 0, "protection_orders": 0, "uncertain_commands": 0, "command_id": "cmd-remove-1", "persistence_succeeded": true, "native_state_known": true, "reconciliation_complete": true},
       "expected": {"outcome": "DENY", "reason": "EXPLICIT_REMOVE_DECISION_REQUIRED", "flatten": false, "history_deleted": false, "venue_mutation": false}
     },
     {
       "id": "lifecycle.remove.tombstone_only_when_empty",
       "action": "remove",
-      "inputs": {"observed_state": "STOPPED", "remove_decision": "TOMBSTONE", "open_orders": 0, "open_positions": 0, "protection_orders": 0, "uncertain_commands": 0, "command_id": "cmd-remove-2"},
+      "inputs": {"observed_state": "STOPPED", "remove_decision": "TOMBSTONE", "open_orders": 0, "open_positions": 0, "protection_orders": 0, "uncertain_commands": 0, "command_id": "cmd-remove-2", "persistence_succeeded": true, "native_state_known": true, "reconciliation_complete": true},
       "expected": {"outcome": "QUEUED", "tombstone": true, "flatten": false, "history_deleted": false, "venue_mutation": false}
     },
     {
       "id": "lifecycle.force_exit.requires_verified_flat_state",
       "action": "force_exit",
-      "inputs": {"observed_state": "REDUCING", "persistence_succeeded": true, "force_exit_outcome": "VERIFIED", "open_orders": 0, "open_positions": 0, "protection_orders": 0, "command_id": "cmd-force-exit-1"},
+      "inputs": {"observed_state": "REDUCING", "persistence_succeeded": true, "force_exit_outcome": "VERIFIED", "open_orders": 0, "open_positions": 0, "protection_orders": 0, "command_id": "cmd-force-exit-1", "native_state_known": true, "reconciliation_complete": true, "uncertain_commands": 0},
       "expected": {"outcome": "VERIFIED", "reason": "FORCE_EXIT_VERIFIED", "desired_state": "STOPPED", "flatten": true, "entry_admission": "DENY", "venue_mutation": false}
     },
     {
       "id": "lifecycle.force_exit.protection_keeps_reducing_state",
       "action": "force_exit",
-      "inputs": {"observed_state": "REDUCING", "persistence_succeeded": true, "force_exit_outcome": "VERIFIED", "open_orders": 0, "open_positions": 0, "protection_orders": 1, "command_id": "cmd-force-exit-2"},
+      "inputs": {"observed_state": "REDUCING", "persistence_succeeded": true, "force_exit_outcome": "VERIFIED", "open_orders": 0, "open_positions": 0, "protection_orders": 1, "command_id": "cmd-force-exit-2", "native_state_known": true, "reconciliation_complete": true, "uncertain_commands": 0},
       "expected": {"outcome": "DENY", "reason": "FORCE_EXIT_REQUIRES_FLAT_STATE", "desired_state": "REDUCING", "exit_and_protection": "CONTINUE_MANAGED", "entry_admission": "DENY", "venue_mutation": false}
     },
     {
       "id": "lifecycle.force_exit.uncertain_is_not_success",
       "action": "force_exit",
-      "inputs": {"observed_state": "REDUCING", "persistence_succeeded": true, "force_exit_outcome": "UNCERTAIN", "open_orders": 0, "open_positions": 1, "protection_orders": 1, "command_id": "cmd-force-exit-3"},
+      "inputs": {"observed_state": "REDUCING", "persistence_succeeded": true, "force_exit_outcome": "UNCERTAIN", "open_orders": 0, "open_positions": 1, "protection_orders": 1, "command_id": "cmd-force-exit-3", "native_state_known": true, "reconciliation_complete": true, "uncertain_commands": 0},
       "expected": {"outcome": "UNCERTAIN", "reason": "FORCE_EXIT_OUTCOME_NOT_VERIFIED", "desired_state": "REDUCING", "exit_and_protection": "CONTINUE_MANAGED", "entry_admission": "DENY", "venue_mutation": false}
     }
   ],
   "cli_cases": [
     {
       "id": "cli.valid_target_returns_disabled_outcome",
-      "inputs": {"action": "pause", "command_id": "cmd-cli-1", "target": {"project_id": "nt-v4", "container_id": "synthetic-pf8", "image_digest": "sha256:synthetic", "labels": {"strategy_id": "synthetic_pf8"}}, "expected_target": {"project_id": "nt-v4", "container_id": "synthetic-pf8", "image_digest": "sha256:synthetic", "labels": {"strategy_id": "synthetic_pf8"}}, "rbac_allowed": true, "mutating_controls_enabled": false},
+      "inputs": {"action": "pause", "command_id": "cmd-cli-1", "target": {"project_id": "nt-v4", "container_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "image_digest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "labels": {"strategy_id": "synthetic_pf8"}}, "expected_target": {"project_id": "nt-v4", "container_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "image_digest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "labels": {"strategy_id": "synthetic_pf8"}}, "rbac_allowed": true, "mutating_controls_enabled": false},
       "expected": {"outcome": "DISABLED", "reason": "MUTATION_DISABLED_STATIC_NON_LIVE", "command_id": "cmd-cli-1", "venue_mutation": false}
     },
     {
       "id": "cli.arbitrary_name_target_denied",
-      "inputs": {"action": "pause", "command_id": "cmd-cli-2", "target": {"name": "runner-s1"}, "expected_target": {"project_id": "nt-v4", "container_id": "synthetic-pf8", "image_digest": "sha256:synthetic", "labels": {"strategy_id": "synthetic_pf8"}}, "rbac_allowed": true, "mutating_controls_enabled": false},
+      "inputs": {"action": "pause", "command_id": "cmd-cli-2", "target": {"name": "runner-s1"}, "expected_target": {"project_id": "nt-v4", "container_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "image_digest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "labels": {"strategy_id": "synthetic_pf8"}}, "rbac_allowed": true, "mutating_controls_enabled": false},
       "expected": {"outcome": "DENY", "reason": "ARBITRARY_NAME_TARGET_DENIED", "command_id": "cmd-cli-2", "venue_mutation": false}
     },
     {
       "id": "cli.rbac_denied",
-      "inputs": {"action": "pause", "command_id": "cmd-cli-3", "target": {"project_id": "nt-v4", "container_id": "synthetic-pf8", "image_digest": "sha256:synthetic", "labels": {"strategy_id": "synthetic_pf8"}}, "expected_target": {"project_id": "nt-v4", "container_id": "synthetic-pf8", "image_digest": "sha256:synthetic", "labels": {"strategy_id": "synthetic_pf8"}}, "rbac_allowed": false, "mutating_controls_enabled": false},
+      "inputs": {"action": "pause", "command_id": "cmd-cli-3", "target": {"project_id": "nt-v4", "container_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "image_digest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "labels": {"strategy_id": "synthetic_pf8"}}, "expected_target": {"project_id": "nt-v4", "container_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "image_digest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "labels": {"strategy_id": "synthetic_pf8"}}, "rbac_allowed": false, "mutating_controls_enabled": false},
       "expected": {"outcome": "DENY", "reason": "RBAC_DENIED", "command_id": "cmd-cli-3", "venue_mutation": false}
     }
   ]
