@@ -100,7 +100,7 @@ def test_pf81_machine_readable_spec_and_fixture_exist() -> None:
 
 def test_pf81_spec_declares_static_boundary_and_disabled_deployment() -> None:
     contract = _contract_from_spec()
-    assert contract["status"] == "implementation_candidate_non_live"
+    assert contract["status"] == "implemented_verified_non_live"
     assert contract["onboarding"]["deployment_mode"] == "DISABLED_SYNTHETIC_ONLY"
     assert contract["manager"]["hard_coded_default_url"] is False
     assert contract["manager"]["localhost_port_fallback"] is False

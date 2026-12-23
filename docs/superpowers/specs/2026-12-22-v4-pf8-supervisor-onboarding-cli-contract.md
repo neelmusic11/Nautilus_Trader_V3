@@ -1,6 +1,6 @@
 # NT V4 PF8.1 Supervisor, Onboarding and CLI Contract
 
-**Status:** implementation candidate, bounded static/non-live evidence only.
+**Status:** implemented-verified, bounded static/non-live evidence only.
 
 ## Purpose and authority
 
@@ -19,7 +19,7 @@ truthful control outcomes around that authority.
 {
   "contract": "V4-PF8.1",
   "schema_version": "nt-v4-pf8-supervisor-onboarding-cli-contract/v1",
-  "status": "implementation_candidate_non_live",
+  "status": "implemented_verified_non_live",
   "authority": {
     "requirements": ["STR-01", "STR-02", "DATA-01", "API-01", "SEC-01", "FND-010", "FND-011", "FND-015", "FND-018", "FND-021", "V4-3.3", "V4-5.3", "V4-6.3"],
     "authorizes": ["static contract evaluation", "offline synthetic fixtures", "disabled deployment evidence"],

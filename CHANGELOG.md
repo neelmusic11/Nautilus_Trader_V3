@@ -7,19 +7,23 @@ Dates: UTC
 
 ## [Unreleased] — NT V4 PF8.1 supervisor, onboarding and CLI contract (2026-12-23)
 
-**Status:** implemented-candidate at implementation commit
-`8f9b8604702ffa9b7fa8076f393eea1aa832ace6`, bounded static/non-live only. The approved
+**Status:** implemented-verified at implementation commit
+`8f9b8604702ffa9b7fa8076f393eea1aa832ace6` and coordinator receipt
+`79ea79574fc91b56ecd0c6edf06831b67ab60e9a`, bounded static/non-live only. The approved
 batch adds a pure fail-closed supervisor/onboarding/CLI evidence seam, synthetic
 fixture cases, truthful manager URL resolution from a verified signed install
 config and no implicit localhost fallback. It covers disabled register/deploy,
 supervisor-owned offline start, pause/stop/resume/restart/remove, typed
 force-exit evidence, exact immutable targets and RBAC denial. Focused GREEN is
 `68 passed`; the final candidate-byte full `tests/v4` regression is `1678
-passed in 274.44s (0:04:34)`. No credentials,
+passed in 274.44s (0:04:34)`. Exact-head push run `51213123926`
+(`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51213123926`)
+completed `success` at the full receipt SHA across all five required jobs:
+`Classify baseline v2 CI route`, `m2b-fixture-contract`, `Lint scripts +
+compose`, `Migration test suite` and `Accounting release contract`. No credentials,
 database/DDL, process, Docker, venue, deployment, release, production or
-cutover effect occurred. Coordinator documentation/lock receipt
-`e397407e1587f018999a70a07fa796ab31ee0775` is created; exact-SHA CI
-acceptance remains pending.
+cutover effect occurred. The accepted run was a `push` event; no source or CI
+change was made to hide external runner incidents.
 
 ## [Unreleased] — NT V4 PF7.2/PF7.3 security and observability contract (2026-12-22)
 

@@ -1,5 +1,27 @@
 # SESSION_MEMORY
 
+## PF8.1 exact-SHA acceptance — 2026-12-23T05:41:15+04:00 Asia/Dubai
+
+- PF8.1 coordinator receipt `79ea79574fc91b56ecd0c6edf06831b67ab60e9a` is
+  pushed on `codex/nt-v4-m2b1-validation` and exact-SHA push run `51213123926`
+  (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51213123926`)
+  completed `success` at the full SHA. Event is `push`; all five required jobs
+  are terminal-success: `Classify baseline v2 CI route`,
+  `m2b-fixture-contract`, `Lint scripts + compose`, `Migration test suite` and
+  `Accounting release contract`.
+- PF8.1 transitions from `implemented-candidate` to
+  `implemented-verified` for bounded static/non-live evidence. The focused
+  suite remains `68 passed`; the final frozen candidate-byte `tests/v4`
+  regression remains `1678 passed in 274.44s (0:04:34)`. The coordinator's
+  independent audit found no blocker; delegated review was unavailable because
+  agent-thread capacity was exhausted and no delegated approval is claimed.
+- The current status-document reconciliation is moving after the accepted
+  receipt; no implementation/runtime bytes changed. PF8.1 has no credential,
+  database/DDL, process, Docker, venue, deployment, release, production,
+  strategy-qualification or cutover effect. The next exact action is to freeze,
+  test, commit, push and accept the coordinator status reconciliation at its
+  own full SHA.
+
 ## PF8.1 pre-push receipt — 2026-12-23T04:50:59+04:00 Asia/Dubai
 
 - Current coordinator documentation/lock receipt commit is
