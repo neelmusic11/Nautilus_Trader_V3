@@ -2849,13 +2849,19 @@ def test_release_image_evidence_tampering_has_stable_exit_6(
     result = _run_check(fleet_fixture, _write_mutated_lock(tmp_path, data))
 
     assert result.returncode == 6, result.stdout + result.stderr
-    assert "FAIL[6] image/SBOM/attestation" in result.stdout
+    assert result.stdout.strip() == (
+        "FAIL[6] image/SBOM/attestation reason=image_evidence_invalid"
+    )
 
 
 @pytest.mark.parametrize(
-    ("path", "value"),
+    ("path", "value", "expected_reason"),
     [
-        (("eligibility", "blocking_reasons"), ["protected_refs_not_verified"]),
+        (
+            ("eligibility", "blocking_reasons"),
+            ["protected_refs_not_verified"],
+            "release_blockers_mismatch",
+        ),
         (
             (
                 "trust",
@@ -2864,22 +2870,53 @@ def test_release_image_evidence_tampering_has_stable_exit_6(
                 "database_id",
             ),
             202,
+            "lock_authority_unverified",
         ),
         (
             ("trust", "lock_authorities", "required_reviewer", "login"),
             "not_configured",
+            "lock_authority_unverified",
         ),
-        (("trust", "lock_authorities", "state"), "pending"),
-        (("trust", "manifest_signer", "identity"), "not_configured"),
-        (("trust", "manifest_signer", "state"), "pending"),
-        (("trust", "oci_attestation_roots", "state"), "pending"),
-        (("trust", "oci_attestation_roots", "trusted_identities"), []),
+        (
+            ("trust", "lock_authorities", "state"),
+            "pending",
+            "lock_authority_unverified",
+        ),
+        (
+            ("trust", "manifest_signer", "identity"),
+            "not_configured",
+            "manifest_signer_unverified",
+        ),
+        (
+            ("trust", "manifest_signer", "state"),
+            "pending",
+            "manifest_signer_unverified",
+        ),
+        (
+            ("trust", "oci_attestation_roots", "state"),
+            "pending",
+            "attestation_roots_unverified",
+        ),
+        (
+            ("trust", "oci_attestation_roots", "trusted_identities"),
+            [],
+            "attestation_roots_unverified",
+        ),
         (
             ("trust", "protected_refs", "after_evidence", "sha256"),
             "unavailable",
+            "github_governance_evidence_invalid",
         ),
-        (("trust", "protected_refs", "repository_id"), 999),
-        (("trust", "protected_refs", "state"), "unverified"),
+        (
+            ("trust", "protected_refs", "repository_id"),
+            999,
+            "github_governance_evidence_invalid",
+        ),
+        (
+            ("trust", "protected_refs", "state"),
+            "unverified",
+            "protected_refs_unverified",
+        ),
     ],
 )
 def test_release_trust_evidence_tampering_has_stable_exit_6(
@@ -2887,6 +2924,7 @@ def test_release_trust_evidence_tampering_has_stable_exit_6(
     fleet_fixture: FleetFixture,
     path: tuple[str | int, ...],
     value: object,
+    expected_reason: str,
 ) -> None:
     data = copy.deepcopy(fleet_fixture.data)
     _record_verified_github_governance(fleet_fixture, data)
@@ -2897,7 +2935,9 @@ def test_release_trust_evidence_tampering_has_stable_exit_6(
     result = _run_check(fleet_fixture, _write_mutated_lock(tmp_path, data))
 
     assert result.returncode == 6, result.stdout + result.stderr
-    assert "FAIL[6] image/SBOM/attestation" in result.stdout
+    assert result.stdout.strip() == (
+        f"FAIL[6] image/SBOM/attestation reason={expected_reason}"
+    )
 
 
 @pytest.mark.parametrize(

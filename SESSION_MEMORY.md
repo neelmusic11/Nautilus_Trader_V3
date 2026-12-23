@@ -1,5 +1,166 @@
 # SESSION_MEMORY
 
+## 2026-12-23T09:14:00+04:00 Asia/Dubai — PF9 CI acceptance and PF10.1 freeze
+
+PF9.1/PF9.2 `3395da4f36b5d252c1a7f9ef8b6c960796020e0b` passed
+[push 51244933572](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51244933572)
+and [PR 51244942990](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51244942990).
+Both events completed successfully at that head across Classify baseline
+v2 CI route, Lint scripts + compose, Migration test suite, m2b-fixture-contract
+and Accounting release contract, including the loopback dashboard and
+synthetic evidence retention steps. This accepts the read-only dashboard
+and isolated browser coverage only. The deployed reader, live data,
+mutating controls and all release and operational gates remain unqualified.
+
+Worktree /home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation on
+codex/nt-v4-m2b1-validation. HEAD and remote 3395da4f36b5d252c1a7f9ef8b6c960796020e0b,
+upstream 0/0; no concurrent dirt. The nine PF10.1 task files below
+retain the reviewed hash. Coordinator paths: plan, operations guide, both
+memories, CHANGELOG.md (§20.23 PF9 closeout) and development lock overlay.
+No trust or release settings changed. No staging or push at this freeze.
+
+Prior PF10.1 isolated evidence before receipt edits: 2,045 passed in
+297.86s and 325 passed in 122.77s; 9 documentation tests passed.
+Development lock accepted only with release_eligible=false, images=not_built.
+Independent reviews apply to unchanged implementation bytes. Separate
+PF10.2 preflight/stop, PF10.3 monitoring and PF11 native accounting test
+work remains isolated, not staged or credited to this candidate.
+
+After final repin, independently compare shared and isolated bytes, rerun:
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+git diff --check
+~~~
+
+Render only the synthetic digest-resolved Compose config as below. Review
+the cached exact paths before a bounded commit, verify the explicit push,
+then require exact-head CI for both events. Next offline batch PF10.2.
+G-SOURCE and G-CONTRACT retain their bounded evidence. G-CORE, G-EXTERNAL,
+G-STRATEGY, G-RELEASE and G-CUTOVER remain open. No PR transition, merge,
+release, signing, settings, image, Docker startup, DB, credentials, venue,
+deployment, cutover or unrelated cleanup.
+
+## 2026-12-23T08:32:15+04:00 Asia/Dubai — PF10.1 offline candidate and review
+
+Same worktree/branch/head, upstream 0/0, no concurrent dirt. PF9 CI on
+`3395da4f36b5d252c1a7f9ef8b6c960796020e0b` still pending; no new push.
+Scope §§20.24–26. The nine files in order of the command below are frozen
+at `b15857d79c0a8f32501fcaffdf25c2681c18cba12228c3fa0171cd6398bdbc01` before coordinator reconciliation.
+
+```bash
+sha256sum schemas/v4/release-manifest.schema.json scripts/v4/verify-release-manifest.py tests/v4/test_release_manifest.py tests/v4/test_source_lock.py deploy/v4/compose.release.yml tests/v4/test_release_compose.py .github/workflows/ci.yml scripts/v4/assemble-release-context.py tests/v4/test_release_context.py | sha256sum
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py -k detached --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py -k 'win-32bit or freebsd or disk-number or comment-overrun or python-excluded or no-python' --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py
+```
+
+- A missing digest-resolved Compose input failed first. Pinned input
+  substitution and positive control passed. Offline Docker Compose
+  `--project-name ntv4-core-offline --env-file /dev/null -f <synthetic>/compose.pinned.yml config --format json`
+  matched 15 services, 11 unique image indexes, 8 writers. No startup.
+- Wheel trial: 1 wrong-target RED, then 2 compressed/peer negatives caught
+  a too-small limit. 88 worker tests passed. Independent review found
+  contradictions in ELF OSABI, PE32+, two ZIP directory fields and Python
+  compatibility. Six new RED then GREEN. The approved profile bounds member
+  and total decompression; real package compatibility is still unverified.
+- Signature profile: two RED then GREEN, one extra duplicate-option RED
+  then GREEN. Only public RFC 8032 test 2 and simulated verifier returns.
+  Local cryptography 41.0.7; CI must exercise the runtime pin 50.0.2.
+- 139 focused tests passed in 35.90s. Independent reviewers each reran
+  139 successfully on identical hashes. Wheel re-review: 20/20 synthetic
+  outcomes as expected. Verification CLI: 32/32 combinations, 4/4 negative
+  arguments rejected, 3/3 byte-binding probes passed. No open review
+  blockers for this offline scope. No signer or qualification claim.
+- Preliminary combined isolated run: 2,036 passed in 299.29s, **before**
+  wheel hardening and detached verification. Re-pin only the development
+  overlay; rerun `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py`, documentation,
+  source lock and diff checks after the last edit. No signing, credential,
+  migration, image, venue, production or release actions. G-SOURCE and
+  G-CONTRACT bounded only. All runtime and release gates still open.
+
+## 2026-12-23T08:27:47+04:00 Asia/Dubai — PF10.1 signature verification development
+
+§20.26, same HEAD and owned paths as §§20.24–25. On the pre-extension
+nine-file digest `8d0b6b4d3048bf28862bc6a28c659d6fe66ea5591e0662b546e3a09687cc81f8`,
+the combined `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py` passed 130/130.
+First integrated run stopped at 83 passed, one failing rejection reason;
+corrected the fixture's pinned topology and subject, preserving the assertion.
+Source-context reviewer reproduced two spellings of the Git origin yielding
+different policy digests. One RED, 25 context tests GREEN on the canonical
+`.git` policy. Fresh context-to-manifest check passed independent review.
+The integrated regression runs on a separate, stationary copy. No actual
+signature/key operations; public verification test vectors only.
+
+## 2026-12-23T08:24:58+04:00 Asia/Dubai — signing custody decision
+
+The user named `neelesh` as NT-V4's offline signing custodian. This
+supersedes the earlier pending-designation notes. Preserve `msaineelesh`
+as release reviewer only if independently proven distinct from both the
+author and signer, including any aliases. The development fleet lock
+remains unconfigured for signing. No key, fingerprint, signature, protected
+ref attestation or operational approval follows from the designation.
+PF10.1 development continues on the same branch and commit as below.
+Changes for this decision: plan §20.24, operator guide, both memories.
+
+## 2026-12-23T08:21:48+04:00 Asia/Dubai — PF10.1 integration evidence
+
+Same worktree/branch, HEAD `3395da4f36b5d252c1a7f9ef8b6c960796020e0b`,
+only PF10.1 §20.24/25 paths in progress. PF9 push/PR classification, lint
+and migration passed; both fixture and accounting jobs pending. In the
+coordinator trial `/tmp/ntv4-pf9-materials.X0Dxwp6V`:
+
+- `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py -k 'contradictory_material or wheel_identity_uses' --tb=short`: 6 RED then 6 GREEN (fleet, Cargo, schema,
+  config, adoption and audited patch delta). The original manifest and
+  Compose tests plus those six passed 59/59.
+- `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py -k mismatched_source_context --tb=short`: 5 RED then GREEN. Archive worker
+  reproduced 22 missing assembler failures plus an index-hiding failure;
+  literal fixture staging, hidden-index rejection, no shared repo writes.
+  `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_context.py`: 24/24
+  rerun in shared worktree. The worker's digest matched on transfer.
+- `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py`: 88 passed in 14.95s at
+  `4a3849e899f6b22f06fe7084c0671ac6d80153022d1251ac9d702d661b34afe4` (schema, verifier, manifest test,
+  assembler, context test in that order). Independent review pending.
+  These are intermediate results before wheel integration. No eligibility,
+  signer, release, runtime or deployment qualification.
+
+## 2026-12-23T08:16:09+04:00 Asia/Dubai — PF10.1 offline package checks
+
+Same worktree, HEAD and branch as below. Only §20.24 files dirty.
+Independent review accepted seven-file digest
+`49f8e1c65cea5651a2d1f8180030da3fd68c1d3c5d186859b8d8aa759837c820`
+including CI selection; 53 tests, YAML and Bash syntax passed. Before
+extending that baseline, isolated development lock check, Compose config
+and 9 documentation checks passed. These are pre-extension results.
+§20.25 records the next exact scope under standing authority. Test wheel
+content and isolated context packaging in disposable copies. Retain the
+initial integrated snapshot for comparison. Require fresh review and
+verification of all merged bytes. PF9 exact-head CI remains pending.
+No authority for operational packaging, signing, release or deployment.
+
+## 2026-12-23T08:14:03+04:00 Asia/Dubai — PF9 push and PF10.1 integration start
+
+Worktree `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`,
+branch `codex/nt-v4-m2b1-validation`. PF9 scoped commit and explicit push
+`3395da4f36b5d252c1a7f9ef8b6c960796020e0b` matched ls-remote;
+upstream 0/0, main 0/108, maintenance/v3 11/108. Clean start; 28 worktrees;
+1,584 ignored paths (sorted status SHA-256
+`5318247b699fbbdaa62637575cb1948e8c8576ae6d9fa91154bc74b20897803f`).
+No concurrent changes. Cached and unstaged diff checks passed; the final
+20-file PF9 freeze matched both isolated copies. After the last edit:
+1,906 V4, 129 focused, 9 docs, 1 accounting selection and 14 browser
+tests passed; no subsequent PF9 changes. Exact-head
+[push 51244933572](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51244933572)
+and [PR 51244942990](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51244942990)
+queued at baseline, not accepted. PF9 remains implemented-candidate.
+
+PF10.1: integrate only §20.24 offline files from the independent trial;
+review and RED/GREEN details below. No release authority. Preserve the
+PF9 commit intact, check both CI events before the next push. Same gates
+and operational exclusions. No secrets, service startup or external data.
+
 ## 2026-12-23T08:07:09+04:00 Asia/Dubai — PF8.1 accepted and PF9 candidate freeze
 
 PF8.1 correction `bcddfb14fe8779a03d2ae41924d49336491b4cd5` passed

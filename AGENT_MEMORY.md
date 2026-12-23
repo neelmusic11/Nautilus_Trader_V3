@@ -4,24 +4,38 @@
 
 The user approved NT-V4 development through the end of cutover with input
 reserved for important decisions. §20.23 supersedes the earlier per-task
-development limits. Follow dependency and evidence gates. PF9.1/PF9.2 are
-the next development tasks. This does not authorize operational actions,
+development limits. Follow dependency and evidence gates. PF9.1/PF9.2
+are implemented-verified for the read-only loopback scope. The next
+step is PF10.1 offline integration. This does not authorize operational actions,
 release, credentials, exchange access, database changes, production or live
 cutover. Prior receipts and task approvals below are historical.
-PF10.1 preparation is limited to the offline checks in §20.24. Real
+PF10.1 preparation is limited to the offline checks in §§20.24–20.26. Real
 release engineering still needs current protection re-attestation,
 reviewer independence and a trusted signer. Integrity checks cannot confer trust.
 
 On 2026-12-23 the user designated `msaineelesh` as the NT-V4 release
 reviewer **only if independent of both the release author and signer**.
 Verify this separation for every release; if it fails, require another
-designated independent reviewer. Use offline signing by a designated
-custodian and distribute the public verification key through a separate
-trusted channel. An embedded key cannot authenticate itself. The custodian
-and actual trusted key are not yet designated. Online installation comes
+designated independent reviewer. The user designated `neelesh` as the
+offline signing custodian. Distribute the public verification key through
+a separate trusted channel. A name does not establish independence or a
+trusted fingerprint. An embedded key cannot authenticate itself. The
+trusted key remains unprovisioned. Online installation comes
 first. The offline bundle must be ready before the final cutover rehearsal.
 These decisions do not authorize key access, signing, publication, GitHub
 settings changes, deployment or production actions.
+
+## PF9.1 and PF9.2 read-only acceptance
+
+PF9.1/PF9.2 `3395da4f36b5d252c1a7f9ef8b6c960796020e0b` passed
+[push 51244933572](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51244933572)
+and [PR 51244942990](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51244942990).
+Both events completed successfully at that head across Classify baseline
+v2 CI route, Lint scripts + compose, Migration test suite, m2b-fixture-contract
+and Accounting release contract, including the loopback dashboard and
+synthetic evidence retention steps. This accepts the read-only dashboard
+and isolated browser coverage only. The deployed reader, live data,
+mutating controls and all release and operational gates remain unqualified.
 
 ## PF8.1 bounded correction accepted
 

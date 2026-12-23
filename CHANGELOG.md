@@ -5,6 +5,23 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 read-only dashboard (2026-12-23)
+
+The dashboard now reads scoped, versioned manager evidence, separates
+stale or unknown data from zero, and shows command and recovery receipts.
+A missing server-side reader fails closed. Isolated browser coverage
+includes keyboard navigation, narrow layouts and before/after screenshots.
+
+PF9.1/PF9.2 `3395da4f36b5d252c1a7f9ef8b6c960796020e0b` passed
+[push 51244933572](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51244933572)
+and [PR 51244942990](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51244942990).
+Both events completed successfully at that head across Classify baseline
+v2 CI route, Lint scripts + compose, Migration test suite, m2b-fixture-contract
+and Accounting release contract, including the loopback dashboard and
+synthetic evidence retention steps. This accepts the read-only dashboard
+and isolated browser coverage only. The deployed reader, live data,
+mutating controls and all release and operational gates remain unqualified.
+
 ## [Unreleased] — NT V4 PF8.1 supervisor, onboarding and CLI contract (2026-12-23)
 
 **Review correction (static acceptance)** prevents queued commands from admitting

@@ -701,7 +701,7 @@ jobs:
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' }}
         run: |
           python -m pip install --upgrade pip
-          pip install pytest pytest-timeout pyyaml
+          pip install pytest pytest-timeout pyyaml jsonschema==4.10.3 cryptography==50.0.2
 
       - name: Prepare ordinary-route secure pytest root
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
@@ -895,6 +895,9 @@ jobs:
           governance_contracts+=(
             tests/v4/test_dashboard_projection.py
             tests/v4/test_dashboard_assets.py
+            tests/v4/test_release_manifest.py
+            tests/v4/test_release_compose.py
+            tests/v4/test_release_context.py
           )
           PYTHONDONTWRITEBYTECODE=1 python -m pytest -q \
             "${governance_contracts[@]}"

@@ -96,10 +96,11 @@ Never reuse production volumes, DSNs, secret files, account keys or host paths i
 On 2026-12-23 the user designated `msaineelesh` as the NT-V4 release
 reviewer **only if independent of both the release author and signer**.
 Verify this separation for every release; if it fails, require another
-designated independent reviewer. Use offline signing by a designated
-custodian and distribute the public verification key through a separate
-trusted channel. An embedded key cannot authenticate itself. The custodian
-and actual trusted key are not yet designated. Online installation comes
+designated independent reviewer. The user designated `neelesh` as the
+offline signing custodian. Distribute the public verification key through
+a separate trusted channel. A name does not establish independence or a
+trusted fingerprint. An embedded key cannot authenticate itself. The
+trusted key remains unprovisioned. Online installation comes
 first. The offline bundle must be ready before the final cutover rehearsal.
 These decisions do not authorize key access, signing, publication, GitHub
 settings changes, deployment or production actions.
@@ -461,9 +462,76 @@ git push origin refs/tags/v4.0.0:refs/tags/v4.0.0
 
 Before each push, independently prove the remote tag is absent and `ntv4_release_sha` is the reviewed protected-main commit. Never use `git push --tags`, move/reuse a tag, or create a stable tag on a different commit from its source RC.
 
-### 13.2 Fresh-machine installation layout
+### 13.2 PF10.1 offline integrity inspection
 
-Primary proposed target is Ubuntu 24.04 LTS x86_64 with Docker Engine/Compose; arm64 is supported only after its clean-host gate. The target downloads one exact online Release bundle (or receives the optional offline bundle). It needs neither source repo nor Git/Python/Node/Rust/Cargo.
+The synthetic-core RC profile is for detecting inconsistent packages before
+release qualification. It cannot grant release eligibility. Supply the
+expected SHA-256 of the canonical manifest from an independent channel.
+Do not take a trust decision from a digest or verifier packaged inside
+the candidate itself.
+
+Use a trusted, separately reviewed source checkout and fleet lock for this
+build-side check. Use Python 3.12, PyYAML, packaging, cryptography (CI pin
+from the runtime lock), and `jsonschema==4.10.3` to inspect
+a stationary, isolated, flat payload:
+
+```bash
+python3 -B scripts/v4/verify-release-manifest.py --integrity-only \
+  --manifest release-manifest.json --payload payload \
+  --expected-sha256 "$EXPECTED_MANIFEST_SHA256"
+```
+
+Exit 0 above means only byte integrity. The separate development option
+`--signature-check-only` requires all of `--signature` (64 raw bytes),
+`--trusted-public-key` (32 raw Ed25519 public bytes) and
+`--trusted-key-sha256` (independently provisioned digest of those public
+bytes). Verification covers the exact manifest, not its textual digest.
+A signature match means only that the specified public key verifies those
+bytes. The caller must establish trust independently: neither candidate
+files nor an untrusted command line may supply that trust decision. This
+test profile does not enroll a signer, prove reviewer independence or
+approve a key type for release. No operational key has been provisioned.
+
+Without an explicit inspection mode the CLI refuses release (exit 6),
+even for consistent evidence. Invalid evidence returns 2. Never combine
+integrity-only and signature arguments. Do not extract or execute payload
+content on the strength of this result. Review these bindings:
+
+- The canonical fleet digest, register file hash and audited patch delta
+  are distinct. The delta supplies the wheel version suffix. Locked Rust
+  and Python inputs, migration file identities, no adoption or downgrade,
+  and a closed synthetic configuration with no venue access are required.
+- For `platform.tar`, the source context assembler accepts a canonical
+  JSON allow-list on stdin and an independent `--policy-sha256`. It reads
+  only a local, clean `--repo` and emits a deterministic archive to stdout.
+  Policy keys are `remote` (the canonical HTTPS URL plus `.git`), `commit`,
+  `tree` and `files` (manifest `source.context_files`, path to SHA-256).
+  The verifier checks the tar, generated exclusions and inventory in memory.
+  A context match does not prove complete runtime imports or approval.
+- Inspect wheel metadata, target tag, native headers and RECORD, plus image
+  architecture indexes, SBOM subjects, builder and base-image declarations.
+  No package import, ABI or load test, image inspection, registry lookup or
+  builder authentication is implied. Runtime payload and installer hashes
+  do not qualify their contents.
+- Require `compose.pinned.yml` to equal the reviewed template with only the
+  manifest image digests substituted. This is the pinned input. Capture
+  the actual host's resolved Compose hash separately at qualification.
+
+Signatures and independent qualification remain mandatory.
+
+The separate `deploy/v4/compose.release.yml` template is for synthetic
+qualification only. Its 15 services bind 11 required digest inputs to the
+platform-owned repositories. It declares the eight PF6.4 writers, isolated
+networks and a migration dependency. No image pulls, host sockets, live
+clients or product source mounts are provided. A nonempty variable is not
+proof of a valid digest. Never run this draft as an installer: image role
+and probe executables are outstanding, as are the real account-independent
+runtime, secret provisioning, backup and restore evidence. Retain the
+previous accepted V3 fallback unchanged.
+
+### 13.3 Fresh-machine installation layout
+
+Primary proposed target is Ubuntu 24.04 LTS x86_64 with Docker Engine/Compose; arm64 is supported only after its clean-host gate. Support online installation first. The offline bundle is required before final cutover rehearsal. Neither installation path should need a source repository or Git/Python/Node/Rust/Cargo.
 
 Proposed paths:
 
