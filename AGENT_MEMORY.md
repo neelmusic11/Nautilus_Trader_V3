@@ -7,8 +7,8 @@ reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
 integrity and review evidence subsets are accepted, not the full release
-task. Next: PF4.2 strict stop evidence (§§20.46 and 20.46.1), then PF4.1 and
-PF5.3 structural admission evidence.
+task. Next: PF4.1/PF5.3 structural admission (§§20.47–48, 50, 55, 69 and
+69.1), then PF5.1 exact journal arithmetic (§20.72).
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -55,6 +55,19 @@ and current CI acceptance. A run URL, ID and commit alone do not establish
 a successful conclusion. The two-run receipt requires external provenance
 and current attempts; never treat a normalized map as proof that the
 source contained no duplicate or omitted jobs.
+
+## PF4.2 risk stop evidence acceptance
+
+PF4.2 §§20.46 and 20.46.1 risk stop correction: implemented-verified at
+`ea2552e7df1db36d4b10a3b90caabad1844876b7`. Both
+[push 51388012100](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51388012100)
+and [pull_request 51388024342](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51388024342)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies the pure
+stop, latch, reset and native protection checks, including evidence for
+each open leg. A reset request never clears a latch. No actual stop
+persistence, process control, order protection or trading is qualified.
 
 ## PF3.3 native restart evidence acceptance
 
@@ -543,3 +556,13 @@ native open legs to current active protection. A stale, malformed or
 unrelated row cannot be normalized into coverage. Legitimate multiple
 protective orders for a leg remain distinct. Never infer an entry,
 persistence or venue mutation from this check.
+
+PF4.1/PF5.3 static request and proof v3 require distinct LiveNode and
+deployment fields, a single execution identity, independent product and
+instrument context and account evidence strictly younger than 30 seconds.
+Loss and margin must be consistent. A Spot trade cannot use funding;
+a syntactically valid proof is not authentication or runtime authority.
+PF4.1/PF5.3 admission references must be exact printable text and nonzero
+Git or digest values where applicable. Matching placeholders, controls
+and unpaired surrogates do not establish identity.
+Require distinct event identities for signal, intent, order and position.

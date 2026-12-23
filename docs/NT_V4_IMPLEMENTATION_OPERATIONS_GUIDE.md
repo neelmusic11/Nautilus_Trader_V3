@@ -1027,3 +1027,34 @@ inactive row invalidates this attestation. Flatness needs independent
 proof. Keep managing protection until flat or verifiably replaced.
 An opaque generation may identify reconciliation, but stop admission
 still needs the exact, representable persisted generation.
+
+### PF4.1 and PF5.3 static admission evidence (§§20.47–48, 50, 55, 69)
+
+Use v3 for both the request and the proof. Reject older records; collect
+the LiveNode and deployment IDs separately. Require the same complete
+execution identity, including accounting epoch, in both authority records,
+the independent financial evidence and the proof. Account evidence aged
+30 seconds or more is stale. A newer lease cannot extend its validity.
+
+Independently check the account product, mode and exact native instrument
+against trusted metadata. Do not derive them from signal text. The USDT
+perpetual example requires HEDGING, fill, fee and orderless funding.
+Cash Spot requires NETTING, fill, fee, known zero used margin and no
+funding. Never invent a missing fact. Check that the reported loss
+matches the negative part of unrealized PnL, without deducting it again.
+
+These are structural checks for synthetic filled orders. They do not
+establish calculator provenance, signed source completeness, actual
+authority, an initial empty account or partial-order handling. Keep
+admission disabled. No decision from this check dispatches an order.
+
+### Admission references (§20.69)
+
+Recollect invalid evidence. A match across copies is insufficient if it
+contains non-printable identifiers, null Git object references or all-zero
+digest placeholders. Never trim, coerce or replace a reference to obtain
+an admission result. A valid format is not proof of authenticity.
+
+Reject reuse of a signal, intent or order event identity for the
+position. A malformed request or non-mapping proof is invalid even if
+admission is disabled. Never use this denial to infer latch state.

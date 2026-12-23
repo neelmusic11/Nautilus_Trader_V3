@@ -5,6 +5,19 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 risk stop evidence (2026-12-23)
+
+PF4.2 §§20.46 and 20.46.1 risk stop correction: implemented-verified at
+`ea2552e7df1db36d4b10a3b90caabad1844876b7`. Both
+[push 51388012100](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51388012100)
+and [pull_request 51388024342](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51388024342)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies the pure
+stop, latch, reset and native protection checks, including evidence for
+each open leg. A reset request never clears a latch. No actual stop
+persistence, process control, order protection or trading is qualified.
+
 ## [Unreleased] — NT V4 native restart preservation (2026-12-23)
 
 PF3.3 §§20.32 and 20.32.1 native restart correction: implemented-verified at

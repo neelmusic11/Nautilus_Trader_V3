@@ -27,6 +27,12 @@ unrealized PnL.
 
 ## Exact identity binding
 
+The static request schema is `nt-v4-pf4-account-admission/v3`.
+Version 1 omitted the LiveNode ID; version 2 lacked product binding.
+Reject both older formats, even if the deployment
+matches. Do not derive a node ID from a deployment ID. Require the exact
+PF1.2 tuple in durable, presented and signed-evidence identities.
+
 Admission compares every field in the durable and presented identity, with no
 partial-match or fallback policy:
 
@@ -35,12 +41,22 @@ partial-match or fallback policy:
 - strategy ID and version;
 - configuration ID and SHA-256;
 - source commit and source tree;
-- LiveNode/deployment ID and deployment digest;
+- LiveNode ID (`livenode_id`), deployment ID and deployment digest;
 - accounting epoch;
 - desired-state owner; and
 - positive fencing generation.
 
 Any mismatch returns `IDENTITY_MISMATCH` and cannot admit an entry.
+
+The independently supplied financial evidence must also bind the exact
+`account_type` and `instrument_id`. For launch, require USDT_FUTURES
+with HEDGING and an uppercase ASCII alphanumeric base followed by
+`USDT-PERP.BINANCE`, or SPOT with NETTING and an uppercase ASCII
+alphanumeric symbol followed by `.BINANCE`. Conflicting profiles return
+`PF5_EVIDENCE_MISMATCH`. These are conservative fixture spellings, not
+an instrument registry. Never derive the product from a suffix. Resolve
+the exact instrument and account from independent trusted sources before
+supplying evidence. No real identity, listing or signature is verified.
 
 ## Execution lease and fencing evidence
 
@@ -80,8 +96,8 @@ The seam consumes a complete, immutable PF5 evidence snapshot. The snapshot is
 bound to the complete durable identity and repeats the accounting epoch; it
 also carries:
 
-- an observation timestamp, which must not be in the future and must be no
-  older than the fixed 30-second static freshness bound;
+- an observation timestamp no later than the admission clock and strictly
+  less than 30 seconds old; exactly 30 seconds is stale;
 - a journal-root SHA-256 reference;
 - a signature reference, key-version reference and explicit verified-signature
   flag; and
@@ -138,3 +154,12 @@ decision binding.
 The fixture is adversarial design evidence only. It does not authorize PF5,
 runtime activation, database/DDL, credentials, venue access, Docker,
 deployment, release, strategy qualification or cutover.
+
+### Reference validity (§20.69)
+
+Reject non-printable identifiers, including embedded controls, invisible
+format characters and unpaired surrogates. Preserve printable text exactly;
+do not trim or normalize. Reserve all-zero Git and digest strings for
+missing references and reject them even when all copies agree. Leading
+zeroes in nonzero references are significant. This is a format guard,
+not verification of the underlying identity, signature or source.

@@ -1,5 +1,344 @@
 # SESSION_MEMORY
 
+## 2026-12-23T21:59:12+04:00 Asia/Dubai — PF4.2 accepted; PF4.1/PF5.3 admission freeze
+
+PF4.2 §§20.46 and 20.46.1 risk stop correction: implemented-verified at
+`ea2552e7df1db36d4b10a3b90caabad1844876b7`. Both
+[push 51388012100](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51388012100)
+and [pull_request 51388024342](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51388024342)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies the pure
+stop, latch, reset and native protection checks, including evidence for
+each open leg. A reset request never clears a latch. No actual stop
+persistence, process control, order protection or trading is qualified.
+
+Same SHA and upstream 0/0. Both events passed all 16 selected steps.
+Before this receipt both copies matched the eleven-path freeze
+e2cd0451f2c9d689793dc7cf3f020487bf3542dc6d880da2cc0454be60d9cfa5.
+24 focused, 140 admission, 707 related passed. Seven malformed cases and seven
+zero proof references denied, six position event replays denied. Valid
+control preserved; invalid requests and non-mapping proofs unbound.
+Reviewed docstring clarified. No dispatch. Ruff clean.
+Broad: 3791 passed in 394.94s (0:06:34). Documentation, development lock and diff
+checks passed. Independent review approved. Repin after this record;
+repeat all frozen tests and independent review before exact staging.
+No service control, database action, credential or venue access.
+
+### Isolated work only, not covered by this CI
+
+- PF2.1 and PF11.1 synthetic composition including host references (54 paths, /tmp/ntv4-pf9-combinedproof.E9gwIksn).
+  Parent 6e61d7cb87a5b29912f6e54e4e68407c971c8176. RED failed/passed: 5/5 then 10 focused, 376 related, 2597 core, 48 replay denials; excludes §20.77.
+  Broad: 5159 passed in 415.83s (0:06:55); integration reviewer 376 passed.
+  Sorted path digest e7a6e7bf4ee2404a94862fc82a60c50d51a03fe0f54a0ea9e82fba819ddd96e8.
+- PF5.2 §20.77 typed evidence with PF11.1 synthetic composition (54 paths, /tmp/ntv4-pf9-records.4zXLx0qg).
+  Parent 6e61d7cb87a5b29912f6e54e4e68407c971c8176. RED failed/passed: 8/1 refined to 9/2, FX sensitivity 2/9 then 11 focused, 137 calculator, 571 related.
+  Broad: 5170 passed in 400.46s (0:06:40); integration reviewer 571 passed.
+  Sorted path digest a67833becee6f43162bce870e0e58fe9bdd8a36763a23c2c22e278e98a9c08f2.
+
+A second read-only comparison on this overlay isolated the following
+deltas against the PF4.2 parent. These are synthetic trials, not status
+transitions for the uncommitted paths:
+
+- PF5.2: 384 synthetic series with 17,520 observations and 2,688 scalar
+  comparisons to exact rational arithmetic. No mismatches. Substitute
+  capital, mark or both denied by the PF5.3 comparison after §20.77.
+- PF6.1: preserve the entire current prefix before
+  evaluate_reconciliation_completeness; 70 passed and 15,024 pagination
+  permutations matched. Eight malformed cases now unknown rather than
+  attested. One identical duplicate counted once.
+- PF6.2 and PF6.3: only evaluate_recovery_episode and
+  evaluate_recovery_replay differ in recovery_ops.py. 67 and 113 passed
+  without the optional dependencies, plus 756 context/replay cases.
+- PF6.4: bash -n only on the wrapper. 124 focused, 466 related passed.
+  Only synthetic parser inputs and fixed string comparisons executed.
+- PF7.1–3 / PF8.1: 201 API, 184 control and 92 onboarding tests passed.
+  Nine invalid exports and four malformed alert receipts rejected.
+  Ruff clean. No service startup, UI edits or real alert delivery.
+
+The first trial did not detect missing provenance on substitute observations.
+Use the §20.77 trial for typed records. See subsequent peak corrections below. Before integration,
+reproduce against each actual parent. Keep the host follow-up and PF5.1–11
+corrections separate from this structural admission candidate. Neither
+trial establishes trusted financial evidence or production readiness.
+
+Commands for the records overlay only (not on this shared revision).
+Probe details and the earlier controls are recorded in each isolated
+SESSION_MEMORY.md. Commands for the final synthetic cross-check:
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py --tb=short -k exact_records
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf4_risk_admission.py tests/v4/test_pf5_financial_admission.py tests/v4/test_execution_authority.py tests/v4/test_pf2_native_host.py tests/v4/test_pf4_risk_stops.py --tb=short tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_journal.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_restart_state.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/platform/test_synthetic_native_execution.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_lifecycle_commands.py tests/v4/test_pf5_financial_admission.py tests/v4/test_execution_authority.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_journal.py --tb=short tests/v4/platform/test_onboarding.py tests/v4/platform/test_cli_lifecycle.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/test_pf7_api_contract.py
+python3 -B -c 'from decimal import localcontext,Inexact,Rounded,ROUND_CEILING
+from fractions import Fraction as F
+from random import Random
+from nui.sdk.pnl_calculator import segmented_performance
+from tests.v4.test_pf5_pnl_calculator import _marked_series
+rng=Random(574)
+cols=("index","high_water","return_pct","drawdown","drawdown_pct","max_drawdown","max_drawdown_pct")
+scale=10**18
+samples=observations=0
+for n in (1,2,3,9,31,64,127,128):
+ for _ in range(48):
+  ref=old=rng.randrange(50000,100000)
+  ix=peak=F(1)
+  lows=[F(0),F(0)]
+  rows=[]
+  for i in range(n):
+   before=old+rng.randint(-400,400)
+   flow=0 if i==n-1 or rng.randrange(3)==0 else rng.randint(-300,300)
+   after=before+flow
+   rows.append(("EXTERNAL" if flow else "MARK",before,flow,after))
+   ix*=F(before,old)
+   peak=max(peak,ix)
+   dd=(ix-peak)*ref
+   pct=(ix/peak-1)*100
+   lows=[min(x,y) for x,y in zip(lows,(dd,pct))]
+   old=after
+  want=(ix,peak,100*(ix-1),dd,pct,*lows)
+  with localcontext() as c:
+   c.prec,c.Emax,c.Emin,c.rounding=2,3,-3,ROUND_CEILING
+   c.traps[Inexact]=c.traps[Rounded]=True
+   c.clear_flags()
+   result=segmented_performance(**_marked_series(rows,ref))
+   assert result.status=="COMPLETE" and not any(c.flags.values())
+  for field,val in zip(cols,want,strict=True):
+   assert F(getattr(result,field))==F(round(val*scale),scale),(field,n)
+  observations+=n
+  samples+=1
+print(samples,"series",observations,"observations",samples*len(cols),"exact half-even comparisons, no context drift")'
+python3 -B -c 'from dataclasses import replace
+from types import SimpleNamespace
+from tests.v4.test_pf5_financial_admission import _calculator_bound_case
+from ntv4.risk_admission import evaluate_calculator_bound_admission as bound
+from nui.sdk.pnl_calculator import calculate
+for field in ("control","capital","valuation","both"):
+ r,p,ctx=_calculator_bound_case()
+ cut=ctx["calculator_input"]
+ pos,=cut.positions
+ def stripped(record):
+  return SimpleNamespace(**{key:x for key,x in vars(record).items() if key not in ("source_identity","payload_hash")})
+ try:
+  if field in ("capital","both"):
+   cut=replace(cut,capital=stripped(cut.capital))
+  if field in ("valuation","both"):
+   cut=replace(cut,positions=(replace(pos,valuation=stripped(pos.valuation)),))
+  ctx["calculator_input"]=cut
+  d=bound(r,p,**ctx)
+  print(field,calculate(cut).status,d.status.value,d.reason.value,d.venue_dispatch)
+ except (ValueError,TypeError) as ex: print(field,type(ex).__name__,ex)'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_reconciliation.py --tb=short
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys,pytest
+class Guard:
+ @staticmethod
+ def find_spec(name,*args):
+  if name.split(".")[0] in ("psycopg","redis","docker","fastapi","strategies"):
+   raise ModuleNotFoundError(name)
+sys.meta_path.insert(0,Guard())
+raise SystemExit(pytest.main(["-q","-p","no:cacheprovider","--tb=short","tests/v4/test_pf6_recovery.py"]))'
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys,pytest
+class Guard:
+ @staticmethod
+ def find_spec(name,*args):
+  if name.split(".")[0] in ("psycopg","redis","docker","fastapi","strategies"):
+   raise ModuleNotFoundError(name)
+sys.meta_path.insert(0,Guard())
+raise SystemExit(pytest.main(["-q","-p","no:cacheprovider","--tb=short","tests/v4/test_pf6_recovery_adversarial.py"]))'
+bash -n scripts/restore.sh
+ruff check --no-cache tests/v4/test_pf6_restore.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_restore.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_restore.py --tb=short tests/v4/test_restore_delta.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf7_api_contract.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf7_operational_controls_contract.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_onboarding.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+git diff --check
+~~~
+
+### Independent sequence rehearsal and subsequent PF5.2 finding
+
+- PF5.1–5.3 and PF6.1–2 ordered integration without PF6.3 (24 paths, /tmp/ntv4-pf9-chaincheck.v8b2gF1W).
+  Parent ea2552e7df1db36d4b10a3b90caabad1844876b7. RED failed/passed: journal 25/30 + one stale pin, calculator 111/26, comparison 56/127, reconciliation 57/13, recovery 42/25; then 55 journal, 137 calculator, 183 admission, 70 reconciliation, 67 recovery.
+  Broad: 4102 passed in 392.91s (0:06:32); integration reviewer 643 passed.
+  Sorted path digest 6bff442d18835f1d45f5a1a27123110e076eca5d27b2b3410a5e0f3e538747e4.
+- PF5.2 §§20.78–78.1 replay arithmetic (display policy excluded) (54 paths, /tmp/ntv4-pf9-peaks.BpQB3fAg).
+  Parent 6e61d7cb87a5b29912f6e54e4e68407c971c8176. RED failed/passed: 4/2 and 8/6, stress 4/147, wrong sort 1/1 then 16 focused, 157 calculator, 591 related, 2628 core, 2,000 independent comparisons.
+  Broad: 5190 passed in 398.06s (0:06:38); integration reviewer 591 passed.
+  Sorted path digest 7af6395a8ee61a5b90d07592d38b1ec9c5fd037722e707e2d90b98719f9686a3.
+
+The ordered rehearsal excludes the later drawdown findings. Keep the
+PF6.2 episode delta independent of PF6.3 replay. Subsequent review
+found the ordinary report understated historical percentage losses and
+excluded the terminal mark from its maxima. It also allowed apparent
+percentage recovery after nonpositive equity. The peaks trial corrects
+these cases. It verifies offline arithmetic only; it does not establish
+signed breach evidence, complete historical marks or an approved
+post-loss amount display. Reproduce on the actual parent. No change
+to the segmented method. No runtime or financial qualification.
+
+Additional checks in peaks (prior broad and lock commands above):
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py --tb=short -k replay_drawdown
+python3 -B -c 'from tests.v4.test_pf5_pnl_calculator import _input,FIXTURE,json,replace,Decimal,calculate
+base=_input(next(i["input"] for i in json.loads(FIXTURE.read_text())["cases"] if i["id"]=="complete_futures"))
+for path in [(100,50,200),(100,50,200,140),(100,0,200),(100,-1,200),(100,110,105),(100,100)]:
+ f=base.journal_facts[0]
+ rows=tuple(replace(f,amount=Decimal(b-a),identity=str(n),economic_root="r"+str(n),source_payload_hash="h"+str(n),event_time_ms=n) for n,(a,b) in enumerate(zip(path,path[1:])))
+ c=replace(base,positions=(),journal_facts=rows,capital=replace(base.capital,opening_capital=Decimal(path[0]),current_capital=Decimal(path[-1])))
+ p=calculate(c)
+ print(path,p.status,[p.metrics[k].value for k in ("return_pct","drawdown","drawdown_pct","max_drawdown","max_drawdown_pct")])'
+python3 -B -c 'from fractions import Fraction as F
+from decimal import Decimal,Context,ROUND_HALF_EVEN,localcontext,Inexact,Rounded
+from tests.v4.test_pf5_pnl_calculator import _input,_replay_path,FIXTURE,json,replace,calculate
+from random import Random
+rng=Random(780)
+base=_input(next(i["input"] for i in json.loads(FIXTURE.read_text())["cases"] if i["id"]=="complete_futures"))
+def pct(r):
+ with localcontext(Context(prec=28,rounding=ROUND_HALF_EVEN)):
+  return Decimal(r.numerator)/Decimal(r.denominator)*100
+n=0
+for _ in range(500):
+ path=[rng.randrange(1,10**18) for j in range(rng.randrange(2,25))]
+ high=[max(path[:i+1]) for i in range(len(path))]
+ loss=[b-p for b,p in zip(path,high)]
+ ratio=[F(x,p) for x,p in zip(loss,high)]
+ request=_replay_path(base,path)
+ with localcontext() as c:
+  c.prec=2
+  c.traps[Inexact]=c.traps[Rounded]=True
+  c.clear_flags()
+  r=calculate(request)
+  assert r.status=="COMPLETE" and not any(c.flags.values())
+  assert calculate(replace(request,journal_facts=request.journal_facts[::-1]))==r
+ assert [r.metrics[k].value for k in ("drawdown","max_drawdown","drawdown_pct","max_drawdown_pct")]==[loss[-1],min(loss),pct(ratio[-1]),pct(min(ratio))]
+ n+=1
+print(n,"paths",4*n,"exact amount and ratio comparisons, reverse order checked")'
+~~~
+
+## 2026-12-23T21:00:16+04:00 Asia/Dubai — PF4.1/PF5.3 structural admission integration candidate
+
+Same authority, parent and paths as below. Tests before code:
+48 admission and 615 related passed on parent. RED 101 failed, 39 passed
+including schema drift. All seven malformed controls admitted before the change.
+After applying the reviewed changes:
+24 focused, 140 admission, 707 related passed. Seven malformed cases and seven
+zero proof references denied, six position event replays denied. Valid
+control preserved; invalid requests and non-mapping proofs unbound.
+Reviewed docstring clarified. No dispatch. Ruff clean.
+Six-path SHA-256 efbd3dfd9ad8e531c3b61a6dd2259b1ad06a0cb7d18a91109602b3d58b5226b5.
+Independent review in the PF4.2 overlay passed 707 tests, no movement.
+Only coordinator records and exact development pins subsequently
+changed. Recheck the eleven paths in /tmp/ntv4-pf9-aiactual.uHmpYjlz.
+Await parent exact receipts before staging. No runtime or DB effect.
+
+## 2026-12-23T20:59:52+04:00 Asia/Dubai — PF4.2 push and PF4.1/PF5.3 admission integration start
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation, local and remote ea2552e7df1db36d4b10a3b90caabad1844876b7,
+upstream 0/0, origin/main 0/120, origin/maintenance/v3 11/120. Clean before this record.
+Ignored-name inventory f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+PF4.2 §§20.46, 20.46.1 implemented-candidate; ten paths
+71b3f2301dd633ce043baca70402fad4fa51187a0aa0d94d0f216d5f894eead8,
+tree 7d1ea9bd83e9469e5e0de59ce7c4a6a768a58af5. Scoped commit and explicit push confirmed.
+Frozen isolated checks: 88 strict stop and 24 coverage, 139 stop,
+610 related and 9 documentation tests passed. Ruff clean. 4096 coverage
+combinations: 215 exact matches, 3881 denied. 768 joint restart cases,
+one joint intent and zero entry or dispatch.
+Broad: 3699 passed in 401.78s (0:06:41). Final independent reviewer approved, 139 + 9
+passed with no skips or movement. All nine development pins matched.
+Development lock passed; no release eligibility or images. Exact scope,
+diff, conflict and secret-pattern checks passed. G-SOURCE and G-CONTRACT
+unchanged; G-CORE, G-EXTERNAL, G-STRATEGY, G-RELEASE and G-CUTOVER unmet.
+Await exact [push 51388012100](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51388012100) and [PR 51388024342](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51388024342).
+No staging until both receipts pass.
+
+Prior isolated follow-up (not included in the pushed revision) finished after freeze:
+- PF2.1 §20.76 nonzero host references (7 paths, /tmp/ntv4-pf9-hostrefs.vWDmpM9y).
+  Parent 4473f251dd98c73a8a625c073a772a7d926648a4. RED failed/passed: 5/5 then 10 focused, 49 host and 190 related.
+  Broad: 3597 passed in 417.02s (0:06:57); integration reviewer 190 passed.
+  Sorted path digest 14d6a73080936910f19a3b98c8e7c96d7ff224ba03a46f1fbe64fba0b2261a14.
+Keep this separate, with actual-parent RED, review and CI required before acceptance.
+
+PF4.1/PF5.3 §§20.47–48, 50, 55, 69 and 69.1 approved; in progress. ntv4/risk_admission.py, tests/v4/test_pf4_risk_admission.py, tests/v4/test_pf5_financial_admission.py, tests/v4/fixtures/risk_admission_cases.json, docs/superpowers/specs/2026-12-15-v4-pf4-account-admission-contract.md, docs/superpowers/specs/2026-12-16-v4-pf5-financial-admission-contract.md, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml. CHANGELOG.md only for prior verified receipts.
+Reviewed six-path payload efbd3dfd9ad8e531c3b61a6dd2259b1ad06a0cb7d18a91109602b3d58b5226b5 in
+/tmp/ntv4-pf9-proofcut.z3gk2VmW. Reproduce RED against actual parent, then rerun
+frozen gates and independent review. Structural admission only; no calculator bridge yet,
+no manager dispatch, startup, DB, credential, venue, release, deploy
+or production authority. Rollback per §§20.47–48, 50, 55, 69 and 69.1.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf4_risk_admission.py tests/v4/test_pf5_financial_admission.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf4_risk_admission.py tests/v4/test_pf5_financial_admission.py --tb=short tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_journal.py tests/v4/test_execution_authority.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf2_native_host.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf4_risk_admission.py tests/v4/test_pf5_financial_admission.py --tb=short -k admission_reference
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+ruff check --no-cache ntv4/risk_admission.py tests/v4/test_pf5_financial_admission.py tests/v4/test_pf4_risk_admission.py
+python3 -B -c 'from tests.v4.test_pf5_financial_admission import _request,_proof,evaluate_financial_admission,evaluate_account_bound_admission
+for step,key in [("signature","ref_sha256"),("journal","root_sha256"),("projection","journal_root_sha256"),("identity","source_commit"),("identity","source_tree"),("identity","config_sha256"),("identity","deployment_digest")]:
+ r,p=_request(),_proof()
+ assert evaluate_account_bound_admission(r).status.value=="ALLOW"
+ p[step][key]="0"*len(p[step][key])
+ d=evaluate_financial_admission(r,p)
+ print(step,key,d.status.value,d.reason.value,d.entry_admitted,d.venue_dispatch)
+ assert d.status.value=="DENY" and not d.entry_admitted and not d.venue_dispatch'
+python3 -B -c 'from tests.v4.platform.test_restart_state import _fixture,commands as c,reconciler
+from itertools import product
+e=reconciler.build_native_state_evidence(order_phase="filled",**_fixture()["preservation_case"]["native_input"])
+n=both=0
+for state,kill,op,owner,persist,gates,missing,pending in product(sorted(c.PF32_OBSERVED_STATES),*([[True,False]]*7)):
+ obs=state
+ snap=dict(state="KILLED" if kill else "STOPPED" if op else "ACTIVE",persistent=True,operator_stop=op,risk_stop=kill,terminal_latch=kill,version=1,generation=1,evidence_id="test")
+ data=dict(observed_state=obs,supervisor_owned=owner)
+ controls=dict(**data,persistence_succeeded=persist,reconciliation_complete=True,uncertain_commands=int(pending),gates_current=gates)
+ r=c.evaluate_risk_stop_control("restart",**data,desired_state="RUNNING",stop_snapshot=snap)
+ l=c.evaluate_lifecycle_control("restart",**controls,generation="g",expected_generation="g")
+ v=c.evaluate_native_restart_control("restart",**data,desired_state="RUNNING",native_state=dict(e,protection=[]) if missing else e,operator_stop=op,risk_stop=kill)
+ assert not r["entry_admitted"] and not r["native_dispatch"] and not l["entry_ready"] and not v["entry_ready"]
+ joint=r["outcome"]=="allowed" and l["outcome"]==v["outcome"]=="queued"
+ assert joint==(state=="stopped" and owner and persist and gates and not(kill or op or missing or pending)), (state,r,l,v)
+ n+=1
+ both+=joint
+print(n,"evaluated",both,"joint intents; zero entry or dispatch authority")'
+python3 -B -c 'from tests.v4.test_pf5_financial_admission import _proof, _request, evaluate_financial_admission
+for case in ("control","expired","gain_haircut","margin","missing_loss","zero_source","hidden","wrong_product"):
+ r,p=_request(),_proof()
+ m=p["projection"]["metrics"]
+ if case=="expired":
+  r["now_ns"]=r["financial_evidence"]["as_of_ns"]+30_000_000_000
+  for k in ("durable_lease","presented_lease"):r[k]["expires_at_ns"]=r["now_ns"]+1
+ if case=="gain_haircut":m["negative_upnl"]["value"]="1"
+ if case=="margin":m["margin_used"]["value"]="-1"
+ if case=="missing_loss":m["unrealized_pnl"]["value"]="-1"
+ if case=="zero_source":
+  for obj in [r["durable_identity"],r["presented_identity"],r["financial_evidence"]["identity"],p.get("identity",{})]:obj["source_commit"]="0"*40
+ if case=="hidden":p["signal"]["event_identity"]+="\x00suffix"
+ if case=="wrong_product":
+  for obj in [p[k] for k in ("signal","intent","native_order","position","journal","projection")]+p["economic_events"]:obj["instrument_id"]="OTHER.BINANCE"
+ d=evaluate_financial_admission(r,p)
+ assert d.venue_dispatch is False
+ print(case,d.status.value,d.reason.value)'
+python3 -B -c 'from tests.v4.test_pf5_financial_admission import _proof, _request, _spot_case, evaluate_financial_admission
+for spot in [False,True]:
+ for step in ["signal","intent","native_order"]:
+  r,p=_spot_case() if spot else (_request(),_proof())
+  p["position"]["event_identity"]=p[step]["event_identity"]
+  d=evaluate_financial_admission(r,p)
+  print(spot,step,d.status.value,d.reason.value,d.venue_dispatch)'
+python3 -B -c 'from tests.v4.test_pf5_financial_admission import _request, _proof, evaluate_financial_admission
+for request,proof in [({}, _proof()),(_request(), None),(_request(),{}),(_request(),_proof())]:
+ d=evaluate_financial_admission(request,proof)
+ print(d.reason.value, "bound" if d.binding else "unbound")
+ assert (d.binding is None)==(d.reason.value=="INVALID_REQUEST") and not d.venue_dispatch'
+sha256sum ntv4/risk_admission.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf5_financial_admission.py tests/v4/fixtures/risk_admission_cases.json docs/superpowers/specs/2026-12-15-v4-pf4-account-admission-contract.md docs/superpowers/specs/2026-12-16-v4-pf5-financial-admission-contract.md | sha256sum
+git diff --check
+~~~
+
 ## 2026-12-23T20:50:05+04:00 Asia/Dubai — PF3.3 accepted; PF4.2 risk stop freeze
 
 PF3.3 §§20.32 and 20.32.1 native restart correction: implemented-verified at

@@ -13,7 +13,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURE = REPO / "tests/v4/fixtures/risk_admission_cases.json"
-SCHEMA_VERSION = "nt-v4-pf4-account-admission/v1"
+SCHEMA_VERSION = "nt-v4-pf4-account-admission/v3"
 
 EXPECTED_CASE_IDS = {
     "default_disabled_even_with_complete_proof",
@@ -151,6 +151,38 @@ def test_fixture_cases_fail_closed_or_admit_only_exact_proof(
     if decision.status.value != "ALLOW":
         assert decision.entry_admitted is False
     assert decision.venue_dispatch is False
+
+
+def test_livenode_exact_pf12_identity_is_mandatory():
+    from tests.v4.test_execution_authority import IDENTITY_FIELDS as required
+
+    symbols = _symbols()
+    assert tuple(symbols.IDENTITY_FIELDS) == tuple(required)
+    request = _fixture()["base_request"]
+    request["seam_enabled"] = True
+    assert request["durable_identity"]["livenode_id"] != request["durable_identity"]["deployment_id"]
+    result = symbols.evaluate_account_bound_admission(request)
+    assert result.entry_admitted and not result.venue_dispatch
+    for identity in (request["presented_identity"], request["durable_identity"],
+                     request["financial_evidence"]["identity"]):
+        original = identity.pop("livenode_id")
+        for value in (None, "", " node", 12, "another-node"):
+            if value is not None:
+                identity["livenode_id"] = value
+            result = symbols.evaluate_account_bound_admission(request)
+            assert not result.entry_admitted and not result.venue_dispatch
+        identity["livenode_id"] = original
+
+
+def test_livenode_legacy_request_cannot_authorize_entry():
+    request = _fixture()["base_request"]
+    request["seam_enabled"] = True
+    request["schema_version"] = "nt-v4-pf4-account-admission/v1"
+    for identity in (request["presented_identity"], request["durable_identity"],
+                     request["financial_evidence"]["identity"]):
+        identity.pop("livenode_id", None)
+    result = _symbols().evaluate_account_bound_admission(request)
+    assert not result.entry_admitted and not result.venue_dispatch
 
 
 def test_exact_identity_is_required_for_every_bound_field() -> None:

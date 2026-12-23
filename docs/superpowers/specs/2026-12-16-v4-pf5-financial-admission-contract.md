@@ -13,18 +13,21 @@ PF5.3 accepts a proof only when all of these identities agree with the
 PF4.1 request and signed financial evidence:
 
 - account UID and account mode;
-- credential version, strategy/config/source identity, and deployment
-  identity (carried by the immutable PF4.1 identity binding);
+- credential version, strategy/config/source identity, LiveNode ID and
+  deployment identity (separate PF1.2 fields);
 - accounting epoch and monotonic fencing context;
 - signed journal-root reference, signing-key version, and verified status;
 - source generation, journal watermark, and projection as-of timestamp.
 
 For PF5.3, `financial_evidence` must also carry the signed
-`source_generation` and `journal_watermark` fields. The older PF4.1 request
-shape may omit those optional fields, but PF5.3 rejects such a request rather
-than treating an unsigned generation or watermark as authoritative.
+`source_generation` and `journal_watermark` fields. A standalone PF4.1 v3
+request may omit them. PF5.3 rejects such a request rather than treating
+an unsigned generation or watermark as authoritative.
 
-The proof schema is `nt-v4-pf5-financial-admission/v1`. Every object has an
+The proof schema is `nt-v4-pf5-financial-admission/v3`. Its top-level
+`identity` must repeat the entire PF4.1 v3 execution-authority tuple.
+Reject v1, v2 or missing identity; do not reuse a proof across nodes even
+on the same deployment and accounting epoch. Every object has an
 exact field set; unknown or missing fields fail closed. Numeric financial
 values are finite, exact Decimal strings. A known zero is valid evidence;
 unknown is not equivalent to zero.
@@ -49,7 +52,7 @@ The proof must establish this complete, context-consistent chain:
 signal
   -> intent
   -> native order (FILLED)
-  -> economic events (FILL + FEE + FUNDING)
+  -> economic events (FILL + FEE; also FUNDING for the futures profile)
   -> position
   -> append-only journal facts/root
   -> COMPLETE versioned projection
@@ -58,12 +61,17 @@ signal
 
 The signal, intent, native order, economic events, position, journal and
 projection must carry the same account, strategy and instrument context. The
-instrument is canonicalized from the signal and every later object must match
-it; a self-consistent but different event or position instrument is invalid.
+exact instrument comes from the independently supplied financial evidence,
+not the signal. Require the signal and every later record to match it.
+Changing every link together cannot override the product and instrument
+supplied at PF4.1.
 The intent references the signal; the native order references the intent;
 fill and fee events reference the native order; funding is explicitly
 unattributed to an order; every economic event has a unique native identity
 and journal fact identity; the position binds every fill and journal fact.
+Signal, intent, native order and position must each have a distinct
+`event_identity`. This does not conflate those identities with other
+namespaces such as native economic event IDs or journal fact IDs.
 
 The journal root must equal the signed root and the projection must equal the
 journal root, watermark, source generation and as-of timestamp. Each required
@@ -73,9 +81,29 @@ facts present in the journal:
 `capital`, `margin_used`, `realized_pnl`, `unrealized_pnl`, `net_pnl`, and
 `negative_upnl`.
 
+The six values must use the calculator's ASCII fixed-point format:
+zero is `0`; otherwise no leading plus, redundant leading zeroes,
+separators, exponent or incomplete fraction. Preserve significant
+digits. Used margin cannot be negative. Under §7.2 the claimed
+`negative_upnl` must exactly equal the supplied `unrealized_pnl` if
+negative and be zero otherwise. Reject contradictions as
+`PF5_PROJECTION_NOT_TIED`. Compare the two claims without applying the
+haircut, calculating collateral or crediting gains.
+
+This does not establish that a proof was produced by the calculator.
+PF5.2 does not yet emit a bound loss field or a full signed admission
+bundle. The generic filled futures fixture cannot be used as Spot proof:
+cash Spot requires exactly the fill and fee kinds, zero known margin, and
+no funding. The futures profile still requires all three kinds. Never
+invent funding to complete a proof. Both profiles require a filled order.
+This is not support for a partial order or initial empty account. Keep
+runtime admission disabled.
+
 ## Admission and replay behavior
 
-PF5.3 evaluates PF4.1 first. A stale lease, identity mismatch, unavailable
+An invalid request or non-mapping proof returns `INVALID_REQUEST` before
+authority checks. For a valid request and mapping proof, PF5.3 evaluates
+PF4.1 before proof content. A stale lease, identity mismatch, unavailable
 authority store, non-`RUNNING` desired state, incomplete reconciliation,
 uncertain command, unavailable native risk, stale evidence, unverified
 signature, or unbound calculator remains a denial. `PAUSED`, `REDUCING`, and
@@ -101,7 +129,9 @@ The principal fail-closed reasons are:
 ## Static acceptance fixture
 
 `tests/v4/fixtures/financial_admission_cases.json` is an adversarial fixture
-only. It covers complete admission, same-epoch replay, wrong account/epoch,
+only. It covers the futures profile. Separate cash Spot and product
+substitution tests are in `tests/v4/test_pf5_financial_admission.py`.
+The futures fixture covers complete admission, same-epoch replay, wrong account/epoch,
 missing fill/fee/funding lineage, non-filled order, incomplete position,
 root/watermark/generation mismatch, unknown metrics, unknown metric sources,
 signature/calculator mismatch, conflicting identities, database loss,
@@ -120,5 +150,14 @@ deployment, release, production mutation, or cutover rehearsal is performed.
 Rollback is limited to reverting this contract, its fixture/test, the pure
 admission seam and authorized governance documentation. Any future runtime
 integration must first preserve the append-only journal and native Nautilus
-Trader execution/risk authority, then pass separately approved PF5.4+
-runtime/reconciliation gates.
+Trader execution/risk authority, then pass the reconciliation and
+runtime gates defined in the canonical plan, including G-CORE.
+
+### Financial proof references (§20.69)
+
+PF4.1 reference checks also apply to PF5.3. A null object ID, placeholder
+digest or non-printable identifier is invalid even in a consistent signed
+context. An invalid request denies admission before proof comparison.
+An invalid event identity in the proof is a chain failure. Exact printable
+values are not rewritten. These checks do not authenticate an evidence
+provider, verify a signature or authorize dispatch.

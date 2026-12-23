@@ -17,11 +17,11 @@ from types import MappingProxyType
 from typing import Any
 
 
-SCHEMA_VERSION = "nt-v4-pf4-account-admission/v1"
+SCHEMA_VERSION = "nt-v4-pf4-account-admission/v3"
 DEFAULT_ADMISSION_ENABLED = False
 PF5_EVIDENCE_MAX_AGE_NS = 30_000_000_000
 PF5_CALCULATOR_VERSION = "nt-v4-pnl/v1"
-PF5_FINANCIAL_ADMISSION_SCHEMA_VERSION = "nt-v4-pf5-financial-admission/v1"
+PF5_FINANCIAL_ADMISSION_SCHEMA_VERSION = "nt-v4-pf5-financial-admission/v3"
 PF5_CALCULATOR_ID = "nt-v4-pnl"
 PF5_CALCULATOR_RELEASE_VERSION = "1.0.0"
 PF5_REQUIRED_METRICS = (
@@ -43,6 +43,7 @@ IDENTITY_FIELDS = (
     "config_sha256",
     "source_commit",
     "source_tree",
+    "livenode_id",
     "deployment_id",
     "deployment_digest",
     "accounting_epoch",
@@ -56,6 +57,8 @@ _LEASE_FIELDS = frozenset(
 _NATIVE_RISK_FIELDS = frozenset({"authority", "ready", "bypass"})
 _FINANCIAL_EVIDENCE_FIELDS = frozenset(
     {
+        "account_type",
+        "instrument_id",
         "identity",
         "accounting_epoch",
         "as_of_ns",
@@ -99,6 +102,7 @@ _REQUEST_FIELDS = frozenset(
 _PF5_PROOF_FIELDS = frozenset(
     {
         "schema_version",
+        "identity",
         "accounting_epoch",
         "as_of_ns",
         "source_generation",
@@ -238,8 +242,8 @@ def _require_exact_mapping(
 
 
 def _text(value: Any, name: str) -> str:
-    if type(value) is not str or not value or value != value.strip():
-        raise ValueError(f"{name} must be a non-empty trimmed string")
+    if type(value) is not str or not value or value != value.strip() or not value.isprintable():
+        raise ValueError(f"{name} must be a non-empty trimmed printable string")
     return value
 
 
@@ -264,8 +268,8 @@ def _positive_int(value: Any, name: str) -> int:
 
 def _sha(value: Any, name: str, pattern: re.Pattern[str]) -> str:
     value = _text(value, name)
-    if pattern.fullmatch(value) is None:
-        raise ValueError(f"{name} must be a lowercase hexadecimal digest")
+    if pattern.fullmatch(value) is None or value == "0" * len(value):
+        raise ValueError(f"{name} must be a nonzero lowercase hexadecimal digest")
     return value
 
 
@@ -278,6 +282,7 @@ def _identity(raw: Mapping[str, Any], name: str) -> dict[str, Any]:
         "strategy_id",
         "strategy_version",
         "config_id",
+        "livenode_id",
         "deployment_id",
         "accounting_epoch",
         "desired_state_owner",
@@ -323,6 +328,8 @@ def _financial_evidence(raw: Mapping[str, Any]) -> dict[str, Any]:
     if missing:
         raise ValueError(f"financial_evidence is missing fields: {missing}")
     evidence = dict(raw)
+    _text(evidence["account_type"], "financial_evidence.account_type")
+    _text(evidence["instrument_id"], "financial_evidence.instrument_id")
     evidence["identity"] = _identity(
         evidence["identity"], "financial_evidence.identity"
     )
@@ -555,15 +562,18 @@ def _pf5_optional_text(value: Any, name: str) -> str | None:
     return _text(value, name)
 
 
-def _pf5_decimal_text(value: Any, name: str) -> str:
+def _pf5_decimal_text(value: Any, name: str) -> Decimal:
     value = _text(value, name)
+    # Match PF5.2 fixed-point output, including its unique spelling of zero.
+    if not re.fullmatch(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?", value):
+        raise ValueError(f"{name} must be calculator decimal text")
     try:
         parsed = Decimal(value)
     except (InvalidOperation, ValueError):
         raise ValueError(f"{name} must be an exact decimal string") from None
-    if not parsed.is_finite():
-        raise ValueError(f"{name} must be a finite decimal string")
-    return value
+    if not parsed.is_finite() or (parsed.is_zero() and value != "0"):
+        raise ValueError(f"{name} must be canonical and finite")
+    return parsed
 
 
 def _pf5_consistent_context(
@@ -597,6 +607,11 @@ def _validate_pf5_financial_proof(
         source_generation = _text(proof["source_generation"], "source_generation")
         durable_identity = request.durable_identity
         financial_evidence = request.financial_evidence
+        if _identity(proof["identity"], "proof.identity") != durable_identity:
+            raise _PF5ValidationError(
+                AdmissionReason.PF5_EVIDENCE_MISMATCH,
+                "PF5.3 proof does not match execution authority",
+            )
         if accounting_epoch != durable_identity["accounting_epoch"]:
             raise _PF5ValidationError(
                 AdmissionReason.PF5_EVIDENCE_MISMATCH,
@@ -641,9 +656,12 @@ def _validate_pf5_financial_proof(
         native_order = _require_exact_mapping(
             proof["native_order"], _PF5_ORDER_FIELDS, "native_order"
         )
-        canonical_instrument_id = _text(
-            signal["instrument_id"], "signal.instrument_id"
-        )
+        canonical_instrument_id = financial_evidence["instrument_id"]
+        if _text(signal["instrument_id"], "signal.instrument_id") != canonical_instrument_id:
+            raise _PF5ValidationError(
+                AdmissionReason.PF5_EVIDENCE_MISMATCH,
+                "signal instrument does not match signed financial evidence",
+            )
         for name, record in (
             ("signal", signal),
             ("intent", intent),
@@ -712,14 +730,18 @@ def _validate_pf5_financial_proof(
             values = [event[key] for event in normalized_events]
             if len(values) != len(set(values)):
                 raise ValueError(f"economic event {key} values are not unique")
-        if {event["kind"] for event in normalized_events} != {"FILL", "FEE", "FUNDING"}:
-            raise ValueError("complete admission requires fill, fee and funding evidence")
+        spot = financial_evidence["account_type"] == "SPOT"
+        required_kinds = {"FILL", "FEE"} if spot else {"FILL", "FEE", "FUNDING"}
+        if {event["kind"] for event in normalized_events} != required_kinds:
+            raise ValueError("economic event kinds do not match the admitted product")
 
         position = _require_exact_mapping(
             proof["position"], _PF5_POSITION_FIELDS, "position"
         )
         for field in ("position_id", "event_identity"):
             _text(position[field], f"position.{field}")
+        if position["event_identity"] in event_identities:
+            raise ValueError("position reuses an upstream event identity")
         _pf5_consistent_context(
             position,
             account_uid=durable_identity["account_uid"],
@@ -820,6 +842,7 @@ def _validate_pf5_financial_proof(
             )
         metrics = projection["metrics"]
         metrics = _require_exact_mapping(metrics, frozenset(PF5_REQUIRED_METRICS), "projection.metrics")
+        values: dict[str, Decimal] = {}
         for metric_name in PF5_REQUIRED_METRICS:
             metric = _require_exact_mapping(
                 metrics[metric_name], _PF5_METRIC_FIELDS, f"projection.metrics.{metric_name}"
@@ -829,7 +852,9 @@ def _validate_pf5_financial_proof(
                     AdmissionReason.PF5_CAPITAL_EVIDENCE_INCOMPLETE,
                     f"projection metric {metric_name} is not known",
                 )
-            _pf5_decimal_text(metric["value"], f"projection.metrics.{metric_name}.value")
+            values[metric_name] = _pf5_decimal_text(
+                metric["value"], f"projection.metrics.{metric_name}.value"
+            )
             source_ids = _pf5_exact_text_list(
                 metric["source_ids"], f"projection.metrics.{metric_name}.source_ids"
             )
@@ -838,12 +863,37 @@ def _validate_pf5_financial_proof(
                     AdmissionReason.PF5_PROJECTION_NOT_TIED,
                     f"projection metric {metric_name} references an unknown journal fact",
                 )
+        # Check the producer's §7.2 loss claim, never apply a second haircut.
+        upnl = values["unrealized_pnl"]
+        haircut = values["negative_upnl"]
+        if (
+            values["margin_used"] < 0
+            or (spot and values["margin_used"] != 0)
+            or (upnl < 0 and haircut != upnl)
+            or (upnl >= 0 and haircut != 0)
+        ):
+            raise _PF5ValidationError(
+                AdmissionReason.PF5_PROJECTION_NOT_TIED,
+                "inconsistent loss or margin evidence",
+            )
     except _PF5ValidationError:
         raise
     except (TypeError, ValueError) as error:
         raise _PF5ValidationError(
             AdmissionReason.PF5_EVENT_CHAIN_INVALID, str(error)
         ) from error
+
+
+def _launch_product_matches(mode: str, evidence: Mapping[str, Any]) -> bool:
+    # A spelling check cannot establish instrument identity. The exact ID
+    # comes from independent financial evidence, not from the signal.
+    product = evidence["account_type"]
+    instrument = evidence["instrument_id"]
+    if product == "USDT_FUTURES" and mode == "HEDGING":
+        return re.fullmatch(r"[A-Z0-9]+USDT-PERP\.BINANCE", instrument) is not None
+    if product == "SPOT" and mode == "NETTING":
+        return re.fullmatch(r"[A-Z0-9]+\.BINANCE", instrument) is not None
+    return False
 
 
 def evaluate_account_bound_admission(
@@ -905,13 +955,14 @@ def evaluate_account_bound_admission(
 
     financial_evidence = request.financial_evidence
     if (
-        financial_evidence["identity"] != request.durable_identity
+        not _launch_product_matches(request.durable_identity["account_mode"], financial_evidence)
+        or financial_evidence["identity"] != request.durable_identity
         or financial_evidence["accounting_epoch"]
         != request.durable_identity["accounting_epoch"]
     ):
         return _deny(AdmissionReason.PF5_EVIDENCE_MISMATCH, binding)
     as_of_ns = financial_evidence["as_of_ns"]
-    if as_of_ns > request.now_ns or request.now_ns - as_of_ns > PF5_EVIDENCE_MAX_AGE_NS:
+    if as_of_ns > request.now_ns or request.now_ns - as_of_ns >= PF5_EVIDENCE_MAX_AGE_NS:
         return _deny(AdmissionReason.PF5_EVIDENCE_STALE, binding)
     if not financial_evidence["signature_verified"]:
         return _deny(AdmissionReason.PF5_SIGNATURE_UNVERIFIED, binding)
@@ -942,8 +993,9 @@ def evaluate_financial_admission(
 ) -> AdmissionDecision:
     """Evaluate the PF5.3 financial lineage proof after PF4.1 admission.
 
-    This is a pure, static/non-live gate. It returns the PF4.1 binding on
-    every decision and never submits, cancels, or mutates venue state.
+    Invalid requests and non-mapping proofs are denied without a binding.
+    Once PF4.1 evaluates the request, its binding is retained. This pure
+    gate never submits, cancels, or mutates venue state.
     """
 
     if isinstance(request, Mapping):

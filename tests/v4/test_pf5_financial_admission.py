@@ -6,9 +6,12 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
+import pytest
+
 from ntv4.risk_admission import (
     AdmissionRequest,
     AdmissionStatus,
+    evaluate_account_bound_admission,
     evaluate_financial_admission,
 )
 
@@ -90,7 +93,8 @@ def _proof() -> dict:
         "journal:funding:1",
     ]
     return {
-        "schema_version": "nt-v4-pf5-financial-admission/v1",
+        "schema_version": "nt-v4-pf5-financial-admission/v3",
+        "identity": identity,
         "accounting_epoch": identity["accounting_epoch"],
         "as_of_ns": 1_000,
         "source_generation": "generation-1",
@@ -238,6 +242,113 @@ def _decision_for_case(case: dict):
     return evaluate_financial_admission(AdmissionRequest.from_dict(request), proof)
 
 
+def test_livenode_rejects_legacy_and_unbound_financial_proofs():
+    proof = _proof()
+    proof.pop("identity", None)
+    for version in ("v1", "v2", "v3"):
+        proof["schema_version"] = "nt-v4-pf5-financial-admission/" + version
+        decision = evaluate_financial_admission(_request(), proof)
+        assert decision.status is AdmissionStatus.DENY
+        assert not decision.entry_admitted and not decision.venue_dispatch
+
+
+@pytest.mark.parametrize("version", ["v1", "v2"])
+def test_product_binding_old_labels_cannot_authorize_complete_evidence(version):
+    request, proof = _request(), _proof()
+    assert evaluate_financial_admission(request, proof).entry_admitted
+    for item, label in (
+        (request, "nt-v4-pf4-account-admission/" + version),
+        (proof, "nt-v4-pf5-financial-admission/" + version),
+    ):
+        current = item["schema_version"]
+        item["schema_version"] = label
+        decision = evaluate_financial_admission(request, proof)
+        assert decision.status is AdmissionStatus.DENY
+        assert not decision.entry_admitted and not decision.venue_dispatch
+        item["schema_version"] = current
+
+
+def test_livenode_replay_cannot_follow_reassigned_deployment():
+    request, proof = _request(), _proof()
+    assert evaluate_financial_admission(request, proof).entry_admitted
+    for identity in (request["durable_identity"], request["presented_identity"],
+                     request["financial_evidence"]["identity"]):
+        identity["livenode_id"] = "SAME-DEPLOYMENT-OTHER-NODE"
+    decision = evaluate_financial_admission(request, proof)
+    assert decision.reason.value == "PF5_EVIDENCE_MISMATCH"
+    assert not decision.entry_admitted and not decision.venue_dispatch
+
+
+def test_livenode_proof_cannot_substitute_a_different_authority_field():
+    original = _proof()
+    for field, value in original["identity"].items():
+        altered = deepcopy(original)
+        if field == "account_mode":
+            other = "NETTING" if value == "HEDGING" else "HEDGING"
+        elif field in {"config_sha256", "source_commit", "source_tree", "deployment_digest"}:
+            other = ("a" if value[0] != "a" else "b") * len(value)
+        else:
+            other = value + 1 if type(value) is int else "changed"
+        altered["identity"][field] = other
+        decision = evaluate_financial_admission(_request(), altered)
+        assert decision.reason.value == "PF5_EVIDENCE_MISMATCH"
+        assert decision.status is AdmissionStatus.DENY
+        assert not decision.entry_admitted and not decision.venue_dispatch
+
+
+@pytest.mark.parametrize("upnl,haircut,margin,valid", [
+    ("-15", "0", "1", False),
+    ("4", "4", "0", False),
+    ("4", "-1", "0", False),
+    ("-5", "-10", "1", False),
+    ("-5", "-4.9999999999999999999999999999999", "1", False),
+    ("0", "0", "-0.00001", False),
+    ("0", "-0.01", "0", False),
+    ("0", "0", "0", True),
+    ("4", "0", "0.0100", True),
+    ("-5", "-5.00", "1", True),
+])
+def test_projection_consistency(upnl, haircut, margin, valid):
+    proof = _proof()
+    metrics = proof["projection"]["metrics"]
+    metrics["unrealized_pnl"]["value"] = upnl
+    metrics["negative_upnl"]["value"] = haircut
+    metrics["margin_used"]["value"] = margin
+    decision = evaluate_financial_admission(_request(), proof)
+    assert decision.entry_admitted is valid
+    assert not decision.venue_dispatch
+    if not valid:
+        assert decision.reason.value == "PF5_PROJECTION_NOT_TIED"
+
+
+@pytest.mark.parametrize("value", ["1_0", "１", "1e2", "+2", ".2", "2.", "01", "-0", "0.00"])
+def test_projection_consistency_requires_calculator_text(value):
+    proof = _proof()
+    proof["projection"]["metrics"]["net_pnl"]["value"] = value
+    decision = evaluate_financial_admission(_request(), proof)
+    assert not decision.entry_admitted and not decision.venue_dispatch
+    assert decision.reason.value == "PF5_EVENT_CHAIN_INVALID"
+
+
+@pytest.mark.parametrize("age_ns,fresh", [
+    (-1, False), (0, True), (29_999_999_999, True),
+    (30_000_000_000, False), (30_000_000_001, False),
+])
+def test_account_age_measured_at_admission(age_ns, fresh):
+    request = _request()
+    request["now_ns"] = request["financial_evidence"]["as_of_ns"] + age_ns
+    for key in ("durable_lease", "presented_lease"):
+        request[key]["expires_at_ns"] = request["now_ns"] + 1
+    for result in (
+        evaluate_account_bound_admission(request),
+        evaluate_financial_admission(request, _proof()),
+    ):
+        assert not result.venue_dispatch
+        assert result.entry_admitted is fresh
+        if not fresh:
+            assert result.reason.value == "PF5_EVIDENCE_STALE"
+
+
 def test_complete_signal_to_projection_chain_is_admitted() -> None:
     decision = evaluate_financial_admission(
         AdmissionRequest.from_dict(_request()),
@@ -274,3 +385,246 @@ def test_same_epoch_replay_is_idempotent_and_does_not_dispatch() -> None:
     assert first == second
     assert first.status is AdmissionStatus.ALLOW
     assert first.venue_dispatch is False
+
+
+def _lineage_instrument(proof, instrument):
+    for record in (
+        proof["signal"], proof["intent"], proof["native_order"],
+        *proof["economic_events"], proof["position"], proof["journal"], proof["projection"],
+    ):
+        record["instrument_id"] = instrument
+
+
+def _account_mode(request, proof, mode):
+    for identity in (
+        request["durable_identity"], request["presented_identity"],
+        request["financial_evidence"]["identity"], proof["identity"],
+    ):
+        identity["account_mode"] = mode
+
+
+@pytest.mark.parametrize("mode,instrument", [
+    ("NETTING", "BTCUSDT-PERP.BINANCE"),
+    ("NETTING", "BTCUSDT.BINANCE"),
+    ("HEDGING", "BTCUSDT.BINANCE"),
+    ("HEDGING", "ETHUSDT-PERP.BINANCE"),
+])
+def test_product_binding_cannot_follow_relabelled_chain(mode, instrument):
+    request, proof = _request(), _proof()
+    _lineage_instrument(proof, instrument)
+    _account_mode(request, proof, mode)
+    decision = evaluate_financial_admission(request, proof)
+    assert decision.status is AdmissionStatus.DENY
+    assert not decision.entry_admitted and not decision.venue_dispatch
+
+
+@pytest.mark.parametrize("field", ["instrument_id", "account_type"])
+@pytest.mark.parametrize("change", ["missing", "wrong_type", "blank", "padded"])
+def test_product_binding_required_proof_context(field, change):
+    request = _request()
+    evidence = request["financial_evidence"]
+    if change == "missing":
+        del evidence[field]
+    else:
+        evidence[field] = {"wrong_type": 1, "blank": "", "padded": " " + evidence[field]}[change]
+    for decision in (
+        evaluate_account_bound_admission(request),
+        evaluate_financial_admission(request, _proof()),
+    ):
+        assert decision.status is AdmissionStatus.DENY
+        assert not decision.entry_admitted and not decision.venue_dispatch
+
+
+@pytest.mark.parametrize("product,mode,instrument", [
+    ("SPOT", "HEDGING", "BTCUSDT.BINANCE"),
+    ("SPOT", "NETTING", "BTCUSDT-PERP.BINANCE"),
+    ("SPOT", "NETTING", "BTCUSDT.BINANCE\n"),
+    ("SPOT", "NETTING", "BTCUSDT.BINANCE.OTHER"),
+    ("SPOT", "NETTING", "BTCUSDT_260930.BINANCE"),
+    ("USDT_FUTURES", "NETTING", "BTCUSDT-PERP.BINANCE"),
+    ("USDT_FUTURES", "HEDGING", "BTCUSDT.BINANCE"),
+    ("USDT_FUTURES", "HEDGING", "BTCUSD-PERP.BINANCE"),
+    ("USDT_FUTURES", "HEDGING", "BTCUSDC-PERP.BINANCE"),
+    ("USDT_FUTURES", "HEDGING", "USDT-PERP.BINANCE"),
+    ("USDT_FUTURES", "HEDGING", "BTCUSDT-PERP.OTHER"),
+    ("USDT_FUTURES", "HEDGING", "BTCUSDT-PERP.BINANCE\n"),
+    ("USDT_FUTURES", "HEDGING", "btcUSDT-PERP.BINANCE"),
+    ("USDT_FUTURES", "HEDGING", "ＢTCUSDT-PERP.BINANCE"),
+    ("COIN_FUTURES", "HEDGING", "BTCUSD-PERP.BINANCE"),
+    ("MARGIN", "NETTING", "BTCUSDT.BINANCE"),
+])
+def test_product_binding_rejects_incompatible_profiles(product, mode, instrument):
+    request, proof = _request(), _proof()
+    _account_mode(request, proof, mode)
+    _lineage_instrument(proof, instrument)
+    request["financial_evidence"].update(account_type=product, instrument_id=instrument)
+    for decision in (
+        evaluate_account_bound_admission(request), evaluate_financial_admission(request, proof),
+    ):
+        assert not decision.entry_admitted and not decision.venue_dispatch
+        expected = "INVALID_REQUEST" if instrument.endswith("\n") else "PF5_EVIDENCE_MISMATCH"
+        assert decision.reason.value == expected
+
+
+def _spot_case(*, funding=False, fee=True, fill=True):
+    request, proof = _request(), _proof()
+    instrument = "ETHUSDT.BINANCE"
+    _account_mode(request, proof, "NETTING")
+    _lineage_instrument(proof, instrument)
+    request["financial_evidence"].update(account_type="SPOT", instrument_id=instrument)
+    # Synthetic cash identity; do not relabel the futures strategy as Spot.
+    owner = dict(account_uid="synthetic-spot", strategy_id="SyntheticSpotActor")
+    for identity in (
+        request["durable_identity"], request["presented_identity"],
+        request["financial_evidence"]["identity"], proof["identity"],
+    ):
+        identity.update(
+            **owner, config_id="spot-config", credential_version="spot-fixture",
+            deployment_id="spot-fixture", livenode_id="spot-node", desired_state_owner="spot-manager",
+        )
+    for lease in (request["durable_lease"], request["presented_lease"]):
+        lease["owner_id"] = "spot-manager"
+    for record in (
+        proof["signal"], proof["intent"], proof["native_order"],
+        *proof["economic_events"], proof["position"], proof["journal"], proof["projection"],
+    ):
+        record.update(owner)
+    include = {"FILL": fill, "FEE": fee, "FUNDING": funding}
+    events = [e for e in proof["economic_events"] if include[e["kind"]]]
+    proof["economic_events"] = events
+    facts = [e["journal_id"] for e in events]
+    proof["journal"]["fact_ids"] = facts
+    proof["position"]["journal_ids"] = facts.copy()
+    proof["position"]["fill_ids"] = [e["event_id"] for e in events if e["kind"] == "FILL"]
+    for metric in proof["projection"]["metrics"].values():
+        metric["source_ids"] = facts.copy()
+    return request, proof
+
+
+def test_product_binding_spot_chain_replay_without_funding():
+    request, proof = _spot_case()
+    original = deepcopy(proof)
+    decision = evaluate_financial_admission(request, proof)
+    assert decision.status is AdmissionStatus.ALLOW
+    assert decision.entry_admitted and not decision.venue_dispatch
+    assert decision == evaluate_financial_admission(AdmissionRequest.from_dict(request), proof)
+    assert proof == original
+    assert decision.binding.financial_evidence["instrument_id"] == "ETHUSDT.BINANCE"
+
+
+@pytest.mark.parametrize("changes", [{"funding": True}, {"fee": False}, {"fill": False}])
+def test_product_binding_rejects_incompatible_spot_events(changes):
+    request, proof = _spot_case(**changes)
+    decision = evaluate_financial_admission(request, proof)
+    assert decision.reason.value == "PF5_EVENT_CHAIN_INVALID"
+    assert not decision.entry_admitted and not decision.venue_dispatch
+
+
+def test_product_binding_rejects_cash_margin():
+    request, proof = _spot_case()
+    proof["projection"]["metrics"]["margin_used"]["value"] = "1"
+    decision = evaluate_financial_admission(request, proof)
+    assert decision.reason.value == "PF5_PROJECTION_NOT_TIED"
+    assert not decision.entry_admitted and not decision.venue_dispatch
+
+
+def test_product_binding_replay_fails_on_same_profile_different_instrument():
+    request, proof = _spot_case()
+    _lineage_instrument(proof, "BTCUSDT.BINANCE")
+    decision = evaluate_financial_admission(request, proof)
+    assert decision.reason.value == "PF5_EVIDENCE_MISMATCH"
+    assert not decision.entry_admitted and not decision.venue_dispatch
+
+
+@pytest.mark.parametrize("earlier", [None, "ADMISSION_DISABLED", "STALE_LEASE"])
+def test_product_binding_checks_futures_type_after_authority(earlier):
+    request, proof = _request(), _proof()
+    request["financial_evidence"]["account_type"] = "COIN_FUTURES"
+    if earlier == "ADMISSION_DISABLED":
+        request["seam_enabled"] = False
+    if earlier == "STALE_LEASE":
+        for lease in (request["durable_lease"], request["presented_lease"]):
+            lease["expires_at_ns"] = request["now_ns"]
+    for decision in (
+        evaluate_account_bound_admission(request), evaluate_financial_admission(request, proof),
+    ):
+        assert decision.reason.value == (earlier or "PF5_EVIDENCE_MISMATCH")
+        assert decision.status is AdmissionStatus.DENY
+        assert not decision.entry_admitted and not decision.venue_dispatch
+
+
+@pytest.mark.parametrize("field,value", [
+    ("livenode_id", "node\x00x"), ("livenode_id", "node\nx"),
+    ("credential_version", "v\u200bx"), ("deployment_id", "x\ud800y"),
+    ("deployment_id", "x\x7fy"), ("config_id", "x\u202ey"),
+    ("source_commit", "0" * 40), ("source_tree", "0" * 40),
+    ("config_sha256", "0" * 64), ("deployment_digest", "0" * 64),
+    ("signature_ref_sha256", "0" * 64), ("journal_root_sha256", "0" * 64),
+])
+def test_admission_reference_rejects_matching_invalid_copies(field, value):
+    request, proof = _request(), _proof()
+    evidence = request["financial_evidence"]
+    if field == "signature_ref_sha256":
+        evidence[field] = proof["signature"]["ref_sha256"] = value
+    elif field == "journal_root_sha256":
+        evidence[field] = proof["journal"]["root_sha256"] = proof["projection"][field] = value
+    else:
+        for identity in (
+            request["durable_identity"], request["presented_identity"],
+            evidence["identity"], proof["identity"],
+        ):
+            identity[field] = value
+    for decision in (
+        evaluate_account_bound_admission(request), evaluate_financial_admission(request, proof),
+    ):
+        assert decision.reason.value == "INVALID_REQUEST"
+        assert decision.status is AdmissionStatus.DENY
+        assert not decision.entry_admitted and not decision.venue_dispatch
+
+
+@pytest.mark.parametrize("step", ["signal", "intent", "native_order", "position"])
+def test_admission_reference_requires_printable_lineage(step):
+    request, proof = _request(), _proof()
+    proof[step]["event_identity"] += "\x00hidden"
+    decision = evaluate_financial_admission(request, proof)
+    assert decision.status is AdmissionStatus.DENY
+    assert decision.reason.value == "PF5_EVENT_CHAIN_INVALID"
+    assert not decision.entry_admitted and not decision.venue_dispatch
+
+
+def test_admission_reference_preserves_printable_text_and_leading_zeroes():
+    request, proof = _request(), _proof()
+    for identity in (
+        request["durable_identity"], request["presented_identity"],
+        request["financial_evidence"]["identity"], proof["identity"],
+    ):
+        identity.update(
+            livenode_id="node-β", source_commit="0" * 39 + "1", config_sha256="0" * 63 + "1",
+        )
+    decision = evaluate_financial_admission(request, proof)
+    assert decision.status is AdmissionStatus.ALLOW and not decision.venue_dispatch
+    assert decision.binding.identity["livenode_id"] == "node-β"
+    assert decision.binding.identity["source_commit"] == "0" * 39 + "1"
+    assert decision.binding.identity["config_sha256"] == "0" * 63 + "1"
+
+
+@pytest.mark.parametrize("spot", [False, True])
+@pytest.mark.parametrize("step", ["signal", "intent", "native_order"])
+def test_admission_reference_requires_a_distinct_position_event(spot, step):
+    request, proof = _spot_case() if spot else (_request(), _proof())
+    assert evaluate_financial_admission(request, proof).status is AdmissionStatus.ALLOW
+    proof["position"]["event_identity"] = proof[step]["event_identity"]
+    decision = evaluate_financial_admission(request, proof)
+    assert decision.status is AdmissionStatus.DENY
+    assert decision.reason.value == "PF5_EVENT_CHAIN_INVALID"
+    assert not decision.entry_admitted and not decision.venue_dispatch
+
+
+def test_admission_reference_requires_mapping_before_authority():
+    request = _request()
+    request["seam_enabled"] = False
+    for proof, reason in [(None, "INVALID_REQUEST"), ({}, "ADMISSION_DISABLED")]:
+        decision = evaluate_financial_admission(request, proof)
+        assert decision.status is AdmissionStatus.DENY
+        assert decision.reason.value == reason
+        assert not decision.entry_admitted and not decision.venue_dispatch
