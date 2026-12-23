@@ -548,6 +548,96 @@ Cutover is per account after one global shared-account quiescence. Stop entries,
 
 Rollback captures and reconciles every post-cutover execution/financial event before transferring credentials back. V3 resumption is allowed only after a versioned compatible recovery/adoption path has passed rehearsal; otherwise remain controlled REDUCING/non-running for reviewed adoption. Never restore an old DB or old image alone. Exact triggers and per-account state are defined in the canonical plan.
 
+### 13.4 PF10.2 preflight limitations
+
+The preflight is an offline compatibility check for a stationary, previously
+inspected synthetic candidate. It does not install or start anything.
+Do not run a script supplied by the candidate. Use a reviewed copy
+distributed separately from the bundle. Require a trusted, immutable input
+directory, `/dev/shm` for private bounded snapshots, and independently authenticated release digest, tag, public key
+and fingerprint. There is no credential discovery or key enrollment.
+
+Only the primary Ubuntu 24.04 x86_64 profile is in scope. The check needs
+Bash, GNU core utilities, awk, jq, OpenSSL with Ed25519 verification,
+and Docker and Compose client tools. It requires at least the greater of
+the manifest minimum and 50,000,000,000 available bytes at the checked
+locations. That floor is provisional; database, catalog and backup capacity
+still require separate sizing. Client availability is not daemon health.
+
+Reject missing, extra or altered payload files and any non-disabled
+synthetic configuration. Require prior PF10.1 verification of archive and
+wheel contents, source provenance, image metadata and deployment inputs.
+Preflight cannot replace those checks, a separate trust decision, a clean
+host drill, backup/restore qualification or compatibility rehearsal.
+An existing deployment must not be overwritten. No upgrade, migration,
+switch, rollback, download, extraction or activation is authorized here.
+
+The staged-file interface is
+`bash -p install.sh --preflight-only TAG MANIFEST MANIFEST_SHA256 SIGNATURE PUBLIC_KEY PUBLIC_KEY_SHA256 PAYLOAD_DIR`.
+Use only public verification material in this call. Never enter a private
+key or credential. A positive check prints `PREFLIGHT_ONLY installed=false
+release_eligible=false`. Review and update the pinned migration map,
+configuration, schema and Compose template hashes when the underlying
+approved contract changes. Keep V3 unaffected.
+
+### 13.5 Offline quiescence evidence
+
+Before any separately authorized upgrade, restore or rollback, stop new
+entries, preserve active protection and durable stops, reconcile unresolved
+commands/orders, and fence every writer. Require independently authenticated
+inventory captures covering the entire project, including one-shot services
+and orphans. Do not provide raw Docker inspect output or environment data.
+
+The non-mutating checker takes `--check-only`, purpose (`backup` or
+`shutdown`), exact project, a fresh attempt ID (64 lowercase hex characters),
+then three path/SHA-256 pairs: previously verified synthetic manifest,
+approved baseline and post-stop observation. Supply independently obtained
+pins. Each input must be one compact, sorted JSON object without trailing
+whitespace. For the approved profile:
+
+- Baseline: `project`, `manifest_sha256`, `services` keyed by exact service.
+  Each row: full container `id`, configured `image` repository and digest,
+  observed immutable `image_id` (sha256-prefixed), Boolean `writer`.
+- Observation: same inventory plus `attempt`, `purpose`, `baseline_sha256`.
+  Each row adds restart policy `restart`, `state`, `health` and `exit_code`.
+  All must have restart disabled, exit code zero and cleanly exited state
+  with no remaining health claim. Only backup permits the healthy running
+  PostgreSQL process. No other consumers or writers may remain active.
+
+A match compares supplied facts only. It cannot establish the identity or
+freshness of the capture, stop anything, authorize state changes or make
+a prior schema compatible. The synthetic RC permits no upgrade or rollback.
+If evidence is absent or contradictory, keep the system stopped; preserve
+the database, snapshots, audit history and all later venue facts.
+
+#### Post-backup fact comparison
+
+In a separately provisioned verification image, use
+`nui/sdk/restore_delta.py:compare_restore` with two pairs of raw bytes
+and independently trusted SHA-256 values. This is an offline comparison
+of supplied facts only. It cannot start services, restore a database,
+approve fallback or grant entry authority.
+
+Use compact sorted ASCII JSON objects (maximum 16 MiB each). The common
+binding is `scope` (nonzero lowercase SHA-256 identifiers for attempt,
+manifest, source, account, epoch, schema, backup, quiescence, active,
+target and pre_restore_snapshot), `backup_ms`, `through_ms`, nonempty
+`stops` by strategy identity (PAUSED or KILLED) and an explicitly empty
+`uncertain_commands` list. Require independently verified stop evidence,
+distinct isolated target identity and complete coverage before comparing.
+
+The approved source supplies `before` and `delta`; the rebuilt target
+supplies `rows`. Each inventory must explicitly include assets, cashflows,
+fees, fills, funding, orders and wallets. For each group compare ordered
+records (`id`, `sha256`, `at_ms`) in journal order. The ID is stable
+within a group. The digest must cover the complete normalized source
+fact and its posting effects. Capture the entire boundary millisecond
+again: every prior fact at that timestamp must repeat unchanged; a
+different ID at that time is a new fact and must be appended exactly once.
+Do not shorten a capture to fit this profile. Treat a mismatch or absent
+proof as a stop. An inventory match still requires independent signed
+coverage, financial tie-out and operational recovery checks.
+
 ## 14. UI verification
 
 Any UI change/review uses the mandatory Playwright chain:

@@ -898,6 +898,9 @@ jobs:
             tests/v4/test_release_manifest.py
             tests/v4/test_release_compose.py
             tests/v4/test_release_context.py
+            tests/v4/test_installer.py
+            tests/v4/test_upgrade_rollback.py
+            tests/v4/test_restore_delta.py
           )
           PYTHONDONTWRITEBYTECODE=1 python -m pytest -q \
             "${governance_contracts[@]}"

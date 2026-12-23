@@ -8,11 +8,11 @@
 **PF8.1 exact-head acceptance:** bounded static/non-live implementation commit `8f9b8604702ffa9b7fa8076f393eea1aa832ace6` and coordinator receipt `79ea79574fc91b56ecd0c6edf06831b67ab60e9a` are accepted by exact-head push run `51213123926` (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51213123926`), event `push`, terminal `success` across all five required jobs: `Classify baseline v2 CI route`, `m2b-fixture-contract`, `Lint scripts + compose`, `Migration test suite` and `Accounting release contract`. PF8.1 remains bounded static/non-live and has no runtime effect.
 
 
-**Status:** consolidated platform-first development plan; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1, PF5.2, PF5.3, PF6.1, PF6.2, PF6.3, PF6.4, PF7.1, PF7.2, PF7.3 and the original PF8.1 have prior CI receipts for bounded static/non-live evidence; the PF8.1 correction is implemented-verified within §20.22. PF9.1/PF9.2 are implemented-verified within the read-only loopback scope of §20.23. PF10.1 offline checks are implemented-candidate. `G-CONTRACT` retains the accepted static evidence and authorizes no effects; no schema adoption or production runtime is implemented; M2B.1 remains an unmerged, non-release candidate; runtime qualification, strategy compatibility, release, deployment and cutover remain incomplete or separately unauthorized.
+**Status:** consolidated platform-first development plan; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1, PF5.2, PF5.3, PF6.1, PF6.2, PF6.3, PF6.4, PF7.1, PF7.2, PF7.3 and the original PF8.1 have prior CI receipts for bounded static/non-live evidence; the PF8.1 correction is implemented-verified within §20.22. PF9.1/PF9.2 are implemented-verified within the read-only loopback scope of §20.23. PF10.1 offline checks are implemented-verified within §§20.24–26; PF10.2 offline checks are implemented-candidate. Neither qualifies a signed release or a host. `G-CONTRACT` retains the accepted static evidence and authorizes no effects; no schema adoption or production runtime is implemented; M2B.1 remains an unmerged, non-release candidate; runtime qualification, strategy compatibility, release, deployment and cutover remain incomplete or separately unauthorized.
 **Audit dates:** original evidence audit 2026-12-02; integrated read-only re-audit and plan reconciliation 2026-12-08; PF1.1 closeout, PF1.2 scope amendment/implementation, PF1.3 scope discovery/amendment/static implementation, PF2.1/PF2.2 offline implementation, PF3.1 discovery/implementation and PF3.2 correction 2026-12-10–2026-12-11; PF4.1/PF4.2 and PF5.1 bounded static implementation/closeout 2026-12-15–2026-12-16; PF5.2 approval and bounded implementation 2026-12-16; PF5.3 approval and bounded implementation 2026-12-17; PF6.1 approval, implementation and exact-head acceptance 2026-12-20; PF6.2/PF6.3/PF6.4 approval, implementation and static verification 2026-12-21; PF7.1/PF7.2/PF7.3 approval, implementation, coordinator closeout and exact-head acceptance 2026-12-22; PF8.1 approval, implementation, coordinator closeout and exact-head acceptance 2026-12-23 (Asia/Dubai)
 **Coordinating owner:** lead agent `/root`
 **Current platform main:** `Nautilus_Trader_V3` remote `main@31176d2b5eba2296f90227227a68d0dce847a92f`
-**Current planning/development candidate** on `codex/nt-v4-m2b1-validation` is the PF10.1 offline subset in §§20.24–26, following acceptance of the PF9 read-only scope in §20.23. The PF8.1 baseline `08ca383d03e19d4b710f3f3239252a8264655343` passed [push run 51222974960](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51222974960) across all five required jobs. Independent review then identified gaps outside the original test coverage. Historical receipts cover only the named revisions.
+**Current planning/development candidate** on `codex/nt-v4-m2b1-validation` is the PF10.2 offline subset in §§20.27–28.1, following acceptance of PF10.1 offline checks in §§20.24–26. The PF8.1 baseline `08ca383d03e19d4b710f3f3239252a8264655343` passed [push run 51222974960](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51222974960) across all five required jobs. Independent review then identified gaps outside the original test coverage. Historical receipts cover only the named revisions.
 **Coordinator receipt state:** PF2.2 implementation exact-head push run `48695576505` and pull-request run `48695581919` completed `success` across all five required jobs. The prior coordinator receipt `7576e9a832d4fa29efdd8883ebe5dfe11c75cac0` was accepted by exact-head push run `48704330567` and pull-request run `48704336961`; final coordinator receipt `47d4571ead03467250461815145bd294c54c5822` was accepted by exact-head push run `48712164302` and pull-request run `48712169493`. All four receipt events completed `success` across all five required jobs. PF3.1 implementation/fixture correction `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` is accepted by exact-head push run `48777190720`; coordinator documentation receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is accepted by exact-head push run `48788405456`. Both PF3.1 events completed `success` across all five required jobs. PF3.2 implementation/correction `29c99d1d9ac859836c972ff9c5363fb0e1634f1d` is accepted by exact-head push run `48830169276` and pull-request run `48830182428`; coordinator receipt `2bf22f5ec817916a623aa5e34a117480790d7009` is accepted by exact-head push run `48841649386` and pull-request run `48841659877`; final coordinator documentation/lock reconciliation `2819deebb8e827c189632a35f7f150ef7d9104e1` is accepted by exact-head push run `48853996053` and pull-request run `48854007884`, all six PF3.2 events completed `success` across all five required jobs. PF4.1 coordinator receipt `49ae4bb96a569ca7edf40bd3c439432d951df9ef` is accepted by exact-head PR run `49602442264` across all five required jobs; its push run `49602423873` is retained as an external Playwright/Ubuntu 26.04 apt HTTP 403 incident. PF5.2 coordinator receipt `d4cbb4beb5034908102607e2ea6f259e07130633` is accepted by exact-head push run `49828229249` and pull-request run `49828249605`, both terminal-success across all five required jobs. The PF1.3 implementation runs `48490691371` and `48490697635`, coordinator receipt runs `48502290036` and `48502298297`, and PF1.2 receipt closeout runs `48474791999` and `48474785874` remain accepted across all five required jobs.
 **PF1.3 implementation state:** the approved `.github/workflows/ci.yml`, `config/v4/fleet.lock.yaml` and `README.md` additions select, hash-bind and document the five static tests. The six PF1.3 contract/test paths are implemented-verified at `4b38ca2f89248364b186a625144a1d297a98ddb7`; coordinator receipt `80f3d4641ba237a0af4000d1b1802fe73a90d722` is pushed and exact-head CI-green. Focused static tests pass `8/8`, the broader non-live regression passes `77`, source-lock passes `156`, independent review approved, and no runtime effect exists.
 **PF2.1/PF2.2 implementation state:** PF2.1 is implemented-verified at `d6de36952eb6fd902c56c6434bfc86abcc6369a6` with exact-head push run `48542314267` and pull-request run `48542323756` green across all five required jobs. PF2.2 is implemented-verified at pushed `1ac2d420af8baa9c06c5a16f2ff0844fbdddbf96`; exact-head push run `48695576505` and pull-request run `48695581919` completed `success` across all five required jobs. The focused readiness gate is `30 passed`, the full M2B/PF2.1/PF2.2 regression is `1123 passed`, and the source-lock/plan/PF2 gate is `204 passed`. The readiness seam is offline/static, consumes evidence from existing validation/catalog authorities, and does not enable acquisition, credentials, database, Docker, exchange, deployment, release or cutover.
@@ -1397,8 +1397,8 @@ Legacy phase mapping is explicit: `V4-0.1–0.3` and `2A.*` close through `PF0`,
 
 | Task / trace / status | Verified locations and intended minimal change | Dependencies; risk and affected components | Acceptance and verification | Rollback |
 |---|---|---|---|---|
-| `V4-PF10.1` — `INF-01`, `REL-01`, `GIT-01`, `SEC-01`, FND-001/003/004/012/017/020; `V4-2C.1–.3`; **approved; in progress (offline verification subset implemented-candidate, §§20.24–26)** | Build one signed manifest and digest-only `deploy/v4/compose.release.yml`; the `G-CORE` artifact packages the generic platform runner, synthetic fixture, completed NUI and every platform/SDK/service artifact—never an implicit production-strategy port. Production strategy artifacts are added only by `CO1.1`. No `build`, mutable tag, source bind mount, compiler, Docker socket or undeclared service; correct networks/contexts and include SBOM/attestation. | `PF0.2`, `PF1`, stable `PF2`–`PF9.1` interfaces; governance prerequisites. Components: CI/release/GHCR/Compose. Critical supply-chain/deployment risk. | Manifest negative fixtures; full image matrix; same RC bytes promoted; resolved topology/service/health/storage inventory; exact source/schema/config/image binding. `VC-PF10`. | Failed candidate stays immutable prerelease; issue new RC. Prior signed compatible manifest remains available; never retag/replace. |
-| `V4-PF10.2` — `INF-01`, `REL-01`, `DB-01`, `REC-01`, FND-019/024; `V4-2C.4/.5`, `7.1`; **proposed/unapproved** | Replace V3 install/start/stop/upgrade/restore paths with source-free signature-verifying install, quiesce, backup, upgrade, shutdown, compatible rollback and restore wrappers; strategies install disabled. | `PF10.1`, `PF1.1`, `PF6.4`. Components: installer/host/DB/backup. Critical data/provenance risk. | Clean supported host; wrong trust/hash/arch/disk/config fails before mutation; all writers/consumers checked; receipts; reboot/upgrade/rollback/restore drill; no secrets in files/logs. `VC-PF10`. | Switch only to prior signed schema-compatible release; preserve config/state/logs/backups and post-change facts; remain stopped if compatibility fails. |
+| `V4-PF10.1` — `INF-01`, `REL-01`, `GIT-01`, `SEC-01`, FND-001/003/004/012/017/020; `V4-2C.1–.3`; **approved; in progress (offline verification subset implemented-verified at `5fbf2676bd1a5fbcbbbc256d1e78a28bb91b70c1`, §§20.24–26)** | Build one signed manifest and digest-only `deploy/v4/compose.release.yml`; the `G-CORE` artifact packages the generic platform runner, synthetic fixture, completed NUI and every platform/SDK/service artifact—never an implicit production-strategy port. Production strategy artifacts are added only by `CO1.1`. No `build`, mutable tag, source bind mount, compiler, Docker socket or undeclared service; correct networks/contexts and include SBOM/attestation. | `PF0.2`, `PF1`, stable `PF2`–`PF9.1` interfaces; governance prerequisites. Components: CI/release/GHCR/Compose. Critical supply-chain/deployment risk. | Manifest negative fixtures; full image matrix; same RC bytes promoted; resolved topology/service/health/storage inventory; exact source/schema/config/image binding. `VC-PF10`. | Failed candidate stays immutable prerelease; issue new RC. Prior signed compatible manifest remains available; never retag/replace. |
+| `V4-PF10.2` — `INF-01`, `REL-01`, `DB-01`, `REC-01`, FND-019/024; `V4-2C.4/.5`, `7.1`; **approved; in progress (offline verification subset implemented-candidate, §§20.27–28.1)** | Replace V3 install/start/stop/upgrade/restore paths with source-free signature-verifying install, quiesce, backup, upgrade, shutdown, compatible rollback and restore wrappers; strategies install disabled. | `PF10.1`, `PF1.1`, `PF6.4`. Components: installer/host/DB/backup. Critical data/provenance risk. | Clean supported host; wrong trust/hash/arch/disk/config fails before mutation; all writers/consumers checked; receipts; reboot/upgrade/rollback/restore drill; no secrets in files/logs. `VC-PF10`. | Switch only to prior signed schema-compatible release; preserve config/state/logs/backups and post-change facts; remain stopped if compatibility fails. |
 | `V4-PF10.3` — `INF-01`, `OBS-01`, `DATA-01`, FND-020; `V4-7.1`; **proposed/unapproved** | Bind complete service health/readiness/trading-readiness, logs, backup age, disk/storage, rate budgets and alert delivery to the exact release topology; updater/relay/proxy/provider/self are not omitted. | `PF7.3`, `PF10.1/.2`. Components: Compose/monitor/alerts/storage. High hidden-failure risk. | Clean-host failure injection, restart policy, dependency interruption, disk/rate/backup alerts, delivery/ack/escalation and no unsafe auto-remediation. `VC-PF10`. | Disable auto-remediation; keep monitoring/alerts; revert only to prior signed topology. |
 
 #### PF11 — isolated core-platform end-to-end qualification
@@ -2372,12 +2372,28 @@ local copy before integrating on the approved branch.
   approved signing and independent review, clean-host verification and
   publication remain separate work. No change to V3 fallback or release.
 
-The offline integrity subset is **implemented-candidate**. An independent
+The offline integrity subset is **implemented-verified**. An independent
 verifier checks the exact synthetic inventory against an externally supplied
 digest. Success in integrity-only mode cannot grant trust or installation.
 The Compose draft expresses required role, network and storage boundaries;
 its entry points are not implemented or qualified by this check. Full
 PF10.1 remains in progress pending packaging and trust evidence.
+
+PF10.1 offline integrity subset: implemented-verified at
+`5fbf2676bd1a5fbcbbbc256d1e78a28bb91b70c1`. Both
+[push 51255281655](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51255281655)
+and [pull_request 51255289411](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51255289411)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers the
+synthetic context, manifest, detached verification and digest-only Compose
+checks only. No release artifacts were signed, built, published or deployed.
+
+Follow-up review found two limits at that revision: explicit packaged
+imports were not yet checked, and installer material could differ from
+the reviewed preflight even with internally consistent provenance.
+Keep release blocked pending separate fixes. The runner's /app/sdk
+layout does not satisfy manager imports of nui.sdk.
 
 ### 20.25 PF10.1 offline package checks
 
@@ -2438,3 +2454,78 @@ archive inventory and source context. It does not establish origin trust,
 approve a signer, qualify a real wheel or provide a signed platform.
 The verifier's two inspection modes cannot grant release eligibility.
 Runtime and governance gates remain open.
+
+### 20.27 PF10.2 preflight development boundary
+
+Under §20.23 and §20.3 (INF-01, REL-01, DB-01, REC-01, FND-019/024),
+prepare a source-free, non-mutating preflight against §20.26 in an
+isolated disposable copy. No operational installer or startup authority.
+PF10.1 packaging, signing and real host acceptance remain prerequisites;
+do not integrate prior to the PF10.1 offline batch. Protect all existing
+PF1.1/PF6.4 constraints and the unchanged V3 fallback.
+
+- `tests/v4/test_installer.py` before `scripts/v4/install.sh`: support
+  explicit local preflight only. Test exact tag, independent pin, detached
+  verification and hashes before parsing, selected manifest and disabled
+  configuration constraints, OS/architecture, client prerequisites and
+  the larger of declared and proposed minimum free space. Use only
+  fixtures, a public verification example and isolated host simulations.
+  Success means only preflight; never report installed, eligible or ready.
+- Use common coordinator `CHANGELOG.md` for the accepted PF10.1 milestone.
+  Preserve §20.24 coordinator path set (plan, guide, both memories, lock
+  development entries only). Select focused suite in `.github/workflows/ci.yml`.
+  Run `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_installer.py`,
+  `bash -n scripts/v4/install.sh`, PF10 suites, V4 regression, documentation,
+  lock checks, independent review and exact-SHA CI on integration.
+- No downloads, real trust files, credential discovery, extraction, writes
+  to host state, Docker daemon, DB, activation, installer execution from
+  candidate files, deployment or release. No upgrade or rollback effects.
+  Revert only scoped files and lock entries; no state rollback exists.
+
+### 20.28 PF10.2 offline stop evidence
+
+Under §§20.23, 20.27 and the same §20.3 trace, risk and dependencies,
+prepare a read-only check of quiescence evidence before upgrade, rollback,
+backup or shutdown. PF6.4 requires every writer stopped. No customer
+account, credentials, engine query, actual process control, restore,
+selection switch or migration is authorized by this development step.
+
+- `tests/v4/test_upgrade_rollback.py` first, then
+  `scripts/v4/check-quiescence.sh`, for source-free offline comparison of
+  independently pinned, secret-free inventory snapshots. Reject incomplete
+  or ambiguous canonical evidence, another project, attempt, manifest,
+  container ID or image, missing writers/consumers, unexpected services,
+  live/restarting containers and enabled restart policies. Require every
+  service stopped for shutdown. Permit only healthy PostgreSQL for backup.
+- This does not authorize rollback: the current synthetic profile explicitly
+  admits no predecessor, schema adoption, upgrade or rollback. A matching
+  report cannot prove the host was surveyed correctly or is still stopped.
+  Require authenticated fresh captures, operational fences, independent
+  evidence and preservation of all post-backup facts at the real gate.
+- Reuse §20.27 coordinator/CI paths and checks. Add `bash -n` on the new
+  script and the same pytest prefix for the new suite. Roll back only
+  scoped scripts, tests, selection, docs and development hashes. No V3 edits.
+
+#### 20.28.1 PF10.2 offline restore-delta comparison
+
+§§20.3, 20.23, 20.27–28; REC-01, DB-01, ACCT-01, FND-019/024.
+PF6.4 requires all post-backup facts, not an old snapshot alone.
+The existing restore script checks receipt text. Keep that script
+untouched and unexecuted. Prepare a pure comparison of redacted source
+and restored record identities for the future image, not a host Python
+dependency. A false match risks losing facts or clearing durable stops.
+
+- `tests/v4/test_restore_delta.py` first, then `nui/sdk/restore_delta.py`.
+  Independently pin the attempt, environment and boundaries, backup
+  inventory and complete delta, preserved lifecycle and rebuilt target.
+  Reject wrong identity, missing groups, changed or duplicated postings,
+  gaps, lost boundary facts, ambiguous commands and cleared durable stops.
+  Verify every PF6.4 component, retaining same-millisecond facts exactly
+  once. Keep entries denied even on a match.
+- CI selection, coordinator and rollback paths as in §20.27. Run the same
+  pytest prefix on the comparison suite, PF10 and PF6.4 tests, broader
+  V4 regression, Ruff, docs, source-lock, review and exact-head CI.
+  No real capture, DB, backup, restore, query or operational actions.
+  Authenticated capture and source pagination, writer and credential
+  fences, schema compatibility, rebuilding and independent financial
+  reconciliation, including balances and valuation, remain separate gates.

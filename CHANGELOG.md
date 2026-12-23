@@ -5,6 +5,24 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 offline release checks (2026-12-23)
+
+PF10.1 offline integrity subset: implemented-verified at
+`5fbf2676bd1a5fbcbbbc256d1e78a28bb91b70c1`. Both
+[push 51255281655](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51255281655)
+and [pull_request 51255289411](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51255289411)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers the
+synthetic context, manifest, detached verification and digest-only Compose
+checks only. No release artifacts were signed, built, published or deployed.
+
+Follow-up review found two limits at that revision: explicit packaged
+imports were not yet checked, and installer material could differ from
+the reviewed preflight even with internally consistent provenance.
+Keep release blocked pending separate fixes. The runner's /app/sdk
+layout does not satisfy manager imports of nui.sdk.
+
 ## [Unreleased] — NT V4 read-only dashboard (2026-12-23)
 
 The dashboard now reads scoped, versioned manager evidence, separates

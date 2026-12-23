@@ -1,5 +1,160 @@
 # SESSION_MEMORY
 
+## 2026-12-23T10:20:21+04:00 Asia/Dubai — PF10.1 offline acceptance and PF10.2 freeze
+
+PF10.1 offline integrity subset: implemented-verified at
+`5fbf2676bd1a5fbcbbbc256d1e78a28bb91b70c1`. Both
+[push 51255281655](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51255281655)
+and [pull_request 51255289411](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51255289411)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers the
+synthetic context, manifest, detached verification and digest-only Compose
+checks only. No release artifacts were signed, built, published or deployed.
+
+Same local/remote branch and parent as below. No concurrent paths. Only
+the twelve PF10.2 paths and common CHANGELOG.md. The seven implementation
+and CI files retain their reviewed digest. Repin only development hashes
+and the candidate plan digest, then repeat the isolated suites below,
+inspect the complete cached diff and commit and push only after success.
+PF10.2 remains implemented-candidate pending its own exact push and PR CI.
+No merge, tag, release, settings, image publication, service, database,
+credential, venue, deployment, production or cutover action authorized.
+
+### Isolated follow-ups, not staged in PF10.2
+
+The following are local trials only on the same PF10.1 parent. None
+has a branch commit, exact CI or execution authority. Each needs its
+own reviewed integration, persistent traces, lock and acceptance. Never
+copy trial coordinator files or old locks over newer branch records.
+
+- /tmp/ntv4-pf9-core.NwQIZnpH: 32 paths including the preceding
+  PF10.2/10.3 trials, PF3.1/PF3.3/PF6.3 corrections and PF11.1 tests.
+  Final aggregate SHA-256 `64a5fb20ea0a9d0a483218b8d458be479f43768d2d5664638fa5b799535800b2`.
+  PF10.3 pairs (monitor, readiness, synthetic relay) passed 218, 49
+  and 23 tests respectively. Exact monitored inventory and non-live
+  alert receipts only; no services or messages.
+- Native trade ID and reduce-only correction: 40 passed; missing or
+  contradictory restart evidence: 220 passed; stale recovery approval
+  and false protection retention: 56 passed. Two read-only approvals
+  for each corrected snapshot. PF11.1 native-to-accounting, restart and
+  recovery receipt slice: 135 passed, two approvals. Original command
+  state substitution and import-isolation gaps reproduced and corrected.
+- Same 32 paths: 557 combined, 143 guarded-import, 9 documentation
+  and 2,982 broader tests passed; isolated lock and Ruff passed.
+  Broader command as below. Do not apply those counts to this branch.
+  Development trial records and exact path lists are in each disposable
+  checkout's plan and SESSION_MEMORY.md. A missing trial needs reconstruction
+  and a fresh review, never an assumed pass.
+- /tmp/ntv4-pf9-imports.Uug95nOp: PF10.1 follow-up on explicit packaged
+  Python imports. Script/test digest `ec465593c575f0372d8acfed5d1ecc820ebab233835aa99089c44a1a587d0afe`.
+  Both reviewers approved 52 context tests; 166 PF10.1 tests passed.
+  Isolated V4/docs/CLI: 2,072 passed in 297.13s; unchanged trial digest
+  `9442598975dca7540c0ca6704fe3c88406bea1b3ab93ca64b469c3303e2bebe2`.
+  The original synthetic context alone does not prove runtime import
+  closure. A manager importing nui.sdk still cannot resolve app/sdk
+  without an explicitly validated package layout. Keep release blocked.
+  Separate read-only review confirmed §12.5 fixes /app/sdk in the
+  runner. Requested a manager-only /app/nui/sdk destination decision;
+  no layout amendment made. Do not bypass import checks or rewrite imports.
+- /tmp/ntv4-pf9-pinprobe.gsuDenLi: PF10.1 installer binding after the PF10.2
+  preflight. With fresh matching provenance, installer substitution had
+  been accepted. Focused RED reproduced. Verifier now independently pins
+  to the previously reviewed preflight. Ordered verifier/test digest
+  `0062e0d792d3575869fbe2ce9713ffa4ddfbd4d3eea7bdcc8120cbb353a26e99`. 110
+  manifest and 256 PF10.2 passed; both reviewers approved 110/110 each.
+  The 14-path isolated trial includes the preliminary PF10.2 bytes only,
+  not this branch's coordinator changes. Keep it separate for integration.
+
+## 2026-12-23T09:57:55+04:00 Asia/Dubai — PF10.2 isolated regression
+
+PF10.1 exact-head push 51255281655 and PR 51255289411 each have four
+successful jobs; Accounting release contract pending. Same checkout,
+branch and parent as below, zero upstream divergence; no staged or
+concurrent changes. The first PF10.2 trial matched all 12 paths at
+`49d13fc73e3655cb12d0248781684f3842eceb7fd4c55420b9d33cfc8b27ba28`
+both here and in /tmp/ntv4-pf9-preint.L5ooRMHC. No movement during tests.
+Scope/secret and lock audit passed (244 to 250 entries, only 11 changed
+development records, candidate plan digest synchronized). Results:
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_pf6_restore.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_github_governance.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+git diff --check
+~~~
+
+420 passed in 43.31s; 2,301 passed in 305.19s; 9 docs passed; development
+source check passed. No release eligibility, images or operational effects.
+Re-freeze and rerun after recording the exact parent result. Use the
+common coordinator `CHANGELOG.md` for accepted milestones only, never
+for candidate status. No new operational paths or trust changes.
+
+Later PF10.3/PF11 test work and PF3.1, PF3.3 and PF6.3 corrections are
+isolated, not part of this branch's PF10.2 implementation or acceptance.
+Recheck them against their actual parents before integration. Keep entries
+disabled: native field aliases, malformed restart inventories, stale
+approval and contradictory protection evidence need those corrections.
+
+## 2026-12-23T09:22:34+04:00 Asia/Dubai — PF10.2 offline candidate and review
+
+Same checkout, branch, ownership and HEAD as below. PF10.1 exact CI still
+pending (2/5 jobs green each). No concurrent changes. Test-only integration
+RED on the shared branch: 92 failed, 3 passed without the shell checks,
+one missing module collection error for delta. After exact reviewed transfer:
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_installer.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py --tb=short
+bash -n scripts/v4/install.sh
+bash -n scripts/v4/check-quiescence.sh
+ruff check --no-cache nui/sdk/restore_delta.py tests/v4/test_restore_delta.py
+sha256sum scripts/v4/install.sh tests/v4/test_installer.py scripts/v4/check-quiescence.sh tests/v4/test_upgrade_rollback.py nui/sdk/restore_delta.py tests/v4/test_restore_delta.py .github/workflows/ci.yml | sha256sum
+~~~
+
+256 passed in 12.20s, both syntax checks and Ruff passed. Implementation
+and CI selection hash: `20b6b84a87b4b09657f3ae1753a33837938d74e651b8a52fca55b19587e82f3a`.
+
+- §20.27 independent reviewers approved 45/45, including public-input
+  stat, metadata and size denials. Ordered script/test SHA-256
+  `d9d0d5ef7ee4751d24f59631edfd6a4c7762b320dc541eb60467e881c9a1252c`.
+- §20.28 reviewer approved 50/50 and rejected 216 contradictory inputs
+  after alias and numeric hardening. Ordered script/test SHA-256
+  `62fbd207a1a99bd0c8505984d9e0b036068a0cca0d8d99d1d1ab523839342637`.
+- §20.28.1 independent reviewers reproduced order loss. 21 RED then 160
+  GREEN after comparing both ordered views. One more test rejected an
+  early tail insertion, including mutation of the guard. Both approved
+  161/161, 4,032 ordering permutations independently checked. SDK/test
+  SHA-256 `a1d9bab5b4d926ee100993552e3a9af55978ade23f04ceddfe595e370d442dba`.
+
+Repin development overlay for preliminary isolated regression. Rerun after
+any coordinator receipt change. Keep staging/push blocked pending PF10.1
+acceptance. No operational state, external acquisition, keys or deployment.
+
+## 2026-12-23T09:21:26+04:00 Asia/Dubai — PF10.1 push and PF10.2 offline integration start
+
+`/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`
+on `codex/nt-v4-m2b1-validation`. PF10.1 commit `5fbf2676bd1a5fbcbbbc256d1e78a28bb91b70c1`
+(tree `1a549d56fbe7432154a0bb428783126298928751`), pushed explicitly with
+`git push origin HEAD:refs/heads/codex/nt-v4-m2b1-validation`.
+Verified HEAD and ls-remote equal, upstream 0/0. Main 0/109, maintenance/v3
+11/109 (baseline SHAs unchanged). 28 worktrees, no concurrent or staged
+dirt. 1,584 ignored paths unchanged; ignored status SHA-256
+`5318247b699fbbdaa62637575cb1948e8c8576ae6d9fa91154bc74b20897803f`.
+PF10.1 freeze below passed the recorded commands: 2,045 V4/docs/CLI in
+340.85s, 325 focused in 141.45s, docs 9/9; Ruff, config-only render,
+isolated development lock, conflict/secret, cached diff and all 15 blob
+comparisons passed. Seven new overlay entries; no new trust or eligibility.
+[Push 51255281655](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51255281655)
+and [PR 51255289411](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51255289411)
+at this exact SHA pending. PF10.1 is an offline candidate, not a release.
+
+Under §20.23 integrate the isolated §20.27–28.1 checks on this baseline.
+Owned paths: `scripts/v4/install.sh`, `tests/v4/test_installer.py`, `scripts/v4/check-quiescence.sh`, `tests/v4/test_upgrade_rollback.py`, `nui/sdk/restore_delta.py`, `tests/v4/test_restore_delta.py`, `.github/workflows/ci.yml`,
+plus the plan, guide, both memories and development lock entries only.
+No PF10.2 push before PF10.1 acceptance. Keep PF10.3/PF11 work isolated.
+No change to V3, release, host, DB, exchange or production authority.
+
 ## 2026-12-23T09:14:00+04:00 Asia/Dubai — PF9 CI acceptance and PF10.1 freeze
 
 PF9.1/PF9.2 `3395da4f36b5d252c1a7f9ef8b6c960796020e0b` passed

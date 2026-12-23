@@ -5,8 +5,13 @@
 The user approved NT-V4 development through the end of cutover with input
 reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
-are implemented-verified for the read-only loopback scope. The next
-step is PF10.1 offline integration. This does not authorize operational actions,
+are implemented-verified for the read-only loopback scope. PF10.1's offline
+integrity subset is accepted, not the full release task. Next: PF10.2
+offline verification under §§20.27–28.1. It requires corroborating
+all seven post-backup groups in journal order across the inclusive boundary;
+matching receipt text cannot prove recovery. Neither the installer preflight
+nor a matching inventory may authorize a switch, restart or restore.
+Standing approval does not authorize operational actions,
 release, credentials, exchange access, database changes, production or live
 cutover. Prior receipts and task approvals below are historical.
 PF10.1 preparation is limited to the offline checks in §§20.24–20.26. Real
@@ -24,6 +29,24 @@ trusted key remains unprovisioned. Online installation comes
 first. The offline bundle must be ready before the final cutover rehearsal.
 These decisions do not authorize key access, signing, publication, GitHub
 settings changes, deployment or production actions.
+
+## PF10.1 offline acceptance
+
+PF10.1 offline integrity subset: implemented-verified at
+`5fbf2676bd1a5fbcbbbc256d1e78a28bb91b70c1`. Both
+[push 51255281655](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51255281655)
+and [pull_request 51255289411](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51255289411)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers the
+synthetic context, manifest, detached verification and digest-only Compose
+checks only. No release artifacts were signed, built, published or deployed.
+
+Follow-up review found two limits at that revision: explicit packaged
+imports were not yet checked, and installer material could differ from
+the reviewed preflight even with internally consistent provenance.
+Keep release blocked pending separate fixes. The runner's /app/sdk
+layout does not satisfy manager imports of nui.sdk.
 
 ## PF9.1 and PF9.2 read-only acceptance
 
