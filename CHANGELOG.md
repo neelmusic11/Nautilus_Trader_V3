@@ -7,7 +7,8 @@ Dates: UTC
 
 ## [Unreleased] — NT V4 PF8.1 supervisor, onboarding and CLI contract (2026-12-23)
 
-**Status:** implemented-candidate, bounded static/non-live only. The approved
+**Status:** implemented-candidate at implementation commit
+`8f9b8604702ffa9b7fa8076f393eea1aa832ace6`, bounded static/non-live only. The approved
 batch adds a pure fail-closed supervisor/onboarding/CLI evidence seam, synthetic
 fixture cases, truthful manager URL resolution from a verified signed install
 config and no implicit localhost fallback. It covers disabled register/deploy,

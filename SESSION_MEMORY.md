@@ -1,5 +1,29 @@
 # SESSION_MEMORY
 
+## PF8.1 implementation commit — 2026-12-23T04:42:41+04:00 Asia/Dubai
+
+- The frozen PF8.1 bounded static/non-live batch was committed as
+  `8f9b8604702ffa9b7fa8076f393eea1aa832ace6`
+  (`feat(v4): add PF8 supervisor onboarding contract`). It contains the 16
+  approved implementation, test, specification, CI, README, plan, memory,
+  changelog and fleet-lock paths only. The worktree is clean; local branch is
+  one commit ahead of `origin/codex/nt-v4-m2b1-validation`, and no push or
+  exact-SHA CI receipt exists yet.
+- Final local evidence before the commit is focused PF8.1 `68 passed`, the
+  governance/docs/source-lock/traceability gate `165 passed in 97.96s`, and
+  full `tests/v4` `1678 passed in 274.44s (0:04:34)`. Ruff, YAML parsing,
+  fleet hashes, conflict/secret-shaped scans, exact-path review and cached
+  diff checks passed. The direct source-lock verifier still reports only the
+  preserved shared-worktree `runtime_dirt` guard; no ignored artifact was
+  removed.
+- Delegated review was unavailable because app agent-thread capacity was
+  full; no delegated approval is claimed. The coordinator's independent
+  adversarial audit found no blocker. The next action is the documentation/
+  lock-only receipt update, explicit push and exact-head CI query. Merge,
+  tag/release, settings mutation, image publication, Docker startup, DB
+  migration/restore, credentials, exchange access, deployment, production and
+  cutover remain unperformed.
+
 ## PF8.1 implementation candidate — 2026-12-23T04:13:20+04:00 Asia/Dubai
 
 - Task: `V4-PF8.1`, bounded static/non-live supervisor, onboarding and CLI

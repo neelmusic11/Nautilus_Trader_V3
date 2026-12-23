@@ -2227,10 +2227,11 @@ release, strategy qualification, production mutation or cutover.
 | Existing CLI URL seam | `ntv3/strategy/_manager_client.py`; `ntv3/strategy/_lifecycle.py`; `tests/test_ntv3_cli_lifecycle.py`. Implicit resolution accepts only a verified signed install config, with explicit operator URL/environment overrides and no hard-coded localhost fallback. |
 | Governance binding | `.github/workflows/ci.yml` only to conditionally select the three PF8.1 focused tests in the existing non-live governance lane. |
 
-PF8.1 is currently `implemented-candidate`: focused GREEN is `68 passed`,
+PF8.1 is currently `implemented-candidate` at implementation commit
+`8f9b8604702ffa9b7fa8076f393eea1aa832ace6`: focused GREEN is `68 passed`,
 Ruff/compile/JSON/diff checks are green, and the final candidate-byte
 `tests/v4` regression is `1678 passed in 274.44s (0:04:34)`. Independent
-coordinator audit, commit, push and exact-head CI acceptance remain open. The
+coordinator receipt, push and exact-head CI acceptance remain open. The
 batch is static evidence only and does not make a supervisor,
 onboarding flow, CLI mutating command, manager URL, process, database,
 credential, venue, deployment, release or cutover operational.

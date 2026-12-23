@@ -34,13 +34,14 @@
   --check` are green. The final candidate-byte broad `tests/v4` regression is
   `1678 passed in 274.44s (0:04:34)` after the documentation and fleet-lock
   freeze.
-- Status is `implemented-candidate`; independent delegated review was
-  unavailable because the app agent-thread limit was full, so no delegated
-  approval is claimed. The coordinator's frozen-snapshot audit, final broader
-  rerun, exact hashes, explicit staging, commit, push and exact-head CI
-  receipt remain pending. The exact next task is to finish those gates and
-  then update this section to `implemented-verified` only after all five CI
-  jobs are terminal-success at the full pushed SHA.
+- Status is `implemented-candidate` at implementation commit
+  `8f9b8604702ffa9b7fa8076f393eea1aa832ace6`; independent delegated review
+  was unavailable because the app agent-thread limit was full, so no
+  delegated approval is claimed. The coordinator's frozen-snapshot audit and
+  local gates are green; the documentation/lock receipt, explicit push and
+  exact-head CI receipt remain pending. The exact next task is to finish those
+  gates and then update this section to `implemented-verified` only after all
+  five CI jobs are terminal-success at the full pushed SHA.
 
 ## Current PF7.2/PF7.3 task state
 
