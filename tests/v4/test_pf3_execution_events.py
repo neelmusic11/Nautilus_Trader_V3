@@ -381,6 +381,7 @@ def test_same_native_id_is_idempotent_but_conflicting_payload_is_rejected() -> N
             return False
 
         def execute(self, sql, params=()):
+            self.connection.status = 2
             if "FROM events" in sql:
                 category, native_event_id = params
                 self.row = next(
@@ -394,6 +395,7 @@ def test_same_native_id_is_idempotent_but_conflicting_payload_is_rejected() -> N
                 )
             elif "INSERT INTO events" in sql:
                 category, event_type, strategy_id, instrument_id, payload = params
+                self.rowcount = 1
                 self.connection.rows.append(
                     {
                         "category": category,
@@ -405,10 +407,17 @@ def test_same_native_id_is_idempotent_but_conflicting_payload_is_rejected() -> N
                 )
 
         def fetchone(self):
-            return self.row
+            row, self.row = self.row, None
+            return row
 
     class FakeConnection:
         closed = False
+        autocommit = False
+
+        status = 0
+
+        def get_transaction_status(self):
+            return self.status
 
         def __init__(self):
             self.rows = []
@@ -419,9 +428,11 @@ def test_same_native_id_is_idempotent_but_conflicting_payload_is_rejected() -> N
             return FakeCursor(self)
 
         def commit(self):
+            self.status = 0
             self.commits += 1
 
         def rollback(self):
+            self.status = 0
             self.rollbacks += 1
 
     record = execution_events.ExecutionEvent.from_mapping(_cases()[0]["record"])
@@ -451,3 +462,449 @@ def test_order_event_writer_is_distinct_from_financial_journal() -> None:
         "accounting_journal_events" not in source,
         "execution writer reached into the financial journal",
     )
+
+
+@requires_execution_events
+def test_trade_aliases_must_agree_without_rewriting_journal_identity() -> None:
+    event = type("OrderFilled", (), {})()
+    event.id = "journal-1"
+    event.instrument_id = "ALPHAUSD.XEUR"
+    event.ts_event = event.ts_init = 1
+    event.venue_trade_id = "trade-1"
+    event.venue_fill_id = "fill-1"
+    order = SimpleNamespace(is_closed=True, leaves_qty="0")
+
+    def record():
+        return execution_events.from_native_event(event, strategy_id="S3", order=order)
+
+    legacy = record()
+    event.trade_id = "trade-1"
+    _require(record().fingerprint == legacy.fingerprint, "alias changed the event")
+    del event.venue_trade_id
+    native = record()
+    _require(native.payload["venue_fill_id"] == "fill-1", "fill ID overwritten")
+    _require(native.fingerprint == legacy.fingerprint, "native trade ID lost")
+    event.venue_trade_id = "trade-2"
+    with pytest.raises(ValueError, match="trade_id"):
+        record()
+    del event.venue_trade_id
+    event.trade_id = " "
+    with pytest.raises(ValueError, match="trade_id"):
+        record()
+
+
+@requires_execution_events
+@pytest.mark.parametrize(
+    "fields, expected",
+    [
+        ({"reduce_only": True}, "MANAGED"),
+        ({"is_reduce_only": True, "reduce_only": True}, "MANAGED"),
+        ({"is_reduce_only": False, "reduce_only": True}, "UNVERIFIED"),
+        ({"is_reduce_only": True, "reduce_only": False}, "UNVERIFIED"),
+        ({"reduce_only": "false"}, "UNVERIFIED"),
+        ({"is_reduce_only": 1}, "UNVERIFIED"),
+        ({"is_reduce_only": None}, "UNVERIFIED"),
+        ({"is_reduce_only": False, "tags": ["hard_floor"]}, "MANAGED"),
+    ],
+)
+def test_native_reduce_only_requires_consistent_booleans(fields, expected) -> None:
+    state = execution_events.protection_state_from_order(SimpleNamespace(**fields))
+    _require(state == expected, "ambiguous protection classification")
+
+
+@requires_execution_events
+@pytest.mark.parametrize("claimed", ["MANAGED", "NONE"])
+@pytest.mark.parametrize("evidence", [
+    None,
+    SimpleNamespace(is_reduce_only=False, reduce_only=True, tags=["safety"]),
+    SimpleNamespace(is_reduce_only=True, reduce_only=False),
+    SimpleNamespace(reduce_only="false", tags=["hard_floor"]),
+])
+def test_explicit_protection_cannot_mask_unverified_evidence(evidence, claimed):
+    event = type("OrderSubmitted", (), {})()
+    event.id = "journal-override"
+    event.instrument_id = "ALPHAUSD.XEUR"
+    event.ts_event = event.ts_init = 1
+
+    def record(order):
+        return execution_events.from_native_event(
+            event, strategy_id="S3", order=order, protection_state=claimed,
+        )
+
+    matching = record(SimpleNamespace(is_reduce_only=claimed == "MANAGED"))
+    _require(matching.protection_state == claimed, "matching flag lost")
+    uncertain = record(evidence)
+    _require(uncertain.protection_state == "UNVERIFIED", "override masked uncertainty")
+    _require(matching.fingerprint != uncertain.fingerprint, "replay conflict concealed")
+
+
+@requires_execution_events
+def test_explicit_protection_disagreement_is_unverified():
+    event = type("OrderSubmitted", (), {})()
+    event.id = "journal-mismatch"
+    event.instrument_id = "ALPHAUSD.XEUR"
+    event.ts_event = event.ts_init = 1
+    args = dict(strategy_id="S3", order=SimpleNamespace(is_reduce_only=False))
+    changed = execution_events.from_native_event(event, protection_state="MANAGED", **args)
+    _require(changed.protection_state == "UNVERIFIED", "conflicting claim accepted")
+    with pytest.raises(ValueError, match="protection"):
+        execution_events.from_native_event(event, protection_state="unknown", **args)
+
+
+class _JournalConnection:
+    """Model the bridge's cursor lock and transaction lifetime, not a DB."""
+
+    closed = False
+
+    def __init__(self, auto, rows=(), *, status=0, fail=None):
+        self.autocommit = auto
+        self.status = status
+        self.rows = list(rows)
+        self.fail = fail
+        self.trace = []
+        self.inside = False
+        self.rowcount = 1
+        self.lost_at = None
+        self.broken_rollback = False
+        self.commit_tag = "COMMIT"
+
+    def cursor(self):
+        return self
+
+    def __enter__(self):
+        self.inside = True
+        return self
+
+    def __exit__(self, *_):
+        self.inside = False
+
+    def get_transaction_status(self):
+        assert self.inside
+        return self.status
+
+    def execute(self, sql, params=()):
+        statement = " ".join(sql.split())
+        if "pg_advisory_xact_lock" in sql:
+            statement = "lock"
+        elif "FROM events" in sql:
+            statement = "lookup"
+            if "LIMIT 1" in sql:
+                self.rows = self.rows[:1]
+        elif "INSERT INTO events" in sql:
+            statement = "insert"
+        self._step(statement)
+
+    def _step(self, name):
+        self.trace.append((name, self.inside))
+        if self.fail == name or (self.broken_rollback and name.lower() == "rollback"):
+            raise OSError(name)
+        self.status = 0 if name.lower() in ("commit", "rollback") else 2
+        self.statusmessage = self.commit_tag if name == "COMMIT" else name
+        if self.lost_at == name:
+            self.status = 3 if self.status == 0 else 0
+
+    def close(self):
+        assert self.inside
+        self.closed = True
+
+    def fetchone(self):
+        if self.lost_at == "fetch":
+            self.status = 0
+        return self.rows.pop(0) if self.rows else None
+
+    def commit(self):
+        self._step("commit")
+
+    def rollback(self):
+        self._step("rollback")
+
+
+def _journal_record():
+    return execution_events.ExecutionEvent.from_mapping(_cases()[0]["record"])
+
+
+@pytest.mark.parametrize("auto", [True, False])
+@pytest.mark.parametrize("duplicate", [True, False])
+@requires_execution_events
+def test_journal_owns_transaction_within_one_locked_cursor(auto, duplicate):
+    event = _journal_record()
+    rows = [{"fingerprint": event.fingerprint}] if duplicate else []
+    connection = _JournalConnection(auto, rows)
+    outcome = execution_events.write_execution_event(connection, event)
+    assert outcome == ("duplicate" if duplicate else "inserted")
+    steps = ["BEGIN" if auto else "SET TRANSACTION"]
+    steps[0] += " ISOLATION LEVEL READ COMMITTED"
+    steps.extend(["lock", "lookup"])
+    if not duplicate:
+        steps.append("insert")
+    steps.append("COMMIT" if auto else "commit")
+    assert connection.trace == [(step, True) for step in steps]
+    assert connection.autocommit is auto
+
+
+@pytest.mark.parametrize("auto", [True, False])
+@pytest.mark.parametrize("status", [1, 2, 3, 4, None, False, "0"])
+@requires_execution_events
+def test_journal_never_takes_over_an_existing_or_unknown_transaction(auto, status):
+    connection = _JournalConnection(auto, status=status)
+    with pytest.raises(execution_events.ExecutionEventUnavailable):
+        execution_events.write_execution_event(connection, _journal_record())
+    assert not connection.trace
+
+
+@pytest.mark.parametrize("auto", [None, 1, 0, "false"])
+@requires_execution_events
+def test_journal_requires_explicit_transaction_mode(auto):
+    connection = _JournalConnection(auto)
+    with pytest.raises(execution_events.ExecutionEventUnavailable):
+        execution_events.write_execution_event(connection, _journal_record())
+    assert not connection.trace
+
+
+@pytest.mark.parametrize("auto", [True, False])
+@pytest.mark.parametrize("same", [True, False])
+@requires_execution_events
+def test_journal_extra_preexisting_rows_are_not_idempotent(auto, same):
+    event = _journal_record()
+    rows = [(1, event.fingerprint), (2, event.fingerprint if same else "wrong")]
+    connection = _JournalConnection(auto, rows)
+    with pytest.raises(execution_events.ExecutionEventConflict):
+        execution_events.write_execution_event(connection, event)
+    assert connection.trace[-1] == ("ROLLBACK" if auto else "rollback", True)
+    assert all(name not in ("insert", "COMMIT", "commit") for name, _ in connection.trace)
+
+
+@pytest.mark.parametrize("auto", [True, False])
+@pytest.mark.parametrize("failure", ["lock", "lookup", "insert", "commit"])
+@requires_execution_events
+def test_journal_error_aborts_under_lock_without_retry(auto, failure):
+    failed = "COMMIT" if auto and failure == "commit" else failure
+    connection = _JournalConnection(auto, fail=failed)
+    with pytest.raises(OSError, match=failed):
+        execution_events.write_execution_event(connection, _journal_record())
+    assert connection.trace[-1] == ("ROLLBACK" if auto else "rollback", True)
+    assert all(inside for _, inside in connection.trace)
+    assert connection.trace.count((failed, True)) == 1
+    assert connection.autocommit is auto
+
+
+@pytest.mark.parametrize("field", ["trade_id", "venue_trade_id", "venue_fill_id"])
+@pytest.mark.parametrize("value", [True, False, 1, 0.5, [], {}, b"trade", " ", " trade", "id\n"])
+@requires_execution_events
+def test_trade_reference_is_not_stringified_from_unsupported_evidence(field, value):
+    event = type("OrderFilled", (), {})()
+    event.id, event.instrument_id = "journal-1", "ALPHAUSD.XEUR"
+    event.ts_event = event.ts_init = 1
+    setattr(event, field, value)
+    order = SimpleNamespace(is_closed=True, leaves_qty="0")
+    with pytest.raises(ValueError, match=field):
+        execution_events.from_native_event(event, strategy_id="S3", order=order)
+
+
+@pytest.mark.parametrize("auto", [True, False])
+@pytest.mark.parametrize("count", [-1, 0, 2, True, None])
+@requires_execution_events
+def test_journal_requires_exactly_one_persisted_row(auto, count):
+    connection = _JournalConnection(auto)
+    connection.rowcount = count
+    with pytest.raises(execution_events.ExecutionEventUnavailable):
+        execution_events.write_execution_event(connection, _journal_record())
+    assert connection.trace[-1] == ("ROLLBACK" if auto else "rollback", True)
+
+
+@pytest.mark.parametrize("auto", [True, False])
+@pytest.mark.parametrize("lost", ["begin", "lock", "lookup", "insert", "commit"])
+@requires_execution_events
+def test_journal_transaction_loss_never_acknowledged(auto, lost):
+    event = _journal_record()
+    rows = [(1, event.fingerprint)] if lost == "lookup" else []
+    connection = _JournalConnection(auto, rows)
+    if lost == "begin":
+        lost = ("BEGIN" if auto else "SET TRANSACTION") + " ISOLATION LEVEL READ COMMITTED"
+    if auto and lost == "commit":
+        lost = "COMMIT"
+    connection.lost_at = lost
+    with pytest.raises(execution_events.ExecutionEventUnavailable):
+        execution_events.write_execution_event(connection, event)
+    assert connection.trace[-1][0].lower() == "rollback"
+    assert connection.trace[-2] == (lost, True)
+
+
+@requires_execution_events
+def test_journal_aborted_commit_tag_is_not_success():
+    connection = _JournalConnection(True)
+    connection.commit_tag = "ROLLBACK"
+    with pytest.raises(execution_events.ExecutionEventUnavailable):
+        execution_events.write_execution_event(connection, _journal_record())
+
+
+@pytest.mark.parametrize("auto", [True, False])
+@pytest.mark.parametrize("broken", [True, False])
+@requires_execution_events
+def test_journal_discard_unconfirmed_rollback_under_lock(auto, broken):
+    connection = _JournalConnection(auto, [(1, "conflict")])
+    connection.broken_rollback = broken
+    if not broken:
+        connection.lost_at = "ROLLBACK" if auto else "rollback"
+    with pytest.raises(execution_events.ExecutionEventConflict):
+        execution_events.write_execution_event(connection, _journal_record())
+    assert connection.closed
+
+
+@pytest.mark.parametrize("auto", [True, False])
+@pytest.mark.parametrize("duplicate", [True, False])
+@requires_execution_events
+def test_journal_requires_continuous_transaction_across_fetch(auto, duplicate):
+    event = _journal_record()
+    connection = _JournalConnection(auto, [(1, event.fingerprint)] if duplicate else [])
+    connection.lost_at = "fetch"
+    with pytest.raises(execution_events.ExecutionEventUnavailable):
+        execution_events.write_execution_event(connection, event)
+    assert [name for name, _ in connection.trace][2:] == [
+        "lookup", "ROLLBACK" if auto else "rollback"
+    ]
+
+
+@pytest.mark.parametrize("identity", [
+    False, 12, b"event-0001", ["event-0001"], SimpleNamespace(name="event-0001"),
+    " event-0001", "event-0001 ", "event\x000001", "event\n0001",
+    type("UUID4", (), {"__str__": lambda self: "event-0001"})(),
+])
+@requires_execution_events
+def test_replay_envelope_exact_identity(identity):
+    from dataclasses import replace
+
+    with pytest.raises((TypeError, ValueError), match="native_event_id"):
+        replace(_journal_record(), native_event_id=identity)
+    with pytest.raises((TypeError, ValueError), match="native_event_id"):
+        execution_events.ExecutionEvent.from_mapping(
+            {**_cases()[0]["record"], "native_event_id": identity}
+        )
+
+
+@pytest.mark.parametrize("identity", [
+    False, 12, " padded", "id\x00x", SimpleNamespace(name="x"),
+    type("UUID4", (), {"__str__": lambda self: "event-0001"})(),
+])
+@requires_execution_events
+def test_replay_envelope_native_identity_before_conversion(identity):
+    event = type("OrderFilled", (), {})()
+    event.id = identity
+    event.ts_event = event.ts_init = 1
+    order = SimpleNamespace(is_closed=True, leaves_qty="0")
+    with pytest.raises((TypeError, ValueError), match="native_event_id"):
+        execution_events.from_native_event(event, strategy_id="S3", order=order)
+
+
+@pytest.mark.parametrize("key", [
+    "schema_version", "native_event_id", "fingerprint", "account_id", "strategy_id",
+    "aggregate_type", "attribution_state", "position_id", "ts_event_ns", "event_type",
+])
+@requires_execution_events
+def test_replay_envelope_top_level_reservations(key):
+    from dataclasses import replace
+
+    record = _journal_record()
+    with pytest.raises(ValueError, match="reserved"):
+        replace(record, payload={key: "shadow"})
+    nested = replace(record, payload={"details": {key: "opaque"}})
+    assert nested.journal_payload()["details"][key] == "opaque"
+
+
+@pytest.mark.parametrize("change", [
+    {"schema_version": "nt-v4-execution-event/v2"}, {"schema_version": None},
+    {"unrecognized": True}, {"fingerprint": "unverified"},
+])
+@requires_execution_events
+def test_replay_envelope_rejects_unsupported_mapping(change):
+    record = _journal_record()
+    with pytest.raises(ValueError):
+        execution_events.ExecutionEvent.from_mapping({**record.canonical_record(), **change})
+
+
+@pytest.mark.parametrize("omitted", ["position_id", "account_id", "payload"])
+@requires_execution_events
+def test_replay_envelope_requires_explicit_nullable_fields(omitted):
+    raw = dict(_cases()[0]["record"])
+    del raw[omitted]
+    with pytest.raises(ValueError):
+        execution_events.ExecutionEvent.from_mapping(raw)
+
+
+@requires_execution_events
+def test_replay_envelope_preserves_v1_and_full_unversioned_fixtures():
+    for case in _cases():
+        original = execution_events.ExecutionEvent.from_mapping(case["record"])
+        replay = execution_events.ExecutionEvent.from_mapping(original.canonical_record())
+        assert original.canonical_record() == replay.canonical_record()
+        assert original.journal_payload() == replay.journal_payload()
+
+
+@pytest.mark.parametrize("level", ["record", "payload", "nested"])
+@requires_execution_events
+def test_replay_envelope_plain_mapping_keys(level):
+    class Label(str):
+        pass
+
+    record = dict(_cases()[0]["record"])
+    if level == "record":
+        record[Label("native_event_id")] = record.pop("native_event_id")
+    elif level == "payload":
+        record["payload"] = {Label("detail"): 1}
+    else:
+        record["payload"] = {"detail": [{Label("other"): 1}]}
+    with pytest.raises(TypeError, match="keys"):
+        execution_events.ExecutionEvent.from_mapping(record)
+
+
+@requires_execution_events
+def test_replay_envelope_without_native_dependency(monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "nautilus_trader.core.uuid", None)
+    event = type("OrderFilled", (), {})()
+    event.ts_event = event.ts_init = 1
+    order = SimpleNamespace(is_closed=True, leaves_qty="0")
+    event.id = "event-1"
+    assert execution_events.from_native_event(
+        event, strategy_id="S3", order=order,
+    ).native_event_id == "event-1"
+    event.id = type("UUID4", (), {"__str__": lambda self: "event-1"})()
+    with pytest.raises(ValueError, match="native_event_id"):
+        execution_events.from_native_event(event, strategy_id="S3", order=order)
+
+
+@pytest.mark.parametrize("field", [
+    "strategy_id", "account_id", "instrument_id", "client_order_id",
+    "venue_order_id", "position_id", "position_side", "event_type",
+    "aggregate_type", "protection_state", "attribution_state",
+])
+@pytest.mark.parametrize("defect", ["prefix", "control", "boolean", "blank", "empty", "subclass"])
+def test_replay_exact_fields_no_text_coercion(field, defect):
+    class Label(str):
+        pass
+
+    record = next(case["record"] for case in _cases() if case["record"][field])
+    value = record[field]
+    bad = {"prefix": " " + value, "control": value + "\x00", "boolean": True,
+           "blank": " ", "empty": "", "subclass": Label(value)}[defect]
+    for raw in (record, execution_events.ExecutionEvent.from_mapping(record).canonical_record()):
+        with pytest.raises((ValueError, TypeError)):
+            execution_events.ExecutionEvent.from_mapping({**raw, field: bad})
+
+
+@pytest.mark.parametrize("field", [
+    "event_type", "aggregate_type", "attribution_state", "protection_state",
+    "ts_event_ns", "ts_init_ns",
+])
+def test_replay_exact_fields_no_case_or_integer_alias(field):
+    class Stamp(int):
+        pass
+
+    record = _cases()[0]["record"]
+    value = record[field]
+    defects = (Stamp(value), -1, True) if type(value) is int else (value.lower(),)
+    for raw in (record, execution_events.ExecutionEvent.from_mapping(record).canonical_record()):
+        for bad in defects:
+            with pytest.raises((TypeError, ValueError)):
+                execution_events.ExecutionEvent.from_mapping({**raw, field: bad})

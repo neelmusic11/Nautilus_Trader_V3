@@ -402,3 +402,52 @@ for name, module in tuple(sys.modules.items()):
         check=False,
     )
     assert completed.returncode == 0, completed.stderr or completed.stdout
+
+
+def test_native_journal_preserves_full_and_partial_trade_ids() -> None:
+    from nautilus_trader.model.events import OrderFilled
+
+    from nui.sdk.execution_events import ExecutionEvent, from_native_event
+
+    for quantity, kind in (
+        ("0.250000", "ORDER_FILLED"),
+        ("1.000000", "ORDER_PARTIALLY_FILLED"),
+    ):
+        instrument = synthetic_instrument()
+        stream, bar = synthetic_bar(instrument, ts_ns=300000000000)
+        actor = SyntheticOrderActor(stream, instrument.id, quantity)
+        _run(actor, (instrument,), (SimulationInput(STREAM_ID, str(instrument.id), 0, bar),))
+        order = actor.order
+        (event,) = (item for item in order.events if isinstance(item, OrderFilled))
+        record = from_native_event(event, strategy_id=str(actor.id), order=order)
+        assert record.event_type == kind
+        assert record.native_event_id == str(event.id)
+        assert record.payload["venue_trade_id"] == str(event.trade_id)
+        assert "venue_fill_id" not in record.payload
+        replay = ExecutionEvent.from_mapping(record.canonical_record())
+        assert replay.fingerprint == record.fingerprint
+
+
+def test_native_unsubmitted_reduce_only_classification() -> None:
+    from nautilus_trader.core.uuid import UUID4
+    from nautilus_trader.model.enums import OrderSide
+    from nautilus_trader.model.identifiers import ClientOrderId, StrategyId, TraderId
+    from nautilus_trader.model.objects import Quantity
+    from nautilus_trader.model.orders import MarketOrder
+
+    from nui.sdk.execution_events import protection_state_from_order
+
+    for flag, state in ((False, "NONE"), (True, "MANAGED")):
+        order = MarketOrder(
+            TraderId("TESTER-001"),
+            StrategyId("Synthetic-001"),
+            synthetic_instrument().id,
+            ClientOrderId("probe"),
+            OrderSide.SELL,
+            Quantity.from_int(1),
+            UUID4(),
+            1,
+            reduce_only=flag,
+        )
+        assert order.is_reduce_only is flag
+        assert protection_state_from_order(order) == state

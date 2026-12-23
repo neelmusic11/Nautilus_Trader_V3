@@ -1,5 +1,199 @@
 # SESSION_MEMORY
 
+## 2026-12-23T17:43:39+04:00 Asia/Dubai — PF2.2 accepted; PF3.1 journal freeze
+
+PF2.2 §20.40 fixed-window readiness: implemented-verified at
+`237a22f24854f494d751a5135ea20451619e39ca`. Both
+[push 51337353534](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51337353534)
+and [pull_request 51337361088](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51337361088)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers offline
+fixed-duration data checks and explicit subscription bindings only.
+It cannot prove data provenance, enable acquisition, attest a live
+subscription or authorize trading.
+
+Same SHA and upstream 0/0. Both events passed all 16 selected steps.
+Before this receipt both copies matched the nine-path freeze
+9264d31641388f81d3030427893d1fd69a8dee500c7d99038bd6eb8e35b8021e.
+72 exact replay, 38 envelope, 235 dependency-isolated, 243 native,
+287 related, nine unchanged fixture receipts, nine docs passed. Broad:
+3273 passed in 369.11s (0:06:09). Ruff, source lock and diff checks passed.
+Independent review approved. Repin after these records, then repeat
+frozen gates, independent review and exact-path cached diff. No DB
+connection, transaction on a real system, credentials or trading.
+
+Journal review follow-up: four simulated advisory lock probes passed
+for two exact case-sensitive native event IDs in both transaction modes.
+32 post-lock simulations passed across both cursor result shapes,
+transaction modes, identity cases and four prior write outcomes.
+No DB connection or real contention proof. Repeat as final guards.
+
+~~~bash
+python3 -B -c 'from tests.v4.test_pf3_execution_events import _journal_record,_JournalConnection,execution_events
+from dataclasses import replace
+for auto in (True,False):
+ for identity in ("native-ID", "native-id"):
+  event=replace(_journal_record(),native_event_id=identity)
+  class Probe(_JournalConnection):
+   def execute(self,sql,params=()):
+    if "pg_advisory_xact_lock" in sql:
+     assert params==("nt-v4-execution-event:"+identity,)
+     self.bound=True
+    return super().execute(sql,params)
+  p=Probe(auto)
+  assert execution_events.write_execution_event(p,event)=="inserted" and p.bound
+print("4 exact event-ID lock checks passed; simulated cursors only")'
+python3 -B -c 'from tests.v4.test_pf3_execution_events import _journal_record,_JournalConnection,execution_events as events
+from dataclasses import replace
+import json
+count=0
+for auto in (True,False):
+ for mapping in (True,False):
+  for identity in ("event-A","event-a"):
+   for state in ("match","conflict","rolled_back","duplicate_rows"):
+    event=replace(_journal_record(),native_event_id=identity)
+    class Race(_JournalConnection):
+     released=False
+     def execute(self,sql,params=()):
+      if "pg_advisory_xact_lock" in sql:
+       assert params==("nt-v4-execution-event:"+identity,)
+       assert self.rows==[] and self.inside and self.status==2
+       self.released=True
+      elif "FROM events" in sql:
+       assert self.released and params==(events.JOURNAL_CATEGORY,identity)
+       assert "LIMIT 2" in sql and self.status==2
+       fp="other" if state=="conflict" else event.fingerprint
+       n={"rolled_back":0,"duplicate_rows":2}.get(state,1)
+       self.rows=[{"fingerprint":fp} if mapping else (i,fp) for i in range(n)]
+      elif "INSERT INTO events" in sql:
+       assert state=="rolled_back" and self.released
+       body=json.loads(params[-1])
+       assert body["native_event_id"]==identity and body["fingerprint"]==event.fingerprint
+      super().execute(sql,params)
+    c=Race(auto)
+    try:result=events.write_execution_event(c,event)
+    except events.ExecutionEventConflict:result="conflict"
+    assert result=={"match":"duplicate","rolled_back":"inserted"}.get(state,"conflict")
+    assert c.status==0 and not c.inside and all(inside for _,inside in c.trace)
+    assert c.trace[-1][0].lower()==("rollback" if result=="conflict" else "commit")
+    count+=1
+print(count,"simulated post-lock visibility cases passed")'
+~~~
+
+### Additional isolated development evidence, not branch acceptance
+
+Standing §§20.16–18, 20.20–21, 20.23. Parent 2bdc39b23ea9eafcd0a8d55c0060cde639121255.
+Sequential trial overlay only; no task code below enters this journal commit.
+Each trial contains its own path scope, RED evidence and commands. All
+received two independent focused reviews and an integration review.
+Broad suite and sorted inventory command below. Repeat against each
+actual parent before scoped commits. No runtime, release or gate change.
+
+- PF6.1 §20.61 /tmp/ntv4-pf9-recon.4zXFK9Ds (49 paths).
+  70 reconciliation, 656 related, 15,024 index permutations, two cross-stream checks;
+  4343 passed in 381.36s (0:06:21). Sorted SHA-256:
+  50f3f8cc10c1f56d37a753594ca19704a7fe687d29699bd83c8fe811986836b0.
+- PF6.2 §20.62 /tmp/ntv4-pf9-episodes.WIy8HdAv (51 paths).
+  67 recovery both normally and isolated, 699 related, six explicit observational checks;
+  4386 passed in 392.92s (0:06:32). Sorted SHA-256:
+  9a8621f4568251ec1e21414578452199b2f439eac643641a98a928076557acf3.
+- PF7.1 §20.63 /tmp/ntv4-pf9-cutfix.Xi87Q0G2 (54 paths).
+  201 SDK, 780 related after outer and embedded timestamp fixes;
+  4562 passed in 469.26s (0:07:49). Sorted SHA-256:
+  db4164f52db8325dc63c593ca5578b69a4b8ded841cd673374b335ce23e0b28c.
+- PF7.3 §20.64 /tmp/ntv4-pf9-alerts.OW2Vu3ta (54 paths).
+  184 operational controls, 952 related, synthetic only;
+  4607 passed in 470.04s (0:07:50). Sorted SHA-256:
+  a5bc411081e9ca94d78f2ea68b3bc3a31b9c8c24f33f24b5d13ee983517f9b79.
+- PF6.3 §20.65 /tmp/ntv4-pf9-replays.OmTrSBQV (54 paths).
+  113 replay both normally and isolated, 957 related, 756 context/continuity checks;
+  4664 passed in 385.36s (0:06:25). Sorted SHA-256:
+  71bfaad09d3199453e4ecaa6adf8c0765d14d6df32a3cb98ff045c350d83956d.
+
+PF7 documentation follow-up in /tmp/ntv4-pf9-proofs.NcYvG3zi corrected
+the trial path and clarified null timestamps for non-fresh diagnostics.
+51 of 54 files unchanged. 385 contract and nine docs passes independently,
+4607 passed in 456.31s (0:07:36). Sorted SHA-256:
+eccb720bfb66030351ebbb01b77752e66805b53744475d7e2149c6ef3d458cf7.
+PF6.3 includes that correction. Its review noted the sparse-gap test
+also disallows constructing a wide lazy range; the implementation checks
+only supplied indices. Review that test constraint at integration.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py --tb=short
+git ls-files -m -o --exclude-standard -z | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum
+~~~
+
+## 2026-12-23T16:55:49+04:00 Asia/Dubai — PF3.1 journal integration candidate
+
+Same authority, parent and paths as below. Tests before code:
+20 passed on original parent; 201 failed, 42 passed in 2.97s.
+After applying the reviewed changes:
+72 replay fields, 38 envelopes, 235 journal with and without native
+dependency, 243 native/journal and 287 related passed. All nine v1
+fixture payloads, canonical records and fingerprints matched the prior
+reviewed adapter snapshot. Ruff passed.
+Four-path SHA-256 cc391511dd492411f29607e1633b17aaa97477b4b35f4848e56c3c1ac5fa8bf7.
+Both field reviewers reproduced 242 passes with the single planned
+strategy source check deselected. Coordinator included this check.
+Only coordinator records and exact development pins subsequently
+changed. Recheck the nine paths in /tmp/ntv4-pf9-rpactual.bTDbyi60.
+Await parent exact receipts before staging. No runtime or DB effect.
+
+## 2026-12-23T16:55:26+04:00 Asia/Dubai — PF2.2 push and PF3.1 journal integration start
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation, local and remote 237a22f24854f494d751a5135ea20451619e39ca,
+upstream 0/0, origin/main 0/116, origin/maintenance/v3 11/116. Clean before this record.
+Ignored-name inventory f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+PF2.2 §20.40 implemented-candidate; eight paths 7d6adb9cf29c8449d6098813e360123e89836e2d85b4195aaa34fea3282b638c
+tree 8f1ebe654b2803e47337c5a683ba8f73ae418ba6. Scoped commit and explicit push confirmed.
+44 readiness, 23 unchanged fixture receipts, 1322 passed in 261.17s (0:04:21);
+9 docs, 3050 passed in 384.12s (0:06:24). Ruff, lock and whitespace passed.
+Final reviewer reproduced 44 and 9. Nonblocking coverage note: tested
+start-only and end-only shifts by one nanosecond in memory; each
+independently failed alignment as required. No payload change. Await exact [push 51337353534](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51337353534) and [PR 51337361088](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51337361088).
+Do not stage the next task until both receipts pass.
+
+PF3.1 approved; in progress. §§20.31, 20.31.2–4 paths: nui/sdk/execution_events.py, tests/v4/platform/test_synthetic_native_execution.py, tests/v4/test_pf3_execution_events.py, docs/superpowers/specs/2026-12-11-v4-pf3-execution-event-journal-contract.md, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml. CHANGELOG.md only for prior verified receipts.
+Reviewed payload cc391511dd492411f29607e1633b17aaa97477b4b35f4848e56c3c1ac5fa8bf7 in
+/tmp/ntv4-pf9-exactreplay.IM2HC2v0. Reproduce RED on actual parent, then rerun frozen
+gates and review. Simulated cursors only. No DB, real orders, credential,
+strategy edits, deploy, release or live effects. Rollback per §§20.31.2–4.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf3_execution_events.py --tb=short -k replay_exact_fields
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf3_execution_events.py --tb=short -k replay_envelope
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf3_execution_events.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_synthetic_native_execution.py tests/v4/test_pf3_execution_events.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_synthetic_native_execution.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_restart_state.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -c 'import sys,pytest
+class Guard:
+ @staticmethod
+ def find_spec(name,*args):
+  if name.split(".")[0]=="nautilus_trader":raise ModuleNotFoundError(name)
+sys.meta_path.insert(0,Guard())
+raise SystemExit(pytest.main(["-q","-p","no:cacheprovider","--tb=short","tests/v4/test_pf3_execution_events.py"]))'
+ruff check --no-cache nui/sdk/execution_events.py tests/v4/platform/test_synthetic_native_execution.py tests/v4/test_pf3_execution_events.py
+sha256sum nui/sdk/execution_events.py tests/v4/platform/test_synthetic_native_execution.py tests/v4/test_pf3_execution_events.py docs/superpowers/specs/2026-12-11-v4-pf3-execution-event-journal-contract.md | sha256sum
+python3 -B -c 'from tests.v4.test_pf2_data_readiness import _cases,_symbols
+cls=_symbols().DataReadinessRequest
+for field in ("window_start_ns","window_end_exclusive_ns"):
+ request=_cases()[0]["request"].copy()
+ cls.from_dict(request)
+ request[field]+=1
+ try:cls.from_dict(request)
+ except ValueError as e:
+  assert "align" in str(e),str(e)
+  print(field,"rejected independently",str(e))
+ else:raise AssertionError(field)'
+git diff --check
+~~~
+
 ## 2026-12-23T16:48:03+04:00 Asia/Dubai — PF2.1 acceptance; PF2.2 fixed-window freeze
 
 PF2.1 §20.44 native configuration isolation: implemented-verified at

@@ -5,6 +5,19 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 fixed-window readiness (2026-12-23)
+
+PF2.2 §20.40 fixed-window readiness: implemented-verified at
+`237a22f24854f494d751a5135ea20451619e39ca`. Both
+[push 51337353534](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51337353534)
+and [pull_request 51337361088](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51337361088)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers offline
+fixed-duration data checks and explicit subscription bindings only.
+It cannot prove data provenance, enable acquisition, attest a live
+subscription or authorize trading.
+
 ## [Unreleased] — NT V4 native configuration isolation (2026-12-23)
 
 PF2.1 §20.44 native configuration isolation: implemented-verified at

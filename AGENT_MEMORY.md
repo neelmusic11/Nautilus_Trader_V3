@@ -7,8 +7,8 @@ reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
 integrity and review evidence subsets are accepted, not the full release
-task. Next: PF2.2 readiness evidence (§20.40), then PF3.1 native
-execution evidence and replay corrections.
+task. Next: PF3.1 native execution evidence, transaction and replay
+corrections (§§20.31, 20.31.2–4), then PF3.2 lifecycle receipts.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -55,6 +55,19 @@ and current CI acceptance. A run URL, ID and commit alone do not establish
 a successful conclusion. The two-run receipt requires external provenance
 and current attempts; never treat a normalized map as proof that the
 source contained no duplicate or omitted jobs.
+
+## PF2.2 fixed-window readiness acceptance
+
+PF2.2 §20.40 fixed-window readiness: implemented-verified at
+`237a22f24854f494d751a5135ea20451619e39ca`. Both
+[push 51337353534](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51337353534)
+and [pull_request 51337361088](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51337361088)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers offline
+fixed-duration data checks and explicit subscription bindings only.
+It cannot prove data provenance, enable acquisition, attest a live
+subscription or authorize trading.
 
 ## PF2.1 native configuration isolation acceptance
 
@@ -458,3 +471,13 @@ PF2.2 fixed-duration readiness must bind required subscriptions to
 streams independently for multi-stream inputs. A complete acquisition
 label does not override gaps, unsupported warm-up or contradictory
 checkpoint evidence. Readiness is not execution authority.
+
+PF3.1 replay uses the exact native event identity and complete v1
+envelope. A flattened journal payload is not a replay record. Unknown
+versions, extra or missing fields and shadowed metadata must be rejected
+without rewriting persisted history.
+
+The v1 execution replay boundary requires exact serialized identities,
+plain integer nanosecond timestamps and canonical enum labels. Native
+object conversion belongs at the adapter. A conflicting replay must
+never be normalized into a matching receipt.

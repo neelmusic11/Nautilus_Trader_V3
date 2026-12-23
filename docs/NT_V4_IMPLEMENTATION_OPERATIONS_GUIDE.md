@@ -938,3 +938,41 @@ separately. Fixed-duration intervals start and end on the stream grid;
 backfills and warm-up must be supported by the supplied observations.
 A positive result does not enable execution, prove a genuine data source,
 or authenticate a live subscription.
+
+### Native execution journal field checks
+
+For an OrderFilled record, compare the payload's `venue_trade_id` with
+the pinned native event's `trade_id`. Event UUID, trade ID and venue fill
+ID are different fields. Do not patch history or retry through a same-UUID
+fingerprint conflict. Stop and reconcile the evidence. Inspect native
+`is_reduce_only` and explicit safety tags; disagreement with a compatibility
+field or supplied state is UNVERIFIED. Even MANAGED does not prove current
+per-position coverage. Use §20.31's two offline suites; no DB is required.
+
+#### Execution journal connection ownership
+
+Require the pinned serialized psycopg2 bridge or a dedicated connection.
+Do not pass an already active transaction. Keep the cursor lock until
+commit or rollback. An uncertain commit, missing event or conflicting
+identity requires investigation before any retry or admission. A repeated
+fingerprint is insufficient if more than one matching row already exists.
+No backfill, mutation of historical records or database operation is
+authorized by the simulated tests.
+
+#### Replay input checks
+
+For v1 replay supply the complete canonical record, not the flattened
+journal payload. The full unversioned fixture shape remains supported
+for offline compatibility only. Require exact native event IDs and plain
+string keys. Reject shadowed journal metadata, unknown versions and
+incomplete inputs. Do not trim identities, invent absent values, rewrite
+history or retry uncertain writes. Isolate mismatched evidence for
+reconciliation. No adoption, database access or live replay is implied.
+
+#### Replaying field values
+
+Supply the serialized v1 text fields as captured. IDs are not native
+objects at this boundary. Do not trim them, substitute empty values for
+nulls, convert numbers to strings, normalize enum labels or supply
+Boolean/inexact timestamps. Isolate conflicts and retain the original
+receipts. No automatic repair or backfill.
