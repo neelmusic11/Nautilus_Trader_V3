@@ -39,7 +39,7 @@
   was unavailable because the app agent-thread limit was full, so no
   delegated approval is claimed. The coordinator's frozen-snapshot audit and
   local gates are green; documentation/lock receipt
-  `bb5b444d3252192cd5f6f564c8f2574b1ca8df47` is created, while explicit push
+  `e397407e1587f018999a70a07fa796ab31ee0775` is created, while explicit push
   and exact-head CI remain pending. The exact next task is to finish those
   gates and then update this section to `implemented-verified` only after all
   five CI jobs are terminal-success at the full pushed SHA.

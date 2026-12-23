@@ -1,5 +1,24 @@
 # SESSION_MEMORY
 
+## PF8.1 pre-push receipt — 2026-12-23T04:50:59+04:00 Asia/Dubai
+
+- Current coordinator documentation/lock receipt commit is
+  `e397407e1587f018999a70a07fa796ab31ee0775`. The branch is clean and three
+  commits ahead of `origin/codex/nt-v4-m2b1-validation`; no push or exact-SHA
+  CI receipt exists yet. This section corrects the previous receipt's stale
+  commit and ahead count before the explicit push.
+- Frozen local evidence remains focused PF8.1 `68 passed`, the
+  governance/docs/source-lock/traceability gate `165 passed`, and full
+  `tests/v4` `1678 passed in 274.44s (0:04:34)`. No functional bytes changed
+  in this bookkeeping correction; the direct source-lock verifier still has
+  only the preserved shared-worktree `runtime_dirt` guard, and ignored
+  artifacts were not removed.
+- Exact next action is an explicit push of this full SHA, followed by exact-
+  head push/PR CI inspection requiring all five required jobs to be terminal
+  success. Merge, tag/release, settings mutation, image publication, Docker
+  startup, DB migration/restore, credentials, exchange access, deployment,
+  production and cutover remain unperformed.
+
 ## PF8.1 coordinator receipt — 2026-12-23T04:46:10+04:00 Asia/Dubai
 
 - Coordinator documentation/lock receipt commit
