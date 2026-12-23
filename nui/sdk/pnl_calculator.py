@@ -9,7 +9,11 @@ the canonical API/export serializers render it as text.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import (
+    ROUND_HALF_EVEN, Context, Decimal, DivisionByZero, Inexact, InvalidOperation,
+    Overflow, Underflow, localcontext,
+)
+from itertools import accumulate, chain
 from types import MappingProxyType
 from typing import Mapping
 
@@ -17,6 +21,7 @@ CALCULATOR_ID = "nt-v4-pnl"
 CALCULATOR_VERSION = "1.0.0"
 CONTRACT_ID = "V4-PF5.2"
 REPORTING_CURRENCY = "USDT"
+_ACCOUNT_STALE_MS = 30_000
 
 KNOWN = "KNOWN"
 UNKNOWN = "UNKNOWN"
@@ -66,6 +71,16 @@ def _require_text(value: str, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{field} must be non-empty text")
     return value
+
+
+def _token_is(value: str, expected: str) -> bool:
+    return type(value) is str and value.isascii() and value.upper() == expected
+
+
+def _require_asset_code(value: str, field: str) -> None:
+    if type(value) is not str or not value.isascii():
+        raise ValueError(f"{field} must be ASCII text")
+    _require_text(value, field)
 
 
 def _decimal_text(value: Decimal | None) -> str | None:
@@ -124,8 +139,8 @@ class ValuationEvidence:
     generation: str
 
     def __post_init__(self) -> None:
-        _require_text(self.asset, "valuation asset")
-        _require_text(self.quote_currency, "valuation quote currency")
+        _require_asset_code(self.asset, "valuation asset")
+        _require_asset_code(self.quote_currency, "valuation quote currency")
         _require_decimal(self.price, "valuation price")
         _require_text(self.source_identity, "valuation source identity")
         _require_text(self.payload_hash, "valuation payload hash")
@@ -153,38 +168,36 @@ class PositionMark:
     entry_price: Decimal
     mark_price: Decimal
     quote_currency: str
-    valuation: ValuationEvidence
+    valuation: ValuationEvidence | None
     conversion: ValuationEvidence | None = None
 
     def __post_init__(self) -> None:
         _require_text(self.identity, "position identity")
         _require_text(self.strategy_id, "position strategy id")
         _require_text(self.instrument_id, "position instrument id")
-        _require_text(self.base_asset, "position base asset")
-        _require_text(self.quote_currency, "position quote currency")
+        _require_asset_code(self.base_asset, "position base asset")
+        _require_asset_code(self.quote_currency, "position quote currency")
         _require_decimal(self.quantity, "position quantity")
         _require_decimal(self.entry_price, "position entry price")
         _require_decimal(self.mark_price, "position mark price")
-        if self.side.upper() not in {"LONG", "SHORT"}:
-            raise ValueError("position side must be LONG or SHORT")
+        if not (_token_is(self.side, "LONG") or _token_is(self.side, "SHORT")):
+            raise ValueError("position side must be ASCII LONG or SHORT")
         if self.quantity <= 0:
             raise ValueError("position quantity must be positive")
         if self.entry_price < 0 or self.mark_price < 0:
             raise ValueError("position prices cannot be negative")
-        if self.valuation.asset.upper() != self.base_asset.upper():
-            raise ValueError("valuation asset does not match position instrument")
-        if self.valuation.quote_currency != self.quote_currency:
-            raise ValueError("valuation quote does not match position quote")
-        if self.mark_price != self.valuation.price:
-            raise ValueError("mark price must match valuation evidence")
+        # Incomplete observations are reportable, but cannot supply any value.
+        if type(self.valuation) is ValuationEvidence:
+            if self.valuation.asset.upper() != self.base_asset.upper():
+                raise ValueError("valuation asset does not match position instrument")
+            if self.valuation.quote_currency != self.quote_currency:
+                raise ValueError("valuation quote does not match position quote")
+            if self.mark_price != self.valuation.price:
+                raise ValueError("mark price must match valuation evidence")
         if self.quote_currency.upper() == REPORTING_CURRENCY:
             if self.conversion is not None:
                 raise ValueError("USDT position must not carry a conversion")
-        elif self.conversion is None:
-            # The calculator will classify a missing conversion as incomplete;
-            # construction remains possible so evidence can be reported.
-            return
-        else:
+        elif type(self.conversion) is ValuationEvidence:
             if self.conversion.asset != self.quote_currency:
                 raise ValueError("conversion asset must equal position quote")
             if self.conversion.quote_currency.upper() != REPORTING_CURRENCY:
@@ -294,11 +307,13 @@ def _fact_key(fact: JournalFact) -> tuple:
         fact.strategy_id,
         fact.component,
         fact.amount,
-        fact.currency,
+        # _token_is checks exact types; equality alone can hide invalid
+        # token evidence when a str-valued enum and plain text compare equal.
+        (type(fact.currency), fact.currency),
         fact.event_time_ms,
         fact.source_payload_hash,
         fact.generation,
-        fact.attribution_state,
+        (type(fact.attribution_state), fact.attribution_state),
     )
 
 
@@ -308,7 +323,10 @@ def _deduplicate_facts(facts: tuple[JournalFact, ...]) -> tuple[JournalFact, ...
         previous = by_identity.get(fact.identity)
         if previous is not None and _fact_key(previous) != _fact_key(fact):
             raise ValueError(f"conflicting journal identity: {fact.identity}")
-        by_identity[fact.identity] = fact
+        # Equal Decimals can carry different scales. Retain the coarsest
+        # observed scale so input order cannot change API or export text.
+        if previous is None or fact.amount.as_tuple().exponent > previous.amount.as_tuple().exponent:
+            by_identity[fact.identity] = fact
     return tuple(
         sorted(
             by_identity.values(),
@@ -333,6 +351,8 @@ def _position_values(
 ) -> tuple[Decimal, Decimal, Decimal, str | None, str | None]:
     """Return basis, mark value, unrealized and optional state/reason."""
     valuation = item.valuation
+    if type(valuation) is not ValuationEvidence:
+        return Decimal(0), Decimal(0), Decimal(0), UNKNOWN, "valuation evidence is unavailable"
     if valuation.generation != generation:
         return (
             Decimal(0),
@@ -363,7 +383,7 @@ def _position_values(
     conversion_price = Decimal(1)
     if item.quote_currency.upper() != REPORTING_CURRENCY:
         conversion = item.conversion
-        if conversion is None:
+        if type(conversion) is not ValuationEvidence:
             return (
                 Decimal(0),
                 Decimal(0),
@@ -411,27 +431,61 @@ def _position_values(
 
 def calculate(request: CalculatorInput) -> PnLProjection:
     """Build one deterministic projection from immutable evidence."""
+    if type(request) is not CalculatorInput:
+        raise TypeError("expected calculator evidence")
+    for rows, kind in ((request.journal_facts, JournalFact), (request.positions, PositionMark)):
+        if type(rows) is not tuple or any(type(row) is not kind for row in rows):
+            raise TypeError(f"expected immutable {kind.__name__} evidence")
+    # Three NUMERIC(38,18) factors, plus carry for a full inventory
+    # and signed differences. Never silently round an amount.
+    arithmetic = Context(
+        prec=160, rounding=ROUND_HALF_EVEN,
+        Emin=-999_999, Emax=999_999, capitals=1, clamp=0, flags=[],
+        traps=[Inexact, InvalidOperation, DivisionByZero, Overflow],
+    )
+    with localcontext(arithmetic):
+        return _calculate(request)
+
+
+def _ratio(numerator: Decimal, denominator: Decimal, *, percent: bool = False) -> Decimal:
+    # Preserve v1's 28 significant digits and percentage display scale.
+    boundary = Context(
+        prec=28, rounding=ROUND_HALF_EVEN,
+        Emin=-999_999, Emax=999_999, capitals=1, clamp=0, flags=[],
+        traps=[InvalidOperation, DivisionByZero, Overflow, Underflow],
+    )
+    with localcontext(boundary):
+        result = numerator / denominator
+        return result * 100 if percent else result
+
+
+def _calculate(request: CalculatorInput) -> PnLProjection:
     facts = _deduplicate_facts(tuple(request.journal_facts))
+    if any(fact.event_time_ms > request.as_of_ms for fact in facts):
+        raise ValueError("journal event is after projection as-of")
+    # Positions are an inventory, not an event stream. Never net or replay a row.
+    positions = sorted(request.positions, key=lambda item: item.identity)
+    if len({position.identity for position in positions}) != len(positions):
+        raise ValueError("duplicate position identity")
     metrics = _empty_metrics(UNKNOWN, "projection not calculated")
     reasons: list[str] = []
 
     attribution_unknown = [
         fact
         for fact in facts
-        if fact.attribution_state.upper() != "ATTRIBUTED"
+        if not _token_is(fact.attribution_state, "ATTRIBUTED")
         and fact.component in _PNL_COMPONENTS
     ]
     wrong_currency = [
         fact
         for fact in facts
-        if fact.currency.upper() != REPORTING_CURRENCY
+        if not _token_is(fact.currency, REPORTING_CURRENCY)
         and fact.component in _PNL_COMPONENTS
     ]
     generation_mismatch = [
         fact
         for fact in facts
         if fact.generation != request.source_generation
-        and fact.component in _PNL_COMPONENTS
     ]
     if attribution_unknown:
         reasons.append("journal contains unattributed or conflicting financial facts")
@@ -461,7 +515,7 @@ def calculate(request: CalculatorInput) -> PnLProjection:
     unrealized = Decimal(0)
     notional = Decimal(0)
     valuation_states: list[tuple[str, str]] = []
-    for position in sorted(request.positions, key=lambda item: item.identity):
+    for position in positions:
         position_basis, position_value, position_unrealized, state, reason = (
             _position_values(
                 position,
@@ -524,12 +578,20 @@ def calculate(request: CalculatorInput) -> PnLProjection:
         metrics["gross_pnl"] = _unknown(state, reason)
         metrics["net_pnl"] = _unknown(state, reason)
 
-    capital = request.capital
-    if capital is not None:
+    capital = request.capital if type(request.capital) is CapitalSnapshot else None
+    if capital is None:
+        metrics["capital"] = _unknown(UNKNOWN, "capital evidence is unavailable")
+        metrics["margin_used"] = _unknown(UNKNOWN, "margin evidence is unavailable")
+    else:
+        age = request.as_of_ms - capital.as_of_ms
+        invalid = None
         if capital.generation != request.source_generation:
-            reasons.append("capital generation mismatch")
-            metrics["capital"] = _unknown(UNKNOWN, "capital generation mismatch")
-            metrics["margin_used"] = _unknown(UNKNOWN, "capital generation mismatch")
+            invalid = _unknown(UNKNOWN, "capital generation mismatch")
+        elif age < 0:
+            invalid = _unknown(UNKNOWN, "capital snapshot is after projection as-of")
+        elif age >= _ACCOUNT_STALE_MS:
+            invalid = _unknown(STALE, "capital snapshot is stale")
+            stale = True
         else:
             metrics["capital"] = _known(capital.current_capital)
             metrics["margin_used"] = (
@@ -537,9 +599,10 @@ def calculate(request: CalculatorInput) -> PnLProjection:
                 if capital.margin_used is not None
                 else _unknown(UNKNOWN, "margin evidence is unavailable")
             )
-    else:
-        metrics["capital"] = _unknown(UNKNOWN, "capital evidence is unavailable")
-        metrics["margin_used"] = _unknown(UNKNOWN, "margin evidence is unavailable")
+        if invalid is not None:
+            assert invalid.reason is not None
+            reasons.append(invalid.reason)
+            metrics["capital"] = metrics["margin_used"] = invalid
 
     if (
         metrics["notional"].known
@@ -548,48 +611,66 @@ def calculate(request: CalculatorInput) -> PnLProjection:
         and metrics["margin_used"].value > 0
     ):
         metrics["leverage"] = _known(
-            metrics["notional"].value / metrics["margin_used"].value
+            _ratio(metrics["notional"].value, metrics["margin_used"].value)
         )
     else:
         metrics["leverage"] = _unknown(
-            UNKNOWN, "notional or positive margin evidence is unavailable"
+            STALE if STALE in (metrics["margin_used"].state, metrics["notional"].state) else UNKNOWN,
+            "notional or positive margin evidence is unavailable",
         )
 
+    # A transfer row alone cannot identify a paired internal movement or
+    # provide the before/after equity needed for external-flow performance.
+    unsupported_flow = any(
+        fact.component == "CAPITAL_TRANSFER"
+        or (
+            fact.component == "OPENING_ALLOCATION"
+            and (not _token_is(fact.attribution_state, "ATTRIBUTED")
+                 or not _token_is(fact.currency, REPORTING_CURRENCY))
+        )
+        for fact in facts
+    )
+    if unsupported_flow:
+        reasons.append("capital flow evidence is incomplete")
+
     if (
-        metrics["net_pnl"].known
+        not unsupported_flow
+        and metrics["net_pnl"].known
         and capital is not None
-        and capital.generation == request.source_generation
+        and metrics["capital"].known
     ):
         net = metrics["net_pnl"].value
         assert net is not None
-        equity = capital.opening_capital
-        peak = equity
+        opening = capital.opening_capital
+        peak = opening
         max_drawdown = Decimal(0)
-        current_drawdown = Decimal(0)
-        for fact in facts:
-            if fact.component not in _PNL_COMPONENTS:
-                continue
-            equity += fact.amount
+        worst_loss, worst_peak = Decimal(0), Decimal(1)
+        nonpositive = False
+        changes = (fact.amount for fact in facts if fact.component in _PNL_COMPONENTS)
+        # Compare each loss with its own peak. The terminal observation
+        # includes unrealized PnL and can itself be the deepest drawdown.
+        for equity in chain(accumulate(changes, initial=opening), (opening + net,)):
+            nonpositive = nonpositive or equity <= 0
             peak = max(peak, equity)
             current_drawdown = equity - peak
             max_drawdown = min(max_drawdown, current_drawdown)
-        current_drawdown = (
-            capital.opening_capital + net - max(peak, capital.opening_capital + net)
-        )
+            if current_drawdown < 0 and not nonpositive:
+                # A cross-product may require twice the money precision.
+                with localcontext() as comparison:
+                    comparison.prec *= 2
+                    if current_drawdown * worst_peak < worst_loss * peak:
+                        worst_loss, worst_peak = current_drawdown, peak
         metrics["drawdown"] = _known(current_drawdown)
         metrics["max_drawdown"] = _known(max_drawdown)
-        if peak != 0:
-            metrics["drawdown_pct"] = _known(current_drawdown / peak * Decimal(100))
-            metrics["max_drawdown_pct"] = _known(max_drawdown / peak * Decimal(100))
+        if nonpositive:
+            reason = "nonpositive replay equity; percentage performance unavailable"
+            reasons.append(reason)
+            for name in ("drawdown_pct", "max_drawdown_pct", "return_pct"):
+                metrics[name] = _unknown(UNKNOWN, reason)
         else:
-            metrics["drawdown_pct"] = _unknown(UNKNOWN, "drawdown denominator is zero")
-            metrics["max_drawdown_pct"] = _unknown(
-                UNKNOWN, "drawdown denominator is zero"
-            )
-        if capital.opening_capital != 0:
-            metrics["return_pct"] = _known(net / capital.opening_capital * Decimal(100))
-        else:
-            metrics["return_pct"] = _unknown(UNKNOWN, "return denominator is zero")
+            metrics["drawdown_pct"] = _known(_ratio(current_drawdown, peak, percent=True))
+            metrics["max_drawdown_pct"] = _known(_ratio(worst_loss, worst_peak, percent=True))
+            metrics["return_pct"] = _known(_ratio(net, opening, percent=True))
     else:
         reason = reasons[0] if reasons else "performance inputs are unavailable"
         for name in (
@@ -617,6 +698,42 @@ def calculate(request: CalculatorInput) -> PnLProjection:
         metrics=metrics,
         reasons=tuple(reasons),
     )
+
+
+@dataclass(frozen=True)
+class AdmissionValues:
+    """Same-cut comparison values, not evidence of completeness or authority."""
+
+    strategy_id: str
+    projection: PnLProjection
+    values: Mapping[str, str]
+
+
+def calculate_admission_values(request: CalculatorInput, *, strategy_id: str) -> AdmissionValues:
+    """Project a supplied strategy inventory once; never create a PF5.3 proof."""
+    if type(request) is not CalculatorInput or type(strategy_id) is not str:
+        raise TypeError("expected calculator input and exact strategy text")
+    _require_text(strategy_id, "expected strategy")
+    for rows, kind in ((request.journal_facts, JournalFact), (request.positions, PositionMark)):
+        if type(rows) is not tuple or not rows:
+            raise ValueError("comparison requires immutable journal and marked inventory")
+        if any(type(row) is not kind or type(row.strategy_id) is not str
+               or row.strategy_id != strategy_id for row in rows):
+            raise ValueError("comparison requires one strategy")
+
+    report = calculate(request)
+    if report.status != "COMPLETE":
+        raise ValueError("comparison requires a complete projection")
+    values = {}
+    for name in ("capital", "margin_used", "realized_pnl", "unrealized_pnl", "net_pnl"):
+        value = report.metrics[name].value
+        if value is None:
+            raise ValueError("comparison requires known values")
+        values[name] = _decimal_text(value)
+        if name == "unrealized_pnl":
+            # §7.2: use the signed aggregate, not a sum of per-leg losses.
+            values["negative_upnl"] = values[name] if value < 0 else "0"
+    return AdmissionValues(strategy_id, report, MappingProxyType(values))
 
 
 def projection_to_api(projection: PnLProjection) -> dict:
@@ -667,7 +784,160 @@ def projection_to_export_rows(projection: PnLProjection) -> tuple[dict, ...]:
     )
 
 
+@dataclass(frozen=True)
+class PerformanceEpoch:
+    scope_id: str
+    epoch_id: str
+    source_generation: str
+    journal_watermark: str
+    started_ms: int
+    reference_equity: Decimal
+
+
+@dataclass(frozen=True)
+class EquityCut:
+    epoch: PerformanceEpoch
+    cut_id: str
+    at_ms: int
+    valuation_ms: int
+    kind: str
+    before: Decimal
+    flow: Decimal
+    after: Decimal
+
+
+@dataclass(frozen=True)
+class MarkedPerformance:
+    epoch: PerformanceEpoch
+    as_of_ms: int
+    status: str
+    breach_cut: str | None = None
+    index: Decimal | None = None
+    high_water: Decimal | None = None
+    return_pct: Decimal | None = None
+    drawdown_pct: Decimal | None = None
+    drawdown: Decimal | None = None
+    max_drawdown_pct: Decimal | None = None
+    max_drawdown: Decimal | None = None
+    method: str = "nt-v4-marked-equity/1"
+
+
+def _money(value: Decimal) -> bool:
+    return (
+        type(value) is Decimal and value.is_finite()
+        and -18 <= value.as_tuple().exponent <= 19
+        and value.copy_abs() < Decimal("1e20")
+    )
+
+
+def _report_ratio(numerator: Decimal, denominator: Decimal) -> Decimal:
+    # No intermediate division. Round the final 18-place coefficient once,
+    # using the exact remainder even for a repeating ratio just off a tie.
+    units, remainder = divmod(numerator.copy_abs() * Decimal("1e18"), denominator)
+    if 2 * remainder > denominator or (2 * remainder == denominator and units % 2):
+        units += 1
+    if units >= Decimal("1e38"):
+        raise ValueError("performance outside reporting range")
+    return units.scaleb(-18).copy_sign(numerator) if units else Decimal(0)
+
+
+def _identifier(value: str) -> bool:
+    return type(value) is str and value.strip() == value != ""
+
+
+def _valid_epoch(epoch: PerformanceEpoch) -> bool:
+    return (
+        type(epoch) is PerformanceEpoch
+        and all(_identifier(v) for v in (
+            epoch.scope_id, epoch.epoch_id, epoch.source_generation, epoch.journal_watermark,
+        ))
+        and type(epoch.started_ms) is int and epoch.started_ms >= 0
+        and _money(epoch.reference_equity) and epoch.reference_equity > 0
+    )
+
+
+def _check_series(epoch, as_of_ms, expected_ids, cuts, complete):
+    if not (
+        complete is True and _valid_epoch(epoch)
+        and type(as_of_ms) is int and as_of_ms > epoch.started_ms
+        and type(cuts) is tuple and 1 <= len(cuts) <= 128
+        and type(expected_ids) is tuple and len(expected_ids) == len(cuts)
+        and all(_identifier(key) for key in expected_ids)
+        and len(set(expected_ids)) == len(expected_ids)
+    ):
+        raise ValueError("incomplete marked-equity inventory")
+    previous = epoch.started_ms
+    for key, cut in zip(expected_ids, cuts, strict=True):
+        if not (
+            type(cut) is EquityCut and _valid_epoch(cut.epoch) and cut.epoch == epoch
+            and _identifier(cut.cut_id) and cut.cut_id == key
+            and type(cut.at_ms) is int and previous < cut.at_ms <= as_of_ms
+            and type(cut.valuation_ms) is int and previous < cut.valuation_ms
+            and 0 <= cut.at_ms - cut.valuation_ms < _ACCOUNT_STALE_MS
+            and all(_money(v) for v in (cut.before, cut.flow, cut.after))
+            and type(cut.kind) is str and cut.kind == ("MARK" if not cut.flow else "EXTERNAL")
+            and cut.before + cut.flow == cut.after
+        ):
+            raise ValueError("invalid marked-equity observation")
+        previous = cut.at_ms
+    if previous != as_of_ms or cuts[-1].kind != "MARK":
+        raise ValueError("terminal mark required")
+
+
+def segmented_performance(
+    *, epoch: PerformanceEpoch, as_of_ms: int, expected_ids: tuple[str, ...],
+    cuts: tuple[EquityCut, ...], complete: bool,
+) -> MarkedPerformance:
+    """Calculate §7.6 from complete, independently attested USDT observations.
+
+    Upstream supplies ordered coverage (including peaks and loss crossings)
+    and classifies every flow at this scope. Invalid evidence raises ValueError;
+    it is neither a loss nor permission to fall back to a nominal return.
+    """
+    # At most 128 factors of 38 digits. Even comparing two drawdown
+    # ratios takes at most four such products plus scaling and carry.
+    # Context() inherits unspecified settings from mutable DefaultContext.
+    arithmetic = Context(
+        prec=4 * 128 * 38 + 128, rounding=ROUND_HALF_EVEN,
+        Emin=-99_999, Emax=99_999, capitals=1, clamp=0, flags=[],
+        traps=[Inexact, InvalidOperation, DivisionByZero, Overflow],
+    )
+    with localcontext(arithmetic):
+        _check_series(epoch, as_of_ms, expected_ids, cuts, complete)
+        reference = previous = epoch.reference_equity
+        n = d = peak_n = peak_d = Decimal(1)
+        worst_amount = worst_pct = (Decimal(0), Decimal(1))
+        for cut in cuts:
+            if cut.before <= 0 or cut.after <= 0:
+                return MarkedPerformance(epoch, as_of_ms, "CAPITAL_LOSS", cut.cut_id)
+            n *= cut.before
+            d *= previous
+            previous = cut.after
+            if n * peak_d > peak_n * d:
+                peak_n, peak_d = n, d
+            delta = n * peak_d - peak_n * d
+            amount = (reference * delta, d * peak_d)
+            pct = (100 * delta, d * peak_n)
+            if amount[0] * worst_amount[1] < worst_amount[0] * amount[1]:
+                worst_amount = amount
+            if pct[0] * worst_pct[1] < worst_pct[0] * pct[1]:
+                worst_pct = pct
+        index = _report_ratio(n, d)
+        if not index:
+            raise ValueError("positive index below reporting range")
+        return MarkedPerformance(
+            epoch, as_of_ms, "COMPLETE", index=index, high_water=_report_ratio(peak_n, peak_d),
+            return_pct=_report_ratio(100 * (n - d), d),
+            drawdown_pct=_report_ratio(*pct), drawdown=_report_ratio(*amount),
+            max_drawdown_pct=_report_ratio(*worst_pct), max_drawdown=_report_ratio(*worst_amount),
+        )
+
+
 __all__ = [
+    "EquityCut",
+    "MarkedPerformance",
+    "PerformanceEpoch",
+    "segmented_performance",
     "CALCULATOR_ID",
     "CALCULATOR_VERSION",
     "CONTRACT_ID",

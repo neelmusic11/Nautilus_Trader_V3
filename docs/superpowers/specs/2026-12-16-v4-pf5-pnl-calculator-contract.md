@@ -77,14 +77,45 @@ For a complete input, the calculator emits these exact metrics:
 - net PnL: gross PnL plus fees, funding and rebates;
 - capital and margin: exact values from the capital evidence;
 - leverage: notional divided by positive margin evidence;
-- return percentage: net PnL divided by non-zero opening capital;
-- current and maximum drawdown, with percentage forms, from the deterministic
-  event-time ordered net-PnL replay.
+- return percentage: net PnL divided by opening capital, expressed as a
+  percentage;
+- current and maximum drawdown from the deterministic event-time ordered
+  net-PnL replay. Return and drawdown percentages require positive equity
+  at opening, throughout replay and at the terminal mark.
 
 Empty journal and flat-position totals are known zero when their evidence is
 complete. Known zero is not the same state as unknown.
 
 ## Freshness and fail-closed states
+
+The projection cut is inclusive. Reject journal event times after the
+cut, including non-PnL transfers. Unlike journal events, positions are
+a snapshot: every native position identity must occur exactly once.
+Reject duplicates, even identical rows. Distinct native identities for
+opposing legs of the same instrument are not duplicates.
+
+A same-generation capital snapshot from the future is unknown. At age
+30,000 ms or more it is stale, independently of any configurable mark
+window. Neither case may supply capital, used margin, leverage, return
+or drawdown values. Independent PnL components remain reportable when
+their own inputs are valid. This check compares timestamps at the
+projection cut; it does not attest the source or the age at later use.
+
+Check the generation of every event, including opening allocations and
+capital transfers. Mismatched facts invalidate journal totals and
+dependent performance. Neither allocation nor transfer is trading PnL.
+Leverage is stale if either notional or used margin is stale.
+
+A transfer row cannot by itself establish the consolidated scope, matched
+sides or marked-equity boundaries required by §§7.2 and 7.6. Any such row
+in this input shape, or an unattributed or unvalued opening allocation,
+withholds return and drawdown. Do not drop these facts to produce a
+complete projection. Valid independent trading PnL is still reported.
+This validation does not implement segmented cash-flow performance.
+
+Financial tokens use ASCII case matching. A lookalike attribution or
+reporting currency cannot qualify journal evidence. Reject non-ASCII
+position sides, valuation assets and quote codes before case conversion.
 
 The projection carries `COMPLETE`, `INCOMPLETE` or `STALE` status. Every metric
 also carries `KNOWN`, `UNKNOWN` or `STALE`, a string value when known, and a
@@ -107,6 +138,42 @@ to appear complete.
   value, a JavaScript calculation or an optimistic carryover;
 - sorting by event time and identity makes replay and differential rebuild
   order-independent.
+
+## §7.6 marked-equity development method
+
+`segmented_performance` is a pure offline method in the same calculator,
+identified by `nt-v4-marked-equity/1`. It does not change the existing
+`calculate`, API, export or admission contract. Its inputs must already
+be authenticated, classified, converted to USDT and independently checked
+for completeness. It neither infers transfer matching nor proves coverage.
+
+- Bind each cut to one scope, methodology epoch, source generation,
+  journal watermark, start time and positive reference. Supply an
+  independent ordered tuple of unique cut IDs and explicit complete
+  coverage, including material peaks, troughs and any loss crossing.
+  Strictly increasing millisecond cuts only, 1–128, ending at the
+  requested as-of time with a zero-flow mark. The valuation must be
+  later than the previous cut, no later than its own cut and younger
+  than 30 seconds then. This is historical freshness, not live freshness.
+- MARK has zero flow. Use it for a fully paired transfer only at the
+  consolidated scope where that movement is internal. EXTERNAL has a
+  signed nonzero amount, including a constituent account leg. Require
+  exact after = before + flow. Fees and funding remain in equity.
+- Begin at index and high-water 1. Chain before / previous after,
+  starting with the immutable reference, including the terminal mark.
+  Current percentage drawdown compares the index to its running peak;
+  amount is reference times index minus reference times peak. Track the
+  most negative percentage and amount separately. Percentages use percent
+  units. At the first nonpositive boundary retain CAPITAL_LOSS and its
+  cut ID; withhold all numeric results. A deposit cannot reset the epoch.
+  This value is not a durable breach receipt. A new approved epoch and
+  external persistence are required.
+- Reject unsupported or incomplete series with ValueError: no partial
+  result, no inferred breach and no fallback. Decimal inputs must be
+  finite, magnitude below 10^20 and exponent from −18 through 19.
+  Keep exact numerator/denominator products. Round once, half-even to
+  18 places per output. Reject overflow or a positive index rounding
+  to zero. This is a bounded synthetic profile, not a production limit.
 
 ## API and export identity
 
@@ -140,3 +207,94 @@ must also pass before the task is implemented-verified.
 
 Rollback is additive: stop consuming the PF5.2 projection and retain the prior
 versioned read surface. Never edit or delete PF5.1 journal/source facts.
+
+## Ordinary projection arithmetic (§20.56)
+
+For each v1 report isolate all Decimal settings, including exponent limits,
+traps and flags, from the caller and mutable defaults. Monetary sums, leg
+differences, products, net and drawdown amounts must be exact. With
+NUMERIC(38,18) sources, even a quantity × price × conversion product
+needs at most 114 digits at common scale 54. A signed 64-bit inventory
+count adds at most 19 digits; 160 allows further carries for differences
+and totals. Inexact monetary operations beyond this budget raise instead
+of returning COMPLETE. This is not a storage-range validation step.
+
+Only final leverage, drawdown percentages and return percentage use the
+v1 report boundary: 28 significant digits, ROUND_HALF_EVEN, with exact
+power-of-ten percentage scaling retaining existing display conventions.
+Reject underflow or overflow. No rounded ratio feeds monetary calculations.
+API and export serialize the same values; no method, schema, Spot policy
+or segmented-series change. A corrected amount is not admission evidence
+without all independent checks.
+
+## Static PF5.3 comparison values (§20.57)
+
+`calculate_admission_values` takes trusted, already verified calculator
+inputs and a separately supplied strategy ID. Require nonempty tuples of
+journal facts and marked positions, all for that strategy. Reject a report
+other than COMPLETE, including zero or missing margin under the existing
+leverage rule. The returned view retains the original report with its
+calculator ID, version, projection time in milliseconds, generation and
+watermark. Its six immutable decimal strings are capital, margin_used,
+realized_pnl, unrealized_pnl and net_pnl from that report, plus
+negative_upnl = min(aggregate unrealized_pnl, 0). Use canonical zero and
+the original exact negative text. Never subtract the loss again.
+
+This is a strategy aggregate, not an instrument allocation. It does not
+prove input coverage, validate arbitrary objects, attest an account, infer
+an epoch, compute a journal root, fabricate per-value source links, sign
+anything or produce the PF5.3 bundle. The caller must independently tie
+the trusted cut, complete inventory, lineage and original evidence to the
+decision context. Do not use the view as proof or permission. No change
+to report/export metrics or runtime wiring.
+
+## Replay scale (§20.74)
+
+A repeated journal identity with identical source fields and numerically
+equal amounts represents one fact, as in PF5.1. Decimal equality ignores
+trailing zeros; fixed-point report text does not. Among equivalent copies
+retain the largest supplied decimal exponent (least fractional scale).
+This selects an observation without normalizing or rounding it. Keep a
+single observation unchanged. Reordering a fixed batch must not change
+API, CSV or comparison values. Different amounts or source fields remain
+a conflict. This is not permission to discard a changed source hash.
+
+The currency and attribution token types are part of that comparison
+because the calculator checks for plain text. An enum and a plain string
+can compare equal but provide different validation results. Reject that
+conflict before selecting a scale, in either order.
+
+## Exact evidence records (§20.77)
+
+Require a CalculatorInput with tuples of JournalFact and PositionMark
+records at calculation time. Reject other request, inventory or row
+types with TypeError before arithmetic. The ordinary report still
+permits empty tuples. The comparison view does not.
+
+Only an exact CapitalSnapshot, or an exact ValuationEvidence for the mark
+and any required conversion, can supply that observation. Treat absent
+and wrong-type observations as unavailable, without reading substitute
+attributes. Preserve known independent components. Withhold dependent
+metrics in the report, API and CSV and deny a comparison on incomplete
+evidence. Typed observations still have to satisfy the constructor,
+generation, freshness and consistency rules. A USDT leg cannot carry
+a conversion. Type checks do not authenticate a payload or establish
+that the inventory is complete.
+
+## Ordinary replay peaks and percentage availability (§20.78)
+
+Replay eligible components in the established event order, starting
+at opening capital. Include the final opening-plus-net observation
+exactly once; it can contain an unrealized loss. Compare every loss
+with its own running peak. Track the most negative signed amount
+and the most negative percentage separately. A later high cannot
+reduce a previously observed maximum percentage loss. Compare the
+ratios before final v1 rounding. This replay does not supply historical
+observations that were never in the input.
+
+A nonpositive opening, intermediate or terminal replay equity invalidates
+return and drawdown percentages, including maximum drawdown percentage.
+Use UNKNOWN, not zero, even if the last value is positive. The report
+is incomplete and cannot establish an admission comparison. Preserve
+independent known PnL. An ordinary replay is not the §7.6 marked series,
+a durable capital-loss record or authority to reset an epoch.

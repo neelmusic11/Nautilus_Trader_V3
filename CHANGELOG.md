@@ -5,6 +5,20 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 journal arithmetic (2026-12-23)
+
+PF5.1 §20.72 journal arithmetic correction: implemented-verified at
+`e868c388dc0f279a0d5137026e2170bef2b0bea8`. Both
+[push 51413953423](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51413953423)
+and [pull_request 51413963745](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51413963745)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies exact
+synthetic journal sums and sign inversions under restrictive Decimal
+contexts. The single Task 4.7 ledger input digest follows the reviewed
+bytes. No writer, database, actual financial reconciliation or runtime
+accounting is qualified.
+
 ## [Unreleased] — NT V4 structural admission evidence (2026-12-23)
 
 PF4.1/PF5.3 §§20.47–48, 50, 55, 69 and 69.1 structural admission correction: implemented-verified at

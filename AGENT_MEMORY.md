@@ -7,8 +7,8 @@ reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
 integrity and review evidence subsets are accepted, not the full release
-task. Next: PF5.1 exact journal arithmetic (§20.72), then PF5.2
-calculator evidence (§§20.49, 49.1, 51, 56–57, 74, 74.1 and 77–78.1).
+task. Next: PF5.2 calculator evidence including §§20.77–78.1, then PF4.1/PF5.3
+launch and calculator evidence (§§20.58, 69.1, 82).
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -55,6 +55,20 @@ and current CI acceptance. A run URL, ID and commit alone do not establish
 a successful conclusion. The two-run receipt requires external provenance
 and current attempts; never treat a normalized map as proof that the
 source contained no duplicate or omitted jobs.
+
+## PF5.1 journal arithmetic acceptance
+
+PF5.1 §20.72 journal arithmetic correction: implemented-verified at
+`e868c388dc0f279a0d5137026e2170bef2b0bea8`. Both
+[push 51413953423](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51413953423)
+and [pull_request 51413963745](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51413963745)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies exact
+synthetic journal sums and sign inversions under restrictive Decimal
+contexts. The single Task 4.7 ledger input digest follows the reviewed
+bytes. No writer, database, actual financial reconciliation or runtime
+accounting is qualified.
 
 ## PF4.1/PF5.3 structural admission acceptance
 
@@ -588,3 +602,32 @@ digits plus carry. Check corrections and transfer legs with exact sign
 reversal; unary minus and running totals in the caller's context can
 round a nonzero difference away. Only the pure PF5.1 validators change.
 Preserve the single ledger input pin in the static Task 4.7 list.
+
+PF5.2 §§20.49–51: require an exact projection cut with distinct position
+IDs. Account freshness is independent of market mark age. No ordinary
+performance on unclassified flows. The bounded marked-equity method
+uses exact segments and rounds each output once, half-even at 18 places.
+No recovery after a nonpositive boundary in the same epoch.
+
+PF5.2 ordinary reports must isolate exact monetary operations from both
+caller and default Decimal contexts. Only final v1 ratios use 28 significant
+digits with half-even rounding. Monetary precision exhaustion must fail;
+API and export share the calculator. Segmented series remain separate.
+
+PF5.2 comparison values preserve aggregate unrealized losses without
+a second deduction. The view carries one strategy report, not account
+or instrument provenance. Never promote it to a signed PF5.3 bundle.
+
+PF5.2 §20.74: select the largest supplied Decimal exponent only among
+equivalent replays of the same fact. Last-write-wins can change report
+and admission text. Keep singleton scale and conflict checks intact.
+Include currency and attribution token types in the conflict check.
+PF5.2 §20.77: immutable typed request, inventory and row boundaries
+apply equally to calculator, API and export. Substitute capital, valuation
+or conversion objects do not establish the observation. Withhold the
+affected metrics and deny admission comparison; preserve independent facts.
+PF5.2 §§20.78 and 20.78.1: ordinary journal replay compares each loss
+with its then-current peak and includes the terminal net mark. Worst
+amount and percentage can occur at different times. Never restore
+percentage availability after nonpositive replay equity. Replay is not
+a verified history of marks or an authenticated breach.

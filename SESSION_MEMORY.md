@@ -1,5 +1,299 @@
 # SESSION_MEMORY
 
+## 2026-12-24T00:03:41+04:00 Asia/Dubai — PF5.1 accepted; PF5.2 calculator freeze
+
+PF5.1 §20.72 journal arithmetic correction: implemented-verified at
+`e868c388dc0f279a0d5137026e2170bef2b0bea8`. Both
+[push 51413953423](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51413953423)
+and [pull_request 51413963745](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51413963745)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies exact
+synthetic journal sums and sign inversions under restrictive Decimal
+contexts. The single Task 4.7 ledger input digest follows the reviewed
+bytes. No writer, database, actual financial reconciliation or runtime
+accounting is qualified.
+
+Same SHA and upstream 0/0. Both events passed all 16 selected steps.
+Before this receipt both copies matched the 8-path freeze
+f4e8682a3055484f8fa3cc378a8983b43058d8851ad4db6102f9ac721923717c.
+GREEN 157 calculator and 538 related passed, including 114 focused,
+17 scale, 11 record-boundary and 16 drawdown checks (overlap). Ruff clean.
+Verified 360 reorderings, 2000 comparisons over 500 replay paths and
+2688 independent comparisons across 384 marked series (17520 observations).
+Altered identity tokens denied; missing observations block comparisons.
+No post-loss amount display decision; no runtime or admission activation.
+Broad: 3972 passed in 382.28s (0:06:22). Documentation, development lock and diff
+checks passed. Independent review approved. Repin after this record;
+repeat all frozen tests and independent review before exact staging.
+No service control, database action, credential or venue access.
+
+### PF5.2 clarification and isolated PF5.3 follow-up
+
+Independent review passed 157 calculator and 9 documentation tests.
+Low finding: the formula summary said non-zero opening capital. Clarify
+positive equity throughout replay, including opening and terminal marks.
+The isolated reviewer confirmed this clarification and 959 integration +
+9 documentation tests without movement; calculator code/tests unchanged.
+Only the clarification is included with PF5.2. PF5.3 remains isolated.
+
+- PF5.3 §§20.58, 20.69.1 and 20.82 integrated calculator and launch guard (12 paths, /tmp/ntv4-pf9-boundlaunch.VAZsULmU).
+  Parent e868c388dc0f279a0d5137026e2170bef2b0bea8. RED failed/passed: 77/134 then 211 admission, 157 calculator, 959 related, 9 docs, 68 roster and 2592 lease decisions.
+  Broad: 4043 passed in 394.96s (0:06:34); integration reviewer 959 passed.
+  Sorted path digest dc61c1098481729b71d8625a1afc0a4ab470c27c12a20cce7ffd73efa212070b.
+
+### Independent follow-up trials only — no shared promotion
+
+These are standalone synthetic observations on the parent SHA, not
+current branch changes, verified milestones or authority for PF11.
+Each clone retains its own detailed session record and commands. In
+§20.83.1 a new test caught falsely positive release eligibility. §20.84
+added both missing-colon controls. No production, trust or runtime changes.
+Repeat against the actual integration parent before scoped acceptance.
+
+- PF10.1 §20.83 nonzero synthetic manifest identifiers (7 paths, /tmp/ntv4-pf9-blankrefs.09TDCeUg).
+  Parent e868c388dc0f279a0d5137026e2170bef2b0bea8. RED failed/passed: 11/0 then 11 focused, 223 manifest; four coherent zero fixtures denied with valid control.
+  Broad: 3842 passed in 453.97s (0:07:33); integration reviewer 223 passed.
+  Sorted path digest d632ad2496da38e1f00e7c9fc7f98e4bcd0e51305eb8812613b47e32d2f7423d.
+
+- PF10.1 §§20.83–20.83.1 synthetic RC identifiers and copy integrity (7 paths, /tmp/ntv4-pf9-rccopy.uz0ss3wr).
+  Parent e868c388dc0f279a0d5137026e2170bef2b0bea8. RED failed/passed: test-only missing selector exit 5, cached result 8/0, ignored pin 1/7, false eligibility survived then 1/0; 8 copy, 11 material, 231 manifest.
+  Broad: 3850 passed in 487.43s (0:08:07); integration reviewer 231 passed.
+  Sorted path digest 93afaa2e08bb3512ba04dc07e623922ff3359cd0540d51bfdb68fb6b77791c6b.
+
+- PF5.2–8.1, host, PF10.1 and PF11.1 combined isolated compatibility (44 paths, /tmp/ntv4-pf9-corejoin.dhEOevmQ).
+  Parent e868c388dc0f279a0d5137026e2170bef2b0bea8. RED failed/passed: no new implementation; combined earlier RED/green snapshots, 439 platform, 447 dependency-light, 1289 related, 2739 integration.
+  Broad: 5320 passed in 467.49s (0:07:47); integration reviewer 2739 passed.
+  Sorted path digest ac7103ec9c0fbcd1c47435b5eae5910ecae448679d3dec9eb8847795c7dedd25.
+
+- PF2.1 §§20.76 and 20.84 literal references and nonzero identities (7 paths, /tmp/ntv4-pf9-hostrefs.6NYZ6BMN).
+  Parent e868c388dc0f279a0d5137026e2170bef2b0bea8. RED failed/passed: 5/44, 44/61 then 107 host, 340 related; missing-colon mutation 0/22 then 2/22.
+  Broad: 3899 passed in 421.94s (0:07:01); integration reviewer 107 passed.
+  Sorted path digest 78ad46efc9b9d22f50a8500a85339f98b00a8a3009f8096d0ccffcaeb382b395.
+
+- PF2.1 §20.84 combined synthetic compatibility recheck (44 paths, /tmp/ntv4-pf9-coreexact.Ysm0ID0m).
+  Parent e868c388dc0f279a0d5137026e2170bef2b0bea8. RED failed/passed: 44/14 then 58 focused, 107 host, 462 related, 447 dependency-light, 2797 integration.
+  Broad: 5378 passed in 419.26s (0:06:59); integration reviewer 2797 passed.
+  Sorted path digest 3cf7cd609d4ac87ae291f75354b44693d4644262a4a7bd9013867e1a75277ff9.
+
+### Additional isolated rehearsals (not part of this commit)
+
+- PF5.2 §20.85 synthetic policy-equity diagnostic (12 paths, /tmp/ntv4-pf9-policycut.yLVOFOqe).
+  Parent e868c388dc0f279a0d5137026e2170bef2b0bea8. RED: 38 failed/157 deselected then 38 focused, 195 calculator, 647 related, 9 docs, 2048 exact integer checks.
+  Broad: 4081 passed in 366.43s (0:06:06); integration reviewer 656 passed.
+  Sorted path digest 4f51bcc078c5c93223f13e0bada575ef44e69a6d34c233c60227b1e314f7d55e.
+  Diagnostic only. Two earlier reviewers each passed 195 calculator tests.
+  The existing 18-place scale rule counts trailing zeros. No authority
+  to book entitlement, use collateral or admit trades.
+
+- PF10.2 §§20.86 and 20.86.1 verifier-side online archive equivalence (7 paths, /tmp/ntv4-pf9-transportcut.Hc1uIVaA).
+  Parent e868c388dc0f279a0d5137026e2170bef2b0bea8. RED: 17 failed/14 deselected; 17 then 21 focused, 35 online, three literal controls failed on omission, 3 bytes-subclass denials.
+  Broad: 3852 passed in 397.12s (0:06:37); integration reviewer 44 passed.
+  Sorted path digest f4bd804b2bf1e7f9e7c0a392542280cd73ca4b365e81789d2e4c5547e8e7a612.
+  Adjacent PF10: 1,122 passed. No archive extraction or activation.
+
+- PF2.2 §20.87 readiness material identity (7 paths, /tmp/ntv4-pf9-datacut.KqVJk8aO).
+  Parent e868c388dc0f279a0d5137026e2170bef2b0bea8. RED: 16 failed/2 passed then 18 focused, 62 readiness, 260 related, 9 docs; unchanged 23 cases.
+  Broad: 3849 passed in 366.04s (0:06:06); integration reviewer 269 passed.
+  Sorted path digest 5aec1a7bd09e48107a5340997c414eba632066e48ab2160f8d4eb3c99c3a9d14.
+  No source acquisition or activation. All three rehearsals need
+  separate branch validation, review, commits, pushes and exact CI.
+
+## 2026-12-23T23:04:16+04:00 Asia/Dubai — PF5.2 §§20.49, 20.49.1, 20.51, 20.56–57, 20.74, 20.74.1, 20.77, 20.78 and 20.78.1 calculator integration candidate
+
+Same authority, parent and paths as below. Tests before code:
+Parent: 16 calculator and 397 related passed. Reordering duplicate
+facts changed exported 43.85 to 43.8500000000. Invalid currency or
+attribution tokens survived duplicate replay. RED 128 failed, 29 passed
+including missing segmented and comparison functions, freshness,
+identity, precision, terminal marks and recovery percentage cases.
+After applying the reviewed changes:
+GREEN 157 calculator and 538 related passed, including 114 focused,
+17 scale, 11 record-boundary and 16 drawdown checks (overlap). Ruff clean.
+Verified 360 reorderings, 2000 comparisons over 500 replay paths and
+2688 independent comparisons across 384 marked series (17520 observations).
+Altered identity tokens denied; missing observations block comparisons.
+No post-loss amount display decision; no runtime or admission activation.
+Three-path SHA-256 fad6d262284aaf328b7695b1ca284d5410d408627ab32c78d358bdfd392338c5.
+Earlier isolated PF5.2 integration review passed 591 tests, no movement.
+Only coordinator records and exact development pins subsequently
+changed. Recheck the eight paths in /tmp/ntv4-pf9-cmactual.PR9aq34r.
+Await parent exact receipts before staging. No runtime or DB effect.
+
+## 2026-12-23T23:03:36+04:00 Asia/Dubai — PF5.1 §20.72 push and PF5.2 calculator integration start
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation, local and remote e868c388dc0f279a0d5137026e2170bef2b0bea8,
+upstream 0/0, origin/main 0/122, origin/maintenance/v3 11/122. Clean before this record.
+Ignored-name inventory f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+PF5.1 §20.72 implemented-candidate; nine paths
+02548f4115734451998f1f653202782d72d706977323724793d74dbc2f996151,
+tree 9be4797be79b600b0adcaf613eac4aec48f2fcbb. Scoped commit and explicit push confirmed.
+Frozen isolated checks: 40 focused, 55 journal, 446 related, one extra
+context control, one list-only Task 4.7 pin and nine docs tests passed.
+Ruff, bash -n, development lock and diff checks passed. Checked 1200
+exact sums in both orders and 160 context rotations with flags intact.
+Broad: 3831 passed in 363.08s (0:06:03). Independent reviewer approved,
+55 + 9 passed, no skips or movement. All nine staged paths matched the
+reviewed bytes. No writer, database or operational action.
+Await exact [push 51413953423](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51413953423) and [PR 51413963745](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51413963745).
+No staging until both receipts pass.
+
+PF5.2 §§20.49, 20.49.1, 20.51, 20.56–57, 20.74, 20.74.1, 20.77, 20.78 and 20.78.1 approved; in progress. nui/sdk/pnl_calculator.py, tests/v4/test_pf5_pnl_calculator.py, docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml. CHANGELOG.md only for prior verified receipts.
+Reviewed candidate fad6d262284aaf328b7695b1ca284d5410d408627ab32c78d358bdfd392338c5 in
+/tmp/ntv4-pf9-peaks.BpQB3fAg. Reproduce RED against actual parent; rerun
+frozen gates and independent review. Static only, no writer, DB, runtime,
+credential, signing, image, release, deployment or venue action. Rollback per PF5.2 §§20.49, 20.49.1, 20.51, 20.56–57, 20.74, 20.74.1, 20.77, 20.78 and 20.78.1.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py --tb=short -k replay_drawdown
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py --tb=short -k exact_records
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py --tb=short -k 'projection_cut or segmented or monetary_context or admission_values or replay_scale'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py --tb=short -k replay_scale
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf4_risk_admission.py tests/v4/test_pf5_financial_admission.py tests/v4/test_execution_authority.py tests/v4/test_pf2_native_host.py tests/v4/test_pf4_risk_stops.py --tb=short tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_journal.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+python3 -B -c 'from types import SimpleNamespace as N
+from dataclasses import replace
+from tests.v4.test_pf5_pnl_calculator import _input,FIXTURE,json
+from nui.sdk.pnl_calculator import calculate
+cases=json.loads(FIXTURE.read_text())["cases"]
+def cut(name):return _input(next(c for c in cases if c["id"]==name)["input"])
+c=cut("complete_futures")
+f,*others=c.journal_facts
+leg,*more=c.positions
+fx=cut("converted_position")
+p=fx.positions[0]
+def fake(row):return N(**{key:v for key,v in vars(row).items() if key not in ("source_identity","source_payload_hash","payload_hash")})
+for name,obj in (("request",fake(c)),("capital",replace(c,capital=fake(c.capital))),("valuation",replace(c,positions=(replace(leg,valuation=fake(leg.valuation)),*more))),("conversion",replace(fx,positions=(replace(p,conversion=fake(p.conversion)),))),("fact",replace(c,journal_facts=(fake(f),*others))),("position",replace(c,positions=(fake(leg),*more))),("mutable journal",replace(c,journal_facts=list(c.journal_facts))),("mutable positions",replace(c,positions=list(c.positions)))):
+ try:print(name,calculate(obj).status)
+ except (AttributeError,ValueError,TypeError) as e: print(name,type(e).__name__,str(e))'
+ruff check --no-cache nui/sdk/pnl_calculator.py tests/v4/test_pf5_pnl_calculator.py
+python3 -B -c 'from tests.v4.test_pf5_pnl_calculator import FIXTURE, _input, _load_report_adapters, json, replace, Decimal, calculate
+run=_input(next(i["input"] for i in json.loads(FIXTURE.read_text())["cases"] if i["id"]=="complete_futures"))
+first=run.journal_facts[0]
+long=replace(first, amount=first.amount.quantize(Decimal("0.0000000000")))
+print(first.component,first.amount,long.amount)
+ad=_load_report_adapters()
+for facts in ((first, long),(long,first)):
+ r=replace(run, journal_facts=facts+run.journal_facts[1:])
+ v=ad["build_versioned_pnl_api_projection"](r)
+ print(calculate(r).status,v["metrics"]["net_pnl"]["value"],next(l for l in ad["render_versioned_pnl_export_csv"](r).splitlines() if "net_pnl" in l))'
+python3 -B -c 'from tests.v4.test_pf5_pnl_calculator import FIXTURE, _input, json, replace, Decimal
+from nui.sdk.pnl_calculator import calculate_admission_values, projection_to_api, projection_to_export_rows
+from itertools import permutations
+from decimal import localcontext, Inexact, Rounded
+run=_input(next(i["input"] for i in json.loads(FIXTURE.read_text())["cases"] if i["id"]=="complete_futures"))
+first=run.journal_facts[0]
+def report(rows):
+ cut=replace(run, journal_facts=rows+run.journal_facts[1:])
+ v=calculate_admission_values(cut,strategy_id="S3")
+ return v.values,projection_to_api(v.projection),projection_to_export_rows(v.projection)
+count=0
+with localcontext() as c:
+ c.prec=3
+ c.traps[Inexact]=c.traps[Rounded]=True
+ c.clear_flags()
+ for base in ("-10.25","0.00","1.000","-0","10.25","10000000000000000000.001","0.000000000000000001"):
+  rows=tuple(replace(first,amount=Decimal(base+"0"*n if "." in base else base+"."+"0"*n)) for n in (0,1,5,12))
+  if Decimal(base)==0:rows=rows+(replace(first,amount=rows[0].amount.copy_negate()),)
+  expected=report(rows[:1])
+  for order in permutations(rows):
+   assert expected==report(order)
+   count+=1
+ assert not any(c.flags.values())
+print(count,"permutations exact across API, export and comparison; no ambient flags")'
+python3 -B -c 'from tests.v4.test_pf5_pnl_calculator import FIXTURE, _input, json, replace, Decimal, calculate
+from enum import Enum
+class Token(str,Enum):
+ USD="USDT"
+ OWNER="ATTRIBUTED"
+r=_input(next(i["input"] for i in json.loads(FIXTURE.read_text())["cases"] if i["id"]=="complete_futures"))
+f,*rest=r.journal_facts
+for key,t in (("currency",Token.USD),("attribution_state",Token.OWNER)):
+ for amount in (f.amount,Decimal("10.250000")):
+  x=replace(f,amount=amount,**{key:t})
+  for rows in ((x,f),(f,x)):
+   try: print(key,amount,calculate(replace(r,journal_facts=rows+tuple(rest))).status)
+   except ValueError as ex:print("DENY",str(ex))'
+python3 -B -c 'from decimal import localcontext,Inexact,Rounded,ROUND_CEILING
+from fractions import Fraction as F
+from random import Random
+from nui.sdk.pnl_calculator import segmented_performance
+from tests.v4.test_pf5_pnl_calculator import _marked_series
+rng=Random(574)
+cols=("index","high_water","return_pct","drawdown","drawdown_pct","max_drawdown","max_drawdown_pct")
+scale=10**18
+samples=observations=0
+for n in (1,2,3,9,31,64,127,128):
+ for _ in range(48):
+  ref=old=rng.randrange(50000,100000)
+  ix=peak=F(1)
+  lows=[F(0),F(0)]
+  rows=[]
+  for i in range(n):
+   before=old+rng.randint(-400,400)
+   flow=0 if i==n-1 or rng.randrange(3)==0 else rng.randint(-300,300)
+   after=before+flow
+   rows.append(("EXTERNAL" if flow else "MARK",before,flow,after))
+   ix*=F(before,old)
+   peak=max(peak,ix)
+   dd=(ix-peak)*ref
+   pct=(ix/peak-1)*100
+   lows=[min(x,y) for x,y in zip(lows,(dd,pct))]
+   old=after
+  want=(ix,peak,100*(ix-1),dd,pct,*lows)
+  with localcontext() as c:
+   c.prec,c.Emax,c.Emin,c.rounding=2,3,-3,ROUND_CEILING
+   c.traps[Inexact]=c.traps[Rounded]=True
+   c.clear_flags()
+   result=segmented_performance(**_marked_series(rows,ref))
+   assert result.status=="COMPLETE" and not any(c.flags.values())
+  for field,val in zip(cols,want,strict=True):
+   assert F(getattr(result,field))==F(round(val*scale),scale),(field,n)
+  observations+=n
+  samples+=1
+print(samples,"series",observations,"observations",samples*len(cols),"exact half-even comparisons, no context drift")'
+python3 -B -c 'from tests.v4.test_pf5_pnl_calculator import _input,FIXTURE,json,replace,Decimal,calculate
+base=_input(next(i["input"] for i in json.loads(FIXTURE.read_text())["cases"] if i["id"]=="complete_futures"))
+for path in [(100,50,200),(100,50,200,140),(100,0,200),(100,-1,200),(100,110,105),(100,100)]:
+ f=base.journal_facts[0]
+ rows=tuple(replace(f,amount=Decimal(b-a),identity=str(n),economic_root="r"+str(n),source_payload_hash="h"+str(n),event_time_ms=n) for n,(a,b) in enumerate(zip(path,path[1:])))
+ c=replace(base,positions=(),journal_facts=rows,capital=replace(base.capital,opening_capital=Decimal(path[0]),current_capital=Decimal(path[-1])))
+ p=calculate(c)
+ print(path,p.status,[p.metrics[k].value for k in ("return_pct","drawdown","drawdown_pct","max_drawdown","max_drawdown_pct")])'
+python3 -B -c 'from fractions import Fraction as F
+from decimal import Decimal,Context,ROUND_HALF_EVEN,localcontext,Inexact,Rounded
+from tests.v4.test_pf5_pnl_calculator import _input,_replay_path,FIXTURE,json,replace,calculate
+from random import Random
+rng=Random(780)
+base=_input(next(i["input"] for i in json.loads(FIXTURE.read_text())["cases"] if i["id"]=="complete_futures"))
+def pct(r):
+ with localcontext(Context(prec=28,rounding=ROUND_HALF_EVEN)):
+  return Decimal(r.numerator)/Decimal(r.denominator)*100
+n=0
+for _ in range(500):
+ path=[rng.randrange(1,10**18) for j in range(rng.randrange(2,25))]
+ high=[max(path[:i+1]) for i in range(len(path))]
+ loss=[b-p for b,p in zip(path,high)]
+ ratio=[F(x,p) for x,p in zip(loss,high)]
+ request=_replay_path(base,path)
+ with localcontext() as c:
+  c.prec=2
+  c.traps[Inexact]=c.traps[Rounded]=True
+  c.clear_flags()
+  r=calculate(request)
+  assert r.status=="COMPLETE" and not any(c.flags.values())
+  assert calculate(replace(request,journal_facts=request.journal_facts[::-1]))==r
+ assert [r.metrics[k].value for k in ("drawdown","max_drawdown","drawdown_pct","max_drawdown_pct")]==[loss[-1],min(loss),pct(ratio[-1]),pct(min(ratio))]
+ n+=1
+print(n,"paths",4*n,"exact amount and ratio comparisons, reverse order checked")'
+sha256sum nui/sdk/pnl_calculator.py tests/v4/test_pf5_pnl_calculator.py docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md | sha256sum
+git diff --check
+~~~
+
 ## 2026-12-23T22:56:40+04:00 Asia/Dubai — PF4.1/PF5.3 accepted; PF5.1 journal arithmetic freeze
 
 PF4.1/PF5.3 §§20.47–48, 50, 55, 69 and 69.1 structural admission correction: implemented-verified at

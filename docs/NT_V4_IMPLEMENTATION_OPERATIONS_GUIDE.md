@@ -1058,3 +1058,72 @@ an admission result. A valid format is not proof of authenticity.
 Reject reuse of a signal, intent or order event identity for the
 position. A malformed request or non-mapping proof is invalid even if
 admission is disabled. Never use this denial to infer latch state.
+
+### PF5.2 as-of and marked equity (§§20.49–51)
+
+Keep one as-of time. Reject future journal events and repeated native
+position IDs, even when quantities match. Separate hedge legs need
+different IDs. Treat future balances as unknown, and account evidence
+aged 30 seconds or more as stale. A longer market-data window never
+extends the account deadline. Retain independent PnL where known.
+
+A capital transfer in an ordinary report cannot establish performance.
+Withhold return and drawdown. Use the separate synthetic marked-equity
+method only on a complete ordered inventory of independently classified
+and valued USDT observations for one epoch. Require an ending mark,
+the pre/post values of each external flow and all intervening peaks
+and loss crossings. A nonpositive boundary stops the series; a later
+deposit cannot reset it. Invalid evidence is not a capital-loss receipt.
+Do not use either result to alter admission or persisted state.
+
+### PF5.2 ordinary report precision
+
+Use one immutable evidence cut for both API and export. Replay must
+give the same exact money even with a modified process Decimal context.
+See the PF5.2 contract for v1 ratio display precision. Reject an arithmetic
+failure; never substitute zero, reuse a previous result as fresh, or
+round source money to force a report. Quarantine discrepancies and
+reconcile against original evidence. This does not prove journal coverage
+or authorize trading. A zero margin still cannot establish leverage.
+
+### PF5.2 comparison-only view
+
+For a fully supplied strategy cut, compare the six canonical values
+from calculate_admission_values. Keep the included report's calculator
+version, projection millisecond, generation and watermark together.
+A negative aggregate unrealized value contributes its signed text;
+nonnegative contributes zero. Never add gains or debit the loss twice.
+No view for missing inventory or incomplete reports, including ordinary
+zero-margin cash Spot. Require independent account, instrument, source
+coverage, timestamp, signature and root binding before any operational
+use. A synthetic comparison is not proof or a trading decision.
+
+### PF5.2 repeated decimal amounts (§20.74)
+
+When auditing the pure calculator, replay the same inventory in both
+orders. Equal amounts with different trailing zeros and otherwise
+identical evidence count once. The report keeps the least fractional
+scale present for that identity. A changed amount or source hash is a
+conflict: stop and investigate the source. Do not trim evidence or edit
+journal rows to force a comparison.
+Reject mixed currency or attribution token types before comparing scale.
+
+### PF5.2 missing evidence (§20.77)
+
+Reject malformed calculation requests, mutable inventories and substitute
+rows. When capital, valuation or required conversion is unavailable,
+retain independent PnL components and show dependent metrics as unknown.
+Collect the original typed evidence and rebuild the same cut. Never fill
+a missing value from the displayed mark, a cached balance or zero. An
+incomplete projection cannot establish an admission comparison.
+
+### PF5.2 event replay (§20.78)
+
+Review amount and percentage troughs independently. A subsequent gain
+does not change an earlier percentage loss. Include the final marked
+net result, not just the realized rows. A nonpositive replay balance
+makes percentage results unavailable through the end of the replay.
+Keep comparison disabled and investigate the underlying observations.
+Do not infer a real breach, recovery or a new accounting epoch from this
+view. Only a complete independently verified marked series can support
+the §7.6 method.
