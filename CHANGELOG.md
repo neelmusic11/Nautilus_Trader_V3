@@ -5,6 +5,18 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 journal replay and native identity (2026-12-23)
+
+PF3.1 §§20.31 and 20.31.2–4 execution journal correction: implemented-verified at
+`8d46b1b866432724a0220bde3fd85073c5a2dc27`. Both
+[push 51348303124](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51348303124)
+and [pull_request 51348316375](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51348316375)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies the native
+field mapping and exact replay model with simulated cursor and transaction
+tests, not database concurrency, durability or runtime qualification.
+
 ## [Unreleased] — NT V4 fixed-window readiness (2026-12-23)
 
 PF2.2 §20.40 fixed-window readiness: implemented-verified at

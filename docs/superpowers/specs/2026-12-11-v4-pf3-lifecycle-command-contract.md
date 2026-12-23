@@ -113,3 +113,35 @@ The machine-readable cases are in
 `tests/v4/fixtures/lifecycle_command_cases.json`; the pure implementation seam
 is in `nui/manager/commands.py`. No runtime/deployment claim follows from this
 contract.
+
+## §20.59 — evidence boundaries
+
+The accepted state graph is unchanged. The v1 minimum requirements
+above are necessary, not sufficient. The pure evaluator consumes exact
+lower-case action and observation labels. No omitted evidence defaults
+to success. Start from stopped/offline and Restart from running/stopped
+require supervised dispatch. Resume requires paused. Intent requires
+explicit persistence; Stop also requires an explicit restart fence.
+Pause does not cancel or flatten. No action here clears KILLED or
+REDUCING. Restart/Resume require current gates, complete reconciliation,
+integer zero uncertainty and an exact generation match. A queued intent
+is **never** entry-ready, including the corrected restart fixture.
+
+Reconcile reports evidence only: distinct nonblank identifiers per
+order, position and protection inventory, explicit completeness, integer
+zero uncertainty and the independently expected current generation.
+An omitted inventory is unknown, not empty. A verified observation can
+include open exposure and never enables entries. Command verification
+accepts that closed evidence shape with the exact command ID added by
+the evidence producer. Require verified outcome, no entry readiness or
+venue mutation, the same generation check and the current claimant and
+nonnegative CAS version. The pure transition row carries only command ID,
+lifecycle state, version and claimant (absent/null while queued; required
+for post-claim transitions). Never copy external
+authority flags into a command acknowledgement. No blind retries.
+
+The adapter must independently establish the observation, action outcome,
+command binding, current generation, ownership, persistence, risk and
+fencing proofs. This pure value checker cannot authenticate them or
+replace native restart or financial admission. No production adapter,
+schema, process or remove/undeploy change.

@@ -1,5 +1,167 @@
 # SESSION_MEMORY
 
+## 2026-12-23T18:50:33+04:00 Asia/Dubai — PF3.1 accepted; PF3.2 lifecycle freeze
+
+PF3.1 §§20.31 and 20.31.2–4 execution journal correction: implemented-verified at
+`8d46b1b866432724a0220bde3fd85073c5a2dc27`. Both
+[push 51348303124](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51348303124)
+and [pull_request 51348316375](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51348316375)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies the native
+field mapping and exact replay model with simulated cursor and transaction
+tests, not database concurrency, durability or runtime qualification.
+
+Same SHA and upstream 0/0. Both events passed all 16 selected steps.
+Before this receipt both copies matched the ten-path freeze
+d66682afda09013704c94f587642d13721a8de7ea1c2964328fa47a6b53facdc.
+85 focused, 121 lifecycle/restart and 269 related passed. Ruff clean.
+Broad: 3358 passed in 389.53s (0:06:29). Documentation, development lock and diff
+checks passed. Independent review approved. Repin after this record;
+repeat all frozen tests and independent review before exact staging.
+No service control, database action, credential or venue access.
+
+PF3.2 extra verification before parent receipt: the transition table
+from the proposed contract agreed in both copies across 1,728 CAS,
+claimant, generation and evidence cases (42 permitted, 1,686 denied).
+No input mutation. Recheck the same matrix after the final freeze.
+
+~~~bash
+python3 -B -c 'from tests.v4.platform.test_restart_state import commands as c
+from pathlib import Path
+import json,itertools
+source=Path("docs/superpowers/specs/2026-12-11-v4-pf3-lifecycle-command-contract.md").read_text()
+model=json.JSONDecoder().raw_decode(source[source.index("{"):])[0]["state_model"]
+n=allowed=0
+for old,new,v,who,proof in itertools.product(model,model,[1,2,3,True],["owner","other",None],["ok","stale","missing","foreign"]):
+ row=dict(command_id="A",lifecycle_state=old,version=2,claimant=None if old=="queued" else "owner")
+ original=dict(row)
+ evidence=c.evaluate_lifecycle_control("reconcile",observed_state="stopped",reconciliation_complete=True,generation="g",expected_generation="g",uncertain_commands=0,open_orders=[],open_positions=["open"],protection=[])
+ evidence["command_id"]="B" if proof=="foreign" else "A"
+ expected=new in model[old] and v==2 and (old=="queued" and (new=="failed" or who is not None) or old!="queued" and who=="owner") and (new!="verified" or proof=="ok")
+ try:
+  r=c.transition_lifecycle(row,new,expected_version=v,claimant=who,verification_evidence=None if proof=="missing" else evidence,expected_generation="old" if proof=="stale" else "g")
+ except (ValueError,PermissionError,c.LifecycleCASConflict):
+  assert not expected,(row,new,v,who,proof)
+ else:
+  assert expected and r["version"]==3 and r["lifecycle_state"]==new and r["command_id"]=="A"
+  allowed+=1
+ assert row==original
+ n+=1
+print(n,allowed,n-allowed,"cases / permitted / rejected; inputs unchanged")'
+~~~
+
+### Offline queue — not part of this commit or its CI
+
+The parent, dirty path list, exact commands, task scope and rollback
+for each local clone are in its SESSION_MEMORY and plan. Verify before
+reuse; never stage these overlays wholesale. Reproduce RED and recheck
+only the individual task deltas against the actual branch parent.
+No task below is accepted by these simulations. No real restore or
+wrapper invocation, credentials, host, delivery or execution authority.
+Each broad run used the command above with --tb=short; paths include
+inherited overlays. Independent review counts overlap local tests.
+
+- PF3.3 §§20.32–20.32.1 (13 paths, /tmp/ntv4-pf9-splitrn.2F38emzo).
+  Parent 8d46b1b866432724a0220bde3fd85073c5a2dc27. RED failed/passed: 206/140, then 43 focused, 346 lifecycle, 524 related.
+  Broad: 3583 passed in 401.95s (0:06:41); integration reviewer 346 passed.
+  Sorted path digest fdd6bd6c8144d6116a717292103b162e1a185e708058ecd3dd0e2bc8fce75ad9.
+- PF4.2 §20.46 (15 paths, /tmp/ntv4-pf9-splitstop.wyH8nz7j).
+  Parent 8d46b1b866432724a0220bde3fd85073c5a2dc27. RED failed/passed: 74/40, then 87 focused, 114 stop, 581 adjacent.
+  Broad: 3670 passed in 410.77s (0:06:50); integration reviewer 581 passed.
+  Sorted path digest 93ad97a7d535acecc617556fbd24c936e19ecc7b23a90d94340e5af850599fb6.
+- PF6.4 §20.66 (8 paths, /tmp/ntv4-pf9-receipts.JJk38dj4).
+  Parent 8d46b1b866432724a0220bde3fd85073c5a2dc27. RED failed/passed: 37/4, 25/40, then 65 focused, 264 related.
+  Broad: 3334 passed in 388.71s (0:06:28); integration reviewer 264 passed.
+  Sorted path digest 82ac9c3b4332f89511dcb0a73584dc4dc0beb985a681d17402989bb06b8d6026.
+- PF6.4 §20.66.1 (8 paths, /tmp/ntv4-pf9-writerproof.YuronidQ).
+  Parent 8d46b1b866432724a0220bde3fd85073c5a2dc27. RED failed/passed: 48/65, then 124 focused, 323 related; two mutations detected.
+  Broad: 3393 passed in 417.64s (0:06:57); integration reviewer 323 passed.
+  Sorted path digest 7b0edd5684efadfad88c249c318d5775ed596f45d7f1f21ebe95dd1dc900aecc.
+- PF8.1 §20.67 (16 paths, /tmp/ntv4-pf9-suphold.y8TfoB8C).
+  Parent 8d46b1b866432724a0220bde3fd85073c5a2dc27. RED failed/passed: 39/66, 20/115, 2/135, then 137 focused, 615 related.
+  Broad: 3657 passed in 421.49s (0:07:01); integration reviewer 615 passed.
+  Sorted path digest 788ff1b023a32c40f2b8d7b45fba902be1c7f1b3e3a5e85625780a654d4831c1.
+- PF11.1 §20.68 (60 paths, /tmp/ntv4-pf9-holdbridge.kIA7oJKX).
+  Parent 2bdc39b23ea9eafcd0a8d55c0060cde639121255. RED failed/passed: 23/250, 3/23, then 26 focused, 276 native, 1137 related, 1861 core.
+  Broad: 4884 passed in 401.26s (0:06:41); integration reviewer 1137 passed.
+  Sorted path digest 561b4c6fcfd1cd7b45a2821d6dfd290b2026fafaed68efb23d37b308e43fb089.
+- PF4.1/PF5.3 §20.69 structural (11 paths, /tmp/ntv4-pf9-cleancut.sRRjaNmN).
+  Parent fb69b45050355c7bef725c22f63c812e35abff33. RED failed/passed: 16/117, then 17 focused, 133 admission, 199 related.
+  Broad: 2414 passed in 342.32s (0:05:42); integration reviewer 199 passed.
+  Sorted path digest 49fd95d6a285803b50b8d29fb07b5852a8c7b12134fe521d0d7007af57a47744.
+- PF4.1/PF5.3 §20.69 calculator (60 paths, /tmp/ntv4-pf9-idbound.pKAZOphs).
+  Parent 2bdc39b23ea9eafcd0a8d55c0060cde639121255. RED failed/passed: 16/157, then 17 focused, 173 admission, 695 related.
+  Broad: 4901 passed in 411.74s (0:06:51); integration reviewer 695 passed.
+  Sorted path digest 4c4caee16caaa1598b9acae2286bebc77b49aec01fb10c87b288996bcf6e2af4.
+
+For sorted digests run in the named clone:
+
+~~~bash
+git ls-files -m -o --exclude-standard -z | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum
+~~~
+
+PF3.3 addresses the separate native queued-entry issue flagged in
+PF3.2 review. PF4.2 may assess OFFLINE but cannot dispatch or grant
+entry; PF3 and PF8 remain stricter. Extra in-memory checks: 27 paired
+extra-leg denials in splitrn, then 40 degraded kill and 768 combined
+restart checks in holdbridge; only STOPPED with all required evidence
+passed as joint intent. No entry in any. PF8.1 protects recognized
+intent; an unknown verb denies without asserting retained-state metadata.
+Seven proof-only placeholder substitutions denied at both financial gates
+in idbound. §20.69 belongs with product/§20.55 first (cleancut), then
+calculator/§20.58 (idbound). Apply the shared validator changes once.
+
+## 2026-12-23T17:52:58+04:00 Asia/Dubai — PF3.2 lifecycle integration candidate
+
+Same authority, parent and paths as below. Tests before code:
+36 baseline passed; 89 failed, 32 passed in 0.57s.
+After applying the reviewed changes:
+85 focused, 121 lifecycle/restart and 269 related passed. Ruff clean.
+Five-path SHA-256 2c4c562a9e65c0c59ddc015f9ed584f38984e02745ebe77aabb236658d0e770d.
+Both independent reviewers reproduced 121 passes on the isolated
+trial and confirmed no unresolved blockers or movement.
+Only coordinator records and exact development pins subsequently
+changed. Recheck the ten paths in /tmp/ntv4-pf9-lfactual.8QJUuEsK.
+Await parent exact receipts before staging. No runtime or DB effect.
+
+## 2026-12-23T17:50:44+04:00 Asia/Dubai — PF3.1 push and PF3.2 lifecycle integration start
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation, local and remote 8d46b1b866432724a0220bde3fd85073c5a2dc27,
+upstream 0/0, origin/main 0/117, origin/maintenance/v3 11/117. Clean before this record.
+Ignored-name inventory f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+PF3.1 §§20.31 and 20.31.2–4 implemented-candidate; ten paths
+68fb8b1881a203da05ad2ab266e39f73d80725245d139aff0e059c6b7481252c,
+tree d89e551900b0539dc7ec7fe91145fc99b1708940. Scoped commit and explicit push confirmed.
+Frozen: 72 replay field, 38 envelope, 235 event with and without
+native dependency, 243 native/journal, 287 related and nine docs passed.
+Nine prior fixture receipts unchanged, four exact-lock and 32 simulated
+post-lock cases passed. Broad: 3273 passed in 361.13s (0:06:01).
+Ruff, source lock, diff, cached stages and independent review passed.
+This is not a DB, runtime or live durability claim.
+Await exact [push 51348303124](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51348303124) and [PR 51348316375](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51348316375).
+No staging until both receipts pass.
+
+PF3.2 §20.59 approved; in progress. nui/manager/commands.py, tests/v4/platform/test_lifecycle_commands.py, tests/v4/platform/test_restart_state.py, tests/v4/fixtures/lifecycle_command_cases.json, docs/superpowers/specs/2026-12-11-v4-pf3-lifecycle-command-contract.md, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml. CHANGELOG.md only for prior verified receipts.
+Reviewed five-path payload 2c4c562a9e65c0c59ddc015f9ed584f38984e02745ebe77aabb236658d0e770d in
+/tmp/ntv4-pf9-lifecycle.3YYgkdBi. Reproduce RED against actual parent, then rerun
+frozen gates and independent review. Pure lifecycle decisions only,
+no manager dispatch, startup, DB, credential, venue, release, deploy
+or production authority. Rollback per §20.59.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py --tb=short -k explicit_lifecycle
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py --tb=short tests/v4/platform/test_supervisor_lifecycle.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf6_recovery_adversarial.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+ruff check --no-cache nui/manager/commands.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py
+sha256sum nui/manager/commands.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py tests/v4/fixtures/lifecycle_command_cases.json docs/superpowers/specs/2026-12-11-v4-pf3-lifecycle-command-contract.md | sha256sum
+git diff --check
+~~~
+
 ## 2026-12-23T17:43:39+04:00 Asia/Dubai — PF2.2 accepted; PF3.1 journal freeze
 
 PF2.2 §20.40 fixed-window readiness: implemented-verified at

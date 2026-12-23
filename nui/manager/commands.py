@@ -223,6 +223,14 @@ class InvalidLifecycleTransition(ValueError):
     """The requested lifecycle transition is not permitted by PF3.2."""
 
 
+def _lifecycle_id(value: object) -> bool:
+    return type(value) is str and bool(value) and value == value.strip() and value.isprintable()
+
+
+def _lifecycle_generation(actual: object, expected: object) -> bool:
+    return _lifecycle_id(actual) and _lifecycle_id(expected) and actual == expected
+
+
 def transition_lifecycle(
     record: dict,
     target_state: str,
@@ -230,6 +238,7 @@ def transition_lifecycle(
     expected_version: int,
     claimant: str | None = None,
     verification_evidence: dict | None = None,
+    expected_generation: str | None = None,
 ) -> dict:
     """Return a CAS-advanced lifecycle record without mutating the input.
 
@@ -238,12 +247,18 @@ def transition_lifecycle(
     observable and prevents a terminal state from being replayed or silently
     downgraded.  It performs no database or venue I/O.
     """
-    if not isinstance(record, dict):
+    if type(record) is not dict:
         raise TypeError("lifecycle record must be a mapping")
+    if not all(type(key) is str for key in record) or record.keys() - {
+        "command_id", "lifecycle_state", "version", "claimant",
+    }:
+        raise ValueError("unexpected lifecycle record fields")
+    if not _lifecycle_id(record.get("command_id")):
+        raise ValueError("invalid lifecycle command identity")
     actual_version = record.get("version")
-    if isinstance(actual_version, bool) or not isinstance(actual_version, int):
+    if type(actual_version) is not int or actual_version < 0:
         raise ValueError("lifecycle record version must be an integer")
-    if isinstance(expected_version, bool) or not isinstance(expected_version, int):
+    if type(expected_version) is not int or expected_version < 0:
         raise ValueError("expected_version must be an integer")
     if actual_version != expected_version:
         raise LifecycleCASConflict(
@@ -251,8 +266,10 @@ def transition_lifecycle(
             f"actual {actual_version}"
         )
 
-    current_state = str(record.get("lifecycle_state") or "").strip().lower()
-    target = str(target_state or "").strip().lower()
+    current_state = record.get("lifecycle_state")
+    target = target_state
+    if not _lifecycle_id(current_state) or not _lifecycle_id(target):
+        raise InvalidLifecycleTransition("invalid lifecycle state")
     if current_state not in PF32_ALLOWED_LIFECYCLE_TRANSITIONS:
         raise InvalidLifecycleTransition(f"unknown lifecycle state: {current_state!r}")
     if target not in PF32_LIFECYCLE_STATES:
@@ -261,13 +278,16 @@ def transition_lifecycle(
         raise InvalidLifecycleTransition(
             f"cannot transition lifecycle {current_state!r} -> {target!r}"
         )
-    existing_claimant = str(record.get("claimant") or "").strip()
-    requested_claimant = str(claimant or "").strip()
+    existing_claimant = record.get("claimant")
+    requested_claimant = claimant
+    for identity in (existing_claimant, requested_claimant):
+        if identity is not None and not _lifecycle_id(identity):
+            raise ValueError("invalid lifecycle claimant")
+    if current_state == "queued" and existing_claimant is not None:
+        raise ValueError("queued lifecycle record already carries a claimant")
     if target == "claimed":
         if not requested_claimant:
             raise ValueError("claimant is required when claiming a lifecycle record")
-        if existing_claimant and requested_claimant != existing_claimant:
-            raise LifecycleClaimantConflict("lifecycle claimant cannot be replaced")
     elif current_state != "queued":
         if not existing_claimant:
             raise ValueError("claimed lifecycle record is missing its claimant")
@@ -277,13 +297,30 @@ def transition_lifecycle(
             )
 
     if target == "verified":
-        if not isinstance(verification_evidence, dict):
+        if type(verification_evidence) is not dict:
             raise ValueError("verification evidence is required for verified state")
+        evidence = verification_evidence
         if (
-            verification_evidence.get("evidence_type") != "reconciliation"
-            or verification_evidence.get("complete") is not True
-            or verification_evidence.get("uncertain_commands") != 0
-            or not str(verification_evidence.get("generation") or "").strip()
+            not all(type(key) is str for key in evidence)
+            or set(evidence) != {
+                "command_id", "evidence_type", "outcome", "complete", "uncertain_commands",
+                "generation", "open_orders", "open_positions", "protection",
+                "entry_ready", "venue_mutation",
+            }
+            or not _lifecycle_id(evidence["evidence_type"])
+            or evidence["evidence_type"] != "reconciliation"
+            or not _lifecycle_id(evidence["outcome"])
+            or evidence["outcome"] != "verified"
+            or evidence["complete"] is not True
+            or evidence["entry_ready"] is not False
+            or evidence["venue_mutation"] is not False
+            or type(evidence["uncertain_commands"]) is not int
+            or evidence["uncertain_commands"] != 0
+            or not _lifecycle_id(evidence["command_id"])
+            or evidence["command_id"] != record["command_id"]
+            or not _lifecycle_generation(evidence["generation"], expected_generation)
+            or any(_lifecycle_inventory(evidence[key]) is None
+                   for key in ("open_orders", "open_positions", "protection"))
         ):
             raise ValueError("verification evidence is incomplete")
 
@@ -295,78 +332,81 @@ def transition_lifecycle(
     return next_record
 
 
+def _lifecycle_inventory(values: object) -> list[str] | None:
+    if type(values) not in (tuple, list) or not all(map(_lifecycle_id, values)):
+        return None
+    return list(values) if len(set(values)) == len(values) else None
+
+
 def evaluate_lifecycle_control(
     action: str,
     *,
     observed_state: str,
-    persistence_succeeded: bool = True,
-    gates_current: bool = True,
-    reconciliation_complete: bool = True,
-    uncertain_commands: int = 0,
-    open_orders: tuple[str, ...] = (),
-    open_positions: tuple[str, ...] = (),
-    protection: tuple[str, ...] = (),
-    restart_policy: str = "unless-stopped",
-    supervisor_owned: bool = True,
+    persistence_succeeded: bool = False,
+    gates_current: bool = False,
+    reconciliation_complete: bool = False,
+    uncertain_commands: int | None = None,
+    generation: str | None = None,
+    expected_generation: str | None = None,
+    open_orders: tuple[str, ...] | list[str] | None = None,
+    open_positions: tuple[str, ...] | list[str] | None = None,
+    protection: tuple[str, ...] | list[str] | None = None,
+    restart_policy: str | None = None,
+    restart_fenced: bool = False,
+    supervisor_owned: bool = False,
 ) -> dict:
-    """Evaluate PF3.2 lifecycle intent without mutating runtime state.
+    """Evaluate supplied evidence only. An intent never grants entry authority."""
+    def failed(reason: str) -> dict:
+        return {"outcome": "failed", "reason": reason, "entry_ready": False}
 
-    The result is a typed, fail-closed decision for the manager/SDK/supervisor
-    adapters.  It intentionally reports intent and evidence only: it never
-    starts a process, changes a restart policy, submits/cancels an order, or
-    performs reconciliation against a venue.
-    """
-    normalized_action = normalize_command(action)
-    normalized_observed = str(observed_state or "").strip().lower()
-    if normalized_observed not in PF32_OBSERVED_STATES:
-        return {
-            "outcome": "failed",
-            "reason": "invalid_observed_state",
-            "entry_ready": False,
-        }
-    if isinstance(uncertain_commands, bool) or not isinstance(uncertain_commands, int):
-        return {
-            "outcome": "failed",
-            "reason": "invalid_uncertain_command_count",
-            "entry_ready": False,
-        }
+    if not _lifecycle_id(action):
+        return failed("unsupported_lifecycle_action")
+    if not _lifecycle_id(observed_state) or observed_state not in PF32_OBSERVED_STATES:
+        return failed("invalid_observed_state")
 
-    if normalized_action == "start":
-        if not supervisor_owned:
-            return {
-                "outcome": "failed",
-                "desired_state": "RUNNING",
-                "reason": "supervisor_required",
-                "entry_ready": False,
-            }
-        if not persistence_succeeded:
-            return {
-                "outcome": "failed",
-                "desired_state": "RUNNING",
-                "reason": "desired_state_persistence_failed",
-                "entry_ready": False,
-            }
-        dispatch = (
-            "start_offline_runner"
-            if normalized_observed == "offline"
-            else "start_stopped_runner"
+    clear = type(uncertain_commands) is int and uncertain_commands == 0
+    current = _lifecycle_generation(generation, expected_generation)
+    if action == "reconcile":
+        orders = _lifecycle_inventory(open_orders)
+        positions = _lifecycle_inventory(open_positions)
+        stops = _lifecycle_inventory(protection)
+        complete = (
+            reconciliation_complete is True and clear and current
+            and orders is not None and positions is not None and stops is not None
         )
         return {
-            "outcome": "queued",
-            "desired_state": "RUNNING",
-            "dispatch_owner": "supervisor",
-            "dispatch": dispatch,
+            "outcome": "verified" if complete else "uncertain",
+            "evidence_type": "reconciliation",
+            "complete": complete,
+            "uncertain_commands": uncertain_commands if type(uncertain_commands) is int
+            and uncertain_commands >= 0 else None,
+            "generation": generation if current else None,
+            "open_orders": orders,
+            "open_positions": positions,
+            "protection": stops,
             "entry_ready": False,
+            "venue_mutation": False,
         }
 
-    if normalized_action == "stop":
-        if not persistence_succeeded:
-            return {
-                "outcome": "failed",
-                "desired_state": "STOPPED",
-                "reason": "desired_state_persistence_failed",
-                "entry_ready": False,
-            }
+    if observed_state in {"killed", "reducing"}:
+        return failed("safety_stop_active")
+    if action == "pause":
+        if observed_state not in {"running", "paused"}:
+            return failed("invalid_pause_state")
+        intent = {"desired_state": "PAUSED", "acknowledged": False, "entry_admission": "blocked"}
+        if persistence_succeeded is not True:
+            return {**intent, **failed("desired_state_persistence_failed")}
+        return {
+            **intent, "outcome": "queued", "flatten": False,
+            "protection": "managed_until_flat_or_replaced",
+        }
+
+    if action == "stop":
+        if persistence_succeeded is not True:
+            return {**failed("desired_state_persistence_failed"), "desired_state": "STOPPED"}
+        # The configured restart policy is not proof that it was fenced.
+        if restart_fenced is not True:
+            return failed("restart_fence_unproven")
         return {
             "outcome": "queued",
             "desired_state": "STOPPED",
@@ -376,96 +416,38 @@ def evaluate_lifecycle_control(
             "history_deleted": False,
         }
 
-    if normalized_action == "pause":
-        if not persistence_succeeded:
-            return {
-                "outcome": "failed",
-                "acknowledged": False,
-                "desired_state": "PAUSED",
-                "entry_admission": "blocked",
-                "reason": "desired_state_persistence_failed",
-            }
-        return {
-            "outcome": "queued",
-            "acknowledged": False,
-            "desired_state": "PAUSED",
-            "entry_admission": "blocked",
-            "protection": "managed_until_flat_or_replaced",
-            "flatten": False,
-        }
-
-    if normalized_action == "resume":
-        if not gates_current:
-            return {
-                "outcome": "failed",
-                "reason": "fresh_gates_required",
-                "entry_ready": False,
-            }
-        if not reconciliation_complete:
-            return {
-                "outcome": "failed",
-                "reason": "reconciliation_incomplete",
-                "entry_ready": False,
-            }
-        if uncertain_commands:
-            return {
-                "outcome": "failed",
-                "reason": "uncertain_commands_present",
-                "entry_ready": False,
-            }
-        return {
-            "outcome": "queued",
-            "desired_state": "RUNNING",
-            "entry_ready": True,
-            "reconcile_before_entries": True,
-        }
-
-    if normalized_action == "restart":
-        if not gates_current:
-            return {
-                "outcome": "failed",
-                "reason": "fresh_gates_required",
-                "entry_ready": False,
-            }
-        if not reconciliation_complete:
-            return {
-                "outcome": "failed",
-                "reason": "reconciliation_incomplete",
-                "entry_ready": False,
-            }
-        if uncertain_commands:
-            return {
-                "outcome": "failed",
-                "reason": "uncertain_commands_present",
-                "entry_ready": False,
-            }
-        return {
-            "outcome": "queued",
-            "desired_state": "RUNNING",
-            "dispatch": "restart_after_reconciliation",
-            "entry_ready": True,
-            "reconcile_before_entries": True,
-        }
-
-    if normalized_action == "reconcile":
-        complete = bool(reconciliation_complete) and uncertain_commands == 0
-        return {
-            "outcome": "verified" if complete else "uncertain",
-            "evidence_type": "reconciliation",
-            "complete": complete,
-            "uncertain_commands": uncertain_commands,
-            "open_orders": list(open_orders),
-            "open_positions": list(open_positions),
-            "protection": list(protection),
-            "entry_ready": complete,
-            "venue_mutation": False,
-        }
-
-    return {
-        "outcome": "failed",
-        "reason": "unsupported_lifecycle_action",
-        "entry_ready": False,
+    allowed = {
+        "start": {"offline", "stopped"},
+        "resume": {"paused"},
+        "restart": {"running", "stopped"},
     }
+    if action not in allowed:
+        return failed("unsupported_lifecycle_action")
+    if observed_state not in allowed[action]:
+        return failed("invalid_transition")
+    if action in {"resume", "restart"}:
+        if gates_current is not True:
+            return failed("fresh_gates_required")
+        if reconciliation_complete is not True:
+            return failed("reconciliation_incomplete")
+        if not clear:
+            return failed("uncertain_commands_unresolved")
+        if not current:
+            return failed("generation_unproven")
+    if action in {"start", "restart"} and supervisor_owned is not True:
+        return failed("supervisor_required")
+    if persistence_succeeded is not True:
+        return failed("desired_state_persistence_failed")
+
+    result = {"outcome": "queued", "desired_state": "RUNNING", "entry_ready": False}
+    if action == "start":
+        result["dispatch_owner"] = "supervisor"
+        result["dispatch"] = f"start_{observed_state}_runner"
+    else:
+        result["reconcile_before_entries"] = True
+        if action == "restart":
+            result["dispatch"] = "restart_after_reconciliation"
+    return result
 
 
 def evaluate_native_restart_control(

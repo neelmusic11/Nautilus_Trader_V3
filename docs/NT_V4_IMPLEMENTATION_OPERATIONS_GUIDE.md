@@ -976,3 +976,15 @@ objects at this boundary. Do not trim them, substitute empty values for
 nulls, convert numbers to strings, normalize enum labels or supply
 Boolean/inexact timestamps. Isolate conflicts and retain the original
 receipts. No automatic repair or backfill.
+
+### PF3.2 lifecycle receipts (§20.59, static only)
+
+Queued is intent, not entry readiness or a verified process change.
+Require positive persistence and supervisor evidence for process starts
+and restarts; a restart policy name is not a proven stop fence.
+Resume/Restart need current gates, generation and reconciliation. An
+observation can include exposure and is never permission to trade.
+Missing inventories or uncertainty require reconciliation, never blind
+retry. Bind the full receipt to the command ID, claimant, version and
+independently expected generation. Preserve KILLED, REDUCING, history and
+protection. This is not a runtime adapter or an undeploy instruction.

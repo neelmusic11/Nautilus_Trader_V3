@@ -102,6 +102,7 @@ def test_start_from_offline_is_supervisor_owned() -> None:
         "start",
         observed_state="offline",
         supervisor_owned=True,
+        persistence_succeeded=True,
     )
 
     assert result == {
@@ -130,6 +131,8 @@ def test_durable_stop_fences_restart_without_flattening_or_history_deletion() ->
         "stop",
         observed_state="running",
         restart_policy="unless-stopped",
+        restart_fenced=True,
+        persistence_succeeded=True,
     )
 
     assert result == {
@@ -183,13 +186,16 @@ def test_restart_reconciles_before_entry_readiness() -> None:
         reconciliation_complete=True,
         gates_current=True,
         uncertain_commands=0,
+        persistence_succeeded=True,
+        supervisor_owned=True,
+        generation="g-1", expected_generation="g-1",
     )
 
     assert result == {
         "outcome": "queued",
         "desired_state": "RUNNING",
         "dispatch": "restart_after_reconciliation",
-        "entry_ready": True,
+        "entry_ready": False,
         "reconcile_before_entries": True,
     }
 

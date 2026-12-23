@@ -7,8 +7,8 @@ reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
 integrity and review evidence subsets are accepted, not the full release
-task. Next: PF3.1 native execution evidence, transaction and replay
-corrections (§§20.31, 20.31.2–4), then PF3.2 lifecycle receipts.
+task. Next: PF3.2 lifecycle evidence (§20.59), then PF3.3 native
+restart and protection evidence (§§20.32 and 20.32.1).
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -55,6 +55,18 @@ and current CI acceptance. A run URL, ID and commit alone do not establish
 a successful conclusion. The two-run receipt requires external provenance
 and current attempts; never treat a normalized map as proof that the
 source contained no duplicate or omitted jobs.
+
+## PF3.1 native journal and replay acceptance
+
+PF3.1 §§20.31 and 20.31.2–4 execution journal correction: implemented-verified at
+`8d46b1b866432724a0220bde3fd85073c5a2dc27`. Both
+[push 51348303124](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51348303124)
+and [pull_request 51348316375](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51348316375)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies the native
+field mapping and exact replay model with simulated cursor and transaction
+tests, not database concurrency, durability or runtime qualification.
 
 ## PF2.2 fixed-window readiness acceptance
 
@@ -481,3 +493,10 @@ The v1 execution replay boundary requires exact serialized identities,
 plain integer nanosecond timestamps and canonical enum labels. Native
 object conversion belongs at the adapter. A conflicting replay must
 never be normalized into a matching receipt.
+
+PF3.2 queued intent and verified reconciliation are never entry
+authority. A policy name cannot prove restart fencing. Command CAS
+rejects pre-claimed queues, inherited authority flags, typed aliases and
+claims inconsistent with the command ID or independently expected
+generation. The pure model cannot authenticate evidence or operate a
+supervisor.
