@@ -5,6 +5,19 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 recovery readiness (2026-12-24)
+
+PF6.2 §§20.62 and 20.62.1: implemented-verified at
+`e9f58d158c5288506ec3baa5bae22898124344e5`. Both
+[push 51496176004](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51496176004)
+and [pull_request 51496181576](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51496181576)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: conflicting evidence, missing
+intent, stale claims and uncertain outcomes cannot establish recovery
+readiness. No live recovery, database, lease, dispatch or trading authority.
+
 ## [Unreleased] — NT V4 native reconciliation (2026-12-24)
 
 PF6.1 §§20.61, 20.88 and 20.88.1: implemented-verified at

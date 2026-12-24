@@ -601,7 +601,7 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
     )
 
     def valid_text(value: Any) -> bool:
-        return isinstance(value, str) and bool(value) and value == value.strip()
+        return type(value) is str and bool(value) and value.isprintable() and value == value.strip()
 
     def result_template() -> dict[str, Any]:
         return {
@@ -640,7 +640,9 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
     for field_name in identity_fields:
         if not valid_text(replay.get(field_name)):
             add_reason(f"missing_{field_name}")
-    if replay.get("desired_state") not in {
+    if replay.get("account_mode") not in ("NETTING", "HEDGING"):
+        add_reason("unsupported_account_mode")
+    if not valid_text(replay.get("desired_state")) or replay["desired_state"] not in {
         "RUNNING",
         "PAUSED",
         "REDUCING",
@@ -655,6 +657,14 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
         result["reasons"] = reasons
         return result
 
+    def plain_json(value: Any) -> bool:
+        if type(value) is dict:
+            return all(type(key) is str and plain_json(item) for key, item in value.items())
+        if type(value) is list:
+            return all(plain_json(item) for item in value)
+        return value is None or type(value) in (str, int, float, bool)
+
+    payloads: dict[str, str] = {}
     unique_events: dict[str, dict[str, Any]] = {}
     input_sequences: list[int] = []
     for event in raw_events:
@@ -674,24 +684,37 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
         ):
             add_reason("event_sequence_invalid")
             continue
-        if event_type not in allowed_event_types:
+        if not valid_text(event_type) or event_type not in allowed_event_types:
             add_reason("event_type_invalid")
             continue
+        if any(
+            name in event and (not valid_text(event[name]) or event[name] != replay.get(name))
+            for name in identity_fields
+        ):
+            add_reason("event_context_mismatch")
+        if "operation_id" in event and not valid_text(event["operation_id"]):
+            add_reason("event_operation_identity_invalid")
+            continue
+        # Compare the delivery envelope separately. Escaping to ASCII can
+        # alias distinct Unicode strings; sequence is already an integer.
+        try:
+            if not plain_json(event):
+                raise ValueError("non-JSON replay evidence")
+            payload = {k: v for k, v in event.items() if k not in ("event_id", "sequence")}
+            encoded = json.dumps(payload, sort_keys=True, allow_nan=False, ensure_ascii=False)
+        except (ValueError, TypeError, RecursionError):
+            add_reason("acknowledgement_invalid" if event_type == "VENUE_ACK" else "event_payload_invalid")
+            continue
         if event_id in unique_events:
-            previous = json.dumps(
-                unique_events[event_id], sort_keys=True, separators=(",", ":")
-            )
-            current = json.dumps(event, sort_keys=True, separators=(",", ":"))
-            if previous == current:
+            previous = unique_events[event_id]
+            if previous["sequence"] == sequence and payloads[event_id] == encoded:
                 result["duplicate_events_suppressed"] += 1
             else:
-                if (
-                    unique_events[event_id].get("type") == "COMMAND_INTENT"
-                    and event.get("type") == "COMMAND_INTENT"
-                ):
+                if previous["type"] == event_type == "COMMAND_INTENT":
                     result["opposite_order_suppressed"] = True
                 add_reason("conflicting_duplicate_event")
             continue
+        payloads[event_id] = encoded
         unique_events[event_id] = event
         input_sequences.append(sequence)
 
@@ -709,7 +732,7 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
     ):
         result["out_of_order"] = True
         add_reason("events_out_of_order")
-    if ordered_sequences != list(range(ordered_sequences[0], ordered_sequences[-1] + 1)):
+    if any(sequence != i for i, sequence in enumerate(ordered_sequences, start=1)):
         add_reason("event_sequence_gap")
 
     operation_id: str | None = None
@@ -717,6 +740,7 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
     intent_persisted = False
     dispatch_observed = False
     acknowledgement_observed = False
+    first_ack: str | None = None
     database_failed = False
     database_recovered = False
     restarted = False
@@ -732,7 +756,7 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
     protection_missing = False
     fill_seen = False
     cancel_seen = False
-    cancel_fill_race = False
+    canceled_observed = False
     ambiguous_command = False
 
     operation_event_types = {
@@ -755,6 +779,9 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
     for event in ordered_events:
         event_type = event["type"]
         event_operation_id = event.get("operation_id")
+        # A prior approval cannot authorize a new observation or reconciliation.
+        if event_type != "OPERATOR_RESUME":
+            explicit_resume = False
         if event_type in {
             "COMMAND_INTENT",
             "INTENT_PERSISTED",
@@ -763,6 +790,7 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
             "DISCONNECT",
             "TIMEOUT",
             "DB_FAILURE",
+            "DB_RECOVERED",
             "PROCESS_RESTART",
             "OWNER_OBSERVED",
             "FILL",
@@ -773,7 +801,9 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
             if reconciliation_seen:
                 reconciliation_stale = True
             reconciliation_resolved = False
-        if event_type in operation_event_types:
+        # DB events may describe a global outage; an explicit binding
+        # still has to identify the same operation, even before an intent.
+        if event_type in operation_event_types or "operation_id" in event:
             if not valid_text(event_operation_id):
                 add_reason("event_operation_identity_invalid")
                 continue
@@ -782,6 +812,12 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
             elif operation_id != event_operation_id:
                 add_reason("event_operation_binding_mismatch")
                 ambiguous_command = True
+                continue
+
+        if (event_type == "COMMAND_INTENT" and intent_persisted) or (
+            event_type in {"COMMAND_INTENT", "INTENT_PERSISTED"} and dispatch_observed
+        ):
+            add_reason("command_phase_regressed")
 
         if event_type == "COMMAND_INTENT":
             fingerprint = (
@@ -801,7 +837,9 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
             continue
 
         if event_type == "INTENT_PERSISTED":
-            if database_failed:
+            if command_fingerprint is None:
+                add_reason("persistence_without_intent")
+            elif database_failed:
                 add_reason("persistence_during_database_failure")
                 ambiguous_command = True
             else:
@@ -810,7 +848,8 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
 
         if event_type == "DISPATCH_ATTEMPT":
             if dispatch_observed:
-                result["duplicate_dispatch_suppressed"] = True
+                # Identical event redeliveries were already removed above.
+                add_reason("multiple_dispatch_attempts")
             dispatch_observed = True
             result["observed_dispatch_attempts"] += 1
             if not intent_persisted:
@@ -825,7 +864,12 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
             if not dispatch_observed:
                 add_reason("ack_without_dispatch")
                 ambiguous_command = True
-            elif acknowledgement_observed:
+            payload_text = payloads[event["event_id"]]
+            if first_ack is None:
+                first_ack = payload_text
+            elif first_ack != payload_text:
+                add_reason("conflicting_acknowledgement")
+            elif dispatch_observed:
                 add_reason("duplicate_acknowledgement_suppressed")
             acknowledgement_observed = True
             continue
@@ -858,7 +902,9 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
 
         if event_type == "OWNER_OBSERVED":
             owner_state = event.get("owner_state")
-            if owner_state == "UNKNOWN" or event.get("owner_id") != replay.get("owner_id"):
+            if owner_state not in ("KNOWN", "UNKNOWN"):
+                add_reason("reconciliation_state_invalid")
+            if owner_state != "KNOWN" or event.get("owner_id") != replay.get("owner_id"):
                 unknown_owner = True
                 add_reason("unknown_owner")
             continue
@@ -871,12 +917,15 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
             owner_state = event.get("owner_state")
             command_state = event.get("command_state")
             protection_state = event.get("protection_state")
+            # A missing delivery does not erase a terminal observation.
+            fill_seen = fill_seen or command_state == "FILLED"
+            canceled_observed = canceled_observed or command_state == "CANCELED"
             if (
                 not isinstance(complete_value, bool)
-                or owner_state not in {"KNOWN", "UNKNOWN"}
-                or command_state not in {"NONE", "OPEN", "FILLED", "CANCELED", "UNKNOWN"}
-                or protection_state
-                not in {"RETAINED", "ABSENT", "NOT_REQUIRED", "UNKNOWN"}
+                or not isinstance(event.get("uncertain_commands", False), bool)
+                or owner_state not in ("KNOWN", "UNKNOWN")
+                or command_state not in ("NONE", "OPEN", "FILLED", "CANCELED", "UNKNOWN")
+                or protection_state not in ("RETAINED", "ABSENT", "NOT_REQUIRED", "UNKNOWN")
             ):
                 add_reason("reconciliation_state_invalid")
             if owner_state != "KNOWN":
@@ -885,10 +934,13 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
             if command_state == "UNKNOWN":
                 ambiguous_command = True
                 add_reason("command_state_unknown")
-            if protection_state == "RETAINED":
-                protection_retained = True
-            elif protection_state == "ABSENT":
+            protection_retained = complete and protection_state == "RETAINED"
+            if protection_state == "ABSENT":
                 protection_missing = True
+            if protection_state == "UNKNOWN":
+                add_reason("protection_unknown")
+            elif complete and protection_retained and "protection_unknown" in reasons:
+                reasons.remove("protection_unknown")
             reconciled = complete and owner_state == "KNOWN"
             reconciliation_resolved = reconciled and command_state != "UNKNOWN"
             if event.get("uncertain_commands") is True:
@@ -899,43 +951,47 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
         if event_type == "FILL":
             fill_seen = True
             fill_state = event.get("fill_state")
-            if fill_state not in {"PARTIAL", "FULL"}:
+            if fill_state not in ("PARTIAL", "FULL"):
                 add_reason("fill_state_invalid")
                 ambiguous_command = True
             if fill_state == "PARTIAL":
                 protection_required = True
-            if cancel_seen:
-                cancel_fill_race = True
-                add_reason("cancel_fill_race")
             continue
 
-        if event_type == "CANCEL_REQUEST":
+        if event_type in {"CANCEL_REQUEST", "CANCEL_ACK"}:
             cancel_seen = True
-            if unknown_owner:
+            if event_type == "CANCEL_REQUEST" and unknown_owner:
                 add_reason("unknown_owner_cancel_suppressed")
-            if fill_seen:
-                cancel_fill_race = True
-                add_reason("cancel_fill_race")
-            continue
-
-        if event_type == "CANCEL_ACK":
-            if fill_seen:
-                cancel_fill_race = True
-                add_reason("cancel_fill_race")
             continue
 
         if event_type == "PROTECTION_OBSERVED":
-            protection_required = event.get("required") is True or protection_required
             protection_state = event.get("protection_state")
-            if protection_state == "RETAINED":
-                protection_retained = True
+            if (
+                type(event.get("required")) is not bool
+                or protection_state not in ("RETAINED", "ABSENT", "UNKNOWN", "NOT_REQUIRED")
+                or (event.get("required") is True and protection_state == "NOT_REQUIRED")
+            ):
+                add_reason("reconciliation_state_invalid")
+            protection_required = event.get("required") is True or protection_required
+            protection_retained = protection_state == "RETAINED"
+            if protection_state == "UNKNOWN":
+                add_reason("protection_unknown")
             elif protection_state == "ABSENT":
                 protection_missing = True
             continue
 
         if event_type == "OPERATOR_RESUME":
-            explicit_resume = event.get("approved") is True
+            if type(event.get("approved")) is not bool:
+                add_reason("reconciliation_state_invalid")
+            explicit_resume = reconciliation_resolved and event.get("approved") is True
 
+    # IOC remainders may be canceled without a local request or ACK.
+    # Both histories lack remaining-goal proof; only one proves a race.
+    unresolved_cancel_fill = fill_seen and (cancel_seen or canceled_observed)
+    if fill_seen and cancel_seen:
+        add_reason("cancel_fill_race")
+    if fill_seen and canceled_observed:
+        add_reason("cancel_fill_goal_unverified")
     if protection_required and not protection_retained:
         protection_missing = True
         add_reason("protection_not_retained")
@@ -962,7 +1018,7 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
             reasons = [
                 reason for reason in reasons if reason != "database_unavailable"
             ]
-    if protection_missing or cancel_fill_race or result["out_of_order"]:
+    if protection_missing or unresolved_cancel_fill or result["out_of_order"]:
         ambiguous_command = True
 
     if reconciliation_stale:
@@ -971,40 +1027,32 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
     elif not reconciled:
         add_reason("reconciliation_incomplete")
 
-    result["protective_orders_retained"] = protection_retained
+    # A cancel/fill race can coexist with independently confirmed protection.
+    # Never derive retention from ambiguous, malformed or cross-operation evidence.
+    result["protective_orders_retained"] = (
+        protection_retained and reconciled and not protection_missing
+        and not unknown_owner and not result["out_of_order"]
+        and set(reasons) <= {
+            "cancel_fill_race", "cancel_fill_goal_unverified",
+            "duplicate_acknowledgement_suppressed",
+        }
+    )
     result["protection_required"] = protection_required
+    # Only an identical, suppressed acknowledgement is informational.
+    # Unknown failure reasons must never implicitly grant readiness.
     result["uncertain"] = bool(
-        reasons
-        and any(
-            reason
-            in {
-                "conflicting_duplicate_event",
-                "event_operation_binding_mismatch",
-                "dispatch_before_persistence",
-                "dispatch_during_database_failure",
-                "dispatch_result_unknown",
-                "restart_with_uncertain_command",
-                "restart_persistence_gap",
-                "command_state_unknown",
-                "uncertain_commands_present",
-                "database_unavailable",
-                "persistence_during_database_failure",
-                "protection_not_retained",
-                "cancel_fill_race",
-                "events_out_of_order",
-                "event_sequence_gap",
-                "conflicting_command_intent",
-                "reconciliation_incomplete",
-            }
-            for reason in reasons
-        )
-    ) or ambiguous_command or unknown_owner or protection_missing or cancel_fill_race
+        set(reasons) - {"duplicate_acknowledgement_suppressed"}
+        or ambiguous_command or unknown_owner or protection_missing or unresolved_cancel_fill
+        or (protection_required and not result["protective_orders_retained"])
+    )
     result["reasons"] = reasons
 
     structural_reasons = {
         "schema_version_mismatch",
         "missing_account_uid",
         "missing_account_mode",
+        "unsupported_account_mode",
+        "event_context_mismatch",
         "missing_strategy_id",
         "missing_config_identity",
         "missing_source_identity",
@@ -1032,7 +1080,7 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
         and not result["uncertain"]
         and not unknown_owner
         and not protection_missing
-        and not cancel_fill_race
+        and not unresolved_cancel_fill
         and not result["out_of_order"]
     )
     if result["converged"]:
@@ -1041,7 +1089,7 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
         result["outcome"] = "STOPPED_UNKNOWN_OWNER"
     elif protection_missing:
         result["outcome"] = "STOPPED_UNPROTECTED"
-    elif result["out_of_order"] or cancel_fill_race:
+    elif result["out_of_order"] or unresolved_cancel_fill:
         result["outcome"] = "STOPPED_RECONCILE_REQUIRED"
     elif database_failed and not database_recovered:
         result["outcome"] = "STOPPED_DATABASE_UNAVAILABLE"

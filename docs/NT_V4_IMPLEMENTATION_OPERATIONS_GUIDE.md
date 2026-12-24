@@ -1190,3 +1190,46 @@ is always observational even with every named condition satisfied.
 PF6.2 §20.62.1: explicit identities on recovery evidence must agree with
 the episode. A mismatch blocks admission and restart safety; preserve the
 original records for reconciliation. This does not require extra fields.
+
+### PF6.3 §20.34 — approval freshness
+
+Require known protection and a fresh complete reconciliation before
+operator approval. Any new non-approval observation invalidates that
+approval. Never convert an unknown or malformed control into a restart.
+
+### PF6.3 §20.65 — replay identity and continuity
+
+Supply a full v1 operation history from sequence 1. Do not renumber a
+suffix to fill a gap. Exact duplicates are evidence of redelivery only.
+Keep missing history or conflicting identity stopped; obtain the full
+record and independent reconciliation. A replay result is not a grant.
+
+### PF6.3 causal order (§§20.79 and 20.79.1)
+
+Keep the replay stopped if persistence precedes intent, the command
+phase moves backwards or the same operation records a second distinct
+dispatch. Inspect the original history and reconcile every attempt.
+Do not relabel a new attempt as a duplicate, infer suppression from
+this evaluator, or retry on the strength of a later approval. An exact
+event redelivery remains a single observation. A native fill alone does
+not imply a new local dispatch.
+
+PF6.3 §20.79.2: on conflicting or invalid venue acknowledgements,
+remain stopped. Preserve each delivery and reconcile the discrepancies.
+Never treat a later matching message as proof that the conflict cleared.
+
+PF6.3 §20.79.3: if redelivered evidence is malformed or conflicts with
+the original, retain both inputs for investigation. Do not infer approval
+from which delivery arrived first.
+
+PF6.3 §20.79.4: do not dismiss a delayed fill after a cancellation
+acknowledgement, even with no local cancel request. Keep the fill and
+protection evidence; reconcile the remaining goal before any further
+decision. V1 replay alone cannot prove that recalculation.
+
+PF6.3 §20.79.5: review both the event stream and reconciliation
+observations for the same operation. A fill alongside cancellation
+requires a fresh remaining-goal assessment outside this replay. Missing
+individual messages, a later matching observation or operator approval
+cannot establish the remaining goal. A canceled remainder alone is not
+proof of a separate request or acknowledgement. Keep protection managed; do not auto-resume.

@@ -7,8 +7,8 @@ reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
 integrity and review evidence subsets are accepted, not the full release
-task. Next: PF6.2 recovery readiness (§§20.62 and 20.62.1), then PF6.3
-replay (§§20.34, 20.65 and 20.79).
+task. Next: PF6.3 recovery replay (§§20.34, 20.65 and 20.79–20.79.5),
+then PF6.4 restore evidence (§§20.66–20.66.3).
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -55,6 +55,19 @@ and current CI acceptance. A run URL, ID and commit alone do not establish
 a successful conclusion. The two-run receipt requires external provenance
 and current attempts; never treat a normalized map as proof that the
 source contained no duplicate or omitted jobs.
+
+## PF6.2 recovery readiness acceptance
+
+PF6.2 §§20.62 and 20.62.1: implemented-verified at
+`e9f58d158c5288506ec3baa5bae22898124344e5`. Both
+[push 51496176004](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51496176004)
+and [pull_request 51496181576](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51496181576)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: conflicting evidence, missing
+intent, stale claims and uncertain outcomes cannot establish recovery
+readiness. No live recovery, database, lease, dispatch or trading authority.
 
 ## PF6.1 native reconciliation acceptance
 
@@ -705,3 +718,31 @@ account mode. Reconciliation cannot waive declared postconditions.
 PF6.2 §20.62.1: explicit identities on recovery evidence must agree with
 the episode. A mismatch blocks admission and restart safety; preserve the
 original records for reconciliation. This does not require extra fields.
+
+PF6.3 §20.34: no replay readiness with unknown protection, malformed
+control values or approval before the latest resolved reconciliation.
+PF6.3 §20.65: v1 has no trusted checkpoint for a missing prefix.
+A complete replay binds explicit event identities to the same
+context, starts at 1 and checks adjacent sequence numbers without
+expanding gaps. Uncertainty grants no restart or execution authority.
+
+PF6.3 §§20.79 and 20.79.1: keep v1 replay phases monotonic. Persistence
+requires preceding intent. Distinct dispatch attempts cannot be counted
+as suppressed redeliveries. Neither fresh reconciliation nor explicit
+approval repairs invalid ordering. No effect or retry permission.
+
+PF6.3 §20.79.2: only identical acknowledgement content can be suppressed
+across deliveries. Exclude only top-level event_id and sequence; no
+conflict is cleared by subsequent matching data or operator approval.
+
+PF6.3 §20.79.3: validate operation identifiers on every delivery, before
+suppression. Compare sequence directly and payload without Unicode folding.
+
+PF6.3 §20.79.4: a cancellation acknowledgement and a full or partial
+fill for one operation require reconciliation in either order, even if
+the request was not observed. Confirmed protection remains independent.
+
+PF6.3 §20.79.5: preserve reconciled terminal observations despite
+missing messages. A fill with CANCELED blocks convergence but cannot
+prove a separate cancellation request or acknowledgement. Keep the
+remaining-goal hold distinct from a confirmed cancel/fill race.

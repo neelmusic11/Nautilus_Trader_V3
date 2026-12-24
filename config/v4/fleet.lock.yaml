@@ -209,7 +209,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: 4d304541f0ac055646f51a9b3701ad3d5a3f7d2ed086052f01a045de93442052
+  candidate_plan_sha256: 4250dc8d96e34c6710255438eda643ec9551b85b8a0de68672cf4389d20d9d27
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -277,13 +277,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: ad232107c0f0c85132ad747e1adbe598207f95a00aa423f90e9d042136b2d2b1
+        sha256: 636679193c7f8a9b81a58ccb8ebe9de3144b71ffc22a59dc904238157477eba3
       - path: CHANGELOG.md
-        sha256: a19a7388d711730849ba1d15c5414aca7fed948c444e526a07061323bce5900e
+        sha256: 05be63af81d421cf1828b3e3fb4f1dc53e260aadf19abe67fd0a312a87580dba
       - path: README.md
         sha256: 9530b7467c4102d06caea9d9d482749b4255dec0c3654611d4a1d91dc2832e5c
       - path: SESSION_MEMORY.md
-        sha256: 3be581e7bd019264d72f6e5c0f3f6bd35903bf7e51b2526588602479f325a4d5
+        sha256: da5c06ee61db1818c0234d12fbb69675a856bf9bcaabd4d92482dfedb11720dc
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -301,9 +301,9 @@ sources:
       - path: docker-compose.yml
         sha256: 6831b96f2ed109221a0c4e5cf6f99be3f02b37fc89c55d59962b951d97cd2aef
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
-        sha256: 807f8290b622a78b17ba93f67b9657be09b7c16731f94e729b527d96f048c4a9
+        sha256: 97ac0f1aff85c5fa7edb59b5484d0bfebd9724e18d650870d4b21379513cde4b
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: 4d304541f0ac055646f51a9b3701ad3d5a3f7d2ed086052f01a045de93442052
+        sha256: 4250dc8d96e34c6710255438eda643ec9551b85b8a0de68672cf4389d20d9d27
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -345,7 +345,7 @@ sources:
       - path: docs/superpowers/specs/2026-12-17-v4-pf6-reconciliation-contract.md
         sha256: 09596538e52066fae02986fe47d5d95811d52ab6fbd4e99b96adfddc359f2917
       - path: docs/superpowers/specs/2026-12-21-v4-pf6-recovery-adversarial-contract.md
-        sha256: c3c688ca31c37743a5de1edd2ded0f6dea8836edca9e31fdad733be3677771ae
+        sha256: 0710083a8205c7bf495e57f36dcc01c3d9cbe8c39cc6ff03117cc9a17327f529
       - path: docs/superpowers/specs/2026-12-21-v4-pf6-recovery-contract.md
         sha256: f93d3fa7c765ebf0b81a3ac8716d6096927337f875e7b59ae48cbcda5cc1b04e
       - path: docs/superpowers/specs/2026-12-21-v4-pf6-restore-contract.md
@@ -453,7 +453,7 @@ sources:
       - path: nui/manager/order_reconciler.py
         sha256: 6a79d2ab1daa866d58e769454b9ec87982673efb3700d2a11b9e19c044a5cb15
       - path: nui/manager/recovery_ops.py
-        sha256: 6e803845f77afafd96183c3eb57775a43441949959a58c7d2ae519fd391dd702
+        sha256: d083eb70f4a9d88db073d17cc5bd8a8d11df7322cc9c09a20347492b50f2c99e
       - path: nui/manager/routers/dashboard.py
         sha256: 55f39e4bda7eb235dac92e031a15863941a697238f74573700375a1b9c64e580
       - path: nui/manager/routers/reports.py
@@ -739,7 +739,7 @@ sources:
       - path: tests/v4/test_pf6_recovery.py
         sha256: d471d6a7ef28880c5d5dca4f32a1b90efa93ff8ba1a233fbccfa4df67220c740
       - path: tests/v4/test_pf6_recovery_adversarial.py
-        sha256: 1ceee5d054b5506ddb0267a96b3e6f18f1cdb14fecf88987ca601877b7615f3b
+        sha256: 426943f04c38a92d66f5b7f3801e828888da9399bd9bd9b74be5f8b1367d7d1e
       - path: tests/v4/test_pf6_restore.py
         sha256: b6b843874bd1d31697567d0d896f1f55fa35a803c1f26554bec4c6511fb060d1
       - path: tests/v4/test_pf7_api_contract.py

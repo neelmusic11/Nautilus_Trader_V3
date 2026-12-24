@@ -1,5 +1,309 @@
 # SESSION_MEMORY
 
+## 2026-12-24T07:59:30+04:00 Asia/Dubai — PF6.2 accepted; PF6.3 validation integration freeze
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation, local = origin = e9f58d158c5288506ec3baa5bae22898124344e5.
+Upstream 0/0; main 0/126, maintenance/v3 11/126. 28 worktrees.
+1584 ignored names f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+Only the nine files below, no staging or concurrent changes at freeze.
+- nui/manager/recovery_ops.py
+- tests/v4/test_pf6_recovery_adversarial.py
+- docs/superpowers/specs/2026-12-21-v4-pf6-recovery-adversarial-contract.md
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+- AGENT_MEMORY.md
+- SESSION_MEMORY.md
+- config/v4/fleet.lock.yaml
+- CHANGELOG.md
+
+PF6.2 §§20.62 and 20.62.1: implemented-verified at
+`e9f58d158c5288506ec3baa5bae22898124344e5`. Both
+[push 51496176004](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51496176004)
+and [pull_request 51496181576](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51496181576)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: conflicting evidence, missing
+intent, stale claims and uncertain outcomes cannot establish recovery
+readiness. No live recovery, database, lease, dispatch or trading authority.
+
+PF6.3 §§20.34, 20.65 and 20.79–20.79.5 implemented-candidate,
+offline only. Same replay scope and rollback as below. Validation
+RED for §20.79.5: 18 failed (false convergence), 10 passed. GREEN
+28 cancellation, 194 replay both dependency profiles, 957 related,
+720 mixed and 80 explicit races stopped. Before coordinator closeout
+all eight paths matched the reviewed isolated freeze exactly. Only
+coordinator records and pins changed since. Rerun all checks below
+in /tmp/ntv4-pf9-replayactual.cr207lod, re-review final diff, stage exact
+paths and push only this task. PF6.3 commit/push/CI pending. PR #156
+remains draft. G-SOURCE/G-CONTRACT bounded only; no other gate closed.
+Next PF6.4 restore evidence work stays offline. No Docker startup,
+DB, migration, restore, credentials, venue, build, release, deployment,
+production, cutover, merge, settings change or unrelated cleanup.
+
+PF6.3 §20.79.5 independent re-review and final isolated regression
+
+Same parent e9f58d158c5288506ec3baa5bae22898124344e5 and eight approved paths.
+Reviewer cleared the P2 on 6e8bbcac7bfc68679d7bfddc3ca43b8fae16f17d2da8802c2adb78ae712d3e99.
+Code/test/spec cdc6de0943abbebc6286faed49127747b13f3ad333af584ad5decfed61f56bb9.
+Independent: 358 tests and 1012 probes (720 mixed, 144 duplicate,
+96 protection, 36 matching controls, 8 cross-operation and 8 stale).
+Coordinator rechecked 358, plus 960 protection checks: all stopped,
+120 retained only on complete RETAINED, 540 unprotected, 300 further
+reconciliation without retention. 720 mixed histories: 360 race only,
+240 goal only, 120 both, no false readiness. Frozen 28 cancellation
+tests, 194 replay with and without optional dependencies, 957 adjacent,
+9 documentation, Ruff, diff, exact lock and conflict/secret checks passed.
+Unmodified queued PF11 fixtures: 4/4 focused plus 454 downstream tests
+with the evaluated function injected in memory, not runtime qualification.
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+4464 passed in 391.92 s (frozen); earlier moving run excluded.
+Rerun on final coordinator bytes before staging.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_recovery_adversarial.py --tb=short tests/v4/test_pf6_recovery.py tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B -c 'from tests.v4.test_pf6_recovery_adversarial import _explicit_resume,recovery_ops
+from itertools import product
+from collections import Counter
+from copy import deepcopy
+total=Counter()
+for cancel,quantity,rev,complete,state,approved,activity in product((None,"CANCEL_REQUEST","CANCEL_ACK"),("FULL","PARTIAL"),(False,True),(False,True),("UNKNOWN","ABSENT","RETAINED","NOT_REQUIRED"),(True,False),("RUNNING","PAUSED","KILLED","STOPPED","REDUCING")):
+ d=_explicit_resume()
+ d["desired_state"]=activity
+ obs,ok=d["events"][-2:]
+ ok["approved"]=approved
+ obs.update(command_state="CANCELED",complete=complete,protection_state=state)
+ prior=[dict(type="FILL",fill_state=quantity)]
+ if cancel:prior.append(dict(type=cancel))
+ if rev:prior.reverse()
+ d["events"]=[dict(e,operation_id="operation:1",sequence=i,event_id=f"e:{i}") for i,e in enumerate([*prior,obs,ok],1)]
+ before=deepcopy(d)
+ r=recovery_ops.evaluate_recovery_replay(d)
+ assert before==d
+ assert not any(r[x] for x in ("redispatch_allowed","auto_cancel_allowed","auto_resume","runtime_effect","venue_mutation","converged"))
+ assert ("cancel_fill_race" in r["reasons"]) == bool(cancel)
+ assert "cancel_fill_goal_unverified" in r["reasons"]
+ assert r["uncertain"] and r["readiness"]=="STOPPED"
+ assert r["protection_required"] == (quantity=="PARTIAL")
+ assert r["protective_orders_retained"] == (complete and state=="RETAINED")
+ if quantity=="PARTIAL" and not (complete and state=="RETAINED"): assert r["outcome"]=="STOPPED_UNPROTECTED"
+ total[r["outcome"],r["protective_orders_retained"]]+=1
+print(sum(total.values()),total)'
+~~~
+
+Integration queue following PF6.3 acceptance, with approved offline
+scope only. Preserve existing order and TDD on validation; do not merge
+or update preservation refs. PF6.4 and PF11.1 sources in /tmp/ntv4-pf9-snapjoin.z7XNAUiR;
+a67339fe0752a7fa7663ed6e8d90aabc5529cb9c9e41908e11154fefff777169. PF2.1 §§20.76/84 use
+/tmp/ntv4-pf9-instrumentcut.a87ufneH host + test and §20.94 over
+dca4a8c934f0c85ef3c05a20cc0f9773d2b5800d. Frozen seven paths
+5046c9ffce0c62a42a53d34a2a8ca7ece3d7c0c271e6f7833588016f3121f747, independent approval after
+account-wide reconciliation guard; 122 focused, 407 related, 572 synthetic
+and host, 9 docs, 6049 broad on final freeze. PF10.1 §§20.83/89 include
+§20.95 required host modules from /tmp/ntv4-pf9-wheelcut.CPqbZnnZ, same base,
+cec4d1870506818aa4730dc3d5c9cd5b3780329fa8db0067ffb7c34d62be3471. Independent offline review,
+106 denial cases, 373 manifest and 713 adjacent, 9 docs, 6140 broad on final freeze. Coordinating docs
+and fleet-lock pins are snapshot-specific; transfer only each scoped
+section and recompute, never bulk replace. No runtime or release claim.
+
+## 2026-12-24T07:37:45+04:00 Asia/Dubai — PF6.3 §20.79.5 — P2 classification correction freeze
+
+Same eight paths and parent. Initial review blocked the overbroad
+classification. Newer test edits during first broad run: discard that
+moving result. Original PF11 interruption controls failed 2/4: IOC
+remainder alone does not prove a separate cancel request/ACK. RED
+14 of 28 stricter cancellation tests failed. GREEN 28/28, 194 total,
+4/4 unchanged downstream controls. Preserve uncertainty in both cases,
+separating unverified goal from race evidence. All 720 histories stopped;
+480 had an explicit request/ACK and 240 did not. Recheck after coordinator
+changes, re-review, integrate only after exact parent CI.
+Additional compatibility command from /tmp/ntv4-pf9-snapjoin.z7XNAUiR uses
+the pure replay function in memory, with unchanged queued PF11 fixtures
+at a67339fe0752a7fa7663ed6e8d90aabc5529cb9c9e41908e11154fefff777169. No deployment or strategy import.
+
+~~~bash
+python3 -B -c 'from tests.v4.test_pf6_recovery_adversarial import _explicit_resume,recovery_ops
+from collections import Counter
+from itertools import product
+count=Counter()
+for a,b,rev,last,approved,state in product(("CANCEL_ACK","CANCEL_REQUEST","CANCELED"),("FULL","PARTIAL","FILLED"),(False,True),("FILLED","CANCELED","OPEN","NONE"),(False,True),("RUNNING","PAUSED","KILLED","STOPPED","REDUCING")):
+ d=_explicit_resume()
+ d["desired_state"]=state
+ obs,ok=d["events"][-2:]
+ ok["approved"]=approved
+ def ev(x):
+  if x in ("FILLED","CANCELED"):return dict(obs,command_state=x)
+  if x in ("FULL","PARTIAL"):return dict(type="FILL",fill_state=x)
+  return dict(type=x)
+ seq=[ev(a),ev(b)]
+ if rev:seq.reverse()
+ d["events"]=[dict(e,operation_id="operation:1",sequence=i,event_id=f"e:{i}") for i,e in enumerate([*seq,dict(obs,command_state=last),ok],1)]
+ r=recovery_ops.evaluate_recovery_replay(d)
+ assert not any(r[x] for x in ("redispatch_allowed","auto_cancel_allowed","auto_resume","runtime_effect","venue_mutation"))
+ assert ("cancel_fill_race" in r["reasons"]) == (a != "CANCELED")
+ assert ("cancel_fill_goal_unverified" in r["reasons"]) == (a == "CANCELED" or last == "CANCELED")
+ assert r["uncertain"] and not r["converged"] and r["readiness"] == "STOPPED"
+ assert r["protection_required"] == (b == "PARTIAL") and r["protective_orders_retained"]
+ count[r["outcome"],r["readiness"],"cancel_fill_race" in r["reasons"],r["protective_orders_retained"]]+=1
+print(sum(count.values()),count)'
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys,pytest
+sys.modules["strategies"]=None
+from tests.v4.platform.fixtures import synthetic_accounting as f
+with f.patch.dict(sys.modules,{"fastapi":f.SimpleNamespace(HTTPException=Exception)}):
+ m=f._load("recovery_ops","/tmp/ntv4-pf9-replayactual.cr207lod/nui/manager")
+f.evaluate_recovery_replay=m.evaluate_recovery_replay
+raise SystemExit(pytest.main(["-q","-p","no:cacheprovider","tests/v4/platform/test_core_platform_adversarial.py","--tb=short","tests/v4/platform/test_core_platform_e2e.py"]))'
+~~~
+
+## 2026-12-24T07:34:51+04:00 Asia/Dubai — PF6.3 §20.79.5 — isolated implementation candidate freeze
+
+Parent, clone, eight paths and offline authority unchanged. RED:
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_recovery_adversarial.py --tb=short -k cancel_fill
+18 failed, 10 passed. GREEN: 28 passed; 194 with and without optional
+dependencies; 957 adjacent, Ruff and git diff --check clean. All 720
+mixed and 80 explicit races stopped for reconciliation. No changes to
+PF6.2. Prior approval of the preceding 174-test snapshot does not cover
+this change. Rerun after coordinator edits below; independent review,
+validation integration, staged review, push and exact-head CI pending.
+No runtime, database, strategy, service, release or deployment action.
+
+Prior PF6.3 independent review and isolated verification (superseded)
+
+Validation parent e9f58d158c5288506ec3baa5bae22898124344e5, eight-path freeze
+c2117b6f470bbccd9f3daeced938fcc570faef2b03bce4daba29b5fa5940ba30.
+Independent review approved that exact snapshot: 338 tests, 2593
+in-memory checks (1093 histories, 382 approval/identity/ACK, 896 duplicate
+or malformed delivery, 222 cancellation/control). No findings or movement.
+Isolated reruns of the commands below: 8 cancel cases, 174 replay with
+and without optional dependencies, 937 related, 9 documentation, 80/80
+races held for reconciliation, source lock, Ruff and git diff --check passed.
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+4444 passed in 389.49 s. Scoped path/conflict/secret checks clean.
+Further coordinator documentation or pin changes require a new freeze
+and regression before staging. No code movement or runtime qualification.
+
+Remote conservation refs confirmed separately, not for merging:
+codex/nt-v4-checkpoint-20261224 5bbf494b46299f84dc1aa7243e786300fbfac121
+codex/nt-v4-checkpoint-20261224-recovery dca4a8c934f0c85ef3c05a20cc0f9773d2b5800d.
+Local PF6.4 snapshot retention and PF11.1 cancellation injection postdate
+those refs; keep separate from PF6.3. No automatic restore or restart.
+
+## 2026-12-24T07:33:40+04:00 Asia/Dubai — PF6.3 §20.79.5 — reconciliation-only cancellation/fill discovery
+
+Approved; in progress in /tmp/ntv4-pf9-replayactual.cr207lod. Same branch and
+parent e9f58d158c5288506ec3baa5bae22898124344e5, local tracking 0/0, one worktree,
+no ignored or staged paths, only the eight PF6.3 paths below:
+nui/manager/recovery_ops.py, tests/v4/test_pf6_recovery_adversarial.py, docs/superpowers/specs/2026-12-21-v4-pf6-recovery-adversarial-contract.md, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml.
+Same static authority, tests, isolation and rollback as §20.79.4.
+Earlier freeze c2117b6f470bbccd9f3daeced938fcc570faef2b03bce4daba29b5fa5940ba30 matched validation.
+A fill followed by CANCELED reconciliation and approval admitted READY
+when the cancellation message was absent. Race flags only considered
+explicit events. Before correction: 400/720 histories falsely converged;
+40 READY. Test first including the reverse case, two reconciliations,
+consistent controls and protection. Shared validation remains frozen
+pending parent CI. No staging, push, database or runtime action.
+Additional offline probe:
+
+~~~bash
+python3 -B -c 'from tests.v4.test_pf6_recovery_adversarial import _explicit_resume,recovery_ops
+from collections import Counter
+from itertools import product
+count=Counter()
+for a,b,rev,last,approved,state in product(("CANCEL_ACK","CANCEL_REQUEST","CANCELED"),("FULL","PARTIAL","FILLED"),(False,True),("FILLED","CANCELED","OPEN","NONE"),(False,True),("RUNNING","PAUSED","KILLED","STOPPED","REDUCING")):
+ d=_explicit_resume()
+ d["desired_state"]=state
+ obs,ok=d["events"][-2:]
+ ok["approved"]=approved
+ def ev(x):
+  if x in ("FILLED","CANCELED"):return dict(obs,command_state=x)
+  if x in ("FULL","PARTIAL"):return dict(type="FILL",fill_state=x)
+  return dict(type=x)
+ seq=[ev(a),ev(b)]
+ if rev:seq.reverse()
+ d["events"]=[dict(e,operation_id="operation:1",sequence=i,event_id=f"e:{i}") for i,e in enumerate([*seq,dict(obs,command_state=last),ok],1)]
+ r=recovery_ops.evaluate_recovery_replay(d)
+ assert not any(r[x] for x in ("redispatch_allowed","auto_cancel_allowed","auto_resume","runtime_effect","venue_mutation"))
+ count[r["outcome"],r["readiness"],"cancel_fill_race" in r["reasons"],r["protective_orders_retained"]]+=1
+print(sum(count.values()),count)'
+~~~
+
+## 2026-12-24T07:00:02+04:00 Asia/Dubai — PF6.3 replay correction candidate freeze
+
+Same parent, authority and eight paths below. RED on the validation
+parent: 137 failed, 37 passed. The cancellation order subset failed
+2/8, including full and partial fills. 20/80 races falsely converged,
+including two READY. Imported only the pure evaluate_recovery_replay
+function plus its existing spec; no PF6.2 code movement. GREEN 174
+with/without optional dependencies, 937 related, Ruff and diff clean.
+80/80 races stopped for reconciliation. Reviewed combined payload:
+28d8be530ce24362af2cde6f3a022af03c9ecbea99a5f759c362f14094fa8d49.
+Only coordinator documentation/pins since initial GREEN. Rerun frozen
+checks below in /tmp/ntv4-pf9-replayactual.cr207lod and obtain
+independent review. No staging or acceptance before exact parent CI.
+No changes to the preservation branches or operational effects.
+
+## 2026-12-24T06:59:19+04:00 Asia/Dubai — PF6.2 push and PF6.3 replay correction start
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation, local and remote e9f58d158c5288506ec3baa5bae22898124344e5.
+Clean before this entry. Upstream 0/0; main 0/126, maintenance/v3 11/126.
+28 worktrees, 1584 ignored names f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+PF6.2 correction implemented-candidate. Frozen nine paths
+e164e8098429fc38c19bd4dd7b3ce3a2c21a6b60e7246bdecab8efeac52ec581; 155 recovery with and
+without optional dependencies, 776 related, 9 documentation, 4283 broad.
+16384 decisions, zero incorrect restart/dispatch flags, zero of 80 conflicts
+admitted. Independent approval 164, no movement. Ruff, lock, path,
+secret and cached-diff checks passed. Scoped commit and explicit push:
+git push origin HEAD:refs/heads/codex/nt-v4-m2b1-validation
+Tree 029d93186441d3beff816b3b060d943d7253c0f7 confirmed on GitHub.
+Push 51496176004 and PR 51496181576 pending. PR #156 remains a draft.
+No staging or advancement before exact parent CI acceptance.
+
+PF6.3 §§20.18, 20.23, 20.34, 20.65 and 20.79–20.79.4 approved;
+in progress. Only nui/manager/recovery_ops.py, tests/v4/test_pf6_recovery_adversarial.py, docs/superpowers/specs/2026-12-21-v4-pf6-recovery-adversarial-contract.md, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml.
+Reserve CHANGELOG.md for prior acceptance only. Baseline 13 replay
+tests passed. Apply reviewed tests first, then only the replay function
+and its contract; retain PF6.2 episode bytes. Use synthetic evidence only.
+No PF11 files, DB, restore, credentials, runtime, Docker, venue, service,
+release, deployment or production. G-SOURCE/G-CONTRACT bounded only.
+Rollback: revert only this delta and pins; keep operation stopped.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_recovery_adversarial.py --tb=short -k cancel_fill_order
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_recovery_adversarial.py --tb=short
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys,pytest
+class Guard:
+ @staticmethod
+ def find_spec(name,*args):
+  if name.split(".")[0] in ("psycopg","redis","docker","fastapi","strategies"):
+   raise ModuleNotFoundError(name)
+sys.meta_path.insert(0,Guard())
+raise SystemExit(pytest.main(["-q","-p","no:cacheprovider","--tb=short","tests/v4/test_pf6_recovery_adversarial.py"]))'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_reconciliation.py --tb=short tests/v4/platform/test_restart_state.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/platform/test_lifecycle_commands.py tests/v4/test_pf4_risk_stops.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+ruff check --no-cache nui/manager/recovery_ops.py tests/v4/test_pf6_recovery_adversarial.py
+git diff --check
+python3 -B -c 'from tests.v4.test_pf6_recovery_adversarial import _explicit_resume,recovery_ops
+from itertools import product
+from collections import Counter
+counts=Counter()
+for events,state,approval,desired in product((("CANCEL_ACK","FILL"),("FILL","CANCEL_ACK"),("CANCEL_REQUEST","FILL"),("FILL","CANCEL_REQUEST")),("FULL","PARTIAL"),(False,True),("RUNNING","REDUCING","PAUSED","KILLED","STOPPED")):
+ d=_explicit_resume()
+ d["desired_state"]=desired
+ obs,resume=d["events"][-2:]
+ obs.update(command_state="CANCELED",protection_state="RETAINED")
+ resume["approved"]=approval
+ d["events"]=[dict(type=kind,operation_id="operation:1",**({"fill_state":state} if kind=="FILL" else {})) for kind in events]+[obs,resume]
+ for i,e in enumerate(d["events"],1):e.update(sequence=i,event_id=f"delivery:{i}")
+ r=recovery_ops.evaluate_recovery_replay(d)
+ assert not any(r[x] for x in ("redispatch_allowed","auto_cancel_allowed","auto_resume","runtime_effect","venue_mutation"))
+ counts[events,r["outcome"],r["readiness"]]+=1
+print(sum(counts.values()),counts)'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+~~~
+
 ## 2026-12-24T06:51:52+04:00 Asia/Dubai — PF6.1 acceptance and PF6.2 correction freeze
 
 /home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
