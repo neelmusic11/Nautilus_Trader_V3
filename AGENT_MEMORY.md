@@ -7,8 +7,8 @@ reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
 integrity and review evidence subsets are accepted, not the full release
-task. Next: PF4.1/PF5.3 launch and calculator evidence (§§20.58, 69.1, 82),
-then PF6.1 native reconciliation (§§20.61 and 20.88).
+task. Next: PF6.1 native reconciliation (§§20.61 and 20.88), then PF6.2 recovery
+readiness (§20.62).
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -55,6 +55,20 @@ and current CI acceptance. A run URL, ID and commit alone do not establish
 a successful conclusion. The two-run receipt requires external provenance
 and current attempts; never treat a normalized map as proof that the
 source contained no duplicate or omitted jobs.
+
+## PF4.1/PF5.3 launch and calculator evidence acceptance
+
+PF4.1/PF5.3 §§20.58, 20.69.1 and 20.82: implemented-verified at
+`1f8f9e2643980b1c2e295a7055f8a9276fda8316`. Both
+[push 51440639630](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51440639630)
+and [pull_request 51440651598](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51440651598)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: bind launch strategy and
+product to PF1.2 and cross-check six calculator values for one marked
+USDT perpetual position against independently supplied account context.
+No signed proof, Spot qualification, dispatch or activation.
 
 ## PF5.2 calculator acceptance
 
@@ -658,3 +672,13 @@ PF4.1/PF5.3 §20.82: the static launch check is closed over the PF1.2
 strategy/product pairs. A matching identity in every record is not enough.
 No synthetic bypass, runtime admission, strategy qualification or signed
 fleet evidence is implied.
+
+PF6.1 §20.61: evidence is scoped to the requested streams. Pagination
+is not attestation. Snapshot each cursor yield, coalesce only exact
+stream-local replays and retain conflicts. Unknown gaps remain unknown.
+No operating or financial authority follows from this offline evaluator.
+
+PF6.1 §20.88: explicit manual and external reconciliation context
+must match the cut. Top-level authority and generation describe the
+observation cut. Contradictions block attestation without erasing
+history, deduplicating activity or invalidating page-index diagnostics.

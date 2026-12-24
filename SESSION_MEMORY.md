@@ -1,5 +1,154 @@
 # SESSION_MEMORY
 
+## 2026-12-24T05:42:17+04:00 Asia/Dubai — PF6.1 re-freeze (§20.88.1)
+
+Same nine paths and parent as below. Review of b61ab97dd3df57f7deaa4fafa938aec3b5fe64d739d65a218ad552a190a83bbb
+passed 113 checks but blocked on lost observations from malformed pages
+and interrupted iteration. Prior broad tests do not cover this correction.
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_reconciliation.py --tb=short -k interrupted_cut
+RED 11 failed. Keep the observed prefix and inspect records independently
+of pagination. GREEN 115 reconciliation; Ruff clean. Payload 8e556505469f2ffbda2d3259cee8300abfd2596c3b5856d6d3b705f30c565214.
+Final isolated copy /tmp/ntv4-pf9-rxactual.jxcSILHE remains an earlier snapshot;
+use a separate byte-matched copy for the new review and frozen commands.
+No change of authority. Gate and remote status unchanged.
+
+## 2026-12-24T05:39:32+04:00 Asia/Dubai — PF6.1 integration freeze
+
+PF4.1/PF5.3 §§20.58, 20.69.1 and 20.82: implemented-verified at
+`1f8f9e2643980b1c2e295a7055f8a9276fda8316`. Both
+[push 51440639630](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51440639630)
+and [pull_request 51440651598](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51440651598)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: bind launch strategy and
+product to PF1.2 and cross-check six calculator values for one marked
+USDT perpetual position against independently supplied account context.
+No signed proof, Spot qualification, dispatch or activation.
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation, parent above matches remote, 0/0, 28 worktrees.
+Eight unstaged files listed below plus CHANGELOG.md for the parent receipt.
+No other shared changes; same ignored inventory. Pre-receipt isolated
+4141 passed in 364.76s. Repeat the commands below and independent review
+on final bytes in /tmp/ntv4-pf9-rxactual.jxcSILHE. Implementation digest unchanged.
+Then exact staging, diff review, scoped commit and push. Require both
+exact-head workflows before acceptance. Next PF6.2 §20.62.
+User approved a Git preservation checkpoint of current NT-V4 development,
+including queued isolated work. Keep candidates distinct from acceptance;
+no merge, release, live access, deployment or authority transfer.
+Only G-SOURCE and G-CONTRACT have bounded evidence.
+
+## 2026-12-24T01:20:43+04:00 Asia/Dubai — PF6.1 §§20.61 and 20.88 integration candidate
+
+Same authority, parent and paths as below. Tests before implementation:
+Parent: 6 reconciliation tests passed. RED: 89 failed, 15 passed.
+57 failures on typed inputs, stream coverage, record and pagination
+evidence; 32 on explicit contradictory manual or external context.
+After applying the reviewed changes:
+GREEN 104 reconciliation tests, including 64 exact-cut and 34 activity
+context cases. 634 related tests passed (overlap); Ruff clean. Checked
+15,024 page permutations and eight explicit context contradictions.
+A contradictory cut stays unknown; preserve the observation history.
+Only the offline evaluator changed. No reconciliation or recovery action.
+3-path SHA-256 5ee9fe9aec4080d155837d1341199ac738df8c735e45f980fee4e2f1002bb0b9.
+Earlier isolated rehearsal: 4141 passed in 396.79s (0:06:36).
+Independent review passed 643 checks in overlapping suites. No movement.
+Recheck all 8 task and coordinator files in /tmp/ntv4-pf9-rxactual.jxcSILHE.
+No staging until parent exact receipts pass. No operational effect.
+
+## 2026-12-24T01:20:06+04:00 Asia/Dubai — PF4.1/PF5.3 §§20.58, 20.69.1 and 20.82 push and PF6.1 native reconciliation integration start
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation, local and remote 1f8f9e2643980b1c2e295a7055f8a9276fda8316,
+upstream 0/0, origin/main 0/124, origin/maintenance/v3 11/124. Clean before this record.
+Ignored-name inventory f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+PF4.1/PF5.3 §§20.58, 20.69.1 and 20.82 implemented-candidate; ten paths
+9ffe3c01e1f3ccb9147012e3fa7fd0975c8cabc031bd3b283fe5db20abd04679,
+tree 6042b24527551b0e83d67522ed0c2283a3ea81f5. Scoped commit and explicit push confirmed.
+Frozen isolated checks: 211 admission including 43 calculator-bound
+and 28 launch cases, 157 calculator, 959 related and 9 documentation.
+Checks overlap. 68 roster, 98 calculator/strategy and 2,592 lease
+decisions, zero dispatches. Ruff, lock and diff checks passed. Broad:
+4043 passed in 358.90s (0:05:58). Independent final review approved
+211 + 9; no skips or movement. All ten cached files matched the
+reviewed diff. No Spot leverage decision, runtime or venue authority.
+Await exact [push 51440639630](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51440639630) and [PR 51440651598](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51440651598).
+No staging until both receipts pass.
+
+PF6.1 §§20.61 and 20.88 approved; in progress. nui/manager/order_reconciler.py, tests/v4/test_pf6_reconciliation.py, docs/superpowers/specs/2026-12-17-v4-pf6-reconciliation-contract.md, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml. CHANGELOG.md only for prior verified receipts.
+Reviewed candidate 5ee9fe9aec4080d155837d1341199ac738df8c735e45f980fee4e2f1002bb0b9 in
+/tmp/ntv4-pf9-activitycut.mEMbeMbG. Reproduce RED against actual parent; rerun
+frozen gates and independent review. Static only, no writer, DB, runtime,
+credential, signing, image, release, deployment or venue action. Rollback per PF6.1 §§20.61 and 20.88.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_reconciliation.py --tb=short -k activity_context
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_reconciliation.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_reconciliation.py --tb=short -k exact_cut
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_reconciliation.py --tb=short tests/v4/platform/test_restart_state.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/platform/test_lifecycle_commands.py tests/v4/test_pf4_risk_stops.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+ruff check --no-cache nui/manager/order_reconciler.py tests/v4/test_pf6_reconciliation.py
+python3 -B -c 'from tests.v4.test_pf6_reconciliation import _cut,evaluate_reconciliation_completeness as ev
+from itertools import product
+n=0
+for count in range(1,6):
+ for length in range(1,6):
+  for indexes in product(range(count+1),repeat=length):
+   d=_cut()
+   d["pages"]=[dict(d["pages"][0],page_count=count,page_index=i,watermark=str(i)) for i in indexes]
+   r=ev(**d)
+   gaps=sorted(set(range(count))-set(indexes))
+   assert r["complete"] == (sorted(indexes)==list(range(count)))
+   if count in indexes:
+    assert r["missing_page_count"] is None
+    assert not r["streams"]["orders"]["pagination_complete"]
+   else:
+    assert [p["page_index"] for p in r["missing_pages"]]==gaps
+    assert r["missing_page_count"]==len(gaps)
+    assert r["streams"]["orders"]["watermarks"]==list(map(str,sorted(indexes)))
+   n+=1
+print(n,"pagination permutations OK")'
+python3 -B -c 'from tests.v4.test_pf6_reconciliation import _cut,evaluate_reconciliation_completeness as ev
+d=_cut()
+pages=d["pages"]
+def seq():
+ row={"identity":"same","status":"OPEN"}
+ yield dict(pages[0],records=[row])
+ row["status"]="CANCELED"
+ yield dict(pages[1],records=[row])
+d["pages"]=seq()
+r=ev(**d)
+print(r["outcome"],r["records_by_stream"]["orders"],r["dedupe_conflicts"])'
+python3 -B -c 'from tests.v4.test_pf6_reconciliation import _fixture,evaluate_reconciliation_completeness as ev
+for fault in ("dedupe","watermark","stale","account","mode","observe","uncertain","identity","generation"):
+ a=next(c["input"] for c in _fixture()["cases"] if c["id"]=="duplicate_replay_is_deduped")
+ p=a["pages"][0]
+ if fault=="watermark":p["watermark"]=True
+ if fault=="account":p["account_uid"]=" "+a["account_uid"]
+ if fault=="observe":a["observe_only"]="false"
+ if fault=="uncertain":a["uncertain_items"]=None
+ if fault=="stale":a["stale_streams"]=["order"]
+ if fault=="generation":p["generation"]=" "+a["generation"]
+ if fault=="identity":p["records"][0]["identity"]=True
+ if fault=="mode":
+  a["account_mode"]="UNSUPPORTED"
+  for q in a["pages"]:q["account_mode"]=a["account_mode"]
+ r=ev(**a)
+ print(fault,r["outcome"],len(r["records_by_stream"]["orders"]),r["deduplicated_identities"])'
+python3 -B -c 'from tests.v4.test_pf6_reconciliation import _cut,evaluate_reconciliation_completeness as ev
+for source in ("manual_activity","external_activity"):
+ for key in ("account_uid","account_mode","authority","generation"):
+    d=_cut()
+    d[source]=[{"identity":"manual-a",key:"wrong"}]
+    r=ev(**d)
+    print(source,key,r["complete"],r["reason"])'
+sha256sum nui/manager/order_reconciler.py tests/v4/test_pf6_reconciliation.py docs/superpowers/specs/2026-12-17-v4-pf6-reconciliation-contract.md | sha256sum
+git diff --check
+~~~
+
 ## 2026-12-24T01:13:14+04:00 Asia/Dubai — PF5.2 accepted; PF4.1/PF5.3 launch and calculator evidence freeze
 
 PF5.2 §§20.49, 20.49.1, 20.51, 20.56–57, 20.74, 20.74.1, 20.77, 20.78 and 20.78.1 calculator: implemented-verified at

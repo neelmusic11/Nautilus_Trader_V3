@@ -113,3 +113,53 @@ counts, manual/external activity, uncertain commands/orders and the mandatory
 observe-only boundary. Acceptance is limited to focused and broader static
 tests plus exact-SHA CI. It is not a runtime, database, exchange, deployment,
 release or cutover qualification.
+
+## §20.61 — exact observation semantics
+
+Use plain trimmed printable identities, HEDGING or NETTING, exact
+generation and explicit Boolean flags. Optional inventory arguments
+default to empty only when omitted; a supplied null is not an inventory.
+Manual/external rows preserve explicit activity identities. Record and
+activity content must be JSON data with string keys and finite numbers.
+Keep detached snapshots, never stringify unsupported values.
+
+Scope is exactly the requested subset. It is not proof for missing
+account streams or trading. A stream's pagination_complete describes
+index coverage alone. Its complete flag requires a whole attested cut.
+Sort page indexes and watermarks together. Count all valid observations
+in record_count and distinct stream-local identities in unique_record_count.
+Publish an identical payload only once per stream and ID; preserve
+different payloads under the same identity and block on conflict.
+
+Report up to 128 missing page indexes across the cut and flag truncation.
+missing_page_count is the total number of known index gaps, or null
+when a required stream has no consistent page count. Never infer
+completeness from an empty diagnostic sample. No action is authorized.
+
+A mutable cursor observation is copied before requesting its successor.
+Stream scope may be an ordered iterable or a set/frozenset (ordered
+lexically for reporting). Repeated scope is invalid; report each stream
+once. A malformed page index also invalidates its stream's page count.
+An explicit observation sequence cannot be a string, mapping or set.
+
+## §20.88 — manual and external observation context
+
+Activity may omit reconciliation context. When present at the top
+level, account_uid, account_mode and authority must match the cut, or
+the outcome is unknown with context_mismatch. A generation mismatch
+gives crossed_generation. Explicit nulls and malformed values are not
+omissions. These fields refer to the reconciliation authority and cut,
+not the actor or historical event. Nested details are not context.
+
+Keep otherwise valid observations as detached snapshots in source
+order, even on mismatch. Preserve successive activity observations;
+stream-local record deduplication does not apply to this history.
+A contradictory observation leaves page-index diagnostics intact but
+blocks attestation for the whole cut and each stream. No attribution,
+order cancellation or automatic correction follows.
+
+Malformed pagination for a requested stream cannot supply coverage or
+watermarks. Still examine context and staleness, and retain valid record
+observations and conflicts. An interrupted observation iterator invalidates
+the cut without discarding the prefix already consumed. Neither case is
+authority to act.

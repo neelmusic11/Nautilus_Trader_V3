@@ -209,7 +209,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: b5e1fc94b201b62a25b53e3c08bf182b74b7d54951386f193849bf8a8bf482eb
+  candidate_plan_sha256: 9ca38fb5ea821ebab42f7fe0873a51b282960ad821e16537fbef144e71201450
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -277,13 +277,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: c67362122cf1b252fe2750526be7f8669de862cd6b301c838b676a9695df9b26
+        sha256: af668e3099d9ee200cc3652f0f4756489fc8a336f609ab66f102d0268477165d
       - path: CHANGELOG.md
-        sha256: eca62057bf661631e64385ba1b4556c6a73d49844e30a45ebc2627973d435cd2
+        sha256: 2b4cec35e4826e1e7ed82aa84e0fecd6d583b4a4f764bb6bd136b8bb8fa39b49
       - path: README.md
         sha256: 9530b7467c4102d06caea9d9d482749b4255dec0c3654611d4a1d91dc2832e5c
       - path: SESSION_MEMORY.md
-        sha256: 097db881d5a566f5301fddeaf2fca46f103fbda68880d565791ecee9635fc95b
+        sha256: 06a6ff32b5046d77fbe5811b97f3c8bc9a9e51a8858bc2a4d7f12a22b02afed1
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -301,9 +301,9 @@ sources:
       - path: docker-compose.yml
         sha256: 6831b96f2ed109221a0c4e5cf6f99be3f02b37fc89c55d59962b951d97cd2aef
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
-        sha256: aa93b5831c5adbb5a6532386b5752d9a66287a360bbdb46315a31bc73a27025a
+        sha256: 4fa04e25691e09073f80b1cc966a9658171ebfc9a51c58c467a46c994b73e354
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: b5e1fc94b201b62a25b53e3c08bf182b74b7d54951386f193849bf8a8bf482eb
+        sha256: 9ca38fb5ea821ebab42f7fe0873a51b282960ad821e16537fbef144e71201450
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -343,7 +343,7 @@ sources:
       - path: docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md
         sha256: 11bb7379c5d33d6811e75bb23da13c5ee8faa82ef2bdc3219836aaddc992f3bc
       - path: docs/superpowers/specs/2026-12-17-v4-pf6-reconciliation-contract.md
-        sha256: e8732ababf9b2e6acabccb242f9df954b15e4de9f18381e48f0ec7f4c423c749
+        sha256: 09596538e52066fae02986fe47d5d95811d52ab6fbd4e99b96adfddc359f2917
       - path: docs/superpowers/specs/2026-12-21-v4-pf6-recovery-adversarial-contract.md
         sha256: c3c688ca31c37743a5de1edd2ded0f6dea8836edca9e31fdad733be3677771ae
       - path: docs/superpowers/specs/2026-12-21-v4-pf6-recovery-contract.md
@@ -451,7 +451,7 @@ sources:
       - path: nui/manager/commands.py
         sha256: de2dcbfce1b5adaf564beea34eede55510f893a3d0f65ae998949857432c1f39
       - path: nui/manager/order_reconciler.py
-        sha256: 944076884007cd50de4c24ef0fa80a872e94b3344272a6b57560e7530d341c77
+        sha256: 6a79d2ab1daa866d58e769454b9ec87982673efb3700d2a11b9e19c044a5cb15
       - path: nui/manager/recovery_ops.py
         sha256: 6615a269795bb5a8f20d937376eae653baf4146864cf1e3f086b8828bef8acdb
       - path: nui/manager/routers/dashboard.py
@@ -735,7 +735,7 @@ sources:
       - path: tests/v4/test_pf5_pnl_calculator.py
         sha256: 2c0f185a55e62b84ba030531deea1d32393221401c06ce9fe6233e7038f45168
       - path: tests/v4/test_pf6_reconciliation.py
-        sha256: 9f49198acffb1a30dee0abcea3fdb13c948ad2818ca8c84e3a52b18668e61739
+        sha256: 5bc12dc644cd8e3ebe5406c33483c2f5505f688c791aa06aa990ee0370613e94
       - path: tests/v4/test_pf6_recovery.py
         sha256: 59b77d71211afd750bfb039bd6d2bf9e1e1c270060003a281b5608b119f2ad8f
       - path: tests/v4/test_pf6_recovery_adversarial.py

@@ -1157,3 +1157,25 @@ and mode with PF1.2 as well as checking the instrument and account type.
 Do not relabel a strategy, reuse another identity or infer eligibility
 from this format check. Independently prove source, authorization,
 exclusive ownership and the qualified manifest before any operation.
+
+### PF6.1 §20.61 — interpreting reconciliation evidence
+
+Check the requested streams against the account inventory before using
+a result. A complete subset does not attest the account. Index coverage
+does not establish freshness, context, replay consistency or a known
+command state. A null gap total means unknown, not zero. Inspect the
+truncation flag for a bounded sample. Retain conflicting payloads and
+manual/external activity for investigation. No cancellation, correction
+or execution follows from this report.
+
+For manual and external rows, check supplied top-level account UID,
+mode, reconciliation authority and observation generation (§20.88).
+A conflict means the cut is unknown even if every page arrived. Keep
+the history for investigation; do not move it to another account, drop
+rows or infer attribution. Omitted context is not independent proof.
+
+Malformed pagination for a requested stream cannot supply coverage or
+watermarks. Still examine context and staleness, and retain valid record
+observations and conflicts. An interrupted observation iterator invalidates
+the cut without discarding the prefix already consumed. Neither case is
+authority to act.
