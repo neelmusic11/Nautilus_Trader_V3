@@ -289,6 +289,89 @@ class TestSourceFiles:
         assert "row.block_reason == null" in ext
         assert "exactMaxDeployable(row.max_deployable)" in ext
 
+    def test_accounting_reset_requires_a_complete_sorted_fixed_capital_vector(self):
+        ext_path = os.path.join(SRC_DIR, "components", "v3_ext.jsx")
+        with open(ext_path) as f:
+            ext = f.read()
+
+        reset_controls = ext[
+            ext.index('data-testid="accounting-reset-controls"'):
+            ext.index('data-testid="capital-adjustment-controls"')
+        ]
+        reset_readiness = ext[
+            ext.index("const resetRowsReady"):
+            ext.index("const accountingResetReady")
+        ]
+        assert 'disabled={!accountingResetReady}' in reset_controls
+        assert 'capitalPoolId === accountingResetPoolId' in ext
+        assert "canonicalStrategyId(row.strategy_id)" in reset_readiness
+        assert "exactMaxDeployable(row.realized_wallet)" in reset_readiness
+        assert "fixed3(row.realized_wallet)" not in reset_readiness
+        assert 'String(strategyAccounting.mode || "").toLowerCase() === "display"' in ext
+        assert 'reservationHealth.epoch_state === "ACTIVE"' in ext
+        assert 'reservationHealth.pool_eligibility === "ELIGIBLE"' in ext
+        assert 'new Set(resetStrategyIds).size === capitalRows.length' in ext
+        assert 'reservationHealth.epoch_id === accountingRecon.epoch_id' in ext
+        assert 'testId:"accounting-reset-target-"+row.strategy_id' in reset_controls
+        assert 'default:fixed3(row.realized_wallet)' in reset_controls
+        assert '_accountingStrategyIds:resetStrategyIds' in reset_controls
+        assert 'key:"reason"' in reset_controls
+        assert '_accountingReason:' not in reset_controls
+
+    def test_accounting_reset_preserves_reason_and_targets_through_execution(self):
+        app_path = os.path.join(SRC_DIR, "components", "v3_app.jsx")
+        data_path = os.path.join(SRC_DIR, "data", "nt_data.js")
+        with open(app_path) as f:
+            app = f.read()
+        with open(data_path) as f:
+            data = f.read()
+
+        assert "function _accountingTargetsFromAction(action)" in app
+        assert "_accountingTargets:prior._accountingTargets" in app
+        assert "action._accountingTargets = targets" in app
+        assert "action._accountingReason = reason" in app
+        assert "action._accountingReason,\n        action._accountingTargets" in app
+        assert "previewAccountingReset: function (poolId, reason, targets)" in data
+        assert "JSON.stringify({reason: reason, targets: targets})" in data
+        execute = data[
+            data.index("executeAccountingReset: function"):
+            data.index("previewCapitalAdjustment: function")
+        ]
+        assert "reason: action._accountingReason" in execute
+        assert "targets: action._accountingTargets" in execute
+        assert '_invalidateCapitalSummary("Accounting reset is refreshing capital authority")' in execute
+        assert "_fetchCapitalSummary()" in execute
+        assert execute.index("_invalidateCapitalSummary") < execute.index("apiFetch(")
+
+        invalidate = data[
+            data.index("function _invalidateCapitalSummary"):
+            data.index("function _fetchCapitalSummaryPayload")
+        ]
+        assert "++_capitalSummaryRequestGeneration" in invalidate
+        assert "_markCapitalSummaryUnavailable" in invalidate
+
+    def test_accounting_reset_ui_fixture_proves_the_real_target_vector_contract(self):
+        fixture_path = os.path.join(
+            REPO_ROOT, "tests", "ui", "manager_db_fixture_server.py"
+        )
+        spec_path = os.path.join(
+            REPO_ROOT, "tests", "ui", "accounting_reset_manager.spec.js"
+        )
+        with open(fixture_path) as f:
+            fixture = f.read()
+        with open(spec_path) as f:
+            spec = f.read()
+
+        assert "def _seed_reset_capital_authority(" in fixture
+        assert 'STRATEGY_ACCOUNTING_MODE: "display"' in spec
+        assert 'CAPITAL_RESERVATION_MODE: "enforce"' in spec
+        assert 'getByTestId("accounting-reset-target-RESET-COMPAT")' in spec
+        assert "previewRequest.postDataJSON()" in spec
+        assert "resetRequest.postDataJSON()" in spec
+        assert 'strategy_id: "RESET-COMPAT"' in spec
+        assert 'target_realized_wallet: "125.000"' in spec
+        assert 'toHaveValue("125.000")' in spec
+
     def test_task45_db_ui_fixture_pins_bounded_reservation_contract(self):
         fixture_path = os.path.join(REPO_ROOT, "tests", "ui", "manager_db_fixture_server.py")
         spec_path = os.path.join(REPO_ROOT, "tests", "ui", "accounting_strategy_wallets_manager.spec.js")

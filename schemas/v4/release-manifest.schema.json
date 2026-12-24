@@ -1,0 +1,291 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "NT-V4 synthetic core RC integrity profile (not a release authorization)",
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "digest",
+        "platforms",
+        "base_digest",
+        "runtime_uid"
+      ],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "pattern": "^ghcr.io/neelmusic11/nt-v4-[a-z-]+$"
+        },
+        "digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "platforms": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "properties": {
+            "linux/amd64": {
+              "$ref": "#/$defs/digest"
+            },
+            "linux/arm64": {
+              "$ref": "#/$defs/digest"
+            }
+          }
+        },
+        "base_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "runtime_uid": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "version",
+    "channel",
+    "created_at",
+    "scope",
+    "strategies",
+    "source",
+    "core",
+    "host",
+    "installer_version",
+    "schema_head",
+    "upgrade_from",
+    "rollback_to",
+    "allow_downgrade",
+    "ci",
+    "builder",
+    "qualification",
+    "files",
+    "images"
+  ],
+  "properties": {
+    "schema": {
+      "const": "nt-v4-core-integrity/1"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^4[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)-rc[.][1-9][0-9]*$"
+    },
+    "channel": {
+      "const": "rc"
+    },
+    "created_at": {
+      "type": "string"
+    },
+    "scope": {
+      "const": "synthetic-core"
+    },
+    "strategies": {
+      "const": []
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "remote",
+        "commit",
+        "tree",
+        "context_files",
+        "fleet_lock_sha256"
+      ],
+      "properties": {
+        "remote": {
+          "const": "https://github.com/neelmusic11/Nautilus_Trader_V3"
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "tree": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "context_files": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {"$ref": "#/$defs/sha256"}
+        },
+        "fleet_lock_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "core": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tag",
+        "commit",
+        "patch_delta_sha256",
+        "wheel_version"
+      ],
+      "properties": {
+        "tag": {
+          "const": "v1.224.0"
+        },
+        "commit": {
+          "const": "076fe374f769ab65654aa5d472f8970ae47607eb"
+        },
+        "patch_delta_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "wheel_version": {
+          "type": "string",
+          "pattern": "^1[.]224[.]0[+]ntv4[.]p[a-f0-9]{12}$"
+        }
+      }
+    },
+    "host": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "os",
+        "architectures",
+        "minimum_free_bytes"
+      ],
+      "properties": {
+        "os": {
+          "const": "ubuntu-24.04"
+        },
+        "architectures": {
+          "const": [
+            "amd64",
+            "arm64"
+          ]
+        },
+        "minimum_free_bytes": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "installer_version": {
+      "type": "string",
+      "pattern": "^[0-9]+[.][0-9]+[.][0-9]+$"
+    },
+    "schema_head": {
+      "const": "018_epoch_owned_progress"
+    },
+    "upgrade_from": {
+      "const": []
+    },
+    "rollback_to": {
+      "const": []
+    },
+    "allow_downgrade": {
+      "const": false
+    },
+    "ci": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workflow_commit",
+        "run_id",
+        "url"
+      ],
+      "properties": {
+        "workflow_commit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "run_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "url": {
+          "type": "string"
+        }
+      }
+    },
+    "builder": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_./:@-]{0,255}$"
+    },
+    "qualification": {
+      "const": "pending"
+    },
+    "files": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/sha256"
+      }
+    },
+    "images": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "accounting-coordinator",
+        "backup-scheduler",
+        "binance-data-updater",
+        "health-monitor",
+        "ingestion",
+        "instrument-provider",
+        "manager",
+        "postgres",
+        "redis",
+        "runner",
+        "telegram-relay"
+      ],
+      "properties": {
+        "accounting-coordinator": {
+          "$ref": "#/$defs/image"
+        },
+        "backup-scheduler": {
+          "$ref": "#/$defs/image"
+        },
+        "binance-data-updater": {
+          "$ref": "#/$defs/image"
+        },
+        "health-monitor": {
+          "$ref": "#/$defs/image"
+        },
+        "ingestion": {
+          "$ref": "#/$defs/image"
+        },
+        "instrument-provider": {
+          "$ref": "#/$defs/image"
+        },
+        "manager": {
+          "$ref": "#/$defs/image"
+        },
+        "postgres": {
+          "$ref": "#/$defs/image"
+        },
+        "redis": {
+          "$ref": "#/$defs/image"
+        },
+        "runner": {
+          "$ref": "#/$defs/image"
+        },
+        "telegram-relay": {
+          "$ref": "#/$defs/image"
+        }
+      }
+    }
+  }
+}

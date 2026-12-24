@@ -3,8 +3,9 @@
 Owns:
   * ``GET /``                         — HTML shell
   * ``GET /api/v1/dashboard/overview`` — strategy summary
+  * ``GET /api/v4/dashboard``          — scoped read-only projection
 
-Both endpoints previously colocated in manager.py.
+The first two endpoints were previously colocated in manager.py.
 
 Per canonical plan §4.4.1 (manager.py ≤ 800 LoC target).
 
@@ -14,15 +15,17 @@ Late-binding pattern: all heavy lookups go through
 
 from __future__ import annotations
 
+import time
 from typing import Optional
 
-from fastapi import APIRouter, Cookie, Depends
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPAuthorizationCredentials
 
 from nui.manager.auth import security, _SESSION_COOKIE
+from nui.manager.v4_dashboard import reader_projection, dashboard_unavailable
 
-# Two routers: one for the prefixed JSON API + one for the root HTML
+# Two routers: one for the V1 JSON API + one for root HTML and V4
 # (FastAPI requires the root route to be on a router with prefix="").
 api_router = APIRouter(prefix="/api/v1", tags=["dashboard"])
 root_router = APIRouter(tags=["dashboard"])
@@ -88,6 +91,34 @@ def dashboard_overview(_=Depends(_require_authed_local)):
         })
 
     return {"strategies": result}
+
+
+@root_router.get("/api/v4/dashboard")
+def v4_dashboard(
+    request: Request, response: Response, session: dict = Depends(_require_authed_local),
+):
+    """The server-owned reader must select only evidence visible to this subject."""
+    subject = session.get("sub")
+    scopes = session.get("scopes")
+    if (
+        not isinstance(subject, str) or not subject.strip()
+        or not isinstance(scopes, list)
+        or not all(isinstance(scope, str) for scope in scopes)
+        or "dashboard:read" not in scopes
+    ):
+        raise HTTPException(status_code=403, detail="Dashboard access denied")
+
+    response.headers["Cache-Control"] = "no-store"
+    reader = getattr(request.app.state, "v4_dashboard_reader", None)
+    if reader is None:
+        return dashboard_unavailable("unknown")
+    try:
+        evidence = reader(subject)
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Dashboard access denied") from None
+    except Exception:
+        return dashboard_unavailable("error")
+    return reader_projection(evidence, subject, now_ms=time.time_ns() // 1_000_000)
 
 
 @root_router.get("/", response_class=HTMLResponse)

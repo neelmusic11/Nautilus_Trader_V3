@@ -5,7 +5,818 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 operational evidence (2026-12-24)
+
+PF7.2/PF7.3 §§20.53–20.54.3 and 20.64–20.64.2: implemented-verified at
+`71b4b973e1f15aa5a75f69c10811607778727ef9`. Both
+[push 51534950882](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51534950882)
+and [pull_request 51534957884](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51534957884)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: bind immutable targets, approval,
+lease, freshness and alert chronology to one evidence snapshot. No
+actuator, dispatch, external alert delivery or live authority.
+
+## [Unreleased] — NT V4 projection evidence (2026-12-24)
+
+PF7.1 §§20.63–20.63.5: implemented-verified at
+`994d2c2b5aca5dbcfb6c505495f6b5fd856f2183`. Both
+[push 51524710383](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51524710383)
+and [pull_request 51524716904](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51524716904)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: one projection observation,
+exact receipt and scalar identities, report status and reasons preserved
+on export. No route, accounting calculation, dispatch or live authority.
+
+## [Unreleased] — NT V4 restore evidence (2026-12-24)
+
+PF6.4 §§20.66–20.66.3: implemented-verified at
+`b20f635876abfad49fa79a18a7c105568f1fa285`. Both
+[push 51513767629](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51513767629)
+and [pull_request 51513776684](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51513776684)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: reject ambiguous receipts
+and query evidence; compare whole writer names and reserve private
+per-attempt snapshot destinations before stopping writers. No execution
+of the restore wrapper, backup, database, service or restore authority.
+
+## [Unreleased] — NT V4 recovery replay (2026-12-24)
+
+PF6.3 §§20.34, 20.65 and 20.79–20.79.5: implemented-verified at
+`fca19c7e433e25cee3329ec760626c32132fd192`. Both
+[push 51506066570](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51506066570)
+and [pull_request 51506072777](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51506072777)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: replay preserves missing
+cancel and reconciliation evidence. Fills and a cancelled remainder
+alone cannot establish an IOC cancellation race. An unverified goal
+cannot establish convergence. No dispatch, protection change, live
+reconciliation, database, lease or trading authority.
+
+## [Unreleased] — NT V4 recovery readiness (2026-12-24)
+
+PF6.2 §§20.62 and 20.62.1: implemented-verified at
+`e9f58d158c5288506ec3baa5bae22898124344e5`. Both
+[push 51496176004](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51496176004)
+and [pull_request 51496181576](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51496181576)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: conflicting evidence, missing
+intent, stale claims and uncertain outcomes cannot establish recovery
+readiness. No live recovery, database, lease, dispatch or trading authority.
+
+## [Unreleased] — NT V4 native reconciliation (2026-12-24)
+
+PF6.1 §§20.61, 20.88 and 20.88.1: implemented-verified at
+`e6166aa163d02389861f7034904b55f745426cf0`. Both
+[push 51486001310](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51486001310)
+and [pull_request 51486006803](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51486006803)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: bind observations to the
+same account and generation, check ordered page coverage and retain
+observed evidence even on malformed or interrupted input. No live
+reconciliation, cancellation, recovery dispatch or trading authority.
+
+## [Unreleased] — NT V4 launch and calculator evidence (2026-12-24)
+
+PF4.1/PF5.3 §§20.58, 20.69.1 and 20.82: implemented-verified at
+`1f8f9e2643980b1c2e295a7055f8a9276fda8316`. Both
+[push 51440639630](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51440639630)
+and [pull_request 51440651598](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51440651598)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: bind launch strategy and
+product to PF1.2 and cross-check six calculator values for one marked
+USDT perpetual position against independently supplied account context.
+No signed proof, Spot qualification, dispatch or activation.
+
+## [Unreleased] — NT V4 calculator (2026-12-23)
+
+PF5.2 §§20.49, 20.49.1, 20.51, 20.56–57, 20.74, 20.74.1, 20.77, 20.78 and 20.78.1 calculator: implemented-verified at
+`990ea51615439a04aa578b80b2365df101372d9a`. Both
+[push 51427362266](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51427362266)
+and [pull_request 51427373651](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51427373651)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies exact
+offline calculator values, marked equity, typed observations, replay
+ordering and percentage holds. It does not qualify source completeness,
+post-loss display policy, a live balance or operational admission.
+
+## [Unreleased] — NT V4 journal arithmetic (2026-12-23)
+
+PF5.1 §20.72 journal arithmetic correction: implemented-verified at
+`e868c388dc0f279a0d5137026e2170bef2b0bea8`. Both
+[push 51413953423](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51413953423)
+and [pull_request 51413963745](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51413963745)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies exact
+synthetic journal sums and sign inversions under restrictive Decimal
+contexts. The single Task 4.7 ledger input digest follows the reviewed
+bytes. No writer, database, actual financial reconciliation or runtime
+accounting is qualified.
+
+## [Unreleased] — NT V4 structural admission evidence (2026-12-23)
+
+PF4.1/PF5.3 §§20.47–48, 50, 55, 69 and 69.1 structural admission correction: implemented-verified at
+`d471a11a79b27c3095d862b9c33eaadf56f80deb`. Both
+[push 51402449829](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51402449829)
+and [pull_request 51402463148](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51402463148)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies the
+static v3 request and proof, evidence age, product/mode and loss consistency,
+reference integrity and distinct position events. It does not verify a
+signature, calculator provenance, an active lease or runtime admission.
+Follow-up probes found that matching identity copies could still pair
+S11 with futures or S2/S7 with either product. These receipts do not
+cover launch-roster enforcement. Keep activation blocked.
+
+## [Unreleased] — NT V4 risk stop evidence (2026-12-23)
+
+PF4.2 §§20.46 and 20.46.1 risk stop correction: implemented-verified at
+`ea2552e7df1db36d4b10a3b90caabad1844876b7`. Both
+[push 51388012100](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51388012100)
+and [pull_request 51388024342](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51388024342)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies the pure
+stop, latch, reset and native protection checks, including evidence for
+each open leg. A reset request never clears a latch. No actual stop
+persistence, process control, order protection or trading is qualified.
+
+## [Unreleased] — NT V4 native restart preservation (2026-12-23)
+
+PF3.3 §§20.32 and 20.32.1 native restart correction: implemented-verified at
+`4473f251dd98c73a8a625c073a772a7d926648a4`. Both
+[push 51376753514](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51376753514)
+and [pull_request 51376771149](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51376771149)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies the pure
+restart and preservation checks, including explicit inventories, protective
+leg coverage and stop latches. A queued intent does not grant entry.
+No native process, live protection or database persistence is qualified.
+
+## [Unreleased] — NT V4 durable lifecycle evidence (2026-12-23)
+
+PF3.2 §20.59 lifecycle evidence correction: implemented-verified at
+`6e61d7cb87a5b29912f6e54e4e68407c971c8176`. Both
+[push 51362183832](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51362183832)
+and [pull_request 51362196888](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51362196888)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies the pure
+intent and receipt checks, including claimant CAS, persistence evidence and
+reconciliation identity. It proves no live supervisor, database persistence,
+process transition, venue effect or deployment.
+
+## [Unreleased] — NT V4 journal replay and native identity (2026-12-23)
+
+PF3.1 §§20.31 and 20.31.2–4 execution journal correction: implemented-verified at
+`8d46b1b866432724a0220bde3fd85073c5a2dc27`. Both
+[push 51348303124](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51348303124)
+and [pull_request 51348316375](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51348316375)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This verifies the native
+field mapping and exact replay model with simulated cursor and transaction
+tests, not database concurrency, durability or runtime qualification.
+
+## [Unreleased] — NT V4 fixed-window readiness (2026-12-23)
+
+PF2.2 §20.40 fixed-window readiness: implemented-verified at
+`237a22f24854f494d751a5135ea20451619e39ca`. Both
+[push 51337353534](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51337353534)
+and [pull_request 51337361088](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51337361088)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers offline
+fixed-duration data checks and explicit subscription bindings only.
+It cannot prove data provenance, enable acquisition, attest a live
+subscription or authorize trading.
+
+## [Unreleased] — NT V4 native configuration isolation (2026-12-23)
+
+PF2.1 §20.44 native configuration isolation: implemented-verified at
+`bb7569f418ddfe13162553c63241ce0fd6fc256d`. Both
+[push 51326460421](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51326460421)
+and [pull_request 51326470679](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51326470679)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers frozen
+configuration trees and detached native configuration copies only.
+It does not establish credential safety for arbitrary content, file
+identity, a running node or execution authority.
+
+## [Unreleased] — NT V4 synthetic review and CI evidence (2026-12-23)
+
+PF10.1 §§20.42–20.42.1 synthetic review and CI evidence: implemented-verified at
+`4b1bd46e37309cbcd49cae9a1203121a02fd4f91`. Both
+[push 51314583370](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51314583370)
+and [pull_request 51314595618](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51314595618)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers only
+synthetic consistency with independent pins. No actual signature,
+identity verification, publication, release or installation was qualified.
+
+## [Unreleased] — NT V4 synthetic bundle checks (2026-12-23)
+
+PF10.2 §§20.38, 20.38.1 and 20.45 synthetic transport: implemented-verified at
+`2bdc39b23ea9eafcd0a8d55c0060cde639121255`. Both
+[push 51301956777](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51301956777)
+and [pull_request 51301964984](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51301964984)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers the
+synthetic online archive, independently pinned outer identity and staged
+preflight, and the offline multipart inventory only. No OCI contents,
+installer execution on a target, release or deployment were qualified.
+
+## [Unreleased] — NT V4 offline monitoring checks (2026-12-23)
+
+PF10.3 §§20.29–20.29.3 synthetic monitoring: implemented-verified at
+`a946814cbf0500b8e9450d4c3b61f35ca8368f86`. Both
+[push 51289272245](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51289272245)
+and [pull_request 51289284225](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51289284225)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers the
+synthetic service and dependency checks, the role-local readiness probe
+and simulated delivery only. No installed probe, host or external paging
+was verified. Trading, activation and release remain disabled.
+
+## [Unreleased] — NT V4 offline package identity corrections (2026-12-23)
+
+PF10.1 §§20.28.2–3 offline correction: implemented-verified at
+`fb69b45050355c7bef725c22f63c812e35abff33`. Both
+[push 51277451047](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51277451047)
+and [pull_request 51277458554](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51277458554)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers the
+static product import and installer identity checks only. It does not
+qualify the manager SDK layout or authorize any build, signature,
+publication, installation or deployment.
+
+## [Unreleased] — NT V4 offline installation checks (2026-12-23)
+
+PF10.2 offline preflight, quiescence and restore-delta subset: implemented-verified at
+`c5b2a53219ca10ea20f02ed7e8857ffab5f332b2`. Both
+[push 51265939049](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51265939049)
+and [pull_request 51265948193](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51265948193)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers the
+synthetic offline checks only, not a backup, restore, host, upgrade or
+rollback. No release artifacts were signed, built, published or deployed.
+
+## [Unreleased] — NT V4 offline release checks (2026-12-23)
+
+PF10.1 offline integrity subset: implemented-verified at
+`5fbf2676bd1a5fbcbbbc256d1e78a28bb91b70c1`. Both
+[push 51255281655](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51255281655)
+and [pull_request 51255289411](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51255289411)
+completed successfully at that head. All five jobs passed on both events:
+Classify baseline v2 CI route, Lint scripts + compose, Migration test suite,
+m2b-fixture-contract and Accounting release contract. This covers the
+synthetic context, manifest, detached verification and digest-only Compose
+checks only. No release artifacts were signed, built, published or deployed.
+
+Follow-up review found two limits at that revision: explicit packaged
+imports were not yet checked, and installer material could differ from
+the reviewed preflight even with internally consistent provenance.
+Keep release blocked pending separate fixes. The runner's /app/sdk
+layout does not satisfy manager imports of nui.sdk.
+
+## [Unreleased] — NT V4 read-only dashboard (2026-12-23)
+
+The dashboard now reads scoped, versioned manager evidence, separates
+stale or unknown data from zero, and shows command and recovery receipts.
+A missing server-side reader fails closed. Isolated browser coverage
+includes keyboard navigation, narrow layouts and before/after screenshots.
+
+PF9.1/PF9.2 `3395da4f36b5d252c1a7f9ef8b6c960796020e0b` passed
+[push 51244933572](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51244933572)
+and [PR 51244942990](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51244942990).
+Both events completed successfully at that head across Classify baseline
+v2 CI route, Lint scripts + compose, Migration test suite, m2b-fixture-contract
+and Accounting release contract, including the loopback dashboard and
+synthetic evidence retention steps. This accepts the read-only dashboard
+and isolated browser coverage only. The deployed reader, live data,
+mutating controls and all release and operational gates remain unqualified.
+
+## [Unreleased] — NT V4 PF8.1 supervisor, onboarding and CLI contract (2026-12-23)
+
+**Review correction (static acceptance)** prevents queued commands from admitting
+entries and requires explicit reconciliation and zero exposure for a verified
+exit. It binds onboarding evidence to the full manifest and validates immutable
+CLI targets. The CLI rejects files that claim their own signature verification.
+Use an explicit manager URL until a trusted installer is available.
+
+PF8.1 correction `bcddfb14fe8779a03d2ae41924d49336491b4cd5` passed
+[push 51234558008](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51234558008)
+and [PR 51234564969](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51234564969).
+Both runs were terminal-success at that exact head across Classify baseline
+v2 CI route, Lint scripts + compose, Migration test suite, m2b-fixture-contract
+and Accounting release contract. This accepts only the bounded static
+correction, not runtime, signing, release or deployment.
+
+**Previous static receipt** at implementation commit
+`8f9b8604702ffa9b7fa8076f393eea1aa832ace6` and coordinator receipt
+`79ea79574fc91b56ecd0c6edf06831b67ab60e9a`, bounded static/non-live only. The approved
+batch adds a pure fail-closed supervisor/onboarding/CLI evidence seam, synthetic
+fixture cases, synthetic manager URL evidence and no implicit localhost
+fallback. It covers disabled register/deploy,
+supervisor-owned offline start, pause/stop/resume/restart/remove, typed
+force-exit evidence, exact immutable targets and RBAC denial. Focused GREEN is
+`68 passed`; the final candidate-byte full `tests/v4` regression is `1678
+passed in 274.44s (0:04:34)`. Exact-head push run `51213123926`
+(`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51213123926`)
+completed `success` at the full receipt SHA across all five required jobs:
+`Classify baseline v2 CI route`, `m2b-fixture-contract`, `Lint scripts +
+compose`, `Migration test suite` and `Accounting release contract`. No credentials,
+database/DDL, process, Docker, venue, deployment, release, production or
+cutover effect occurred. The accepted run was a `push` event; no source or CI
+change was made to hide external runner incidents.
+
+## [Unreleased] — NT V4 PF7.2/PF7.3 security and observability contract (2026-12-22)
+
+**Status:** implemented-verified at
+`647e727656907a6da83448271a6c339c08b9fbd2`, bounded static/non-live only. The approved
+batch adds a pure stdlib evidence evaluator for server-side authorization,
+secure session proof, immutable target/two-person approval binding, durable
+recovery evidence, separate health/readiness states and alert delivery/
+acknowledgement/escalation receipts. Focused evidence is `32 passed` after
+adversarial RED/GREEN corrections for self-approval, malformed remediation
+policy, duplicate delivery receipts and critical escalation. Focused PF7.1 and
+PF7.2/PF7.3 evidence is `25`/`32` passed; the documentation/source-lock gate
+is `222 passed`; and the full `tests/v4` regression is `1639 passed in
+272.20s`. Exact-head push run `50972493174`
+(`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50972493174`)
+and pull-request run `50972497819`
+(`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/50972497819`)
+are terminal-success at the full SHA across all five required jobs: `Classify
+baseline v2 CI route`, `m2b-fixture-contract`, `Lint scripts + compose`,
+`Migration test suite` and `Accounting release contract`. It does not
+register routes, authenticate requests, open a database, read credentials,
+control processes, deliver alerts, auto-remediate, mutate a venue or change
+runtime readiness; known backup age, disk headroom, rate budget and authority
+lease evidence is typed and bounded. Delegated review was unavailable because
+agent-thread capacity was exhausted; the coordinator's independent frozen-tree
+adversarial/code/spec audit found no blocker. The coordinator receipt is
+documentation/lock-only and does not authorize PF8, runtime, database/DDL,
+credentials, venue, Docker, release, deployment, strategy qualification,
+production or cutover work.
+
+Coordinator documentation/lock-only receipt commit
+`f0598b9c763e85d28904bb4f22af284e1d52931a` is also accepted at its full SHA.
+Push run `50983861981` attempt 1 is retained as a non-deterministic Playwright
+failure (`62 passed, 1 failed` at
+`tests/ui/identity_repair_db_manager.spec.js:140`, missing `Fresh proof
+queued`); the independent same-SHA pull-request run `50983867885` passed, and
+the authorized push rerun attempt 2 completed `success` across all five
+required jobs. No source or CI change was made to hide the original receipt.
+
+## [Unreleased] — NT V4 PF7.1 API and receipt contract (2026-12-22)
+
+**Status:** implemented-verified at
+`0891ca84677dc1a7fce4d4f48eabdd458ea14c5d`, bounded static/non-live only. The
+batch adds a pure versioned projection/export envelope and typed
+command/recovery receipt contract over already-derived PF3–PF6 evidence.
+Export conversion revalidates state, payload, reason and source authority, and
+preserves complete source identity. Focused evidence is `25 passed`; the final
+`tests/v4` regression is `1607 passed`; documentation/traceability is `9
+passed`; and source-lock is `156 passed`. Exact-head push run `50935250172`
+and pull-request run `50935257637` are terminal-success across all five
+required jobs: `Classify baseline v2 CI route`, `m2b-fixture-contract`, `Lint
+scripts + compose`, `Migration test suite` and `Accounting release contract`.
+Documentation/lock-only coordinator receipt `a73b826b97c0c7b5ef1989b220c77362e4776c3f`
+is also accepted by exact-head push run `50944421726` and pull-request run
+`50944429675`, terminal-success across the same five required jobs.
+The earlier independent review findings were converted to RED coverage and
+corrected; no route, database, accounting calculation, dispatch, credential,
+venue, Docker, deployment, release, strategy qualification or cutover effect
+is authorized.
+
+## [Unreleased] — NT V4 PF5.3 financial admission proof (2026-12-17)
+
+**Status:** implemented-verified at `9155139339cac0bf4a5ba1bf6c5173b52638fa7e`,
+bounded static/non-live only. The batch adds a pure fail-closed financial
+admission proof over the signal-to-native-order-to-economic-event-to-position-
+journal-to-projection chain, with signed identity/epoch/source bindings,
+exact-Decimal metric evidence, calculator identity and replay/conflict checks.
+It never persists, dispatches to a venue or controls a process. Focused and
+documentation/traceability evidence is `88 passed`; the final bounded
+governance/static regression is `419 passed`. Exact-head push run `49938590980`
+and pull-request run `49938599158` are terminal-success across all five
+required jobs. The earlier exact-head Docker Hub `401`/`429` accounting
+failures at `f05f79e` remain retained as external incidents; no CI change was
+made to hide them. PF5.4+, runtime, database, credentials, exchange, release,
+deployment, strategy qualification and cutover remain separately authorized.
+
+## [Unreleased] — NT V4 PF5.2 versioned PnL calculator (2026-12-16)
+
+**Status:** implemented-verified at amendment commit
+`1521851c398bd886f03dd32e96db57c1ccfd32e5`; bounded static/non-live only.
+The batch adds a pure exact-Decimal, journal-derived calculator with explicit
+known/unknown/stale states and read-only report/export adapters that share one
+versioned serializer. Focused evidence is `16 passed`, the final bounded static
+gate is `368 passed`, and independent review is green after correcting
+incomplete-status propagation for unknown capital/margin metrics. The approved
+closeout amendment refreshes only the existing Phase 4 Task 4.5 manifest hash
+for `nui/manager/routers/reports.py`; its focused regression is `1 passed`.
+Exact-head push run `49816605450` is terminal-success across all five required
+jobs. The same-SHA pull-request run `49816626609` is retained as an external
+Ubuntu 26.04/Microsoft apt HTTP 403 failure during Playwright installation; no
+repository assertion failed. No `live_trades` financial authority, database
+writer, credential, venue, runtime, Docker, deployment, release or cutover
+effect is authorized.
+Documentation/lock-only receipt commit `d4cbb4beb5034908102607e2ea6f259e07130633`
+is accepted by exact-head push run `49828229249` and pull-request run
+`49828249605`, both terminal-success across all five required jobs.
+Final coordinator receipt reconciliation commit
+`bd2062716e2c3b9237789d49439e1bf44ec84d87` is accepted by exact-head push run
+`49843242883` and pull-request run `49843258718`, both terminal-success across
+all five required jobs.
+
+## [Unreleased] — NT V4 PF5.1 financial journal identity contract (2026-12-16)
+
+**Status:** implemented-verified at correction/acceptance commit
+`ef3726c06398b259a9b9d16fac99d39e48c2a8ac`, bounded static/non-live only. The
+approved batch adds the pure exact-Decimal `ExactAmount` and immutable
+`EconomicRoot` seam, deterministic source identity, strict event/method/version
+binding, replay/conflict semantics, balanced transfers, suspense restrictions
+and append-only correction/reclassification lineage. The exact Task 4.7
+release-lane amendment changes only the existing
+`ops/accounting-coordinator/ledger.py` build-input hash to
+`0335f5eca0b6b4fac373fa6a6a45b21b301420f3b56a0c1c7716d7dce728809e`. No
+database writer, migration, credential, venue, runtime, Docker, deployment,
+release or cutover effect was added. Focused PF5.1 evidence is `15 passed`
+(`16 passed` including the manifest assertion), the prior bounded accounting/PF3/PF4
+regression is `213 passed`, and the final broader regression is `237 passed`
+with four separately maintained strategy-source cases deselected after
+reproducing pre-existing manifest/missing-file drift. Source-lock is `156
+passed`, and documentation/traceability/governance is `29 passed`. Independent review
+findings were converted into RED coverage and corrected before freeze.
+Exact-head push run `49763872104` and pull-request run `49763882828` both
+completed `success` with the full SHA and all five required jobs green:
+`Classify baseline v2 CI route`, `m2b-fixture-contract`, `Lint scripts +
+compose`, `Migration test suite` and `Accounting release contract`.
+The documentation/lock-only coordinator receipt
+`50cf594bc746ff1f591d33fe7201321a7c18df9d` is accepted by exact-head push run
+`49776990725` and pull-request run `49777002253`, both terminal `success` with
+the same five required jobs green.
+
+The superseded candidate push/PR runs `49743216514` and `49743225893` are
+retained transparently: both failed only on the real stale Task 4.7 manifest
+assertion for the changed ledger bytes. CI was not changed to hide the finding.
+PF5.2+ and all runtime, release, strategy-qualification and cutover work
+remain separately authorized.
+
+## [Unreleased] — NT V4 PF4.2 risk-stop and terminal-protection contract (2026-12-16)
+
+**Status:** implemented-verified at correction/acceptance commit
+`9f77c02f5992fab99be78b34261daf6edae8bc20`, bounded static/non-live only. The
+approved batch adds pure fail-closed stop-control and native per-leg
+protection-coverage seams, machine-readable adversarial fixtures, a contract
+specification, focused governance selection and required documentation/lock
+traceability. It preserves NautilusTrader as the sole execution and native-risk
+authority, requires explicit attested protection evidence, and performs no
+state persistence, process control, database, credential, venue, Docker,
+deployment, release or cutover action. Focused GREEN is `27 passed`; the final
+bounded local gate is `1390 passed`; exact-head push run `49689420380` and
+pull-request run `49689427750` both completed `success` across all five required
+jobs. Independent review findings on forged protection summaries, implicit
+native authority and optimized-away assertions were corrected with RED
+coverage and the frozen snapshot was re-audited. Adjacent PF4.1/PF3.2/PF3.3
+contracts are `95 passed`, documentation/plan traceability is `9 passed`, and
+source-lock/governance is `176 passed`. The optimized assertion-preservation
+probe intentionally reports `26 passed, 1 failed` under `PYTHONOPTIMIZE=1`;
+normal acceptance remains assertion-on. The documentation/lock-only receipt
+commit `0824becd53d6971567cbbbfc520ae3e6184779cf` is accepted by exact-head
+push run `49700653834` and pull-request run `49700662258`, both terminal-success
+across all five required jobs.
+
+The first candidate push at `a8f2b3bfafb55a640c3d5199e97a8f3e49ad4e30`
+started exact-head push/PR runs `49687252745`/`49687259877`; both ended with
+only `Migration test suite` failing. Its migration governance job exposed a
+clean-runner portability defect because FastAPI is not installed in that
+dependency-light lane (`19 failed, 363 passed, 2 skipped`, all PF4.2 import
+failures). No PF4.2 semantic assertion or production path failed. The bounded
+follow-up is a test-local import stub and its lock hash only; no CI or runtime
+dependency broadening is included.
+
+## [Unreleased] — NT V4 PF4.1 account-bound admission contract (2026-12-15)
+
+**Status:** implemented-verified, static/non-live only, at
+`2a5ac6c38ac979b8acda189d7cb07c0ae0b6db45`. The bounded batch adds a pure,
+disabled-by-default account-bound admission seam and
+machine-readable adversarial evidence. It validates exact identity, PF1.2
+lease/fencing snapshots, lifecycle/reconciliation/native-risk prerequisites and
+PF5 evidence prerequisites while preserving NautilusTrader as the only native
+risk and execution authority. It cannot dispatch to a venue and performs no
+database, credential, accounting, Docker, deployment, release or cutover
+action. Focused GREEN is `45 passed` across `32` adversarial fixture cases;
+the first review blockers were corrected with RED tests. Final review found no
+remaining PF4.1 implementation finding; local source-lock/governance is
+`176 passed`; exact-head push run `49586671744` and pull-request run
+`49586691148` are terminal-success across all five required jobs. The shared-worktree verifier's
+pre-existing `runtime_dirt` and unrelated QUICKSTART lock drift remain
+transparent residuals and were not cleaned or broadened into this task.
+The documentation/lock-only coordinator receipt is pushed at
+`49ae4bb96a569ca7edf40bd3c439432d951df9ef`; exact-head PR run
+`49602442264` is terminal-success across all five required jobs. Its exact-head
+push run `49602423873` is retained as a transparent external runner failure in
+Playwright OS/font dependency installation (`packages.microsoft.com` returned
+HTTP 403 on Ubuntu 26.04/resolute); no repository assertion failed and CI was
+not changed.
+
+## [Unreleased] — NT V4 PF3.3 native state and restart contract (2026-12-12)
+
+**Status:** implemented-verified, static/non-live only. The user approved the
+exact PF3.3 amendment after PF3.2 acceptance. The accepted batch adds a pure native
+order/position/protection evidence normalizer and a supervisor-owned,
+fail-closed restart/resume evaluator. It preserves native identifiers,
+statuses, order phases and explicit protection-to-position identity without
+creating a parallel position book; it performs no database, credential,
+venue, Docker, deployment, release or cutover action.
+
+### Verified locally
+
+- TDD RED reproduced `18 failed, 6 passed` before the PF3.3 seams existed; the
+  focused GREEN is now `27 passed` after adversarial protection-correlation,
+  inactive-protection and malformed-uncertainty cases were added.
+- Native state is rejected for unknown phases or missing generation. Restart
+  and resume fail closed for incomplete reconciliation, uncertain commands,
+  wrong authority, supervisor bypass and uncorrelated/inactive protection;
+  operator stops remain fenced `STOPPED`, and risk stops remain `REDUCING`.
+- The existing governance lane already selects the focused restart test. The
+  new specification requires a README link, proven by the documentation gate
+  against a temporary index. The frozen implementation commit is
+  `d5714031d3fca85c7ba75f09aaccb18e852f264b`; exact-head push run `48900788908`
+  and pull-request run `48900797619` are terminal-success across all five
+  required jobs.
+- Final independent review approved the frozen snapshot. The bounded local
+  gate returned `273 passed`; fleet-lock repinning and coordinator closeout are
+  documentation-only and do not create runtime state.
+
+## [Unreleased] — NT V4 PF3.2 lifecycle command contract (2026-12-11)
+
+**Status:** implemented-verified at `29c99d1d9ac859836c972ff9c5363fb0e1634f1d`,
+static/non-live only. The user approved the exact PF3.2 path amendment after
+PF3.1 acceptance. The accepted bytes add a pure
+queued/claimed/dispatched/uncertain/verified/failed state graph, expected-version
+CAS transition helper, supervisor-owned lifecycle evaluator, machine-readable
+fixtures, focused tests and governance selection. The existing `nui_commands`
+schema does not accept three of the new states, so no database write, process
+control, credential, venue, deployment, release or cutover effect is included.
+
+### Verified locally
+
+- TDD RED reproduced `10 failed` with no collection errors before the PF3.2
+  helper existed; the corrected focused GREEN is `15 passed` after the pure
+  implementation, fixture, specification and adversarial findings were closed.
+- The focused tests load the pure seam with test-local FastAPI/database stubs;
+  this keeps the static governance lane dependency-light without changing
+  runtime behavior. Ruff check/format and the minimal `python3 -S` loader pass.
+  The fleet lock was repinned to the corrected test bytes. The legacy
+  `nui/manager/commands.py` retains pre-existing whole-file formatter drift,
+  so it was not reformatted. The complete approved static gate passes `298` in
+  `109.48s`; the lock-sensitive documentation/source subset passes `180` in
+  `103.51s` after final hash repinning. Exact-head push run `48830169276` and
+  pull-request run `48830182428` both match the full implementation SHA and
+  completed `success` across `Classify baseline v2 CI route`,
+  `m2b-fixture-contract`, `Lint scripts + compose`, `Migration test suite` and
+  `Accounting release contract`.
+- Superseded push run `48818447403` at prior candidate SHA
+  `9b7584f1b41c76cc43612bfd1f642cc7cd2e2b4d` is retained as terminal failure in
+  the migration governance step; its available CLI failure log was
+  empty/unavailable. The corrective test-only loader was kept dependency-light;
+  no CI policy change was made.
+- Coordinator receipt commit `2bf22f5ec817916a623aa5e34a117480790d7009` is
+  documentation/lock-only. Its exact-head push run `48841649386` and
+  pull-request run `48841659877` both completed `success` across all five
+  required jobs.
+- Final coordinator documentation/lock reconciliation commit
+  `2819deebb8e827c189632a35f7f150ef7d9104e1` is also documentation-only. Its
+  exact-head push run `48853996053` and pull-request run `48854007884` both
+  completed `success` across all five required jobs.
+
+## [Unreleased] — NT V4 PF3.1 native execution-event journal (2026-12-11)
+
+**Status:** implemented-verified at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78`;
+exact-head push run `48777190720` completed `success` across all five required
+jobs. Strategy bridge commit `bb498649f9ecee152c397d2d7f8a731496609905` is
+pushed. This is static/non-live evidence only: it does not create a database
+journal, lease, credential, venue, runtime, deployment, release or cutover
+state. Coordinator documentation receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901`
+was accepted by exact-head push run `48788405456`, with all five required jobs
+green.
+
+### Added
+
+- Added the native `event.id` execution-event identity/fingerprint seam over
+  the existing `events` table with replay, conflict and unavailable outcomes.
+- Added partial/final fill, order/position/protection and explicit external or
+  unknown attribution fixtures and tests.
+- Routed the strategy MessageBus bridge through the canonical platform writer;
+  native Nautilus execution remains the sole order/position authority.
+
+### Verified locally
+
+- PF3.1 execution-event/spec/fixture/provenance focused suite: `14 passed`;
+  platform writer/native regression remains `55 passed`; strategy bridge safety
+  and isolation suite: `24 passed`; six bounded adversarial source checks passed.
+- Ruff lint, JSON, compilation and diff checks pass for the PF3.1 platform
+  files; format checking passes for the new module and focused test. The
+  legacy writer retains pre-existing whole-file formatter drift because its
+  PF3.1 delta is exactly 10 lines and was not reformatted. Existing unrelated
+  strategy `E402` findings and two baseline tests are retained without scope
+  expansion.
+- The approved provenance-test amendment updated only the stale runtime
+  strategy commit/tree assertions and their existing fleet-lock hashes;
+  the lock-sensitive subset passed `4`; the full bounded PF3.1, governance,
+  traceability and documentation suite passed `199` before the final fixture
+  repin; the final bounded suite including the corrected CI-contract test
+  passed `212`, and the complete local `tests/v4/m2b` fixture suite passed
+  `1083`.
+- Independent adversarial review approved the corrected candidate after
+  fail-closed fill-state, aggregate/type, strict JSON/schema, foreign-event
+  ordering, payload immutability and provider-marker findings were resolved.
+- The final CI-contract correction changed only the stale fleet strategy
+  expectation from `dabda68f…` to the locked bridge commit `bb498649…`; its
+  existing fleet-lock hash was repinned before the exact-head CI acceptance.
+
+## [Unreleased] — NT V4 PF2.2 offline data-readiness seam (2026-12-11)
+
+**Status:** implemented-verified at PF2.2 implementation
+`1ac2d420af8baa9c06c5a16f2ff0844fbdddbf96`; exact-head push run
+`48695576505` and pull-request run `48695581919` both completed `success`
+across all five required jobs. PF2.1 remains implemented-verified at
+`d6de36952eb6fd902c56c6434bfc86abcc6369a6` in runs `48542314267` and
+`48542323756`. This is offline/static evidence only and does not enable data
+acquisition, credentials, database/lease state, Docker, exchange access,
+deployment, release or cutover.
+
+### Added
+
+- Added a pure, immutable `ntv4.marketdata.readiness` evaluator for dependency
+  and subscription identity, warm-up/finality/cursors, integrity, coverage and
+  backfill, availability/staleness, retention and storage evidence.
+- Added a machine-readable 23-case fixture and selected the PF2.2 test in the
+  existing non-live governance lane; no new committed specification or README
+  link was required.
+- Preserved the PF2.1 disabled native-host seam and its exact source/account/risk
+  identity boundary.
+
+### Verified
+
+- TDD RED: `1 failed, 5 skipped` before the readiness module existed; focused
+  GREEN: `30 passed`; optimized focused run: `30 passed` with only the expected
+  pytest assertion-warning.
+- Final M2B/PF2.1/PF2.2 regression: `1123 passed`; source-lock/plan/PF2 gate:
+  `204 passed`. Ruff, format, JSON, diff, conflict and secret-shaped checks
+  passed. Independent adversarial review approved the frozen bytes.
+- The exact push/PR CI receipts matched the full implementation SHA and all
+  five required jobs were green in each event. The PF1.1 Ubuntu runner-image
+  Playwright package incident remains retained as a separate historical receipt.
+
+## [Unreleased] — NT V4 PF1.3 static operational-control contract (2026-12-10)
+
+**Status:** implemented-verified at implementation `4b38ca2f89248364b186a625144a1d297a98ddb7` and coordinator receipt `80f3d4641ba237a0af4000d1b1802fe73a90d722`;
+focused static tests pass `8/8`, broader non-live regression passes `77`,
+source-lock passes `156`, and independent adversarial review approves the
+frozen bytes. Implementation exact-head push run `48490691371` and PR run
+`48490697635`, followed by receipt exact-head push run `48502290036` and PR run
+`48502298297`, completed `success` across all five required jobs. This milestone is design-only
+and does not enable lifecycle
+controls, restore, recovery, RBAC actuators, credentials, venue access,
+database operations, deployment, release or cutover.
+
+### Added
+
+- Added the machine-readable PF1.3 lifecycle, remove/undeploy, restore and
+  post-backup reconciliation, durable recovery, RBAC/actuator, health and
+  alert contract.
+- Added five static contract tests covering `42` non-mutating,
+  non-auto-remediating adversarial cases.
+- Added the approved conditional selection of those five tests to the existing
+  non-live governance lane and one canonical README specification link.
+
+### Verified so far
+
+- TDD RED: the five new test files produced `6 failed` in the terminal because
+  the PF1.3 specification was absent; this was observed during the task and no
+  separate RED artifact is claimed.
+- Focused GREEN: the five PF1.3 test files pass `8 passed` after the
+  specification was added. No runtime or external state was contacted.
+- Broader non-live regression passed `77`; the full source-lock suite passed
+  `156`; JSON, Ruff, formatting, conflict, secret-shaped, workflow-selection,
+  YAML and diff checks passed.
+- Exact-head push run `48490691371` and PR run `48490697635` both matched
+  `4b38ca2f89248364b186a625144a1d297a98ddb7` and completed successfully across
+  classification, fixture-contract, lint/Compose, migration and
+  accounting-release jobs.
+- The separate PF1.1 push run `48433893354`
+  (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/48433893354`)
+  failed only during Playwright OS/font package installation on a changed
+  Ubuntu runner image; the complete PR workflow for the same SHA passed. The
+  runner-only incident is retained transparently and CI was not changed to
+  conceal it.
+
+## [Unreleased] — NT V4 PF1.2 static execution-authority contract (2026-12-10)
+
+**Status:** implemented-verified at `1ad574244c85fd0a574d32e5f625b99ed17608c6`;
+exact-head-SHA PR run `48466398700` completed `success` across all five required
+jobs. This is a static/design-only milestone; it does not create leases, contact
+credentials/databases/exchanges, start runtime, or authorize deployment, release
+or cutover.
+
+### Added
+
+- Added the machine-readable PF1.2 account identity, exclusive scope,
+  monotonic generation/CAS, fail-closed fencing, restart-policy, credential
+  rotation, ordered cutover and delta-preserving fallback contract.
+- Added an offline adversarial fixture matrix for duplicate owners, stale and
+  racing generations, crash windows, database loss, V3 resurrection, identity
+  drift, reconciliation/uncertain-command safety, protection, rotation and
+  interrupted cutover/rollback.
+- Added the PF1.2 specification to the repository entry point and selected its
+  effect-free contract test in the existing non-live governance CI lane.
+- Independent review first approved the static boundary, then found and drove
+  correction of expiry CAS coverage, field-by-field identity fixtures, Git
+  object-ID semantics and duplicate case-count enforcement.
+- The corrected fixture now carries operation-linked expected-version/CAS
+  evidence for acquire, renew, revoke, expire and supersede, plus concrete
+  durable-versus-presented mismatch evidence for all 15 identity fields across
+  18 unique failure cases.
+
+### Verified so far
+
+- Focused PF1.2 contract gate: `8 passed`; scoped governance/document/source-lock
+  regression: `229 passed`; JSON, Ruff, formatting, diff, conflict and
+  credential-shaped scans passed. Independent final review approved the corrected
+  bytes. Same-SHA PR run `48466398700` and push run `48466392358` both completed
+  `success` across all five required jobs.
+- Documentation/lock-only receipt closeout is pushed at
+  `8462488d4b6cc37ca0a0b51841bcca22f35ddf70`; its exact-head PR run
+  `48474791999` and push run `48474785874` are retained as receipt evidence.
+  PF1.3 is now implemented-verified at
+  `4b38ca2f89248364b186a625144a1d297a98ddb7`; its exact-head push run
+  `48490691371` and PR run `48490697635` are green across all five required
+  jobs.
+
 ---
+
+## [Unreleased] — NT V4 PF1.1 static schema identity contract (2026-12-09)
+
+**Status:** implemented-verified at `ea530bd3db4223d2374f287180ce8b9823a800cf`;
+exact-head-SHA run `48422330849` completed `success` across all five required
+jobs. This is a design/static-test milestone only; it does not authorize or apply DDL, stamp
+or migrate a database, run Docker/Compose, rehearse adoption, or change runtime
+behavior.
+
+### Added
+
+- Added the machine-readable PF1.1 schema identity/adoption contract covering
+  all 57 locked init sources, linear Alembic revisions 001–018, 597
+  source-declared identities, 149 ordered callable lifecycle projections and
+  749 declaration-context scalar records.
+- Added source-bound checks for nested named SQLAlchemy constraints,
+  helper-generated migration SQL, function/procedure drop-recreate state,
+  Decimal precision, absolute-instant versus duration units, and legacy
+  non-authoritative floating time fields.
+- Added mutation-resistant denial for adoption/production authority, effects,
+  owner/ACL claims, unknown contract fields and reordered init sources. The
+  contract has no allowed adoption state and treats catalog owner, ACL and full
+  dependency equivalence as a future restored-copy gate.
+- Conditionally included the static contract test in existing non-live CI and
+  bound the approved spec/test/workflow bytes in the development-only fleet
+  lock.
+- Linked the static contract from the top-level README so the committed-document
+  gate remains complete without widening schema or runtime authority.
+
+### Verified
+
+- `22` PF1.1 contract tests, `91` schema-design tests and `156` source-lock
+  tests passed; Ruff, formatting, diff, scope and hash checks passed.
+- Independent specification and adversarial code-quality reviewers approved
+  the final bytes. Exact-head-SHA run `48422330849` succeeded for classification,
+  fixture-contract, lint/Compose, accounting-release and migration jobs.
 
 ## [Unreleased] — NT V4 M2A non-live foundation (2026-12-02)
 

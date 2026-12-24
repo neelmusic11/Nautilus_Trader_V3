@@ -1,10 +1,58 @@
 # NT V4 — Implementation and Operations Guide
 
-**Status:** proposed workflow; discovery/design only  
+**Status:** controlled workflow; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1 and PF4.2 static/non-live contracts are implemented-verified. PF3.1 is accepted at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` by exact-head push run `48777190720`; coordinator receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is exact-head green in push run `48788405456`, across all five required jobs. PF3.2 is accepted at `29c99d1d9ac859836c972ff9c5363fb0e1634f1d` by exact-head push run `48830169276` and pull-request run `48830182428`, both green across all five required jobs. PF3.3 is accepted at `d5714031d3fca85c7ba75f09aaccb18e852f264b` by exact-head push run `48900788908` and pull-request run `48900797619`, both green across all five required jobs. PF4.2 is accepted at `9f77c02f5992fab99be78b34261daf6edae8bc20` by exact-head push run `49689420380` and pull-request run `49689427750`, both green across all five required jobs. The coordinator closeout remains documentation/lock-only and has no schema adoption, database write, process-control, venue, credential or production-runtime effect.
 **Canonical design:** `NT_V4_V3_MODERNISATION_PLAN.md` in this planning workspace  
-**Implementation authority:** none until the user approves an exact task range
+**Implementation authority:** standing development approval in canonical plan §20.23. Operational and production decisions remain separate. Earlier milestone summaries are historical.
+
+PF3.3 is implemented-verified as a static/non-live batch at
+`d5714031d3fca85c7ba75f09aaccb18e852f264b`; exact-head push run `48900788908`
+and pull-request run `48900797619` are terminal-success across all five
+required jobs. It has no runtime effect.
 
 This guide consolidates the intended user/developer/operator workflow. It contains no live credentials and does not authorize service, database, account or exchange actions. Commands marked **proposed** do not exist until their implementation task is approved and completed.
+
+## PF9 read-only dashboard
+
+The separate V4 entry point is `/static/v3/v4.html` on the manager's existing
+static mount. It only reads `GET /api/v4/dashboard`. The normal V3 home page
+and V3 command bus are independent. The static shell carries no account
+information. Viewing the projection requires an authenticated subject and
+an explicit `dashboard:read` scope. A trusted server adapter must supply
+`app.state.v4_dashboard_reader(subject)`, filter by authorized account and
+strategy **before** returning evidence, and return only safe display fields.
+Its response must bind `subject`, `strategy_ids` and the PF7.1 `envelope`
+to signed-journal evidence. The reader must authenticate that evidence.
+The route checks its declared source, reader binding and strategy references,
+and rejects arbitrary diagnostic messages. It does not verify signatures.
+No live reader or scope issuance is installed by this change. Existing users
+without scope see a denial. A missing reader returns unknown. Do not use
+the synthetic test server to serve real data.
+
+Check the source, epoch, journal watermark, UTC as-of and calculator version.
+Fresh describes the age of the projection, not trading readiness. Polls follow
+a 1.5-second start-to-start cadence with a 1.8-second request timeout.
+At ten seconds the view suppresses old figures.
+Missing evidence, errors and denied access are not zero balances. Never infer
+flatness or restart safety from an empty table. Open a strategy by name for its
+scoped observations and command receipts. Under Reconciliation, View reveals
+the supplied check detail. An uncertain receipt requires reconciliation, not a
+retry. Journal JSON exports the visible snapshot with its timestamp, method
+and watermark. Treat the export as sensitive financial data. No control
+here changes trading state.
+
+For offline verification on a machine with cached dependencies and Chrome:
+
+```bash
+npm --prefix tests/ui ci --offline --ignore-scripts --no-audit --no-fund
+tests/ui/node_modules/.bin/playwright test --config tests/ui/playwright.config.js v4_dashboard.spec.js --output tmp/pf9-results --trace on
+```
+
+This selected test uses synthetic PF7 receipts on loopback. Inspect
+`tmp/screenshots/NTV4Dashboard/` and `tmp/pf9-results/` for screenshots
+and traces. Compare the read-only states to §20.23 and the existing Obsidian
+theme. CI retains the synthetic evidence as a revision-labelled artifact.
+Release-topology browser qualification is separate. Roll back the dedicated
+page, route, adapter, tests and corresponding CI and lock entries together.
 
 ## 1. Operating principles
 
@@ -22,7 +70,7 @@ These are the proposed V4 operating contract. Account exclusivity, S11 Spot, use
 
 At every new session:
 
-1. read repository `AGENTS.md` plus `AGENT_MEMORY.md` and `SESSION_MEMORY.md` **if approved M2A has created them**; until then use the approved planning-workspace record and do not create repository memory files implicitly;
+1. read repository `AGENTS.md`, `AGENT_MEMORY.md` and `SESSION_MEMORY.md`, then reconcile them with the canonical plan and current Git state;
 2. run read-only `git status --short --branch`, `git log -5 --oneline --decorate`, remote-ref verification and `git worktree list`;
 3. compare recorded platform/strategy/fleet-lock commits to current refs;
 4. recover the exact approved task range and exclusions;
@@ -45,7 +93,19 @@ Never reuse production volumes, DSNs, secret files, account keys or host paths i
 
 ## 4. Source and build provenance
 
-The fleet lock (**proposed** `config/v4/fleet.lock.yaml`) binds:
+On 2026-12-23 the user designated `msaineelesh` as the NT-V4 release
+reviewer **only if independent of both the release author and signer**.
+Verify this separation for every release; if it fails, require another
+designated independent reviewer. The user designated `neelesh` as the
+offline signing custodian. Distribute the public verification key through
+a separate trusted channel. A name does not establish independence or a
+trusted fingerprint. An embedded key cannot authenticate itself. The
+trusted key remains unprovisioned. Online installation comes
+first. The offline bundle must be ready before the final cutover rehearsal.
+These decisions do not authorize key access, signing, publication, GitHub
+settings changes, deployment or production actions.
+
+The development-only fleet lock (`config/v4/fleet.lock.yaml`) binds:
 
 - platform remote/commit/tree;
 - strategy remote/commit/tree;
@@ -167,6 +227,73 @@ Alembic is the proposed forward migration authority for V4. Before applying a mi
 6. apply only under the approved task/deployment window;
 7. run journal/reconciliation/invariant checks and record evidence.
 
+PF1.1's current authority is the static, machine-readable contract in `docs/superpowers/specs/2026-12-08-v4-pf1-schema-identity-contract.md`, implemented at `ea530bd3db4223d2374f287180ce8b9823a800cf` and accepted by exact-head-SHA run `48422330849`. It binds 57 init sources, Alembic 001–018, 597 source-declared identities, 149 ordered callable lifecycles and 749 declaration-context scalar records. It distinguishes absolute instants, durations and legacy non-authoritative floating time fields; it records target owner/ACL profiles without pretending they are measured catalog state. Its `allowed_adoption_states` list is empty. Therefore an operator must **not** use `scripts/init-db.sh`, `02c_alembic_baseline_stamp.sql`, `alembic stamp`, replay of all init SQL, or `alembic upgrade head` as a V4 adoption procedure. SQL 57/58 lack populated upgrade revisions, init/Alembic authority remains split, restored-copy object/owner/ACL/dependency equivalence is unproved and no database rehearsal has run.
+
+The future adoption task must start from a read-only restored-copy preflight and produce an exact catalog/privilege/checksum receipt, one deterministic exclusive apply plan, fresh-versus-every-supported-predecessor equivalence, old/new reader compatibility, populated downgrade refusal, backup/restore evidence and financial reconciliation before any writer is admitted. Its rehearsal requires separate approval and disposable or restored-copy infrastructure; PF1.1 did not contact PostgreSQL, run Docker/Compose or execute a migration.
+
+PF1.2 is the static execution-authority contract in
+`docs/superpowers/specs/2026-12-08-v4-pf1-execution-authority-contract.md` with
+offline adversarial cases in
+`tests/v4/fixtures/execution_authority_cases.json`. It binds the exact account
+and mode, credential version reference, strategy/config/source identity,
+LiveNode/deployment identity, accounting epoch, desired-state owner and
+monotonic fencing generation. Acquire/renew/revoke/expire/supersede are
+expected-version CAS operations; the fence is persisted before any future
+native dispatch and an uncertain result requires reconciliation before retry.
+`source_commit` and `source_tree` are exact 40-character lower-case Git object
+IDs resolved from `config/v4/fleet.lock.yaml`; only configuration and
+deployment digests are SHA-256 values. Expiry is also a durable expected-version
+CAS transition, never an implicit local timeout.
+Database loss, stale or duplicate identity, V3 restart resurrection,
+credential rotation drift, incomplete reconciliation, open protection and an
+unqualified fallback all deny entries and leave the scope stopped or
+`REDUCING` according to the contract. Cutover is ordered and fallback
+preserves venue/journal deltas; V3 and V4 never share execution authority.
+PF1.2 is implemented-verified as a static/design-only contract at
+`1ad574244c85fd0a574d32e5f625b99ed17608c6`; focused tests pass `8/8`, the
+scoped governance/document/source-lock regression passes `229/229`, and exact
+head-SHA PR run `48466398700` completed `success` across all five required jobs.
+No credential, database, lease, runtime, exchange, deployment or cutover action
+has occurred. The independent push run `48466392358` for the same SHA also
+completed `success` across all five required jobs.
+
+The documentation/lock-only receipt closeout is pushed at
+`8462488d4b6cc37ca0a0b51841bcca22f35ddf70`. Its exact-head PR run
+`48474791999` and push run `48474785874` completed `success` across all five
+required jobs. PF1.3 discovery proved the need for an exact amendment for
+`.github/workflows/ci.yml`, `config/v4/fleet.lock.yaml` and `README.md`; the
+user approved those three paths. PF1.3 is implemented-verified at
+`4b38ca2f89248364b186a625144a1d297a98ddb7`: focused tests pass `8/8`, the
+broader non-live regression passes `77`, source-lock passes `156`, and the
+independent adversarial review approved the frozen bytes. Exact-head push run
+`48490691371` and PR run `48490697635` completed `success` across all five
+required jobs. The coordinator receipt commit
+`80f3d4641ba237a0af4000d1b1802fe73a90d722` also has exact-head push run
+`48502290036` and PR run `48502298297` completed `success` across all five
+required jobs. The contract remains static design evidence only: it enables no
+runtime, endpoint, database, credential, exchange, deployment or cutover
+effect.
+
+PF3.1 is implemented-verified as static/non-live evidence at
+`4ca57a2149c9d22ad5ba67c3b5144867edd20e78`; exact-head push run `48777190720`
+completed `success` across classification, fixture-contract, lint/Compose,
+migration and accounting-release jobs. It binds native `event.id` identity,
+canonical replay fingerprints, partial/final fills, position/protection state
+and explicit external attribution through the existing `events` table. The
+strategy bridge remains a projection/journal adapter and never submits venue
+orders or becomes an execution authority. Database-level uniqueness,
+fail-closed admission, recovery, restore, runtime deployment, release and
+cutover remain later, separately authorized work; PF3.2 and PF3.3 are accepted
+static evidence, while PF3.4+ remains unapproved. The
+coordinator receipt is documentation/lock evidence only and does not change the
+static/non-live boundary.
+
+The separate PF1.1 push run `48433893354`
+(`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/48433893354`)
+failed only while installing Playwright OS/font packages on a changed Ubuntu
+runner image; the complete PR workflow for the same SHA passed. It is retained
+as an external runner-only incident and was not hidden by a CI change.
+
 Never edit journal/source facts. Corrections are append-only compensating/reclassification events with source lineage, requester, reason and methodology version. A reset closes/creates an epoch under a reviewed workflow; it does not delete history.
 
 Daily checks include observer single-writer lock, signed identity/modes, source coverage/pagination, ingestion watermark progress, journal conflicts, wallet/equity reconciliation, unknown/suspense events, valuation freshness and backup status. The on-duty operator owns a signed daily evidence record retained with operational audit data; a risk/accounting owner reviews exceptions. Proposed—not yet accepted—targets are one record per 24 hours, critical delivery within 5 minutes and acknowledgement within 15 minutes. Until owners, delivery path and SLOs are approved/tested, production readiness remains blocked.
@@ -185,6 +312,77 @@ All commands return a durable command ID and lifecycle state. Queued/HTTP succes
 - Protective orders remain managed until flat or replaced by verified venue-native protection.
 
 The UI and logs show requester, reason, target, identity, state transitions, dispatch/ack/uncertainty, final verification and actionable failure.
+
+### 9.1 PF3.2 static/non-live lifecycle evidence
+
+PF3.2 makes the command lifecycle explicit: `queued` → `claimed` →
+`dispatched` → `uncertain`/`verified`/`failed`, with stale expected-version
+claims denied and terminal replay denied. A queued, claimed or dispatched command
+is not a successful trading outcome; `uncertain` remains stopped or `REDUCING`
+until fresh evidence verifies it and is never a blind-retry signal.
+
+The accepted pure seam evaluates the approved control semantics without opening a
+database or controlling a process: offline Start is supervisor-owned; Stop
+persists STOPPED intent and fences automatic restart without flattening or
+deleting history; pause persistence failure is a failed command; Resume and
+Restart require current gates and complete reconciliation; Reconcile returns
+typed order/position/protection evidence and never mutates a venue. The current
+`nui_commands` schema does not admit `dispatched`, `uncertain` or `verified`, so
+this batch deliberately does not persist the new vocabulary. Persistence,
+supervisor wiring and runtime activation require a later approved task. The
+focused suite is `15 passed`; the complete approved local static gate is
+`298 passed`, and exact-head push/PR CI is green at the implementation SHA
+`29c99d1d9ac859836c972ff9c5363fb0e1634f1d`.
+The focused tests load the pure seam from `commands.py` with stubbed FastAPI and
+database modules so this static contract remains runnable in the dependency-light
+governance lane; the stubs are test-only and do not alter runtime behavior.
+
+### 9.2 PF3.3 static/non-live native state and restart evidence
+
+PF3.3 binds restart/resume decisions to native NautilusTrader order, position
+and protection evidence. The pure normalizer preserves native identifiers,
+statuses, order phase and explicit protection-to-position identity; it does not
+calculate quantities/PnL or create a parallel position book. The pure evaluator
+is supervisor-owned and never persists state, starts a process, reads a
+database, contacts a venue or mutates an order.
+
+Every listed order phase is tested. Restart/resume is entry-ready only after a
+fresh complete reconciliation with no uncertain native commands, the correct
+native authority and active/attested protection explicitly correlated to every
+open position. Incomplete or malformed evidence, unrelated/inactive protection,
+wrong authority and direct manager dispatch fail closed. Persisted operator
+stops remain `STOPPED` and fence restart; risk stops remain `REDUCING` while
+protection is managed until flat or verifiably replaced.
+
+The focused suite is `27 passed`; the final bounded static gate is `273 passed`,
+the independent adversarial review approved the frozen snapshot, and exact-head
+push/PR CI runs `48900788908`/`48900797619` are green across all five required
+jobs. This batch has no database, credential, venue, Docker, deployment,
+release or cutover effect.
+
+### 9.3 PF4.2 static/non-live risk-stop and protection evidence
+
+PF4.2 is approved only for the exact bounded static/non-live paths in
+canonical-plan section 20.12. The pure command seam validates persistent
+operator/risk/KILLED stop evidence, exact-Decimal entry limits, explicit
+NautilusTrader authority, supervisor-owned restart/reset fencing and the
+continued reduce/protection lane. The native reconciler seam qualifies every
+open native leg only from complete, generation-matched protection evidence.
+
+These helpers do not persist a latch, clear a stop, start or stop a runner,
+submit/cancel/flatten an order, read credentials, contact a venue or write a
+database. Missing or malformed evidence remains stopped/`REDUCING`; a boolean
+summary cannot bypass the attested per-leg coverage result. PF4.2 remains
+implemented-verified at `9f77c02f5992fab99be78b34261daf6edae8bc20`; focused
+GREEN is `27 passed`, the final bounded local gate is `1390 passed`, and
+exact-head push/PR runs `49689420380`/`49689427750` are terminal-success across
+all five required jobs. The first candidate's dependency-light loader defect
+and failed runs remain recorded in the coordinator evidence. The
+documentation/lock-only receipt commit `0824becd53d6971567cbbbfc520ae3e6184779cf`
+is accepted by exact-head push run `49700653834` and pull-request run
+`49700662258`, both terminal-success across all five required jobs. PF5+,
+database/DDL, credentials, venue, Docker, deployment, release and cutover
+remain unapproved.
 
 ## 10. Reconciliation and recovery workflow
 
@@ -264,9 +462,101 @@ git push origin refs/tags/v4.0.0:refs/tags/v4.0.0
 
 Before each push, independently prove the remote tag is absent and `ntv4_release_sha` is the reviewed protected-main commit. Never use `git push --tags`, move/reuse a tag, or create a stable tag on a different commit from its source RC.
 
-### 13.2 Fresh-machine installation layout
+### 13.2 PF10.1 offline integrity inspection
 
-Primary proposed target is Ubuntu 24.04 LTS x86_64 with Docker Engine/Compose; arm64 is supported only after its clean-host gate. The target downloads one exact online Release bundle (or receives the optional offline bundle). It needs neither source repo nor Git/Python/Node/Rust/Cargo.
+The synthetic-core RC profile is for detecting inconsistent packages before
+release qualification. It cannot grant release eligibility. Supply the
+expected SHA-256 of the canonical manifest from an independent channel.
+Do not take a trust decision from a digest or verifier packaged inside
+the candidate itself.
+
+Use a trusted, separately reviewed source checkout and fleet lock for this
+build-side check. Use Python 3.12, PyYAML, packaging, cryptography (CI pin
+from the runtime lock), and `jsonschema==4.10.3` to inspect
+a stationary, isolated, flat payload:
+
+```bash
+python3 -B scripts/v4/verify-release-manifest.py --integrity-only \
+  --manifest release-manifest.json --payload payload \
+  --expected-sha256 "$EXPECTED_MANIFEST_SHA256"
+```
+
+Exit 0 above means only byte integrity. The separate development option
+`--signature-check-only` requires all of `--signature` (64 raw bytes),
+`--trusted-public-key` (32 raw Ed25519 public bytes) and
+`--trusted-key-sha256` (independently provisioned digest of those public
+bytes). Verification covers the exact manifest, not its textual digest.
+A signature match means only that the specified public key verifies those
+bytes. The caller must establish trust independently: neither candidate
+files nor an untrusted command line may supply that trust decision. This
+test profile does not enroll a signer, prove reviewer independence or
+approve a key type for release. No operational key has been provisioned.
+
+Without an explicit inspection mode the CLI refuses release (exit 6),
+even for consistent evidence. Invalid evidence returns 2. Never combine
+integrity-only and signature arguments. Do not extract or execute payload
+content on the strength of this result. Review these bindings:
+
+- The canonical fleet digest, register file hash and audited patch delta
+  are distinct. The delta supplies the wheel version suffix. Locked Rust
+  and Python inputs, migration file identities, no adoption or downgrade,
+  and a closed synthetic configuration with no venue access are required.
+- For `platform.tar`, the source context assembler accepts a canonical
+  JSON allow-list on stdin and an independent `--policy-sha256`. It reads
+  only a local, clean `--repo` and emits a deterministic archive to stdout.
+  Policy keys are `remote` (the canonical HTTPS URL plus `.git`), `commit`,
+  `tree` and `files` (manifest `source.context_files`, path to SHA-256).
+  The verifier checks the tar, generated exclusions and inventory in memory.
+  A context match does not prove complete runtime imports or approval.
+- Inspect wheel metadata, target tag, native headers and RECORD, plus image
+  architecture indexes, SBOM subjects, builder and base-image declarations.
+  No package import, ABI or load test, image inspection, registry lookup or
+  builder authentication is implied. Runtime payload and installer hashes
+  do not qualify their contents.
+- Require `compose.pinned.yml` to equal the reviewed template with only the
+  manifest image digests substituted. This is the pinned input. Capture
+  the actual host's resolved Compose hash separately at qualification.
+
+Signatures and independent qualification remain mandatory.
+
+The separate `deploy/v4/compose.release.yml` template is for synthetic
+qualification only. Its 15 services bind 11 required digest inputs to the
+platform-owned repositories. It declares the eight PF6.4 writers, isolated
+networks and a migration dependency. No image pulls, host sockets, live
+clients or product source mounts are provided. A nonempty variable is not
+proof of a valid digest. Never run this draft as an installer: image role
+and probe executables are outstanding, as are the real account-independent
+runtime, secret provisioning, backup and restore evidence. Retain the
+previous accepted V3 fallback unchanged.
+
+#### PF10.1 platform import check
+
+The synthetic assembler and archive verifier compare explicit static
+product imports with exact module paths in the context under `app/`.
+They do not import the included code. When importing names from any
+package, provide explicit child modules, even for a regular package
+with re-exports in `__init__.py`. The check does not evaluate exports.
+Source files must be UTF-8. Do not substitute
+host modules, search paths, production strategies or implicit aliases.
+A selected `nui/manager/v4_dashboard.py` importing `nui.sdk.api_contract`
+does not resolve to `app/sdk/api_contract.py` merely because the filename
+matches. Keep that layout blocked until the image's actual package layout
+is declared, tested and reviewed. This pre-check cannot validate external
+dependencies, imported attributes, dynamic loading or actual image startup.
+
+#### PF10.1 reviewed preflight identity
+
+The offline verifier checks the synthetic `installer` against
+`scripts/v4/install.sh` in the separately trusted verifier checkout.
+The manifest and its matching provenance are not by themselves evidence
+that an installer was reviewed. Never execute the candidate copy, or
+derive the verifier or its checkout from that payload. This check is
+separate from public-key provisioning, detached signature verification
+and any future approved installation workflow.
+
+### 13.3 Fresh-machine installation layout
+
+Primary proposed target is Ubuntu 24.04 LTS x86_64 with Docker Engine/Compose; arm64 is supported only after its clean-host gate. Support online installation first. The offline bundle is required before final cutover rehearsal. Neither installation path should need a source repository or Git/Python/Node/Rust/Cargo.
 
 Proposed paths:
 
@@ -282,6 +572,239 @@ The installer verifies signature/checksum/schema/OS/arch/free space before mutat
 Cutover is per account after one global shared-account quiescence. Stop entries, reconcile/classify open state, disable V3 restart, revoke/rotate V3 credential, bind V4 credential, start V4 fail-closed, attest/reconcile, then explicitly authorize RUNNING.
 
 Rollback captures and reconciles every post-cutover execution/financial event before transferring credentials back. V3 resumption is allowed only after a versioned compatible recovery/adoption path has passed rehearsal; otherwise remain controlled REDUCING/non-running for reviewed adoption. Never restore an old DB or old image alone. Exact triggers and per-account state are defined in the canonical plan.
+
+### 13.4 PF10.2 preflight limitations
+
+The preflight is an offline compatibility check for a stationary, previously
+inspected synthetic candidate. It does not install or start anything.
+Do not run a script supplied by the candidate. Use a reviewed copy
+distributed separately from the bundle. Require a trusted, immutable input
+directory, `/dev/shm` for private bounded snapshots, and independently authenticated release digest, tag, public key
+and fingerprint. There is no credential discovery or key enrollment.
+
+Only the primary Ubuntu 24.04 x86_64 profile is in scope. The check needs
+Bash, GNU core utilities, GNU `cmp` (diffutils), awk, jq,
+OpenSSL with Ed25519 verification,
+and Docker and Compose client tools. It requires at least the greater of
+the manifest minimum and 50,000,000,000 available bytes at the checked
+locations. That floor is provisional; database, catalog and backup capacity
+still require separate sizing. Client availability is not daemon health.
+
+Reject missing, extra or altered payload files and any non-disabled
+synthetic configuration. Require prior PF10.1 verification of archive and
+wheel contents, source provenance, image metadata and deployment inputs.
+Preflight cannot replace those checks, a separate trust decision, a clean
+host drill, backup/restore qualification or compatibility rehearsal.
+An existing deployment must not be overwritten. No upgrade, migration,
+switch, rollback, download, extraction or activation is authorized here.
+
+The staged-file interface is
+`bash -p install.sh --preflight-only TAG MANIFEST MANIFEST_SHA256 SIGNATURE PUBLIC_KEY PUBLIC_KEY_SHA256 PAYLOAD_DIR`.
+Use only public verification material in this call. Never enter a private
+key or credential. A positive check prints `PREFLIGHT_ONLY installed=false
+release_eligible=false`. Review and update the pinned migration map,
+configuration, schema and Compose template hashes when the underlying
+approved contract changes. Keep V3 unaffected.
+
+#### PF10.2 online distribution trial
+
+Separate the full PF10.1 artifact inspection from the staged target
+preflight. A synthetic Linux amd64 trial uses the reviewed
+`scripts/v4/assemble-online-bundle.py` on the verifier side. The full
+build inventory stays there. The resulting online archive must not
+include platform source, wheels, toolchains, credentials, images or
+a second copy of any file. It is not an approved Release asset.
+
+For a previously staged, immutable and independently verified test set,
+the trusted preflight interface is
+`bash -p /absolute/path/to/trusted/install.sh --online-preflight-only TAG MANIFEST_SHA256 TRUSTED_PUBLIC_KEY TRUSTED_PUBLIC_KEY_SHA256 STAGED_DIRECTORY`.
+Use case-sensitive Linux filesystems for every input and ancestor,
+including the outer archive. Case-folded directories are unsupported:
+path lookup alone cannot establish the stored spelling. Do not continue
+if that precondition is unknown. Use canonical absolute paths to the
+trusted script, independently supplied
+public key and staged directory. No symlinks, dot components, repeated or
+trailing separators. Keep the trusted inputs physically separate from the
+candidate. Require exactly 21 checksum rows. The staged public copy must
+match the out-of-band key. It cannot establish trust, nor can a checksum
+list authenticate a signature. The installer is compared as data. Do
+not execute anything from the bundle.
+
+Require the signed manifest to cover the full inspected inventory,
+including files omitted from the target. The staged set carries just
+the manifest, detached signature, public verification material,
+checksums, preflight, reviewed templates and configuration, migration
+compatibility, release notes and per-image SBOMs. A valid check confers
+no permission to fetch, unpack, pull images, change state or install.
+Real signing, distribution, safe staging and supported-host qualification
+are still outstanding.
+
+#### Check the outer archive before staging
+
+For a stationary synthetic input, use the independently distributed
+trusted script and the verifier's exact outer SHA-256:
+`bash -p /absolute/trusted/install.sh --archive-identity-only TAG ARCHIVE_SHA256 ABSOLUTE_ARCHIVE_PATH`.
+The archive must be a single-link regular file at its canonical path,
+with the exact RC version and online Linux amd64 basename. Bound the
+compressed bytes at 17 MiB; the separate 16 MiB content limit still
+applies. Compare the compressed bytes before any decompression. A digest
+from inside the archive, or one computed from the received bytes alone,
+is not an independent pin.
+
+`ARCHIVE_MATCH` reports identity only. It does not authenticate a signer,
+validate the archive's contents, unpack it, check the host, or grant
+installation authority. Require separate verified provenance, controlled
+staging and the complete preflight. No download or extraction is part
+of this check.
+
+#### Offline part checks on the verification side
+
+The offline trial requires an immutable synthetic-core RC and full
+verifier-side payload, not a target installation. Supply separate pins
+for the manifest and canonical `nt-v4-synthetic-offline/1` index to
+`scripts/v4/verify-offline-bundle.py:verify_parts`. Keep the index outside
+the stationary, absolute, link-free directory of opaque parts. Use one
+component for each image, numbered from part01 without gaps. Every part
+must be nonempty and **strictly smaller** than 1,900,000,000 bytes.
+The component SHA-256 covers ordered concatenation. Bind both the image
+index and Linux amd64 digest; do not infer one from the transport hash.
+
+A match proves only byte identity against the supplied pins. It cannot
+authenticate the pins or signer, inspect compressed contents, establish
+OCI equivalence, load images or authorize installation. The online bundle
+comes first. Actual offline packaging and host tests remain required
+before the final cutover rehearsal.
+
+### 13.5 Offline quiescence evidence
+
+Before any separately authorized upgrade, restore or rollback, stop new
+entries, preserve active protection and durable stops, reconcile unresolved
+commands/orders, and fence every writer. Require independently authenticated
+inventory captures covering the entire project, including one-shot services
+and orphans. Do not provide raw Docker inspect output or environment data.
+
+The non-mutating checker takes `--check-only`, purpose (`backup` or
+`shutdown`), exact project, a fresh attempt ID (64 lowercase hex characters),
+then three path/SHA-256 pairs: previously verified synthetic manifest,
+approved baseline and post-stop observation. Supply independently obtained
+pins. Each input must be one compact, sorted JSON object without trailing
+whitespace. For the approved profile:
+
+- Baseline: `project`, `manifest_sha256`, `services` keyed by exact service.
+  Each row: full container `id`, configured `image` repository and digest,
+  observed immutable `image_id` (sha256-prefixed), Boolean `writer`.
+- Observation: same inventory plus `attempt`, `purpose`, `baseline_sha256`.
+  Each row adds restart policy `restart`, `state`, `health` and `exit_code`.
+  Every role must have restart disabled and exit code zero. For backup,
+  PostgreSQL must be running and healthy; all other roles must be exited
+  with no health claim. For shutdown every role, including PostgreSQL,
+  must be exited with no health claim.
+
+A match compares supplied facts only. It cannot establish the identity or
+freshness of the capture, stop anything, authorize state changes or make
+a prior schema compatible. The synthetic RC permits no upgrade or rollback.
+If evidence is absent or contradictory, keep the system stopped; preserve
+the database, snapshots, audit history and all later venue facts.
+
+#### Post-backup fact comparison
+
+In a separately provisioned verification image, use
+`nui/sdk/restore_delta.py:compare_restore` with two pairs of raw bytes
+and independently trusted SHA-256 values. This is an offline comparison
+of supplied facts only. It cannot start services, restore a database,
+approve fallback or grant entry authority.
+
+Use compact sorted ASCII JSON objects (maximum 16 MiB each). The common
+binding is `scope` (nonzero lowercase SHA-256 identifiers for attempt,
+manifest, source, account, epoch, schema, backup, quiescence, active,
+target and pre_restore_snapshot), `backup_ms`, `through_ms`, nonempty
+`stops` by strategy identity (PAUSED or KILLED) and an explicitly empty
+`uncertain_commands` list. Require independently verified stop evidence,
+distinct isolated target identity and complete coverage before comparing.
+
+The approved source supplies `before` and `delta`; the rebuilt target
+supplies `rows`. Each inventory must explicitly include assets, cashflows,
+fees, fills, funding, orders and wallets. For each group compare ordered
+records (`id`, `sha256`, `at_ms`) in journal order. The ID is stable
+within a group. The digest must cover the complete normalized source
+fact and its posting effects. Capture the entire boundary millisecond
+again: every prior fact at that timestamp must repeat unchanged; a
+different ID at that time is a new fact and must be appended exactly once.
+Do not shorten a capture to fit this profile. Treat a mismatch or absent
+proof as a stop. An inventory match still requires independent signed
+coverage, financial tie-out and operational recovery checks.
+
+### 13.6 Offline synthetic monitoring
+
+`nui/sdk/release_monitoring.py:assess_monitoring` takes a preverified
+PF10.1 synthetic manifest, the §13.5 baseline and its independent SHA-256,
+a redacted observation, a trusted evaluation time in epoch milliseconds,
+and optionally a PF7.3 synthetic critical-alert record. Supply already
+decoded, unambiguous evidence from a trusted collector. Invalid trust
+inputs are errors, never positive observations. The function doesn't
+collect, deliver, remediate or grant authority.
+
+- Bind the observation to `baseline_sha256` and `at_ms`. Report each of
+  the 15 service identities from §13.5 plus `observed_ms`, `log_ms`
+  (log-pipeline check), `state`, `ready`, `exit_code`, `restart` and
+  `restarts`. The migration must have exited successfully; all other
+  services must be running and ready. No proxy is in this isolated graph.
+  Do not import the V3 monitor or supply raw logs, inspect or secrets.
+- Require empty `strategies`, `authority=DISABLED`, no `venue_access` or
+  `auto_remediation`. Record `freshness_ms` per command, recovery,
+  accounting and market_data; `backup_ms` for the last verified recovery
+  point; `free_percent` for pgdata, backups, catalog and logs; and
+  `rate_remaining_percent` for the tightest observed budget. Synthetic
+  checks use less than 10 s for telemetry and at most 300 s for backup,
+  at least 10% storage free and a non-exhausted rate budget. These are
+  fixture limits, not production policy or evidence of an achieved RPO.
+- Require the matching critical alert ID. Local synthetic delivery,
+  acknowledgement and escalation evidence are separate from the fault.
+  Even a verified alert does not clear the incident. Trading readiness
+  and entry admission are always denied. Require independent monitoring
+  of the monitor, actual delivery drills and real interruption evidence
+  at qualification.
+
+#### Consumer dependency observations
+
+Require a `dependencies` map in every synthetic capture. Key each path
+as `consumer:target`; its exact fields are `source_id`, `target_id`
+(the pinned container IDs), `observed_ms` and Boolean `reachable`.
+Measure reachability at the consumer, including the eight long-lived
+service-health links and the eight writer-to-PostgreSQL paths. The
+one-shot migration is checked separately for a successful exit. Do not
+derive reachability from the target's own health check. Evidence must
+be no later than capture and less than ten seconds old at evaluation.
+A missing or interrupted path denies readiness even when both processes
+are alive. This evaluator never opens a connection or qualifies a host.
+
+#### Role-local readiness interface
+
+For the Linux synthetic profile, `ntv4/runtime/health.py` supplies the
+future `ntv4-health <role> --readiness` client and one-request responder.
+PID 1 must own the private Unix sequenced-packet listener at
+`/tmp/ntv4-health.sock` in that container, UID and GID 10001. The role
+accepts and closes each connection, checks its own actual dependencies
+with bounded time and returns an exact Boolean. A static true callback
+is not valid readiness. The client fails closed on timeout, an unexpected
+peer, mismatched role, malformed answer or stale challenge. This is not
+a trading probe. Migration is gated only on a successful exit.
+
+Only local socket-pair tests with simulated peers are authorized. No image
+has installed this client or supplied a qualified role or dependency
+check. Keep service readiness unavailable until those exist.
+
+#### Synthetic alert exercise
+
+Use `nui/sdk/synthetic_alerts.py:SyntheticRelay` only with trusted local
+monitor output and a controlled clock. Each incident starts without
+delivery evidence. Separate local primary and escalation consumers
+retrieve their own notices. Only the matching primary delivery may be
+acknowledged, once, by the deadline. Reassess the original capture using
+the PF7.3 receipt and the same as-of time. A different fault, a stale
+capture, a missing escalation or a late response cannot clear an incident.
+This exercise holds no bot configuration and makes no transport calls.
+It does not qualify real paging, operator identity or durable evidence.
 
 ## 14. UI verification
 
@@ -352,3 +875,441 @@ Rules:
 - a fresh host proposes a 50,000,000,000-byte free-space install gate, warning at 30,000,000,000 and nonessential-write stop at 20,000,000,000, subject to measured database/catalog retention qualification.
 
 The observed source sizes and current wheel assets fit GitHub's documented repository/Release-asset model, but account-wide Actions/Packages headroom is unknown and must be checked before each candidate build. The current Free plan is therefore adequate for source plus durable Release assets under this design, not proof of unlimited CI/package capacity. More importantly, the observed private repositories cannot enforce the required branch/tag protection, and private native artifact attestation is unavailable at this tier. For the current personal repositories, GitHub Pro is the minimum recommended protection tier; Team applies if moved to an organization, while native private artifact attestations currently require Enterprise Cloud. Capacity and governance are separate: production release remains blocked until protection and a verified manifest signer exist.
+
+#### PF10.1 independent review evidence
+
+The synthetic `check_review_binding` function compares an exact canonical
+review to a separately supplied review digest, candidate digest, public-key
+fingerprint and three positive principal IDs from one identity namespace.
+The expected reviewer is `msaineelesh` and the offline custodian is
+`neelesh`. An external identity authority must resolve aliases before this
+comparison. Never infer the IDs from display names, the candidate, the
+review itself or an existing fleet-lock reviewer assignment.
+
+A conflict between the reviewer and the release author or signer requires
+a newly designated independent reviewer. If the record, identity mapping
+or trust pins are missing or uncertain, stop. The check does not verify
+that the named people took any action, establish the currency of an
+approval, or authenticate the key. It cannot authorize signing, publishing
+or installation. Signature verification and current governance evidence
+remain separate requirements.
+
+#### PF10.1 ordinary CI evidence
+
+Use `check_ci_binding` only on a normalized synthetic snapshot, never as
+a GitHub client or release approval. The independent collector supplies
+the exact manifest and receipt digests and current (run ID, attempt) for
+each event. Inspect both run URLs, head SHAs and job/step results at
+source. Reject incomplete pagination, ambiguity, stale attempts, duplicate
+jobs or steps, a change in workflow or scope, and unexpected or missing
+jobs **before** creating name-keyed maps. A digest is not authentication.
+
+The synthetic profile has exactly one push then one pull-request run.
+The manifest cites one of them. Both must match the source commit,
+repository and ordinary CI workflow, with terminal success on all five
+jobs and the selected 16 steps in their own jobs. This does not check
+all steps, workflow bytes, current protection or later release jobs.
+Never use it in place of exact-SHA verification, independent review,
+host qualification or publication controls.
+
+### PF2.1 strategy configuration snapshots
+
+Supply a non-secret configuration tree with plain dictionaries, lists
+or tuples and scalar strings, booleans, integers, finite decimals or
+floats, or null. Use exact, nonempty field names with no surrounding
+whitespace. The host stores read-only mappings and tuples and passes new
+plain dictionaries and lists to each native configuration. Supply no
+more than 64 levels or 100,000 expanded values, including containers
+and repeated aliases. Do not use cyclic data.
+
+Known credential fields are denied at every depth. This check cannot
+identify arbitrary sensitive content under other names. Keep credentials
+out of the strategy configuration entirely. This snapshot is not proof
+of a signed file, deployed configuration, lease or execution authority.
+
+### PF2.2 fixed-window evidence for synthetic checks
+
+Supply a trusted request independently of the observed data. For multiple
+streams pass `subscription_bindings` to `evaluate_data_readiness` as an
+independently declared mapping of required subscription ID to stream ID.
+Do not infer pairings from tuple order or observed subscriptions. Require
+all streams to be covered. Check the decision and evidence identities
+separately. Fixed-duration intervals start and end on the stream grid;
+backfills and warm-up must be supported by the supplied observations.
+A positive result does not enable execution, prove a genuine data source,
+or authenticate a live subscription.
+
+### Native execution journal field checks
+
+For an OrderFilled record, compare the payload's `venue_trade_id` with
+the pinned native event's `trade_id`. Event UUID, trade ID and venue fill
+ID are different fields. Do not patch history or retry through a same-UUID
+fingerprint conflict. Stop and reconcile the evidence. Inspect native
+`is_reduce_only` and explicit safety tags; disagreement with a compatibility
+field or supplied state is UNVERIFIED. Even MANAGED does not prove current
+per-position coverage. Use §20.31's two offline suites; no DB is required.
+
+#### Execution journal connection ownership
+
+Require the pinned serialized psycopg2 bridge or a dedicated connection.
+Do not pass an already active transaction. Keep the cursor lock until
+commit or rollback. An uncertain commit, missing event or conflicting
+identity requires investigation before any retry or admission. A repeated
+fingerprint is insufficient if more than one matching row already exists.
+No backfill, mutation of historical records or database operation is
+authorized by the simulated tests.
+
+#### Replay input checks
+
+For v1 replay supply the complete canonical record, not the flattened
+journal payload. The full unversioned fixture shape remains supported
+for offline compatibility only. Require exact native event IDs and plain
+string keys. Reject shadowed journal metadata, unknown versions and
+incomplete inputs. Do not trim identities, invent absent values, rewrite
+history or retry uncertain writes. Isolate mismatched evidence for
+reconciliation. No adoption, database access or live replay is implied.
+
+#### Replaying field values
+
+Supply the serialized v1 text fields as captured. IDs are not native
+objects at this boundary. Do not trim them, substitute empty values for
+nulls, convert numbers to strings, normalize enum labels or supply
+Boolean/inexact timestamps. Isolate conflicts and retain the original
+receipts. No automatic repair or backfill.
+
+### PF3.2 lifecycle receipts (§20.59, static only)
+
+Queued is intent, not entry readiness or a verified process change.
+Require positive persistence and supervisor evidence for process starts
+and restarts; a restart policy name is not a proven stop fence.
+Resume/Restart need current gates, generation and reconciliation. An
+observation can include exposure and is never permission to trade.
+Missing inventories or uncertainty require reconciliation, never blind
+retry. Bind the full receipt to the command ID, claimant, version and
+independently expected generation. Preserve KILLED, REDUCING, history and
+protection. This is not a runtime adapter or an undeploy instruction.
+
+### Synthetic restart and protection checks
+
+Supply restart and resume with explicit supervisor ownership and both
+stop flags. Persisted stops keep their fences even if other evidence is
+missing. Never infer a flat account from an omitted inventory. Require
+explicit lists of orders, open positions, protection and pending commands,
+plus an integer pending count, a fresh generation and complete reconciliation.
+A pending command or a missing protected leg blocks entry. Native status
+and phase must be supplied, not inferred from financial projections.
+
+### PF3.3 preservation decisions (§20.32.1)
+
+Do not use preserved native state or queued intent as admission. Require
+a separate current gate after restart. Resume from paused must not start
+a process. Restart is for running/stopped, not offline Start or implicit
+Resume. Preserve observed KILLED/REDUCING, protection and any operator
+fence even if other flags disagree. Do not retry through a contradiction.
+
+### PF4.2 stop evidence
+
+Treat the static stop evaluator as an evidence check only. Use exact
+Boolean authorization and ownership, positive plain decimal strings,
+ASCII lifecycle tokens and the current non-mutating protection receipt.
+A restart with a persisted KILLED latch remains fenced. Neither a reset
+decision nor entry eligibility updates the latch, creates a lease or
+dispatches a native action. Keep native reduce-only and protection
+intent separate from entry. Confirm actual authority and freshness
+independently; this evaluator cannot observe them.
+
+### Terminal-protection inventory (§20.46.1)
+
+Use only explicit lists of open positions and active protective orders
+linked by exact position IDs. Retain history separately; do not filter
+an ambiguous snapshot to make it pass. An unrelated active order or
+inactive row invalidates this attestation. Flatness needs independent
+proof. Keep managing protection until flat or verifiably replaced.
+An opaque generation may identify reconciliation, but stop admission
+still needs the exact, representable persisted generation.
+
+### PF4.1 and PF5.3 static admission evidence (§§20.47–48, 50, 55, 69)
+
+Use v3 for both the request and the proof. Reject older records; collect
+the LiveNode and deployment IDs separately. Require the same complete
+execution identity, including accounting epoch, in both authority records,
+the independent financial evidence and the proof. Account evidence aged
+30 seconds or more is stale. A newer lease cannot extend its validity.
+
+Independently check the account product, mode and exact native instrument
+against trusted metadata. Do not derive them from signal text. The USDT
+perpetual example requires HEDGING, fill, fee and orderless funding.
+Cash Spot requires NETTING, fill, fee, known zero used margin and no
+funding. Never invent a missing fact. Check that the reported loss
+matches the negative part of unrealized PnL, without deducting it again.
+
+These are structural checks for synthetic filled orders. They do not
+establish calculator provenance, signed source completeness, actual
+authority, an initial empty account or partial-order handling. Keep
+admission disabled. No decision from this check dispatches an order.
+
+### Admission references (§20.69)
+
+Recollect invalid evidence. A match across copies is insufficient if it
+contains non-printable identifiers, null Git object references or all-zero
+digest placeholders. Never trim, coerce or replace a reference to obtain
+an admission result. A valid format is not proof of authenticity.
+
+Reject reuse of a signal, intent or order event identity for the
+position. A malformed request or non-mapping proof is invalid even if
+admission is disabled. Never use this denial to infer latch state.
+
+### PF5.2 as-of and marked equity (§§20.49–51)
+
+Keep one as-of time. Reject future journal events and repeated native
+position IDs, even when quantities match. Separate hedge legs need
+different IDs. Treat future balances as unknown, and account evidence
+aged 30 seconds or more as stale. A longer market-data window never
+extends the account deadline. Retain independent PnL where known.
+
+A capital transfer in an ordinary report cannot establish performance.
+Withhold return and drawdown. Use the separate synthetic marked-equity
+method only on a complete ordered inventory of independently classified
+and valued USDT observations for one epoch. Require an ending mark,
+the pre/post values of each external flow and all intervening peaks
+and loss crossings. A nonpositive boundary stops the series; a later
+deposit cannot reset it. Invalid evidence is not a capital-loss receipt.
+Do not use either result to alter admission or persisted state.
+
+### PF5.2 ordinary report precision
+
+Use one immutable evidence cut for both API and export. Replay must
+give the same exact money even with a modified process Decimal context.
+See the PF5.2 contract for v1 ratio display precision. Reject an arithmetic
+failure; never substitute zero, reuse a previous result as fresh, or
+round source money to force a report. Quarantine discrepancies and
+reconcile against original evidence. This does not prove journal coverage
+or authorize trading. A zero margin still cannot establish leverage.
+
+### PF5.2 comparison-only view
+
+For a fully supplied strategy cut, compare the six canonical values
+from calculate_admission_values. Keep the included report's calculator
+version, projection millisecond, generation and watermark together.
+A negative aggregate unrealized value contributes its signed text;
+nonnegative contributes zero. Never add gains or debit the loss twice.
+No view for missing inventory or incomplete reports, including ordinary
+zero-margin cash Spot. Require independent account, instrument, source
+coverage, timestamp, signature and root binding before any operational
+use. A synthetic comparison is not proof or a trading decision.
+
+### PF5.2 repeated decimal amounts (§20.74)
+
+When auditing the pure calculator, replay the same inventory in both
+orders. Equal amounts with different trailing zeros and otherwise
+identical evidence count once. The report keeps the least fractional
+scale present for that identity. A changed amount or source hash is a
+conflict: stop and investigate the source. Do not trim evidence or edit
+journal rows to force a comparison.
+Reject mixed currency or attribution token types before comparing scale.
+
+### PF5.2 missing evidence (§20.77)
+
+Reject malformed calculation requests, mutable inventories and substitute
+rows. When capital, valuation or required conversion is unavailable,
+retain independent PnL components and show dependent metrics as unknown.
+Collect the original typed evidence and rebuild the same cut. Never fill
+a missing value from the displayed mark, a cached balance or zero. An
+incomplete projection cannot establish an admission comparison.
+
+### PF5.2 event replay (§20.78)
+
+Review amount and percentage troughs independently. A subsequent gain
+does not change an earlier percentage loss. Include the final marked
+net result, not just the realized rows. A nonpositive replay balance
+makes percentage results unavailable through the end of the replay.
+Keep comparison disabled and investigate the underlying observations.
+Do not infer a real breach, recovery or a new accounting epoch from this
+view. Only a complete independently verified marked series can support
+the §7.6 method.
+
+### PF5.3 independent comparison (offline only)
+
+Use the stricter calculator-bound check only with independently verified
+input facts and a trusted binding for the account, epoch, journal root and
+native base asset. Never copy those from the projection being checked.
+For this bounded model require exactly one marked USDT position, with
+one realized component per fill and matching commission and funding.
+Require the entire cut as references for every comparison value.
+Enforce PF4 first, compare the six exact strings and recheck the capital
+and mark clocks at decision time. Structural fixture success alone does
+not establish any amount. Unavailable inputs or discrepancies block.
+Do not use the older structural result as a fallback. No live consumer,
+trust provider, signed proof, record ingestion or release import closure
+is established. Keep runtime entry disabled.
+
+### Distinct position evidence (§20.69.1)
+
+Do not recycle the event identity of a signal, intent or native order
+as the evidence of position change. A matching calculator result cannot
+repair that lineage. Keep structural checks and the stricter offline
+calculator comparison separate; neither verifies venue signatures.
+
+### PF4.1/PF5.3 launch profile (§20.82)
+
+For a product evidence mismatch, compare the exact strategy identifier
+and mode with PF1.2 as well as checking the instrument and account type.
+Do not relabel a strategy, reuse another identity or infer eligibility
+from this format check. Independently prove source, authorization,
+exclusive ownership and the qualified manifest before any operation.
+
+### PF6.1 §20.61 — interpreting reconciliation evidence
+
+Check the requested streams against the account inventory before using
+a result. A complete subset does not attest the account. Index coverage
+does not establish freshness, context, replay consistency or a known
+command state. A null gap total means unknown, not zero. Inspect the
+truncation flag for a bounded sample. Retain conflicting payloads and
+manual/external activity for investigation. No cancellation, correction
+or execution follows from this report.
+
+For manual and external rows, check supplied top-level account UID,
+mode, reconciliation authority and observation generation (§20.88).
+A conflict means the cut is unknown even if every page arrived. Keep
+the history for investigation; do not move it to another account, drop
+rows or infer attribution. Omitted context is not independent proof.
+
+Malformed pagination for a requested stream cannot supply coverage or
+watermarks. Still examine context and staleness, and retain valid record
+observations and conflicts. An interrupted observation iterator invalidates
+the cut without discarding the prefix already consumed. Neither case is
+authority to act.
+
+### PF6.2 §20.62 — recovery evidence
+
+Treat denied or uncertain results as unsafe to resume. Reconcile first;
+never redrive a dispatch because a durable row exists. A recorded
+terminal failure that survives restart is still a failure. Reconcile-only
+is always observational even with every named condition satisfied.
+
+PF6.2 §20.62.1: explicit identities on recovery evidence must agree with
+the episode. A mismatch blocks admission and restart safety; preserve the
+original records for reconciliation. This does not require extra fields.
+
+### PF6.3 §20.34 — approval freshness
+
+Require known protection and a fresh complete reconciliation before
+operator approval. Any new non-approval observation invalidates that
+approval. Never convert an unknown or malformed control into a restart.
+
+### PF6.3 §20.65 — replay identity and continuity
+
+Supply a full v1 operation history from sequence 1. Do not renumber a
+suffix to fill a gap. Exact duplicates are evidence of redelivery only.
+Keep missing history or conflicting identity stopped; obtain the full
+record and independent reconciliation. A replay result is not a grant.
+
+### PF6.3 causal order (§§20.79 and 20.79.1)
+
+Keep the replay stopped if persistence precedes intent, the command
+phase moves backwards or the same operation records a second distinct
+dispatch. Inspect the original history and reconcile every attempt.
+Do not relabel a new attempt as a duplicate, infer suppression from
+this evaluator, or retry on the strength of a later approval. An exact
+event redelivery remains a single observation. A native fill alone does
+not imply a new local dispatch.
+
+PF6.3 §20.79.2: on conflicting or invalid venue acknowledgements,
+remain stopped. Preserve each delivery and reconcile the discrepancies.
+Never treat a later matching message as proof that the conflict cleared.
+
+PF6.3 §20.79.3: if redelivered evidence is malformed or conflicts with
+the original, retain both inputs for investigation. Do not infer approval
+from which delivery arrived first.
+
+PF6.3 §20.79.4: do not dismiss a delayed fill after a cancellation
+acknowledgement, even with no local cancel request. Keep the fill and
+protection evidence; reconcile the remaining goal before any further
+decision. V1 replay alone cannot prove that recalculation.
+
+PF6.3 §20.79.5: review both the event stream and reconciliation
+observations for the same operation. A fill alongside cancellation
+requires a fresh remaining-goal assessment outside this replay. Missing
+individual messages, a later matching observation or operator approval
+cannot establish the remaining goal. A canceled remainder alone is not
+proof of a separate request or acknowledgement. Keep protection managed; do not auto-resume.
+
+### PF6.4 §§20.66–20.66.3 — restore evidence
+
+Reject duplicate or malformed receipt fields, even if one value looks
+correct. Require the exact writer list and literal whole-line checks;
+failed lookups cannot prove writers stopped. See the PF6.4 restore
+contract for the receipt grammar. No restore is authorized.
+
+PF6.4 §20.66.2: any target inventory row is a stop condition, not
+proof of absence. Require exactly one schema revision token. Preserve
+unexpected output for investigation; do not concatenate or trim it.
+Static tests do not authorize running the wrapper.
+
+PF6.4 §20.66.3: the offline wrapper design reserves a new mode-0700
+`pre-restore/restore-<attempt>` directory under a trusted private backup
+root before writer stop. Preserve pre-restore.sql.gz and source.sql.gz
+together. Treat any failed attempt as consumed. Keep its evidence;
+do not remove or reuse the directory. A new attempt requires new
+bindings and separate authorization. This guard does not serialize
+distinct attempts, authenticate a filesystem or qualify any restore.
+
+PF7.1 §20.63.1: reject padded or nonprintable receipt identifiers,
+keys and command verbs. Obtain the original identity from the producer;
+never trim an ambiguous receipt to make it look valid.
+
+PF7.1 §20.63.2: read status and reasons on exported PF5.2 rows
+before treating a report as complete. A fresh observation and a KNOWN
+metric can coexist with a STALE or INCOMPLETE report. Plain v1 rows
+without these report fields do not establish PF5.2 completeness.
+
+PF7.1 §§20.63, 20.63.3: export requires one validated observation.
+Match timestamp, method and version, generation and journal watermark
+across the projection and embedded report. Preserve decimals and unknowns.
+Reject duplicate envelope fields even when identical; reject duplicates
+at decoding as well, since a collapsed mapping cannot recover them.
+
+PF7.1 §20.63.4: reject cyclic evidence. The SDK preserves the first
+observed value of shared mappings and lists within one projection.
+The producer must still provide a consistent upstream observation.
+
+PF7.1 §20.63.5: supply plain strings and integer milliseconds. An SDK
+producer must not rely on comparison overrides in scalar subclasses.
+Treat rejected evidence as invalid; never coerce a receipt to verified.
+
+PF7.2 §20.53.1: all-zero container and image identifiers are not
+observations. Obtain a fresh, independent target record. Never substitute
+a container name or infer permission from matching placeholders.
+
+PF7.3 §20.54.2: incomplete inventory includes malformed names, even
+on both sides. Unexpected probe dimensions also block entry. Check
+the producer against v1; do not drop reported failures or rename records.
+
+PF7.3 §20.54.3: supply one consistent health capture and independently
+expected generations. Lease expiry is exclusive. A later read cannot
+repair an expired observation; obtain a new complete snapshot. Reject
+ambiguous fields rather than selecting the last value. No automatic
+remediation or entry follows from a static receipt.
+
+Keep inventory sequences stable when capturing evidence. Shared containers
+refer to one observation, not independent readings. Health v1 rejects
+cycles and nesting beyond the strategy lease record (five containers).
+
+PF7.2/PF7.3 §20.64.1: obtain a fresh, consistent observation when
+policy or alert records conflict. Never select a preferred occurrence,
+reconstruct missing evidence or promote a mapping view into trusted
+target data. One receipt is not proof of upstream atomicity or delivery.
+
+PF7.2/PF7.3 §20.64.2: reject unexpected fields at the policy, session,
+operation and health boundaries. Pass trusted targets and generations
+separately. Do not strip extra fields and retry a rejected observation.
+
+### PF2.2 readiness material (§20.87)
+
+Never repeat a missing digest as 64 zeros on both sides of a readiness
+comparison. The request and evidence each require nonzero catalog and
+metadata references. An all-zero reference raises a validation error;
+do not reuse a previous READY receipt. Different valid digests still
+block with integrity_mismatch. Re-establish independent identity and
+coverage before evaluating again. A nonzero value alone is not proof
+of the files or permission to trade.

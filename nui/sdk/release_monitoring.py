@@ -1,0 +1,251 @@
+"""Offline PF10.3 observation of the disabled synthetic topology only.
+
+The caller must authenticate the PF10.1 manifest, PF10.2 baseline pin, clock
+and complete, redacted observations independently. No collection or effects.
+"""
+
+import hashlib
+import json
+import re
+
+from .operational_controls_contract import build_alert_receipt, build_health_snapshot
+
+MAX_JSON_COUNT = (1 << 53) - 1
+
+_WRITERS = {
+    "manager", "supervisor", "strategy", "recovery-worker", "ingestion",
+    "accounting-coordinator", "spot-accounting-coordinator", "backup-scheduler",
+}
+# Ongoing Compose health edges. A completed migration is not a writer's DB probe.
+_DEPENDENCIES = {
+    "manager:redis", "supervisor:manager", "binance-data-updater:instrument-provider",
+    "ingestion:binance-data-updater", "ingestion:instrument-provider",
+    "strategy:supervisor", "strategy:ingestion", "strategy:instrument-provider",
+} | {f"{writer}:postgres" for writer in _WRITERS}
+_SERVICES = _WRITERS | {
+    "postgres", "migrate", "redis", "instrument-provider", "binance-data-updater",
+    "telegram-relay", "health-monitor",
+}
+_ALIASES = {
+    "migrate": "manager", "supervisor": "manager", "recovery-worker": "manager",
+    "strategy": "runner", "spot-accounting-coordinator": "accounting-coordinator",
+}
+_DIMENSIONS = {"command", "recovery", "accounting", "market_data"}
+_STORAGE = {"logs", "pgdata", "catalog", "backups"}
+
+
+def _pin(value):
+    # PF10.2 uses compact, sorted ASCII documents. The manifest has
+    # already passed PF10.1; this projection cannot establish its trust.
+    raw = json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True,
+                     separators=(",", ":")).encode("ascii")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _object(value):
+    return value if type(value) is dict else {}
+
+
+def _digest(value, prefix=""):
+    return (type(value) is str and value != prefix + "0" * 64
+            and re.fullmatch(prefix + "[0-9a-f]{64}", value) is not None)
+
+
+def _inventory(manifest, baseline, pin):
+    images = _object(manifest.get("images"))
+    rows = _object(baseline.get("services"))
+    if not (
+        _digest(pin) and pin == _pin(baseline)
+        and baseline.keys() == {"manifest_sha256", "project", "services"}
+        and baseline["manifest_sha256"] == _pin(manifest)
+        and type(baseline["project"]) is str
+        and re.fullmatch("[a-z0-9][a-z0-9_-]{0,62}", baseline["project"])
+        and manifest.get("schema") == "nt-v4-core-integrity/1"
+        and manifest.get("scope") == "synthetic-core"
+        and manifest.get("strategies") == []
+        and rows.keys() == _SERVICES
+        and images.keys() == {_ALIASES.get(s, s) for s in _SERVICES}
+    ):
+        raise ValueError("invalid synthetic monitoring baseline")
+    containers = set()
+    identities = {}
+    for name, raw in rows.items():
+        row = _object(raw)
+        role = _ALIASES.get(name, name)
+        image = _object(images[role])
+        repo = "ghcr.io/neelmusic11/nt-v4-" + role
+        if not (
+            row.keys() == {"id", "image", "image_id", "writer"}
+            and row["writer"] is (name in _WRITERS)
+            and image.get("repository") == repo
+            and _digest(image.get("digest"), "sha256:")
+            and row["image"] == repo + "@" + image["digest"]
+            and _digest(row["id"]) and row["id"] not in containers
+            and _digest(row["image_id"], "sha256:")
+            and identities.setdefault(role, row["image_id"]) == row["image_id"]
+        ):
+            raise ValueError("invalid synthetic service identity")
+        containers.add(row["id"])
+    return rows
+
+
+def _recent(value, at, now):
+    return type(value) is int and 0 < value <= at and 0 <= now - value < 10_000
+
+
+def _percent(value, minimum):
+    return type(value) is int and minimum <= value <= 100
+
+
+def _service(name, identity, observation, at, now, findings):
+    row = _object(observation)
+    fields = {"observed_ms", "log_ms", "restart", "restarts", "state", "ready", "exit_code"}
+    if not row:
+        findings.append("missing:" + name)
+        return False
+    if (row.keys() != identity.keys() | fields or row["writer"] is not identity["writer"]
+            or any(row[k] != value for k, value in identity.items())):
+        findings.append("identity:" + name)
+        return False
+    if row["restart"] != "no" or type(row["restarts"]) is not int or row["restarts"] != 0:
+        findings.append("restart:" + name)
+    if not _recent(row["observed_ms"], at, now):
+        findings.append("probe:" + name)
+        return False
+    if not _recent(row["log_ms"], at, now):
+        findings.append("logs:" + name)
+    if name == "migrate":
+        if (row["state"] != "exited" or row["ready"] is not False
+                or type(row["exit_code"]) is not int or row["exit_code"] != 0):
+            findings.append("completion:" + name)
+            return False
+    elif row["state"] != "running" or row["exit_code"] is not None:
+        findings.append("liveness:" + name)
+        return False
+    elif row["ready"] is not True:
+        findings.append("readiness:" + name)
+    return True
+
+
+def _alert(alert, alert_id, at, now):
+    if alert is None:
+        return "MISSING" if alert_id else "NOT_REQUIRED"
+    if not alert_id or _object(alert).keys() != {
+        "alert_id", "severity", "raised_at_ms", "as_of_ms", "delivery_required",
+        "handler_auto_remediation", "delivery_attempts", "acknowledgement", "escalation",
+    }:
+        return "DENY_INVALID_ALERT"
+    if (
+        _object(alert["acknowledgement"]).keys() != {"status", "deadline_ms"}
+        or type(alert["delivery_attempts"]) is not list
+        or type(alert["escalation"]) is not list
+        or any(_object(row).keys() != {"channel", "receipt_id", "result"}
+               for row in alert["delivery_attempts"])
+        or any(_object(row).keys() != {"recipient", "result"} for row in alert["escalation"])
+    ):
+        return "DENY_INVALID_ALERT"
+    try:
+        receipt = build_alert_receipt(alert)
+    except (TypeError, ValueError):
+        return "DENY_INVALID_ALERT"
+    if not (
+        alert_id and receipt["alert_id"] == alert_id and receipt["severity"] == "critical"
+        and 0 < at <= receipt["raised_at_ms"] <= receipt["as_of_ms"] == now
+        and receipt["raised_at_ms"] <= receipt["acknowledgement"]["deadline_ms"] <= MAX_JSON_COUNT
+        and all(item["channel"] == "synthetic" for item in receipt["delivery_attempts"])
+        and all(item["recipient"] == "synthetic-escalation"
+                and item["result"] == "delivered" for item in receipt["escalation"])
+    ):
+        return "DENY_UNRELATED_ALERT"
+    return receipt["outcome"]
+
+
+def assess_monitoring(*, manifest, baseline, baseline_sha256, capture, now_ms, alert=None):
+    """Return redacted faults. Synthetic service readiness never authorizes trading."""
+    if type(now_ms) is not int or not 0 < now_ms <= MAX_JSON_COUNT:
+        raise ValueError("trusted evaluation time required")
+    rows = _inventory(_object(manifest), _object(baseline), baseline_sha256)
+    capture = _object(capture)
+    findings = []
+    # Dependency evidence is required for readiness, not process liveness.
+    if capture.keys() - {"dependencies"} != {
+        "baseline_sha256", "at_ms", "services", "authority", "strategies",
+        "venue_access", "auto_remediation", "backup_ms", "freshness_ms",
+        "free_percent", "rate_remaining_percent",
+    } or capture.get("baseline_sha256") != baseline_sha256:
+        findings.append("capture")
+    at = capture.get("at_ms")
+    if not _recent(at, now_ms, now_ms):
+        findings.append("clock")
+        at = 0
+    if (capture.get("authority") != "DISABLED" or capture.get("strategies") != []
+            or capture.get("venue_access") is not False
+            or capture.get("auto_remediation") is not False):
+        findings.append("authority")
+
+    observed = _object(capture.get("services"))
+    if observed.keys() != _SERVICES:
+        findings.append("inventory")
+    alive = not findings
+    for name in sorted(rows):
+        if not _service(name, rows[name], observed.get(name), at, now_ms, findings):
+            alive = False
+
+    dependencies = _object(capture.get("dependencies"))
+    if dependencies.keys() != _DEPENDENCIES:
+        findings.append("dependencies")
+    for link in sorted(_DEPENDENCIES):
+        source, target = link.split(":")
+        probe = _object(dependencies.get(link))
+        if not (
+            probe.keys() == {"source_id", "target_id", "observed_ms", "reachable"}
+            and probe["source_id"] == rows[source]["id"]
+            and probe["target_id"] == rows[target]["id"]
+            and _recent(probe["observed_ms"], at, now_ms)
+            and probe["reachable"] is True
+        ):
+            findings.append("dependency:" + link)
+
+    freshness = _object(capture.get("freshness_ms"))
+    free = _object(capture.get("free_percent"))
+    if freshness.keys() != _DIMENSIONS or free.keys() != _STORAGE:
+        findings.append("coverage")
+    for name in sorted(_DIMENSIONS):
+        if not _recent(freshness.get(name), at, now_ms):
+            findings.append("stale:" + name)
+    for name in sorted(_STORAGE):
+        if not _percent(free.get(name), 10):
+            findings.append("disk:" + name)
+    if not _percent(capture.get("rate_remaining_percent"), 1):
+        findings.append("rate")
+    backup = capture.get("backup_ms")
+    if type(backup) is not int or not 0 < backup <= at or now_ms - backup > 300_000:
+        findings.append("backup")
+
+    # Disabled strategies can never pass PF7.3 entry admission. Keep the
+    # independent service/storage faults even when PF7.3 denies at the probe.
+    health = build_health_snapshot({
+        "as_of_ms": now_ms, "declared_services": sorted(rows),
+        "observed_services": sorted(_SERVICES.intersection(observed)),
+        "declared_strategies": [], "observed_strategies": [],
+        "probes": {
+            "liveness": "healthy" if alive else "failed",
+            "readiness": "not_ready" if findings else "ready",
+            "trading_readiness": "not_ready",
+        },
+        "freshness": {}, "operations": {}, "no_unsafe_auto_remediation": True,
+    })
+    # Distinct captures can have the same timestamp and summary (e.g.
+    # revoked authority vs. an attempted restart). Never reuse their ack.
+    try:
+        alert_id = _pin(["PF10.3/1", baseline_sha256, capture, findings]) if findings else None
+    except (TypeError, ValueError, RecursionError):
+        # Non-canonical evidence cannot support a correlated receipt.
+        alert_id = None
+    return {
+        "contract": "V4-PF10.3", "baseline_sha256": baseline_sha256,
+        "health": health, "findings": findings, "alert_id": alert_id,
+        "alert_outcome": ("DENY_INVALID_CAPTURE" if findings and not alert_id
+                          else _alert(alert, alert_id, at, now_ms)),
+        "host_verified": False, "release_eligible": False,
+    }

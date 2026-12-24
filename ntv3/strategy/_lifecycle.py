@@ -128,8 +128,8 @@ def post_and_report(
             file=sys.stderr,
         )
         return 1
-    url = _manager_client.resolve_manager_url(getattr(args, "manager_url", None))
     try:
+        url = _manager_client.resolve_manager_url(getattr(args, "manager_url", None))
         res = _manager_client.post(path, body, manager_url=url, token=token)
     except _manager_client.ManagerClientError as e:
         print(e.message, file=sys.stderr)

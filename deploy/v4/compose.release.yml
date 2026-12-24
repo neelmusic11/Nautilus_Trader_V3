@@ -1,0 +1,338 @@
+# PF10.1 offline synthetic core only. No image or release eligibility is implied.
+# The verifier must authenticate and validate the 64-hex inputs before use;
+# Compose's required-variable syntax only rejects unset or empty values.
+# Future images must supply these non-root executables and writable data dirs.
+# Probes check service readiness, never trading authority. No engine access.
+services:
+
+  postgres:
+    image: ghcr.io/neelmusic11/nt-v4-postgres@sha256:${NTV4_POSTGRES_SHA256:?required}
+    pull_policy: never
+    entrypoint: ["/opt/nt-v4/bin/ntv4-role"]
+    command: ["postgres", "--synthetic-only"]
+    restart: "no"
+    networks: [synthetic]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "/opt/nt-v4/bin/ntv4-health", "postgres", "--readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  # One shot: successful exit, not probe status, gates the writers.
+  migrate:
+    image: ghcr.io/neelmusic11/nt-v4-manager@sha256:${NTV4_MANAGER_SHA256:?required}
+    pull_policy: never
+    entrypoint: ["/opt/nt-v4/bin/ntv4-role"]
+    command: ["migrate", "--synthetic-only"]
+    restart: "no"
+    networks: [synthetic]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "/opt/nt-v4/bin/ntv4-health", "migrate", "--readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  # Ephemeral only. No native cache persistence claim.
+  redis:
+    image: ghcr.io/neelmusic11/nt-v4-redis@sha256:${NTV4_REDIS_SHA256:?required}
+    pull_policy: never
+    entrypoint: ["/opt/nt-v4/bin/ntv4-role"]
+    command: ["redis", "--synthetic-only"]
+    restart: "no"
+    networks: [synthetic]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp, /data]
+    healthcheck:
+      test: ["CMD", "/opt/nt-v4/bin/ntv4-health", "redis", "--readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  manager:
+    image: ghcr.io/neelmusic11/nt-v4-manager@sha256:${NTV4_MANAGER_SHA256:?required}
+    pull_policy: never
+    entrypoint: ["/opt/nt-v4/bin/ntv4-role"]
+    command: ["manager", "--synthetic-only"]
+    restart: "no"
+    networks: [synthetic]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    labels:
+      nt.v4.restore.writer: "true"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "/opt/nt-v4/bin/ntv4-health", "manager", "--readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  supervisor:
+    image: ghcr.io/neelmusic11/nt-v4-manager@sha256:${NTV4_MANAGER_SHA256:?required}
+    pull_policy: never
+    entrypoint: ["/opt/nt-v4/bin/ntv4-role"]
+    command: ["supervisor", "--synthetic-only", "--desired-state=DISABLED"]
+    restart: "no"
+    networks: [synthetic]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    labels:
+      nt.v4.restore.writer: "true"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      manager: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "/opt/nt-v4/bin/ntv4-health", "supervisor", "--readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  recovery-worker:
+    image: ghcr.io/neelmusic11/nt-v4-manager@sha256:${NTV4_MANAGER_SHA256:?required}
+    pull_policy: never
+    entrypoint: ["/opt/nt-v4/bin/ntv4-role"]
+    command: ["recovery-worker", "--synthetic-only"]
+    restart: "no"
+    networks: [synthetic]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    labels:
+      nt.v4.restore.writer: "true"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "/opt/nt-v4/bin/ntv4-health", "recovery-worker", "--readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  instrument-provider:
+    image: ghcr.io/neelmusic11/nt-v4-instrument-provider@sha256:${NTV4_INSTRUMENT_PROVIDER_SHA256:?required}
+    pull_policy: never
+    entrypoint: ["/opt/nt-v4/bin/ntv4-role"]
+    command: ["instrument-provider", "--synthetic-only"]
+    restart: "no"
+    networks: [synthetic]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    healthcheck:
+      test: ["CMD", "/opt/nt-v4/bin/ntv4-health", "instrument-provider", "--readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  binance-data-updater:
+    image: ghcr.io/neelmusic11/nt-v4-binance-data-updater@sha256:${NTV4_BINANCE_DATA_UPDATER_SHA256:?required}
+    pull_policy: never
+    entrypoint: ["/opt/nt-v4/bin/ntv4-role"]
+    command: ["binance-data-updater", "--synthetic-only"]
+    restart: "no"
+    networks: [synthetic]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    depends_on:
+      instrument-provider: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "/opt/nt-v4/bin/ntv4-health", "binance-data-updater", "--readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  # Only ingestion writes the catalog; the simulated updater supplies input.
+  ingestion:
+    image: ghcr.io/neelmusic11/nt-v4-ingestion@sha256:${NTV4_INGESTION_SHA256:?required}
+    pull_policy: never
+    entrypoint: ["/opt/nt-v4/bin/ntv4-role"]
+    command: ["ingestion", "--synthetic-only"]
+    restart: "no"
+    networks: [synthetic]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    volumes: ["catalog:/var/lib/nt-v4/catalog"]
+    labels:
+      nt.v4.restore.writer: "true"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      binance-data-updater: {condition: service_healthy}
+      instrument-provider: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "/opt/nt-v4/bin/ntv4-health", "ingestion", "--readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  accounting-coordinator:
+    image: ghcr.io/neelmusic11/nt-v4-accounting-coordinator@sha256:${NTV4_ACCOUNTING_COORDINATOR_SHA256:?required}
+    pull_policy: never
+    entrypoint: ["/opt/nt-v4/bin/ntv4-role"]
+    command: ["accounting-coordinator", "--synthetic-only"]
+    restart: "no"
+    networks: [synthetic]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    labels:
+      nt.v4.restore.writer: "true"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "/opt/nt-v4/bin/ntv4-health", "accounting-coordinator", "--readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  spot-accounting-coordinator:
+    image: ghcr.io/neelmusic11/nt-v4-accounting-coordinator@sha256:${NTV4_ACCOUNTING_COORDINATOR_SHA256:?required}
+    pull_policy: never
+    entrypoint: ["/opt/nt-v4/bin/ntv4-role"]
+    command: ["spot-accounting-coordinator", "--synthetic-only"]
+    restart: "no"
+    networks: [synthetic]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    labels:
+      nt.v4.restore.writer: "true"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "/opt/nt-v4/bin/ntv4-health", "spot-accounting-coordinator", "--readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  # The platform fixture is image-owned and stays disabled.
+  strategy:
+    image: ghcr.io/neelmusic11/nt-v4-runner@sha256:${NTV4_RUNNER_SHA256:?required}
+    pull_policy: never
+    entrypoint: ["/opt/nt-v4/bin/ntv4-role"]
+    command: ["strategy", "--synthetic-only", "--desired-state=DISABLED"]
+    restart: "no"
+    networks: [synthetic]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    volumes: ["catalog:/var/lib/nt-v4/catalog:ro"]
+    labels:
+      nt.v4.restore.writer: "true"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      supervisor: {condition: service_healthy}
+      ingestion: {condition: service_healthy}
+      instrument-provider: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "/opt/nt-v4/bin/ntv4-health", "strategy", "--readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  backup-scheduler:
+    image: ghcr.io/neelmusic11/nt-v4-backup-scheduler@sha256:${NTV4_BACKUP_SCHEDULER_SHA256:?required}
+    pull_policy: never
+    entrypoint: ["/opt/nt-v4/bin/ntv4-role"]
+    command: ["backup-scheduler", "--synthetic-only"]
+    restart: "no"
+    networks: [synthetic]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    volumes: ["backups:/var/backups/nt-v4"]
+    labels:
+      nt.v4.restore.writer: "true"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "/opt/nt-v4/bin/ntv4-health", "backup-scheduler", "--readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  # Local synthetic delivery sink only; no Telegram client or token.
+  telegram-relay:
+    image: ghcr.io/neelmusic11/nt-v4-telegram-relay@sha256:${NTV4_TELEGRAM_RELAY_SHA256:?required}
+    pull_policy: never
+    entrypoint: ["/opt/nt-v4/bin/ntv4-role"]
+    command: ["telegram-relay", "--synthetic-only"]
+    restart: "no"
+    networks: [synthetic]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    healthcheck:
+      test: ["CMD", "/opt/nt-v4/bin/ntv4-health", "telegram-relay", "--readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  # Independent of monitored services so their failures remain observable.
+  health-monitor:
+    image: ghcr.io/neelmusic11/nt-v4-health-monitor@sha256:${NTV4_HEALTH_MONITOR_SHA256:?required}
+    pull_policy: never
+    entrypoint: ["/opt/nt-v4/bin/ntv4-role"]
+    command: ["health-monitor", "--synthetic-only"]
+    restart: "no"
+    networks: [synthetic]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    healthcheck:
+      test: ["CMD", "/opt/nt-v4/bin/ntv4-health", "health-monitor", "--readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+networks:
+  synthetic:
+    internal: true
+
+volumes:
+  pgdata: {}
+  catalog: {}
+  backups: {}

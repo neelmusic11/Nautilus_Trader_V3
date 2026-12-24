@@ -53,6 +53,598 @@ ORDER_TAG_TO_STRATEGY_ID = {
 }
 
 
+# V4-PF3.3 — the native order lifecycle is evidence, not a replacement book.
+PF33_NATIVE_ORDER_PHASES = frozenset({
+    "intent_recorded",
+    "submitted",
+    "acknowledged",
+    "partially_filled",
+    "filled",
+    "cancel_pending",
+    "cancelled",
+    "protection_pending",
+    "protected",
+})
+PF33_ACTIVE_PROTECTION_STATUSES = frozenset(
+    {"ACTIVE", "ACCEPTED", "OPEN", "PROTECTED", "WORKING"}
+)
+
+# V4-PF6.1 — reconciliation completeness is evidence, not an action authority.
+PF61_RECONCILIATION_STREAMS = (
+    "account",
+    "orders",
+    "fills",
+    "positions",
+    "protection",
+)
+PF61_RECONCILIATION_AUTHORITY = "nautilus_trader"
+PF61_ACCOUNTING_AUTHORITY = "signed_append_only_journal"
+
+
+def _native_evidence_rows(
+    rows: Iterable[Mapping[str, Any]],
+    *,
+    include_phase: bool = False,
+    include_position_id: bool = False,
+) -> list[dict[str, str]]:
+    normalized: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for raw in rows or ():
+        if not isinstance(raw, Mapping):
+            raise ValueError("native state rows must be mappings")
+        native_id = str(raw.get("native_id") or "").strip()
+        status = str(raw.get("status") or "").strip().upper()
+        if not native_id or not status:
+            raise ValueError("native state rows require native_id and status")
+        if native_id in seen:
+            raise ValueError(f"duplicate native state id: {native_id}")
+        seen.add(native_id)
+        item = {"native_id": native_id, "status": status}
+        if include_phase and raw.get("phase") is not None:
+            raw_phase = raw["phase"]
+            phase = raw_phase.lower() if type(raw_phase) is str and raw_phase.isascii() else ""
+            if phase not in PF33_NATIVE_ORDER_PHASES:
+                raise ValueError(f"unknown_order_phase: {phase!r}")
+            item["phase"] = phase
+        if include_position_id and raw.get("position_native_id") is not None:
+            position_native_id = str(raw["position_native_id"]).strip()
+            if not position_native_id:
+                raise ValueError("protection position_native_id cannot be empty")
+            item["position_native_id"] = position_native_id
+        normalized.append(item)
+    return normalized
+
+
+# PF3.3 only: a pending inventory is not a history of terminal commands.
+_RESTART_STATUSES = {
+    "orders": {
+        "INITIALIZED", "DENIED", "EMULATED", "RELEASED", "SUBMITTED", "ACCEPTED",
+        "REJECTED", "CANCELED", "CANCELLED", "EXPIRED", "TRIGGERED", "PENDING_UPDATE",
+        "PENDING_CANCEL", "PARTIALLY_FILLED", "FILLED",
+    },
+    "positions": {"OPEN"},  # Closed history cannot justify active protection.
+    "protection": PF33_ACTIVE_PROTECTION_STATUSES | {
+        "PENDING", "INACTIVE", "CANCELED", "CANCELLED", "EXPIRED", "REJECTED", "FILLED",
+    },
+    "pending_commands": {"QUEUED", "CLAIMED", "PENDING", "DISPATCHED", "UNCERTAIN"},
+}
+
+
+def _valid_restart_id(value: object) -> bool:
+    return type(value) is str and bool(value) and value.isprintable() and value == value.strip()
+
+
+def _restart_rows(kind: str, rows: object) -> list[dict[str, str]]:
+    """Validate PF3.3 inventories before any coercion or empty fallback."""
+    if type(rows) is not list:
+        raise ValueError("explicit native inventory required")
+    for row in rows:
+        if type(row) is not dict:
+            raise ValueError("invalid native row")
+        if not _valid_restart_id(row.get("native_id")):
+            raise ValueError("invalid native identifier")
+        if kind == "protection" and not _valid_restart_id(row.get("position_native_id")):
+            raise ValueError("invalid protection position identifier")
+        status = row.get("status")
+        if type(status) is not str or not status.isascii() or status.upper() not in _RESTART_STATUSES[kind]:
+            raise ValueError("invalid native status")
+        if kind == "orders" and type(row.get("phase")) is not str:
+            raise ValueError("unknown_order_phase")
+    return _native_evidence_rows(
+        rows, include_phase=kind == "orders", include_position_id=kind == "protection",
+    )
+
+
+def build_native_state_evidence(
+    *,
+    order_phase: str,
+    native_orders: list[dict[str, Any]],
+    native_positions: list[dict[str, Any]],
+    native_protection: list[dict[str, Any]],
+    pending_commands: list[dict[str, Any]],
+    reconciliation_complete: bool,
+    generation: str,
+) -> dict[str, Any]:
+    """Build immutable, native-only restart evidence without venue/database I/O.
+
+    The output intentionally carries native identifiers and statuses only.  It
+    does not expose quantities, prices, PnL or a derived position book; those
+    remain NautilusTrader/native projections and later accounting authorities.
+    """
+    phase = order_phase.lower() if type(order_phase) is str and order_phase.isascii() else ""
+    if phase not in PF33_NATIVE_ORDER_PHASES:
+        raise ValueError(f"unknown_order_phase: {phase!r}")
+    if not isinstance(reconciliation_complete, bool):
+        raise ValueError("reconciliation_complete must be boolean")
+    if not _valid_restart_id(generation):
+        raise ValueError("generation is required")
+
+    orders = _restart_rows("orders", native_orders)
+    positions = _restart_rows("positions", native_positions)
+    protection = _restart_rows("protection", native_protection)
+    commands = _restart_rows("pending_commands", pending_commands)
+    return {
+        "authority": "nautilus_trader",
+        "position_authority": "nautilus_trader",
+        "protection_authority": "nautilus_trader",
+        "order_phase": phase,
+        "generation": generation,
+        "orders": orders,
+        "positions": positions,
+        "protection": protection,
+        "pending_commands": commands,
+        "uncertain_commands": len(commands),
+        "reconciliation_complete": reconciliation_complete,
+        "complete": reconciliation_complete,
+    }
+
+
+def evaluate_native_protection_coverage(
+    *,
+    native_positions: list[dict[str, Any]],
+    native_protection: list[dict[str, Any]],
+    reconciliation_complete: bool,
+    generation: str | int,
+    authority: str = "nautilus_trader",
+) -> dict[str, Any]:
+    """Return fail-closed native protection coverage for every open leg.
+
+    The inputs are already-native observations supplied by a future
+    reconciliation adapter.  This pure helper retains native identifiers and
+    statuses only; it does not infer quantities, create protection orders,
+    cancel anything, contact a venue or persist a recovery decision.
+    """
+
+    normalized_generation = generation if _valid_restart_id(generation) else ""
+    if type(generation) is int and generation > 0:
+        try:
+            normalized_generation = str(generation)
+        except ValueError:
+            pass  # Not representable as a stop generation.
+    result = {
+        "outcome": "blocked",
+        "reason": "native_authority_required",
+        "authority": "nautilus_trader",
+        "protection_authority": "nautilus_trader",
+        "generation": normalized_generation,
+        "complete": False,
+        "all_legs_qualified": False,
+        "required_position_ids": [],
+        "qualified_position_ids": [],
+        "missing_position_ids": [],
+        "venue_mutation": False,
+    }
+    if type(authority) is not str or authority != "nautilus_trader":
+        return result
+    if not isinstance(reconciliation_complete, bool) or not reconciliation_complete:
+        result["reason"] = "reconciliation_incomplete"
+        return result
+    if not normalized_generation:
+        result["reason"] = "fresh_reconciliation_generation_required"
+        return result
+
+    try:
+        positions = _restart_rows("positions", native_positions)
+        protection = _restart_rows("protection", native_protection)
+    except ValueError:
+        result["reason"] = "invalid_protection_evidence"
+        return result
+
+    required_ids = [row["native_id"] for row in positions]
+    active_by_position = {
+        row["position_native_id"] for row in protection
+        if row["status"] in PF33_ACTIVE_PROTECTION_STATUSES
+    }
+    qualified_ids = [position_id for position_id in required_ids if position_id in active_by_position]
+    missing_ids = [position_id for position_id in required_ids if position_id not in active_by_position]
+    exact = (
+        bool(required_ids)
+        and set(required_ids) == active_by_position
+        and all(row["status"] in PF33_ACTIVE_PROTECTION_STATUSES for row in protection)
+    )
+    result.update(
+        {
+            "required_position_ids": required_ids,
+            "qualified_position_ids": qualified_ids,
+            "missing_position_ids": missing_ids,
+            "complete": exact,
+            "all_legs_qualified": exact,
+        }
+    )
+    if missing_ids:
+        result["reason"] = "protection_missing_for_native_leg"
+        return result
+    if not exact:
+        result["reason"] = "invalid_protection_evidence"
+        return result
+    result["outcome"] = "attested"
+    result["reason"] = "every_native_leg_protected"
+    return result
+
+
+def evaluate_reconciliation_completeness(
+    *,
+    account_uid: str,
+    account_mode: str,
+    generation: str,
+    pages: Iterable[Mapping[str, Any]],
+    required_streams: Iterable[str] = PF61_RECONCILIATION_STREAMS,
+    authority: str = PF61_RECONCILIATION_AUTHORITY,
+    observed_generation: str | None = None,
+    retry_counts: Mapping[str, int] | None = None,
+    dedupe_conflicts: Iterable[str] = (),
+    manual_activity: Iterable[Mapping[str, Any]] = (),
+    external_activity: Iterable[Mapping[str, Any]] = (),
+    uncertain_items: Iterable[str] = (),
+    stale_streams: Iterable[str] = (),
+    observe_only: bool = True,
+) -> dict[str, Any]:
+    """Evaluate immutable paginated reconciliation evidence fail-closed.
+
+    The caller supplies already-observed native/venue evidence.  This helper
+    validates account/mode/authority identity, one generation, complete page
+    coverage, non-empty watermarks, deterministic record identity and retry
+    evidence.  It never reads a database, contacts a venue, calculates
+    accounting, or dispatches a cancellation/recovery action.
+    """
+
+    reasons: list[str] = []
+
+    def add_reason(reason: str) -> None:
+        if reason not in reasons:
+            reasons.append(reason)
+
+    def token(value: Any) -> str:
+        if type(value) is str and value and value.isprintable() and value == value.strip():
+            return value
+        return ""
+
+    def observations(values: Any, reason: str) -> Iterable[Any]:
+        # A cursor may reuse one mutable row. Consume it before advancing.
+        if not isinstance(values, (str, bytes, bytearray, Mapping, set, frozenset)):
+            try:
+                yield from values
+                return
+            except Exception:
+                # Iterator failures invalidate the cut, not its observed prefix.
+                pass
+        add_reason(reason)
+
+    def snapshot(value: Any) -> Any:
+        # Preserve JSON types; never stringify an unsupported identity or payload.
+        if type(value) is dict and all(type(key) is str for key in value):
+            return {key: snapshot(item) for key, item in value.items()}
+        if type(value) is list:
+            return [snapshot(item) for item in value]
+        if value is None or type(value) in (str, bool, int):
+            return value
+        if type(value) is float and float("-inf") < value < float("inf"):
+            return value
+        raise ValueError("invalid reconciliation observation")
+
+    normalized_account_uid = token(account_uid)
+    normalized_account_mode = token(account_mode)
+    normalized_generation = token(generation)
+    normalized_observed_generation = (
+        normalized_generation if observed_generation is None else token(observed_generation)
+    )
+    if not normalized_account_uid or normalized_account_mode not in {"NETTING", "HEDGING"}:
+        add_reason("account_context_required")
+    if not normalized_generation:
+        add_reason("generation_required")
+    if token(authority) != PF61_RECONCILIATION_AUTHORITY:
+        add_reason("authority_mismatch")
+    if normalized_observed_generation != normalized_generation:
+        add_reason("crossed_generation")
+    if observe_only is not True:
+        add_reason("observe_only_required")
+
+    if isinstance(required_streams, (set, frozenset)):
+        normalized_required_streams = tuple(sorted(map(token, required_streams)))
+    else:
+        normalized_required_streams = tuple(
+            token(stream) for stream in observations(required_streams, "required_streams_invalid")
+        )
+    if not normalized_required_streams or not all(normalized_required_streams):
+        add_reason("required_streams_required")
+    if len(set(normalized_required_streams)) != len(normalized_required_streams):
+        add_reason("required_streams_duplicate")
+        normalized_required_streams = tuple(dict.fromkeys(normalized_required_streams))
+    if set(normalized_required_streams) - set(PF61_RECONCILIATION_STREAMS):
+        add_reason("required_streams_scope_invalid")
+
+    page_values = observations(pages, "pages_invalid")
+    stale_names = {
+        token(stream) for stream in observations(stale_streams, "stale_streams_invalid")
+    }
+    if stale_names - set(normalized_required_streams):
+        add_reason("stale_streams_invalid")
+    if stale_names:
+        add_reason("stale_evidence")
+
+    normalized_retries: dict[str, int] = {}
+    if not isinstance(retry_counts, Mapping):
+        add_reason("retry_evidence_missing")
+    else:
+        for stream in normalized_required_streams:
+            value = retry_counts.get(stream)
+            if type(value) is not int or value < 0:
+                add_reason("retry_evidence_missing")
+                continue
+            normalized_retries[stream] = value
+        if any(not token(key) or key not in normalized_required_streams for key in retry_counts):
+            add_reason("retry_evidence_scope_invalid")
+
+    expected_context = {
+        "account_uid": normalized_account_uid,
+        "account_mode": normalized_account_mode,
+        "authority": PF61_RECONCILIATION_AUTHORITY,
+    }
+
+    def check_optional_context(row: Mapping[str, Any]) -> None:
+        for key, expected in expected_context.items():
+            if key in row and token(row[key]) != expected:
+                add_reason("context_mismatch")
+        if "generation" in row and token(row["generation"]) != normalized_generation:
+            add_reason("crossed_generation")
+
+    def copy_activity(
+        values: Iterable[Mapping[str, Any]],
+        reason: str,
+    ) -> list[dict[str, Any]]:
+        copied = []
+        for value in observations(values, reason):
+            if not isinstance(value, Mapping) or not token(value.get("identity")):
+                add_reason(reason)
+                continue
+            try:
+                row = snapshot(dict(value))
+                check_optional_context(row)
+                copied.append(row)
+            except (ValueError, RecursionError):
+                add_reason(reason)
+        return copied
+
+    manual_rows = copy_activity(manual_activity, "manual_activity_invalid")
+    external_rows = copy_activity(external_activity, "external_activity_invalid")
+
+    def copy_identities(values: Iterable[str], reason: str) -> list[str]:
+        copied = []
+        for value in observations(values, reason):
+            identity = token(value)
+            if not identity:
+                add_reason(reason)
+                continue
+            copied.append(identity)
+        return copied
+
+    input_dedupe_conflicts = copy_identities(
+        dedupe_conflicts,
+        "dedupe_conflict_invalid",
+    )
+    uncertain = copy_identities(uncertain_items, "uncertain_item_invalid")
+    if input_dedupe_conflicts:
+        add_reason("dedupe_conflict")
+    if uncertain:
+        add_reason("uncertain_command_or_order")
+
+    stream_pages: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    records_by_stream: dict[str, list[dict[str, Any]]] = {
+        stream: [] for stream in normalized_required_streams
+    }
+    seen_records: dict[tuple[str, str], set[str]] = {}
+    observed_counts: dict[str, int] = defaultdict(int)
+    deduplicated_identities: list[str] = []
+    derived_dedupe_conflicts: list[str] = []
+
+    malformed_pagination: set[str] = set()
+    for raw_page in page_values:
+        if not isinstance(raw_page, Mapping):
+            add_reason("page_evidence_invalid")
+            continue
+        page = dict(raw_page)
+        stream = token(page.get("stream"))
+        if stream not in normalized_required_streams:
+            add_reason("unexpected_stream")
+            continue
+
+        page_index = page.get("page_index")
+        page_count = page.get("page_count")
+        invalid_page = (
+            type(page_index) is not int
+            or page_index < 0
+            or type(page_count) is not int
+            or page_count <= 0
+            or page_index >= page_count
+        )
+        if invalid_page:
+            malformed_pagination.add(stream)
+            add_reason("pagination_incomplete")
+
+        for key, expected in expected_context.items():
+            actual = token(page.get(key))
+            if not actual:
+                add_reason("page_context_required")
+            elif actual != expected:
+                add_reason("context_mismatch")
+
+        page_generation = token(page.get("generation"))
+        if not page_generation:
+            add_reason("generation_required")
+        elif page_generation != normalized_generation:
+            add_reason("crossed_generation")
+
+        watermark = token(page.get("watermark"))
+        if not watermark:
+            add_reason("watermark_required")
+        if page.get("stale", False) is not False or stream in stale_names:
+            stale_names.add(stream)
+            add_reason("stale_evidence")
+
+        records = page.get("records")
+        if not isinstance(records, (list, tuple)):
+            add_reason("record_evidence_invalid")
+            records = ()
+
+        if not invalid_page:
+            stream_pages[stream].append(
+                {
+                    "page_index": page_index,
+                    "page_count": page_count,
+                    "generation": page_generation,
+                    "watermark": watermark,
+                }
+            )
+
+        for raw_record in records:
+            if not isinstance(raw_record, Mapping):
+                add_reason("record_evidence_invalid")
+                continue
+            record = dict(raw_record)
+            identity = token(record.get("identity"))
+            if not identity:
+                add_reason("record_identity_required")
+                continue
+            check_optional_context(record)
+            try:
+                record = snapshot(record)
+                fingerprint = json.dumps(
+                    record,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                )
+            except (TypeError, ValueError, RecursionError):
+                add_reason("record_evidence_invalid")
+                continue
+            record_key = (stream, identity)
+            observed_counts[stream] += 1
+            prior = seen_records.setdefault(record_key, set())
+            if fingerprint in prior:
+                if identity not in deduplicated_identities:
+                    deduplicated_identities.append(identity)
+                continue
+            if prior and identity not in derived_dedupe_conflicts:
+                derived_dedupe_conflicts.append(identity)
+                add_reason("dedupe_conflict")
+            prior.add(fingerprint)
+            records_by_stream[stream].append(record)
+
+    stream_evidence: dict[str, dict[str, Any]] = {}
+    missing_pages: list[dict[str, Any]] = []
+    missing_page_count = 0
+    for stream in normalized_required_streams:
+        entries = stream_pages.get(stream, [])
+        if not entries:
+            add_reason("missing_stream")
+            stream_evidence[stream] = {
+                "pagination_complete": False,
+                "page_count": 0,
+                "page_indexes": [],
+                "watermarks": [],
+                "record_count": observed_counts[stream],
+                "unique_record_count": sum(name == stream for name, _ in seen_records),
+            }
+            continue
+        counts = {entry["page_count"] for entry in entries}
+        page_count = next(iter(counts)) if len(counts) == 1 and stream not in malformed_pagination else 0
+        ordered = sorted(entries, key=lambda entry: entry["page_index"])
+        indexes = [entry["page_index"] for entry in ordered]
+        if len(counts) != 1 or len(indexes) != len(set(indexes)):
+            add_reason("pagination_incomplete")
+        complete_pages = page_count > 0 and page_count == len(indexes) and all(
+            index == expected for expected, index in enumerate(indexes)
+        )
+        if not complete_pages:
+            add_reason("pagination_incomplete")
+            # Count gaps exactly while retaining only a bounded diagnostic sample.
+            next_index = 0
+            for index in indexes + [page_count]:
+                if not next_index <= index <= page_count:
+                    continue
+                missing_page_count += index - next_index
+                stop = min(index, next_index + 128 - len(missing_pages))
+                for gap in range(next_index, stop):
+                    missing_pages.append({"stream": stream, "page_index": gap})
+                next_index = index + 1
+
+        stream_evidence[stream] = {
+            "pagination_complete": complete_pages,
+            "page_count": page_count,
+            "page_indexes": indexes,
+            "watermarks": [entry["watermark"] for entry in ordered],
+            "record_count": observed_counts[stream],
+            "unique_record_count": len({
+                identity
+                for stream_name, identity in seen_records
+                if stream_name == stream
+            }),
+        }
+
+    all_dedupe_conflicts = list(dict.fromkeys(
+        input_dedupe_conflicts + derived_dedupe_conflicts
+    ))
+    if all_dedupe_conflicts:
+        add_reason("dedupe_conflict")
+
+    # Contiguous pages alone cannot attest a stale, conflicting or crossed cut.
+    for summary in stream_evidence.values():
+        summary["complete"] = not reasons
+    counts_known = bool(stream_evidence) and all(
+        summary["page_count"] > 0 for summary in stream_evidence.values()
+    )
+    outcome = "attested" if not reasons else "unknown"
+    return {
+        "outcome": outcome,
+        "reason": "complete_reconciliation" if not reasons else reasons[0],
+        "reasons": reasons,
+        "complete": not reasons,
+        "reconciliation_complete": not reasons,
+        "authority": PF61_RECONCILIATION_AUTHORITY,
+        "accounting_authority": PF61_ACCOUNTING_AUTHORITY,
+        "account_uid": normalized_account_uid,
+        "account_mode": normalized_account_mode,
+        "generation": normalized_generation,
+        "observed_generation": normalized_observed_generation,
+        "required_streams": list(normalized_required_streams),
+        "streams": stream_evidence,
+        "records_by_stream": records_by_stream,
+        "missing_pages": missing_pages,
+        "missing_page_count": missing_page_count if counts_known else None,
+        "missing_pages_truncated": missing_page_count > len(missing_pages),
+        "stale_streams": sorted(stale_names),
+        "retry_counts": normalized_retries,
+        "deduplicated_identities": deduplicated_identities,
+        "dedupe_conflicts": all_dedupe_conflicts,
+        "manual_activity": manual_rows,
+        "external_activity": external_rows,
+        "uncertain_items": uncertain,
+        "observe_only": True,
+        "venue_mutation": False,
+        "cancel_enabled": False,
+    }
+
+
 def _truthy(value: Any) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "y"}
 

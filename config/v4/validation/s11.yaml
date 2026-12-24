@@ -1,0 +1,22 @@
+schema_version: nt-v4-validation/v1
+
+strategy:
+  adapter_id: s11_ns4dca/v1
+  binding_ref: validation_targets.s11_ns4dca
+  config_ref: approved_default
+
+data:
+  provider_adapter_id: binance_spot_public/v1
+  acquisition_policy_ref: binance_archive_daily_rest/v1
+
+window:
+  start: null
+  end_exclusive: null
+  lookback: P1Y
+  timezone: UTC
+  end_policy: last_fully_closed_bar
+  settle_buffer_seconds: 5
+
+storage:
+  generation_root: null
+  minimum_free_after_bytes: 25000000000

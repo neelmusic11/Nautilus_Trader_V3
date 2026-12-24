@@ -3,12 +3,16 @@
 This module owns no persistence or venue transport.  Its immutable values are
 shaped for ``append_accounting_journal_event`` from revision 012.
 """
+
 from __future__ import annotations
 
 import hashlib
 import json
 from dataclasses import dataclass, field
-from decimal import Decimal, ROUND_DOWN
+from decimal import (
+    MAX_EMAX, MIN_EMIN, ROUND_DOWN, ROUND_HALF_EVEN, Context, Decimal,
+    Inexact, InvalidOperation, Overflow, localcontext,
+)
 from typing import Iterable, Mapping
 
 
@@ -22,6 +26,495 @@ OPENING_ALLOCATION = "OPENING_ALLOCATION"
 
 class IdentityConflict(ValueError):
     """A stable venue/idempotency identity was replayed with different data."""
+
+
+ECONOMIC_ROOT_METHOD_VERSION = "nt-v4-economic-root-method/v1"
+VENUE_IDENTITY_FALLBACK_VERSION = "nt-v4-venue-identity/v1"
+_ROOT_SETTLEMENT_STATES = frozenset({"SETTLED", "UNSETTLED", "SUSPENSE"})
+_ROOT_ATTRIBUTION_STATES = frozenset({"OWNED", "UNATTRIBUTED", "UNKNOWN"})
+_ROOT_METHODS = {
+    "FUTURES_REALIZED": "signed_futures_income",
+    "FUTURES_FEE": "signed_futures_income",
+    "FUTURES_FUNDING": "signed_futures_income",
+    "FUTURES_REBATE": "signed_futures_income",
+    "SPOT_TRADE": "signed_spot_trade",
+    "DEPOSIT": "signed_cash_movement",
+    "WITHDRAWAL": "signed_cash_movement",
+    "TRANSFER": "paired_transfer",
+    "MANUAL_UNMATCHED": "venue_root_suspense",
+    "CORRECTION": "append_compensation",
+    "RECLASSIFICATION": "append_reclassification",
+}
+_ROOT_EVENT_TYPES = {
+    "FUTURES_REALIZED": frozenset({"TRADE_REALIZED_PNL"}),
+    "FUTURES_FEE": frozenset({"COMMISSION"}),
+    "FUTURES_FUNDING": frozenset({"FUNDING"}),
+    "FUTURES_REBATE": frozenset({"REBATE"}),
+    "SPOT_TRADE": frozenset({"SPOT_TRADE"}),
+    "DEPOSIT": frozenset({"DEPOSIT"}),
+    "WITHDRAWAL": frozenset({"WITHDRAWAL"}),
+    "TRANSFER": frozenset({"POOL_TRANSFER"}),
+    "MANUAL_UNMATCHED": frozenset({"UNATTRIBUTED"}),
+    "CORRECTION": frozenset({"CORRECTION"}),
+    "RECLASSIFICATION": frozenset({
+        "TRADE_REALIZED_PNL", "COMMISSION", "FUNDING", "REBATE",
+        "SPOT_TRADE", "DEPOSIT", "WITHDRAWAL", "POOL_TRANSFER",
+    }),
+}
+
+
+@dataclass(frozen=True)
+class ExactAmount:
+    """A Decimal amount whose known state cannot be confused with zero."""
+
+    value: Decimal | None
+
+    def __post_init__(self) -> None:
+        if self.value is not None:
+            _decimal_text(self.value)
+
+    @classmethod
+    def known(cls, value: Decimal) -> "ExactAmount":
+        if not isinstance(value, Decimal):
+            raise TypeError("known amounts must be Decimal values")
+        return cls(value)
+
+    @classmethod
+    def unknown(cls) -> "ExactAmount":
+        return cls(None)
+
+    @property
+    def is_known(self) -> bool:
+        return self.value is not None
+
+    @property
+    def state(self) -> str:
+        return "known" if self.is_known else "unknown"
+
+    def canonical_value(self) -> str | None:
+        return _decimal_text(self.value) if self.value is not None else None
+
+
+def sum_exact_amounts(amounts: Iterable[ExactAmount]) -> ExactAmount:
+    """Sum only complete exact amounts; any unknown keeps the result unknown."""
+    materialized = tuple(amounts)
+    if any(not isinstance(amount, ExactAmount) for amount in materialized):
+        raise TypeError("sum_exact_amounts requires ExactAmount values")
+    if not materialized or any(not amount.is_known for amount in materialized):
+        return ExactAmount.unknown()
+    values = [amount.value for amount in materialized if amount.value]
+    if not values:
+        return ExactAmount.known(Decimal("0"))
+    # Cover the aligned coefficients plus a carry bound for every partial sum.
+    # The caller's context must neither round an amount nor absorb our flags.
+    high = max(value.adjusted() for value in values)
+    low = min(value.as_tuple().exponent for value in values)
+    arithmetic = Context(
+        prec=high - low + 1 + len(str(len(values))),
+        rounding=ROUND_HALF_EVEN, Emin=MIN_EMIN, Emax=MAX_EMAX,
+        capitals=1, clamp=0, flags=[], traps=[Inexact, InvalidOperation, Overflow],
+    )
+    with localcontext(arithmetic):
+        return ExactAmount.known(sum(values, Decimal("0")))
+
+
+def derive_venue_identity(
+    event: "JournalEvent",
+    *,
+    source_endpoint: str,
+) -> str:
+    """Derive a versioned source identity from immutable journal evidence."""
+    source_hash = event.source_payload_hash
+    if not isinstance(source_hash, str) or len(source_hash) != 64 or any(
+        character not in "0123456789abcdef" for character in source_hash
+    ):
+        raise ValueError("source_payload_hash is required for identity fallback")
+    if not isinstance(source_endpoint, str) or not source_endpoint.strip():
+        raise ValueError("source_endpoint is required for identity fallback")
+    payload = {
+        "version": VENUE_IDENTITY_FALLBACK_VERSION,
+        "source_endpoint": source_endpoint,
+        "event_type": event.event_type,
+        "currency": event.currency,
+        "asset": event.asset,
+        "amount": _decimal_text(event.amount),
+        "event_time_ms": event.event_time_ms,
+        "source_payload_hash": source_hash,
+        "postings": [
+            [
+                posting.account_scope,
+                posting.account_key,
+                posting.component,
+                _decimal_text(posting.amount),
+                posting.currency,
+                posting.asset,
+            ]
+            for posting in event.postings
+        ],
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return f"{VENUE_IDENTITY_FALLBACK_VERSION}:{hashlib.sha256(encoded).hexdigest()}"
+
+
+@dataclass(frozen=True)
+class EconomicRoot:
+    """Immutable source-backed financial root metadata for PF5.1.
+
+    This is an offline contract value.  It deliberately does not persist or
+    dispatch anything; the existing protected repository writer remains the
+    only persistence boundary.
+    """
+
+    pool_id: str
+    epoch_id: str
+    source_endpoint: str
+    venue_identity: str
+    fact_class: str
+    event_type: str
+    currency: str
+    asset: str
+    amount: ExactAmount
+    effective_time_ms: int
+    ingested_at_ms: int
+    source_payload_hash: str
+    raw_payload_ref: str
+    request_id: str
+    page_identity: str
+    method: str
+    method_version: str
+    settlement_state: str
+    attribution_state: str
+    transfer_group_id: str | None = None
+    compensates_root: str | None = None
+    reclassifies_root: str | None = None
+    venue_identity_method: str = "venue_identity:source"
+
+    def __post_init__(self) -> None:
+        required_text = (
+            "pool_id",
+            "epoch_id",
+            "source_endpoint",
+            "venue_identity",
+            "fact_class",
+            "event_type",
+            "currency",
+            "asset",
+            "source_payload_hash",
+            "raw_payload_ref",
+            "request_id",
+            "page_identity",
+            "method",
+            "method_version",
+        )
+        for name in required_text:
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be a non-empty string")
+        if (
+            len(self.source_payload_hash) != 64
+            or any(
+                character not in "0123456789abcdef"
+                for character in self.source_payload_hash
+            )
+        ):
+            raise ValueError(
+                "source_payload_hash must be a lowercase SHA-256 hex digest"
+            )
+        if self.venue_identity_method not in {
+            "venue_identity:source",
+            VENUE_IDENTITY_FALLBACK_VERSION,
+        }:
+            raise ValueError("unsupported venue identity method")
+        if self.venue_identity_method == VENUE_IDENTITY_FALLBACK_VERSION and not (
+            self.venue_identity.startswith(f"{VENUE_IDENTITY_FALLBACK_VERSION}:")
+        ):
+            raise ValueError("fallback venue identity has an invalid prefix")
+        if not isinstance(self.amount, ExactAmount):
+            raise TypeError("amount must be an ExactAmount")
+        for name in ("effective_time_ms", "ingested_at_ms"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        if self.method_version != ECONOMIC_ROOT_METHOD_VERSION:
+            raise ValueError("unsupported economic-root method_version")
+        expected_method = _ROOT_METHODS.get(self.fact_class)
+        if expected_method is None:
+            raise ValueError(f"unsupported economic fact class: {self.fact_class}")
+        if self.event_type not in _ROOT_EVENT_TYPES[self.fact_class]:
+            raise ValueError(
+                f"event_type does not match fact class {self.fact_class}"
+            )
+        if self.method != expected_method:
+            raise ValueError(f"method does not match fact class {self.fact_class}")
+        if self.settlement_state not in _ROOT_SETTLEMENT_STATES:
+            raise ValueError("invalid settlement state")
+        if self.attribution_state not in _ROOT_ATTRIBUTION_STATES:
+            raise ValueError("invalid attribution state")
+        if not self.amount.is_known and self.settlement_state == "SETTLED":
+            raise ValueError("unknown amount cannot be settled")
+        if self.fact_class == "MANUAL_UNMATCHED" and (
+            self.settlement_state not in {"UNSETTLED", "SUSPENSE"}
+            or self.attribution_state not in {"UNATTRIBUTED", "UNKNOWN"}
+        ):
+            raise ValueError(
+                "manual/unmatched root must remain suspense and unattributed"
+            )
+        if self.fact_class == "TRANSFER":
+            if (
+                not isinstance(self.transfer_group_id, str)
+                or not self.transfer_group_id.strip()
+            ):
+                raise ValueError("transfer requires a transfer_group_id")
+        if self.fact_class == "CORRECTION" and not self.compensates_root:
+            raise ValueError("correction requires lineage")
+        if self.fact_class == "RECLASSIFICATION":
+            if not self.reclassifies_root:
+                raise ValueError("reclassification requires lineage")
+            if not self.amount.is_known or self.amount.value != Decimal("0"):
+                raise ValueError("reclassification must be known zero-net")
+        if self.compensates_root is not None and self.reclassifies_root is not None:
+            raise ValueError("root cannot compensate and reclassify together")
+
+    @property
+    def identity(self) -> tuple[str, str, str, str]:
+        """The canonical `(pool, epoch, endpoint, venue)` source identity."""
+        return (self.pool_id, self.epoch_id, self.source_endpoint, self.venue_identity)
+
+    @property
+    def root_id(self) -> str:
+        return json.dumps(self.identity, separators=(",", ":"))
+
+    def canonical_payload(self) -> dict[str, object]:
+        """Return economic identity/content, excluding fetch-context metadata."""
+        return {
+            "identity": list(self.identity),
+            "fact_class": self.fact_class,
+            "event_type": self.event_type,
+            "currency": self.currency,
+            "asset": self.asset,
+            "amount": {
+                "state": self.amount.state,
+                "value": self.amount.canonical_value(),
+            },
+            "effective_time_ms": self.effective_time_ms,
+            "source_payload_hash": self.source_payload_hash,
+            "method": self.method,
+            "method_version": self.method_version,
+            "settlement_state": self.settlement_state,
+            "attribution_state": self.attribution_state,
+            "transfer_group_id": self.transfer_group_id,
+            "compensates_root": self.compensates_root,
+            "reclassifies_root": self.reclassifies_root,
+        }
+
+    @property
+    def content_hash(self) -> str:
+        payload = json.dumps(
+            self.canonical_payload(), sort_keys=True, separators=(",", ":")
+        ).encode()
+        return hashlib.sha256(payload).hexdigest()
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, object]) -> "EconomicRoot":
+        allowed = {
+            "pool_id",
+            "epoch_id",
+            "source_endpoint",
+            "venue_identity",
+            "fact_class",
+            "event_type",
+            "currency",
+            "asset",
+            "amount",
+            "effective_time_ms",
+            "ingested_at_ms",
+            "source_payload_hash",
+            "raw_payload_ref",
+            "request_id",
+            "page_identity",
+            "method",
+            "method_version",
+            "settlement_state",
+            "attribution_state",
+            "transfer_group_id",
+            "compensates_root",
+            "reclassifies_root",
+            "venue_identity_method",
+        }
+        if not isinstance(value, Mapping):
+            raise TypeError("economic root must be a mapping")
+        unexpected = set(value) - allowed
+        if unexpected:
+            raise ValueError(f"unknown economic-root fields: {sorted(unexpected)}")
+        amount = value.get("amount")
+        if not isinstance(amount, Mapping):
+            raise TypeError("amount must be a mapping")
+        if set(amount) - {"state", "value"}:
+            raise ValueError("unknown amount fields")
+        state = amount.get("state")
+        if state == "known":
+            raw_value = amount.get("value")
+            if not isinstance(raw_value, str):
+                raise TypeError("known amount must use a Decimal string")
+            parsed_amount = ExactAmount.known(Decimal(raw_value))
+        elif state == "unknown":
+            if "value" in amount and amount.get("value") is not None:
+                raise ValueError("unknown amount cannot carry a value")
+            parsed_amount = ExactAmount.unknown()
+        else:
+            raise ValueError("amount state must be known or unknown")
+        fields = dict(value)
+        fields["amount"] = parsed_amount
+        return cls(**fields)
+
+    @classmethod
+    def from_journal_event(
+        cls,
+        event: "JournalEvent",
+        *,
+        pool_id: str,
+        epoch_id: str,
+        source_endpoint: str,
+        fact_class: str,
+        method: str,
+        method_version: str,
+        ingested_at_ms: int,
+        raw_payload_ref: str,
+        request_id: str,
+        page_identity: str,
+        settlement_state: str = "SETTLED",
+        attribution_state: str = "UNATTRIBUTED",
+        transfer_group_id: str | None = None,
+        compensates_root: str | None = None,
+        reclassifies_root: str | None = None,
+    ) -> "EconomicRoot":
+        if event.source_payload_hash is None:
+            raise ValueError("journal event lacks immutable source evidence")
+        if event.source_identity:
+            venue_identity = event.source_identity
+            venue_identity_method = "venue_identity:source"
+        else:
+            venue_identity = derive_venue_identity(
+                event, source_endpoint=source_endpoint,
+            )
+            venue_identity_method = VENUE_IDENTITY_FALLBACK_VERSION
+        return cls(
+            pool_id=pool_id,
+            epoch_id=epoch_id,
+            source_endpoint=source_endpoint,
+            venue_identity=venue_identity,
+            fact_class=fact_class,
+            event_type=event.event_type,
+            currency=event.currency,
+            asset=event.asset,
+            amount=ExactAmount.known(event.amount),
+            effective_time_ms=event.event_time_ms,
+            ingested_at_ms=ingested_at_ms,
+            source_payload_hash=event.source_payload_hash,
+            raw_payload_ref=raw_payload_ref,
+            request_id=request_id,
+            page_identity=page_identity,
+            method=method,
+            method_version=method_version,
+            settlement_state=settlement_state,
+            attribution_state=attribution_state,
+            transfer_group_id=transfer_group_id,
+            compensates_root=compensates_root,
+            reclassifies_root=reclassifies_root,
+            venue_identity_method=venue_identity_method,
+        )
+
+
+def dedupe_economic_roots(
+    roots: Iterable[EconomicRoot],
+) -> tuple[EconomicRoot, ...]:
+    """Treat exact overlap replay as a no-op and changed content as a conflict."""
+    by_identity: dict[tuple[str, str, str, str], EconomicRoot] = {}
+    for root in roots:
+        if not isinstance(root, EconomicRoot):
+            raise TypeError("dedupe_economic_roots requires EconomicRoot values")
+        prior = by_identity.get(root.identity)
+        if prior is not None and prior.content_hash != root.content_hash:
+            raise IdentityConflict(f"conflicting economic root for {root.root_id}")
+        if prior is None:
+            by_identity[root.identity] = root
+    return tuple(
+        sorted(
+            by_identity.values(),
+            key=lambda root: (root.effective_time_ms, root.root_id),
+        )
+    )
+
+
+def validate_economic_root_lineage(
+    roots: Iterable[EconomicRoot],
+) -> tuple[str, ...]:
+    """Validate append-only lineage and balanced internal transfer groups."""
+    materialized = tuple(roots)
+    canonical = dedupe_economic_roots(materialized)
+    by_id = {root.root_id: root for root in canonical}
+    for root in canonical:
+        parent_id = root.compensates_root or root.reclassifies_root
+        if parent_id is None:
+            continue
+        parent = by_id.get(parent_id)
+        if parent is None:
+            raise ValueError("lineage target is missing")
+        if parent.root_id == root.root_id:
+            raise ValueError("lineage cannot reference itself")
+        if root.currency != parent.currency or root.asset != parent.asset:
+            raise ValueError("lineage currency or asset differs")
+        if root.compensates_root is not None:
+            if root.fact_class != "CORRECTION":
+                raise ValueError("correction lineage is invalid")
+            if (
+                not root.amount.is_known
+                or not parent.amount.is_known
+                or root.amount.value != parent.amount.value.copy_negate()
+            ):
+                raise ValueError("correction lineage is not an exact inverse")
+        if root.reclassifies_root is not None:
+            if (
+                root.fact_class != "RECLASSIFICATION"
+                or not root.amount.is_known
+                or root.amount.value != Decimal("0")
+            ):
+                raise ValueError("reclassification lineage is invalid")
+    transfer_groups: dict[str, list[EconomicRoot]] = {}
+    for root in canonical:
+        if root.fact_class == "TRANSFER":
+            if root.transfer_group_id is None:
+                raise ValueError("transfer root lacks a transfer group")
+            transfer_groups.setdefault(root.transfer_group_id, []).append(root)
+    for group_id, legs in transfer_groups.items():
+        if len(legs) != 2:
+            raise ValueError(
+                f"transfer group {group_id} must contain exactly two balanced legs"
+            )
+        if any(not leg.amount.is_known for leg in legs):
+            raise ValueError(f"transfer group {group_id} has unknown amount")
+        if len({(leg.currency, leg.asset) for leg in legs}) != 1:
+            raise ValueError(f"transfer group {group_id} currency or asset differs")
+        if legs[0].amount.value != legs[1].amount.value.copy_negate():
+            raise ValueError(f"transfer group {group_id} is not balanced")
+        if not any(leg.amount.value > 0 for leg in legs) or not any(
+            leg.amount.value < 0 for leg in legs
+        ):
+            raise ValueError(f"transfer group {group_id} lacks debit and credit legs")
+    parent_by_id = {
+        root.root_id: root.compensates_root or root.reclassifies_root
+        for root in canonical
+        if root.compensates_root is not None or root.reclassifies_root is not None
+    }
+    for start_id in parent_by_id:
+        seen: set[str] = set()
+        current_id: str | None = start_id
+        while current_id in parent_by_id:
+            if current_id in seen:
+                raise ValueError("lineage cycle detected")
+            seen.add(current_id)
+            current_id = parent_by_id[current_id]
+    return tuple(root.root_id for root in materialized)
 
 
 @dataclass(frozen=True)

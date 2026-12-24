@@ -1,0 +1,323 @@
+"""PF10.3 checks redacted evidence, never Docker, DB or alert transports."""
+
+import hashlib
+from pathlib import Path
+
+import pytest
+import yaml
+
+from ntv4.validation.canonical import canonical_json_bytes
+from nui.sdk.release_monitoring import assess_monitoring
+
+TEMPLATE = Path(__file__).resolve().parents[2] / "deploy/v4/compose.release.yml"
+SERVICES = yaml.safe_load(TEMPLATE.read_bytes())["services"]
+NOW = 1_800_000_000_000
+# Derive the oracle from Compose, not the evaluator's inventory.
+LINKS = {
+    (consumer, target)
+    for consumer, config in SERVICES.items() if consumer != "migrate"
+    for target, gate in config.get("depends_on", {}).items()
+    if gate["condition"] == "service_healthy"
+} | {
+    (consumer, "postgres") for consumer, config in SERVICES.items()
+    if "migrate" in config.get("depends_on", {})
+}
+
+
+def pin(data):
+    return hashlib.sha256(canonical_json_bytes(data)).hexdigest()
+
+
+@pytest.fixture
+def sample():
+    manifest = {
+        "schema": "nt-v4-core-integrity/1", "scope": "synthetic-core",
+        "strategies": [], "images": {},
+    }
+    rows = {}
+    observed = {}
+    for name, service in SERVICES.items():
+        repo = service["image"].split("@")[0]
+        role = repo.split("/nt-v4-")[1]
+        digest = "sha256:" + pin(role)
+        manifest["images"][role] = {"repository": repo, "digest": digest}
+        rows[name] = {
+            "id": pin(name), "image": repo + "@" + digest, "image_id": "sha256:" + pin(repo),
+            "writer": name in {
+                "manager", "supervisor", "ingestion", "strategy", "backup-scheduler",
+                "recovery-worker", "accounting-coordinator", "spot-accounting-coordinator",
+            },
+        }
+        observed[name] = {
+            **rows[name], "observed_ms": NOW, "log_ms": NOW, "restart": "no",
+            "restarts": 0, "state": "running", "ready": True, "exit_code": None,
+        }
+    observed["migrate"].update(state="exited", ready=False, exit_code=0)
+    baseline = {"project": "synthetic", "manifest_sha256": pin(manifest), "services": rows}
+    links = {
+        f"{source}:{target}": {
+            "source_id": rows[source]["id"], "target_id": rows[target]["id"],
+            "observed_ms": NOW, "reachable": True,
+        }
+        for source, target in LINKS
+    }
+    capture = {
+        "dependencies": links,
+        "baseline_sha256": pin(baseline), "at_ms": NOW, "services": observed,
+        "authority": "DISABLED", "strategies": [], "venue_access": False,
+        "auto_remediation": False, "backup_ms": NOW - 300_000,
+        "freshness_ms": dict.fromkeys(["command", "recovery", "accounting", "market_data"], NOW),
+        "free_percent": dict.fromkeys(["logs", "pgdata", "catalog", "backups"], 40),
+        "rate_remaining_percent": 50,
+    }
+    return dict(
+        manifest=manifest, baseline=baseline, baseline_sha256=pin(baseline),
+        capture=capture, now_ms=NOW,
+    )
+
+
+def test_dependency_inventory_required_even_when_every_service_is_ready(sample):
+    assert len(LINKS) == 16
+    del sample["capture"]["dependencies"]
+    report = assess_monitoring(**sample)
+    assert "dependencies" in report["findings"]
+    assert report["health"]["probes"]["liveness"] == "healthy"
+    assert report["health"]["probes"]["readiness"] == "not_ready"
+
+
+@pytest.mark.parametrize("link", [f"{src}:{dst}" for src, dst in sorted(LINKS)])
+@pytest.mark.parametrize("change", [
+    None, {"reachable": False}, {"reachable": 1},
+    {"observed_ms": NOW - 10_000}, {"observed_ms": NOW + 1},
+    {"source_id": pin("unrelated")}, {"target_id": pin("unrelated")},
+    {"detail": "sensitive"},
+])
+def test_dependency_failure_blocks_readiness_not_liveness(sample, link, change):
+    paths = sample["capture"]["dependencies"]
+    if change is None:
+        del paths[link]
+    else:
+        paths[link].update(change)
+    report = assess_monitoring(**sample)
+    assert "dependency:" + link in report["findings"]
+    assert report["health"]["probes"] == {
+        "liveness": "healthy", "readiness": "not_ready", "trading_readiness": "not_ready",
+    }
+    assert report["health"]["entry_admission"] == "DENY"
+    assert report["alert_outcome"] == "MISSING" and report["alert_id"]
+    assert "sensitive" not in str(report)
+
+
+@pytest.mark.parametrize("lag,ready", [(4999, True), (5000, False), (-1, False)])
+def test_dependency_fresh_at_capture_and_evaluation(sample, lag, ready):
+    sample["now_ms"] += 5000
+    sample["capture"]["backup_ms"] = NOW
+    sample["capture"]["dependencies"]["strategy:postgres"]["observed_ms"] = NOW - lag
+    report = assess_monitoring(**sample)
+    assert (report["health"]["probes"]["readiness"] == "ready") is ready
+    assert ("dependency:strategy:postgres" in report["findings"]) is not ready
+
+
+def test_dependency_rejects_extra_link_without_echoing_it(sample):
+    sample["capture"]["dependencies"]["sensitive"] = {}
+    report = assess_monitoring(**sample)
+    assert "dependencies" in report["findings"]
+    assert "sensitive" not in str(report)
+    assert report["health"]["probes"]["readiness"] == "not_ready"
+
+
+def test_dependency_alert_cannot_be_reused_for_a_different_outage(sample):
+    alert = alert_for(sample)
+    sample["capture"]["dependencies"]["strategy:ingestion"]["reachable"] = False
+    report = assess_monitoring(**sample, alert=alert)
+    assert "dependency:strategy:ingestion" in report["findings"]
+    assert report["alert_id"] != alert["alert_id"]
+    assert report["alert_outcome"] == "DENY_UNRELATED_ALERT"
+
+
+def test_matches_compose_without_enabling_trading(sample):
+    receipt = assess_monitoring(**sample)
+    assert len(SERVICES) == 15
+    assert set(receipt["health"]["observed_services"]) == set(SERVICES)
+    assert receipt["health"]["probes"] == {
+        "liveness": "healthy", "readiness": "ready", "trading_readiness": "not_ready",
+    }
+    assert receipt["health"]["entry_admission"] == receipt["health"]["trading_readiness"] == "DENY"
+    assert receipt["health"]["auto_remediation"] is receipt["health"]["venue_mutation"] is False
+    assert receipt["findings"] == []
+    assert receipt["alert_outcome"] == "NOT_REQUIRED"
+    assert receipt["host_verified"] is receipt["release_eligible"] is False
+
+
+@pytest.mark.parametrize("name", SERVICES)
+def test_no_omitted_service_including_monitor(sample, name):
+    del sample["capture"]["services"][name]
+    receipt = assess_monitoring(**sample)
+    assert f"missing:{name}" in receipt["findings"]
+    assert receipt["health"]["probes"]["liveness"] == "failed"
+    assert receipt["health"]["probes"]["readiness"] == "not_ready"
+    assert receipt["alert_outcome"] == "MISSING"
+
+
+@pytest.mark.parametrize("name", SERVICES)
+@pytest.mark.parametrize("field,value", [
+    ("id", "1" * 64), ("image_id", "sha256:" + "1" * 64), ("image", "latest"),
+    ("restart", "always"), ("restarts", 1), ("restarts", False), ("state", "restarting"),
+    ("observed_ms", NOW - 10_000), ("log_ms", NOW + 1), ("log_ms", NOW - 10_000),
+])
+def test_service_drift(sample, name, field, value):
+    sample["capture"]["services"][name][field] = value
+    report = assess_monitoring(**sample)
+    assert any(reason.endswith(":" + name) for reason in report["findings"])
+    assert report["health"]["probes"]["readiness"] == "not_ready"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("ready", True), ("exit_code", False), ("exit_code", 1), ("state", "running"),
+])
+def test_migration_must_have_cleanly_completed(sample, field, value):
+    sample["capture"]["services"]["migrate"][field] = value
+    assert "completion:migrate" in assess_monitoring(**sample)["findings"]
+
+
+@pytest.mark.parametrize("field,value", [
+    ("baseline_sha256", "2" * 64), ("venue_access", True), ("strategies", ["S11"]),
+    ("authority", "ACTIVE"), ("auto_remediation", True), ("at_ms", NOW - 10_000),
+    ("at_ms", NOW + 1), ("backup_ms", NOW - 300_001), ("backup_ms", NOW + 1),
+    ("rate_remaining_percent", 0), ("rate_remaining_percent", 101),
+    ("rate_remaining_percent", True), ("unexpected", "sensitive"),
+])
+def test_contradictions_never_ready(sample, field, value):
+    sample["capture"][field] = value
+    receipt = assess_monitoring(**sample)
+    assert receipt["findings"] and receipt["health"]["probes"]["readiness"] == "not_ready"
+    assert "sensitive" not in str(receipt)
+
+
+@pytest.mark.parametrize("field", ["logs", "pgdata", "catalog", "backups"])
+def test_each_storage_source(sample, field):
+    sample["capture"]["free_percent"][field] = 1
+    assert f"disk:{field}" in assess_monitoring(**sample)["findings"]
+
+
+@pytest.mark.parametrize("field", ["command", "recovery", "accounting", "market_data"])
+def test_freshness_bound(sample, field):
+    sample["capture"]["freshness_ms"][field] -= 10_000
+    assert f"stale:{field}" in assess_monitoring(**sample)["findings"]
+
+
+def test_unexpected_proxy_is_drift_not_a_valid_dependency(sample):
+    sample["capture"]["services"]["docker-socket-proxy"] = {}
+    assert "inventory" in assess_monitoring(**sample)["findings"]
+
+
+@pytest.mark.parametrize("mutation", ["alias", "duplicate", "omitted", "writer", "scope", "pin"])
+def test_bad_baseline_even_if_consistent_observation(sample, mutation):
+    base = sample["baseline"]
+    rows = base["services"]
+    if mutation == "alias":
+        rows["supervisor"]["image_id"] = rows["redis"]["image_id"]
+    elif mutation == "duplicate":
+        rows["strategy"]["id"] = rows["health-monitor"]["id"]
+    elif mutation == "omitted":
+        del rows["telegram-relay"]
+    elif mutation == "writer":
+        rows["manager"]["writer"] = False
+    elif mutation == "scope":
+        sample["manifest"]["scope"] = "live"
+    base["manifest_sha256"] = pin(sample["manifest"])
+    sample["baseline_sha256"] = "0" * 64 if mutation == "pin" else pin(base)
+    sample["capture"]["baseline_sha256"] = sample["baseline_sha256"]
+    with pytest.raises(ValueError):
+        assess_monitoring(**sample)
+
+
+def alert_for(sample):
+    sample["capture"]["services"]["ingestion"]["ready"] = False
+    receipt = assess_monitoring(**sample)
+    assert receipt["health"]["probes"]["liveness"] == "healthy"
+    assert receipt["health"]["probes"]["readiness"] == "not_ready"
+    return {
+        "alert_id": receipt["alert_id"], "severity": "critical", "raised_at_ms": NOW,
+        "as_of_ms": NOW, "delivery_required": True, "handler_auto_remediation": False,
+        "delivery_attempts": [
+            {"channel": "synthetic", "receipt_id": pin("test"), "result": "delivered"},
+        ],
+        "acknowledgement": {"status": "acknowledged", "deadline_ms": NOW + 10_000},
+        "escalation": [{"recipient": "synthetic-escalation", "result": "delivered"}],
+    }
+
+
+def test_synthetic_ack_does_not_erase_incident(sample):
+    receipt = assess_monitoring(**sample, alert=alert_for(sample))
+    assert receipt["alert_outcome"] == "VERIFIED"
+    assert receipt["findings"] == ["readiness:ingestion"]
+    assert receipt["health"]["entry_admission"] == "DENY"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("delivery_attempts", []), ("escalation", []), ("alert_id", "other"),
+    ("severity", "low"), ("handler_auto_remediation", True),
+    ("acknowledgement", {"status": "pending", "deadline_ms": NOW + 1}),
+    ("raised_at_ms", NOW + 1), ("as_of_ms", NOW - 1),
+])
+def test_no_unrelated_or_unverified_alert(sample, field, value):
+    alert = alert_for(sample)
+    alert[field] = value
+    assert assess_monitoring(**sample, alert=alert)["alert_outcome"].startswith("DENY")
+
+
+def test_alert_cannot_cover_another_outage(sample):
+    alert = alert_for(sample)
+    sample["capture"]["rate_remaining_percent"] = 0
+    assert assess_monitoring(**sample, alert=alert)["alert_outcome"].startswith("DENY")
+
+
+def test_source_free_sdk_import(tmp_path):
+    import subprocess
+    import sys
+
+    dest = tmp_path / "sdk"
+    dest.mkdir()
+    for name in ("operational_controls_contract.py", "release_monitoring.py"):
+        (dest / name).write_bytes((TEMPLATE.parents[2] / "nui/sdk" / name).read_bytes())
+    subprocess.run(
+        [sys.executable, "-IBS", "-c",
+         "import sys;sys.path.insert(0,sys.argv[1]);import sdk.release_monitoring", str(tmp_path)],
+        check=True,
+    )
+
+
+@pytest.mark.parametrize("field", ["observed_ms", "log_ms", "market_data"])
+def test_observations_age_from_evaluation_not_envelope(sample, field):
+    sample["now_ms"] += 5000
+    capture = sample["capture"]
+    capture["backup_ms"] = NOW
+    if field == "market_data":
+        capture["freshness_ms"][field] -= 5000
+    else:
+        capture["services"]["manager"][field] -= 5000
+    assert assess_monitoring(**sample)["findings"]
+
+
+def test_distinct_facts_in_same_fault_category_need_new_receipt(sample):
+    alert = alert_for(sample)
+    sample["capture"]["venue_access"] = True
+    alert["alert_id"] = assess_monitoring(**sample)["alert_id"]
+    sample["capture"]["auto_remediation"] = True
+    assert assess_monitoring(**sample, alert=alert)["alert_outcome"].startswith("DENY")
+
+
+@pytest.mark.parametrize("field", ["acknowledgement", "delivery_attempts", "escalation"])
+def test_conflicting_nested_incident(sample, field):
+    alert = alert_for(sample)
+    item = alert[field] if field == "acknowledgement" else alert[field][0]
+    item["alert_id"] = "unrelated"
+    assert assess_monitoring(**sample, alert=alert)["alert_outcome"].startswith("DENY")
+
+
+@pytest.mark.parametrize("field,value", [("deadline_ms", 2**53), ("at_ms", NOW + 1)])
+def test_ack_timestamps(sample, field, value):
+    alert = alert_for(sample)
+    alert["acknowledgement"][field] = value
+    assert assess_monitoring(**sample, alert=alert)["alert_outcome"].startswith("DENY")

@@ -1,0 +1,587 @@
+{
+  "base_request": {
+    "schema_version": "nt-v4-data-readiness/v1",
+    "fixture_id": "pf2.2-btcusdt-1s",
+    "data_requirements_id": "data-requirements.btcusdt.1s.v1",
+    "source_binding_id": "source.binance.public.v1",
+    "provider_adapter_id": "provider.binance.public.v1",
+    "provider_capability_id": "capability.binance.klines.1s.v1",
+    "instrument_set_id": "instrument-set.btcusdt.binance.v1",
+    "catalog_id": "catalog.btcusdt.1s.v1",
+    "dependency_ids": [
+      "ntv4.validation.data-requirements.v1",
+      "ntv4.catalog.parquet.v1"
+    ],
+    "subscription_ids": [
+      "subscription.btcusdt.binance.1s"
+    ],
+    "window_start_ns": 0,
+    "window_end_exclusive_ns": 4000000000,
+    "streams": [
+      {
+        "stream_id": "bars.btcusdt.binance.1s",
+        "duration_ns": 1000000000,
+        "warmup_observations": 2,
+        "max_staleness_ns": 2000000000
+      }
+    ],
+    "finality_policy": "last_fully_closed_bar",
+    "retention_start_ns": 0,
+    "retention_end_ns": 4000000000,
+    "minimum_free_bytes": 100,
+    "expected_catalog_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expected_metadata_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "base_evidence": {
+    "schema_version": "nt-v4-data-readiness/v1",
+    "fixture_id": "pf2.2-btcusdt-1s",
+    "data_requirements_id": "data-requirements.btcusdt.1s.v1",
+    "source_binding_id": "source.binance.public.v1",
+    "provider_adapter_id": "provider.binance.public.v1",
+    "provider_capability_id": "capability.binance.klines.1s.v1",
+    "instrument_set_id": "instrument-set.btcusdt.binance.v1",
+    "catalog_id": "catalog.btcusdt.1s.v1",
+    "dependency_ids": [
+      "ntv4.validation.data-requirements.v1",
+      "ntv4.catalog.parquet.v1"
+    ],
+    "subscriptions": [
+      {
+        "subscription_id": "subscription.btcusdt.binance.1s",
+        "stream_id": "bars.btcusdt.binance.1s",
+        "active": true
+      }
+    ],
+    "streams": [
+      {
+        "stream_id": "bars.btcusdt.binance.1s",
+        "observed_open_ns": [0, 1000000000, 2000000000, 3000000000],
+        "warmup_observations": 4,
+        "settled_through_ns": 4000000000,
+        "cursor_previous_next_open_ns": null,
+        "cursor_next_open_ns": 4000000000,
+        "cursor_generation": 1,
+        "available": true,
+        "age_ns": 1000000000,
+        "retained_from_ns": 0,
+        "retained_through_ns": 4000000000,
+        "backfill_requested_open_ns": [],
+        "backfill_completed_open_ns": [],
+        "resumed_from_open_ns": null
+      }
+    ],
+    "catalog_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "metadata_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "acquisition_state": "complete",
+    "checkpoint_generation": 1,
+    "storage_available": true,
+    "storage_free_bytes": 100
+  },
+  "cases": [
+    {
+      "id": "ready.complete",
+      "request_patch": {},
+      "evidence_patch": {},
+      "expected": {
+        "status": "READY",
+        "activation_allowed": true,
+        "reasons": []
+      }
+    },
+    {
+      "id": "ready.restart_after_interruption",
+      "request_patch": {},
+      "evidence_patch": {
+        "acquisition_state": "resumed",
+        "checkpoint_generation": 2,
+        "streams": [
+          {
+            "stream_id": "bars.btcusdt.binance.1s",
+            "observed_open_ns": [0, 1000000000, 2000000000, 3000000000],
+            "warmup_observations": 4,
+            "settled_through_ns": 4000000000,
+            "cursor_previous_next_open_ns": 2000000000,
+            "cursor_next_open_ns": 4000000000,
+            "cursor_generation": 2,
+            "available": true,
+            "age_ns": 1000000000,
+            "retained_from_ns": 0,
+            "retained_through_ns": 4000000000,
+            "backfill_requested_open_ns": [],
+            "backfill_completed_open_ns": [],
+            "resumed_from_open_ns": 2000000000
+          }
+        ]
+      },
+      "expected": {
+        "status": "READY",
+        "activation_allowed": true,
+        "reasons": []
+      }
+    },
+    {
+      "id": "blocked.identity_drift",
+      "request_patch": {
+        "provider_adapter_id": "provider.binance.public.v2"
+      },
+      "evidence_patch": {},
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["identity_mismatch"]
+      }
+    },
+    {
+      "id": "blocked.missing_dependency",
+      "request_patch": {},
+      "evidence_patch": {
+        "dependency_ids": ["ntv4.validation.data-requirements.v1"]
+      },
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["dependency_manifest_mismatch"]
+      }
+    },
+    {
+      "id": "blocked.inactive_subscription",
+      "request_patch": {},
+      "evidence_patch": {
+        "subscriptions": [
+          {
+            "subscription_id": "subscription.btcusdt.binance.1s",
+            "stream_id": "bars.btcusdt.binance.1s",
+            "active": false
+          }
+        ]
+      },
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["subscription_inactive"]
+      }
+    },
+    {
+      "id": "blocked.insufficient_warmup",
+      "request_patch": {},
+      "evidence_patch": {
+        "streams": [
+          {
+            "stream_id": "bars.btcusdt.binance.1s",
+            "observed_open_ns": [0, 1000000000, 2000000000, 3000000000],
+            "warmup_observations": 1,
+            "settled_through_ns": 4000000000,
+            "cursor_previous_next_open_ns": null,
+            "cursor_next_open_ns": 4000000000,
+            "cursor_generation": 1,
+            "available": true,
+            "age_ns": 1000000000,
+            "retained_from_ns": 0,
+            "retained_through_ns": 4000000000,
+            "backfill_requested_open_ns": [],
+            "backfill_completed_open_ns": [],
+            "resumed_from_open_ns": null
+          }
+        ]
+      },
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["warmup_insufficient"]
+      }
+    },
+    {
+      "id": "blocked.non_final_boundary",
+      "request_patch": {},
+      "evidence_patch": {
+        "streams": [
+          {
+            "stream_id": "bars.btcusdt.binance.1s",
+            "observed_open_ns": [0, 1000000000, 2000000000, 3000000000],
+            "warmup_observations": 4,
+            "settled_through_ns": 3000000000,
+            "cursor_previous_next_open_ns": null,
+            "cursor_next_open_ns": 4000000000,
+            "cursor_generation": 1,
+            "available": true,
+            "age_ns": 1000000000,
+            "retained_from_ns": 0,
+            "retained_through_ns": 4000000000,
+            "backfill_requested_open_ns": [],
+            "backfill_completed_open_ns": [],
+            "resumed_from_open_ns": null
+          }
+        ]
+      },
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["finality_unproven"]
+      }
+    },
+    {
+      "id": "blocked.cursor_regression",
+      "request_patch": {},
+      "evidence_patch": {
+        "streams": [
+          {
+            "stream_id": "bars.btcusdt.binance.1s",
+            "observed_open_ns": [0, 1000000000, 2000000000, 3000000000],
+            "warmup_observations": 4,
+            "settled_through_ns": 4000000000,
+            "cursor_previous_next_open_ns": 5000000000,
+            "cursor_next_open_ns": 4000000000,
+            "cursor_generation": 1,
+            "available": true,
+            "age_ns": 1000000000,
+            "retained_from_ns": 0,
+            "retained_through_ns": 4000000000,
+            "backfill_requested_open_ns": [],
+            "backfill_completed_open_ns": [],
+            "resumed_from_open_ns": null
+          }
+        ]
+      },
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["cursor_regression"]
+      }
+    },
+    {
+      "id": "blocked.integrity_mismatch",
+      "request_patch": {},
+      "evidence_patch": {
+        "catalog_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["integrity_mismatch"]
+      }
+    },
+    {
+      "id": "blocked.coverage_gap",
+      "request_patch": {},
+      "evidence_patch": {
+        "streams": [
+          {
+            "stream_id": "bars.btcusdt.binance.1s",
+            "observed_open_ns": [0, 1000000000, 3000000000],
+            "warmup_observations": 4,
+            "settled_through_ns": 4000000000,
+            "cursor_previous_next_open_ns": null,
+            "cursor_next_open_ns": 4000000000,
+            "cursor_generation": 1,
+            "available": true,
+            "age_ns": 1000000000,
+            "retained_from_ns": 0,
+            "retained_through_ns": 4000000000,
+            "backfill_requested_open_ns": [],
+            "backfill_completed_open_ns": [],
+            "resumed_from_open_ns": null
+          }
+        ]
+      },
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["coverage_incomplete"]
+      }
+    },
+    {
+      "id": "blocked.incomplete_backfill",
+      "request_patch": {},
+      "evidence_patch": {
+        "streams": [
+          {
+            "stream_id": "bars.btcusdt.binance.1s",
+            "observed_open_ns": [0, 1000000000, 2000000000, 3000000000],
+            "warmup_observations": 4,
+            "settled_through_ns": 4000000000,
+            "cursor_previous_next_open_ns": null,
+            "cursor_next_open_ns": 4000000000,
+            "cursor_generation": 1,
+            "available": true,
+            "age_ns": 1000000000,
+            "retained_from_ns": 0,
+            "retained_through_ns": 4000000000,
+            "backfill_requested_open_ns": [2000000000],
+            "backfill_completed_open_ns": [],
+            "resumed_from_open_ns": null
+          }
+        ]
+      },
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["backfill_incomplete"]
+      }
+    },
+    {
+      "id": "blocked.unavailable",
+      "request_patch": {},
+      "evidence_patch": {
+        "streams": [
+          {
+            "stream_id": "bars.btcusdt.binance.1s",
+            "observed_open_ns": [0, 1000000000, 2000000000, 3000000000],
+            "warmup_observations": 4,
+            "settled_through_ns": 4000000000,
+            "cursor_previous_next_open_ns": null,
+            "cursor_next_open_ns": 4000000000,
+            "cursor_generation": 1,
+            "available": false,
+            "age_ns": 1000000000,
+            "retained_from_ns": 0,
+            "retained_through_ns": 4000000000,
+            "backfill_requested_open_ns": [],
+            "backfill_completed_open_ns": [],
+            "resumed_from_open_ns": null
+          }
+        ]
+      },
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["data_unavailable"]
+      }
+    },
+    {
+      "id": "blocked.stale",
+      "request_patch": {},
+      "evidence_patch": {
+        "streams": [
+          {
+            "stream_id": "bars.btcusdt.binance.1s",
+            "observed_open_ns": [0, 1000000000, 2000000000, 3000000000],
+            "warmup_observations": 4,
+            "settled_through_ns": 4000000000,
+            "cursor_previous_next_open_ns": null,
+            "cursor_next_open_ns": 4000000000,
+            "cursor_generation": 1,
+            "available": true,
+            "age_ns": 3000000000,
+            "retained_from_ns": 0,
+            "retained_through_ns": 4000000000,
+            "backfill_requested_open_ns": [],
+            "backfill_completed_open_ns": [],
+            "resumed_from_open_ns": null
+          }
+        ]
+      },
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["data_stale"]
+      }
+    },
+    {
+      "id": "blocked.retention",
+      "request_patch": {},
+      "evidence_patch": {
+        "streams": [
+          {
+            "stream_id": "bars.btcusdt.binance.1s",
+            "observed_open_ns": [0, 1000000000, 2000000000, 3000000000],
+            "warmup_observations": 4,
+            "settled_through_ns": 4000000000,
+            "cursor_previous_next_open_ns": null,
+            "cursor_next_open_ns": 4000000000,
+            "cursor_generation": 1,
+            "available": true,
+            "age_ns": 1000000000,
+            "retained_from_ns": 1000000000,
+            "retained_through_ns": 4000000000,
+            "backfill_requested_open_ns": [],
+            "backfill_completed_open_ns": [],
+            "resumed_from_open_ns": null
+          }
+        ]
+      },
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["retention_insufficient"]
+      }
+    },
+    {
+      "id": "blocked.storage",
+      "request_patch": {},
+      "evidence_patch": {
+        "storage_free_bytes": 99
+      },
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["storage_insufficient"]
+      }
+    },
+    {
+      "id": "blocked.storage_unavailable",
+      "request_patch": {},
+      "evidence_patch": {
+        "storage_available": false
+      },
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["storage_unavailable"]
+      }
+    },
+    {
+      "id": "blocked.stream_manifest_mismatch",
+      "request_patch": {},
+      "evidence_patch": {
+        "streams": []
+      },
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["stream_manifest_mismatch"]
+      }
+    },
+    {
+      "id": "blocked.subscription_mismatch",
+      "request_patch": {},
+      "evidence_patch": {
+        "subscriptions": []
+      },
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["subscription_mismatch"]
+      }
+    },
+    {
+      "id": "blocked.cursor_incomplete",
+      "request_patch": {},
+      "evidence_patch": {
+        "streams": [
+          {
+            "stream_id": "bars.btcusdt.binance.1s",
+            "observed_open_ns": [0, 1000000000, 2000000000, 3000000000],
+            "warmup_observations": 4,
+            "settled_through_ns": 4000000000,
+            "cursor_previous_next_open_ns": null,
+            "cursor_next_open_ns": 3000000000,
+            "cursor_generation": 1,
+            "available": true,
+            "age_ns": 1000000000,
+            "retained_from_ns": 0,
+            "retained_through_ns": 4000000000,
+            "backfill_requested_open_ns": [],
+            "backfill_completed_open_ns": [],
+            "resumed_from_open_ns": null
+          }
+        ]
+      },
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["cursor_incomplete"]
+      }
+    },
+    {
+      "id": "blocked.cursor_generation_mismatch",
+      "request_patch": {},
+      "evidence_patch": {
+        "streams": [
+          {
+            "stream_id": "bars.btcusdt.binance.1s",
+            "observed_open_ns": [0, 1000000000, 2000000000, 3000000000],
+            "warmup_observations": 4,
+            "settled_through_ns": 4000000000,
+            "cursor_previous_next_open_ns": null,
+            "cursor_next_open_ns": 4000000000,
+            "cursor_generation": 2,
+            "available": true,
+            "age_ns": 1000000000,
+            "retained_from_ns": 0,
+            "retained_through_ns": 4000000000,
+            "backfill_requested_open_ns": [],
+            "backfill_completed_open_ns": [],
+            "resumed_from_open_ns": null
+          }
+        ]
+      },
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["cursor_generation_mismatch"]
+      }
+    },
+    {
+      "id": "blocked.coverage_order_invalid",
+      "request_patch": {},
+      "evidence_patch": {
+        "streams": [
+          {
+            "stream_id": "bars.btcusdt.binance.1s",
+            "observed_open_ns": [0, 2000000000, 1000000000, 3000000000],
+            "warmup_observations": 4,
+            "settled_through_ns": 4000000000,
+            "cursor_previous_next_open_ns": null,
+            "cursor_next_open_ns": 4000000000,
+            "cursor_generation": 1,
+            "available": true,
+            "age_ns": 1000000000,
+            "retained_from_ns": 0,
+            "retained_through_ns": 4000000000,
+            "backfill_requested_open_ns": [],
+            "backfill_completed_open_ns": [],
+            "resumed_from_open_ns": null
+          }
+        ]
+      },
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["coverage_order_invalid"]
+      }
+    },
+    {
+      "id": "blocked.restart_unproven",
+      "request_patch": {},
+      "evidence_patch": {
+        "acquisition_state": "resumed",
+        "checkpoint_generation": 2,
+        "streams": [
+          {
+            "stream_id": "bars.btcusdt.binance.1s",
+            "observed_open_ns": [0, 1000000000, 2000000000, 3000000000],
+            "warmup_observations": 4,
+            "settled_through_ns": 4000000000,
+            "cursor_previous_next_open_ns": null,
+            "cursor_next_open_ns": 4000000000,
+            "cursor_generation": 2,
+            "available": true,
+            "age_ns": 1000000000,
+            "retained_from_ns": 0,
+            "retained_through_ns": 4000000000,
+            "backfill_requested_open_ns": [],
+            "backfill_completed_open_ns": [],
+            "resumed_from_open_ns": null
+          }
+        ]
+      },
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["restart_unproven"]
+      }
+    },
+    {
+      "id": "blocked.interrupted_acquisition",
+      "request_patch": {},
+      "evidence_patch": {
+        "acquisition_state": "interrupted"
+      },
+      "expected": {
+        "status": "BLOCKED",
+        "activation_allowed": false,
+        "reasons": ["acquisition_interrupted"]
+      }
+    }
+  ]
+}

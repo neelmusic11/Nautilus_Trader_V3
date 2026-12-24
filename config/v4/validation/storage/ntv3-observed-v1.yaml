@@ -1,0 +1,123 @@
+canonical_sha256: 01abc7c4c92135bb85635f6cfaffc4223511f1d97f04b391cab6e2cdfda9f892
+creation:
+  command: PYTHONDONTWRITEBYTECODE=1 python3 -B -m pytest -p no:cacheprovider -q tests/v4/m2b/test_storage_profile.py::test_checked_profile_fixture_calibration
+  dependencies:
+  - name: cpython
+    version: 3.12.3
+  - name: glibc
+    version: '2.39'
+  - name: linux
+    version: 7.0.0-44-generic x86_64
+  - name: pytest
+    version: 9.0.2
+  - name: pyyaml
+    version: 6.0.1
+  - name: zlib
+    version: '1.3'
+  platform_commit: de1c7b819c5d6c8f8991af82d744409dd7cef337
+evidence:
+- path: .git/baseline-v2-evidence/20261123T053022Z-fbc45ab2e81c/storage.txt
+  provenance:
+    kind: tracked_copy
+    original_kind: git_common_dir
+    tracked_path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
+  sha256: e20a5cbb6893962f0c654b25c1b009a1ff114d1390bb4a4cf0011bc68c42a8fb
+- path: config/v4/validation/s11.yaml
+  provenance:
+    kind: working_tree
+  sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
+- path: docs/QUICKSTART.md
+  provenance:
+    blob: 2a3545cf3dcccf5242d7d0fbcf11be7ee4c19e0d
+    commit: ab257673ce8a1e9d59b5617430ba4cd96fd82145
+    kind: git_blob
+  sha256: c09c94a8ad298470609d9c40aea699c1e40eddd4d7a0116fcc6bf2dd0625e81c
+- path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
+  provenance:
+    kind: working_tree
+  sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
+- path: docs/sys_docs/DATA_DOMAINS_P2.md
+  provenance:
+    kind: working_tree
+  sha256: fcacb1afec213212f2e4d4b9ec2f06692c37cc1e3b82e4de22e4232638165993
+- path: docs/sys_docs/STORAGE_TIERING.md
+  provenance:
+    kind: working_tree
+  sha256: d192ad9c7610558fc945c67f2843a75ec82c69b85bc07727056debf77132ed06
+- path: ntv4/validation/comparison.py
+  provenance:
+    kind: working_tree
+  sha256: a4173a98bf8837beddd3ae534684d946fefaea1e5eb8542158f057b20c5cd4a1
+- path: ntv4/validation/publication.py
+  provenance:
+    kind: working_tree
+  sha256: 9f299f9ed54ccb956000a209f70e40c8fcd8c2786a167f4033de389d8b506d49
+- path: ntv4/validation/simulation.py
+  provenance:
+    kind: working_tree
+  sha256: eccd3b8c735adbe4a6566fcbf4a7380e91e9b507cfc1b52fdbc4a22f670cbcb3
+- path: ntv4/validation/trace.py
+  provenance:
+    kind: working_tree
+  sha256: 6d3a59925b2021de16eb264ffcada70fe80a436b2921a1450616a266df9b29dd
+- path: tests/v4/m2b/fixtures/s11_positive_hashes.json
+  provenance:
+    kind: working_tree
+  sha256: b71cabefc35983d83f914dff882a928fd08fb3bcd86a31222ecd6d24f72e111f
+- path: tests/v4/m2b/test_deployed_delta_report.py
+  provenance:
+    kind: working_tree
+  sha256: d4d4618f4a7cab4b72f7384b6a9935a6bfbdd0054ddd8aa49193280e55009817
+- path: tests/v4/m2b/test_deployed_delta_streaming.py
+  provenance:
+    kind: working_tree
+  sha256: 9c671abe086a92d765623c740a754876002c8de4f32ad8f82b8c9db4f27fbc62
+- path: tests/v4/m2b/test_publication.py
+  provenance:
+    kind: working_tree
+  sha256: ffa5dafdfae3db85a09b8686963297825edc448003995b932e50787dee2b13b2
+- path: tests/v4/m2b/test_simulation_s11.py
+  provenance:
+    kind: working_tree
+  sha256: 8e07d7675319bd97b07b57b417de04f4a6e2d674f538174f2fa0c002425ca7a5
+fixed_evidence:
+  components:
+  - bytes: 40925
+    component_id: bounded_comparison_projection
+  - bytes: 9485
+    component_id: metadata_and_receipts
+  total_bytes: 50410
+planning_margin:
+  denominator: 10
+  numerator: 13
+profile_id: ntv3-observed-v1
+retained_market_data:
+  materialization_count: 3
+  row_observation:
+    observed_bytes: 8000000000
+    observed_rows: 38000000
+    retained_bytes_per_row:
+      denominator: 1
+      numerator: 211
+    rounding: ceiling
+schema_version: nt-v4-storage-observation-profile/v1
+trace:
+  canonical_bytes_per_evaluation:
+    mean:
+      denominator: 2
+      numerator: 76873
+    observations_bytes:
+    - 35927
+    - 38043
+    - 38039
+    - 41737
+  comparison_observation:
+    canonical_bytes: 4632914
+    compressed_bytes: 208228
+  deterministic_compression:
+    canonical_bytes: 41693
+    compressed_bytes: 4389
+    identity: gzip-level-9-mtime-0
+    ratio:
+      denominator: 41693
+      numerator: 4389

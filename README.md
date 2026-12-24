@@ -16,7 +16,46 @@ production, credential, exchange, release, or deployment action.
 - [NT V4 V3 modernisation plan](docs/NT_V4_V3_MODERNISATION_PLAN.md) — canonical
   audit, architecture, task boundaries, and migration gates.
 - [NT V4 implementation and operations guide](docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md)
+- [NT V4 read-only dashboard and offline verification](docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md#pf9-read-only-dashboard)
   — controlled development, verification, and operational workflow.
+- [NT V4 PF1.1 schema identity contract](docs/superpowers/specs/2026-12-08-v4-pf1-schema-identity-contract.md)
+  — static source/object/adoption design evidence only; no database adoption or DDL authority.
+- [NT V4 PF1.2 execution authority contract](docs/superpowers/specs/2026-12-08-v4-pf1-execution-authority-contract.md)
+  — static identity/fencing/cutover/fallback design evidence only; no credentials, leases, runtime or exchange authority.
+- [NT V4 PF1.3 operational control contract](docs/superpowers/specs/2026-12-08-v4-pf1-operational-control-contract.md)
+  — static lifecycle/restore/recovery/RBAC/health/alert design evidence only; no runtime controls or venue mutation.
+- [NT V4 PF3.1 execution-event journal contract](docs/superpowers/specs/2026-12-11-v4-pf3-execution-event-journal-contract.md)
+  — native event identity, replay/conflict, position/protection state and explicit external attribution; non-live evidence only.
+- [NT V4 PF3.2 lifecycle command contract](docs/superpowers/specs/2026-12-11-v4-pf3-lifecycle-command-contract.md)
+  — static desired/observed state, CAS command lifecycle, supervisor ownership and typed reconciliation evidence; no runtime or venue effect.
+- [NT V4 PF3.3 native state and restart contract](docs/superpowers/specs/2026-12-12-v4-pf3-native-state-restart-contract.md)
+  — static native order/position/protection evidence and fail-closed restart gating; no runtime or venue effect.
+- [NT V4 PF4.1 account-bound admission contract](docs/superpowers/specs/2026-12-15-v4-pf4-account-admission-contract.md)
+  — disabled static identity/lease/native-risk admission evidence only; no PF5, runtime or venue authority.
+- [NT V4 PF4.2 risk-stop and terminal-protection contract](docs/superpowers/specs/2026-12-15-v4-pf4-risk-stop-protection-contract.md)
+  — static persistent-stop, terminal-latch and native per-leg protection evidence only; no runtime, database or venue authority.
+- [NT V4 PF5.1 financial journal contract](docs/superpowers/specs/2026-12-16-v4-pf5-financial-journal-contract.md)
+  — static signed-root identity, exact Decimal and append-only lineage evidence only; no runtime, database or venue authority.
+- [NT V4 PF5.2 versioned PnL calculator contract](docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md)
+  — static journal-derived exact-Decimal PnL, valuation, capital and API/export equality evidence only; no `live_trades`, runtime or venue authority.
+- [NT V4 PF5.3 financial admission contract](docs/superpowers/specs/2026-12-16-v4-pf5-financial-admission-contract.md)
+  — static complete signal-to-journal-to-metric admission evidence only; no runtime, database or venue authority.
+- [NT V4 PF6.1 reconciliation contract](docs/superpowers/specs/2026-12-17-v4-pf6-reconciliation-contract.md)
+  — static native reconciliation completeness, generation, pagination and identity evidence only; observe-only with no venue, database or runtime effect.
+- [NT V4 PF6.2 recovery contract](docs/superpowers/specs/2026-12-21-v4-pf6-recovery-contract.md)
+  — static durable recovery/settlement episode, fencing, retry and typed-outcome evidence only; no persistence, dispatch or venue effect.
+- [NT V4 PF6.3 adversarial recovery replay contract](docs/superpowers/specs/2026-12-21-v4-pf6-recovery-adversarial-contract.md)
+  — static disposable replay evidence for ambiguity, duplicate delivery, partial fills, protection, ownership and readiness; no database, dispatch or venue effect.
+- [NT V4 PF6.4 restore contract](docs/superpowers/specs/2026-12-21-v4-pf6-restore-contract.md)
+  — static fail-closed isolated-restore evidence, writer fencing, receipt binding and post-backup venue-delta gates; no restore, database, Docker or venue effect.
+- [NT V4 PF7.1 API and receipt contract](docs/superpowers/specs/2026-12-21-v4-pf7-api-contract.md)
+  — static versioned projections/exports and truthful command/recovery receipts; no route, database, dispatch or venue effect.
+- [NT V4 PF7.2/PF7.3 security and observability contract](docs/superpowers/specs/2026-12-22-v4-pf7-security-observability-contract.md)
+  — static server-side authorization evidence, readiness truth and alert receipts; no route, database, credential, process, venue or auto-remediation effect.
+- [NT V4 PF8.1 supervisor, onboarding and CLI contract](docs/superpowers/specs/2026-12-22-v4-pf8-supervisor-onboarding-cli-contract.md)
+  — static supervisor lifecycle, synthetic onboarding and truthful CLI evidence only; no credentials, process, database, venue or deployment effect.
+- [NT V4 PF7.2/PF7.3 implementation plan](docs/superpowers/plans/2026-12-22-v4-pf7-security-observability-contract.md)
+  — bounded implementation and verification plan for the static/non-live contract.
 - [AGENT_MEMORY.md](AGENT_MEMORY.md) and [SESSION_MEMORY.md](SESSION_MEMORY.md) —
   durable constraints and current evidence-backed implementation state.
 
@@ -294,6 +333,7 @@ under an already-excluded tree — `docs/_archive/`, `docs/sys_docs/_forensics/`
 | P1/P2 hardening — live-apply evidence | [p1-05-pg-grants.md](docs/sys_docs/_evidence/2026-07/p1-05-pg-grants.md) · [t-p2-03-live-apply.md](docs/sys_docs/_evidence/2026-07/t-p2-03-live-apply.md) · [t-p2-04-operational-numeric.md](docs/sys_docs/_evidence/2026-07/t-p2-04-operational-numeric.md) · [t-p2-05-live-apply.md](docs/sys_docs/_evidence/2026-07/t-p2-05-live-apply.md) |
 | Restart drawdown rollout | [restart-drawdown-baseline-rollout.md](docs/sys_docs/runbooks/restart-drawdown-baseline-rollout.md) |
 | Recent feature implementation plans | [2026-07-19-pnl-display-telegram-bridge-plan.md](docs/superpowers/plans/2026-07-19-pnl-display-telegram-bridge-plan.md) · [2026-07-22-conditional-order-reconciliation.md](docs/superpowers/plans/2026-07-22-conditional-order-reconciliation.md) · [2026-07-23-individual-strategy-pause-resume.md](docs/superpowers/plans/2026-07-23-individual-strategy-pause-resume.md) · [2026-07-30-nt-core-portfolio-integration.md](docs/superpowers/plans/2026-07-30-nt-core-portfolio-integration.md) · [2026-08-04-risk-engine-core-integration.md](docs/superpowers/plans/2026-08-04-risk-engine-core-integration.md) · [2026-08-07-nui-manual-recovery-controls.md](docs/superpowers/plans/2026-08-07-nui-manual-recovery-controls.md) · [2026-08-08-nui-capital-overleverage.md](docs/superpowers/plans/2026-08-08-nui-capital-overleverage.md) |
+| NT V4 M2B modular validation authorities | [M2B reuse-first validation design](docs/superpowers/specs/2026-12-04-v4-m2b-s11-reuse-first-validation-design.md) · [M2B.1 modular validation and S11 simulation plan](docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md) · [M2B.1 trusted-source completion amendment](docs/superpowers/plans/2026-12-06-v4-m2b1-trusted-source-completion-and-github-sync-amendment.md) · [M2B.1 evidence-based storage estimation design](docs/superpowers/specs/2026-12-07-v4-m2b1-evidence-based-storage-estimation-design.md) · [M2B.1 storage estimation implementation plan](docs/superpowers/plans/2026-12-07-v4-m2b1-task13-storage-estimation-correction.md) · [M2B.2 modular restart-readiness plan](docs/superpowers/plans/2026-12-04-v4-m2b2-modular-restart-readiness.md) |
 | Portfolio/accounting and safety tickets | [PORTFOLIO_ACCOUNTING_INTEGRATION.md](docs/PORTFOLIO_ACCOUNTING_INTEGRATION.md) · [TICKET_2026_07_26_KILL_SWITCH_METADATA_WATERMARK_GRANT.md](docs/TICKET_2026_07_26_KILL_SWITCH_METADATA_WATERMARK_GRANT.md) · [TICKET_2026_07_27_NUI_CAPITAL_TRADE_JOURNAL.md](docs/TICKET_2026_07_27_NUI_CAPITAL_TRADE_JOURNAL.md) · [TICKET_2026_07_30_S3_PAUSED_POSITIONS_UNMANAGED.md](docs/TICKET_2026_07_30_S3_PAUSED_POSITIONS_UNMANAGED.md) · [TICKET_2026_08_05_NAUTILUS_CORE_LOGGING_INTEGRATION.md](docs/TICKET_2026_08_05_NAUTILUS_CORE_LOGGING_INTEGRATION.md) |
 | 2026-06-10 full-system complexity audit corpus | [NT_V3_FULL_SYSTEM_COMPLEXITY_AUDIT_2026_06_10.md](docs/sys_docs/_audit/NT_V3_FULL_SYSTEM_COMPLEXITY_AUDIT_2026_06_10.md) · [NT_V3_FULL_SYSTEM_COMPLEXITY_AUDIT_MEMORY_2026_06_10.md](docs/sys_docs/_audit/NT_V3_FULL_SYSTEM_COMPLEXITY_AUDIT_MEMORY_2026_06_10.md) · [NT_V3_COMPLEXITY_ARCHITECTURE_AUDIT_2026_06_10.md](docs/sys_docs/_audit/NT_V3_COMPLEXITY_ARCHITECTURE_AUDIT_2026_06_10.md) · [NT_V3_COMPLEXITY_ARCHITECTURE_AUDIT_ADVERSARIAL_REVIEW_2026_06_10.md](docs/sys_docs/_audit/NT_V3_COMPLEXITY_ARCHITECTURE_AUDIT_ADVERSARIAL_REVIEW_2026_06_10.md) · [NT_V3_COMPLEXITY_AUDIT_ADVERSARIAL_MEMORY_2026_06_10.md](docs/sys_docs/_audit/NT_V3_COMPLEXITY_AUDIT_ADVERSARIAL_MEMORY_2026_06_10.md) · [NT_V3_COMPLEXITY_AUDIT_MEMORY_2026_06_10.md](docs/sys_docs/_audit/NT_V3_COMPLEXITY_AUDIT_MEMORY_2026_06_10.md) · [NT_V3_REDESIGN_ACTIVE_ROADMAP_AUDIT_2026_06_10.md](docs/sys_docs/_audit/NT_V3_REDESIGN_ACTIVE_ROADMAP_AUDIT_2026_06_10.md) · [NT_V3_COMPLEXITY_REDESIGN_EXECUTION_PLAN_2026_06_10.md](docs/sys_docs/_plan_audit/NT_V3_COMPLEXITY_REDESIGN_EXECUTION_PLAN_2026_06_10.md) · [COMPLEXITY_AUDIT_LOG.md](docs/COMPLEXITY_AUDIT_LOG.md) |
 | Layered adversarial audit (L-series) | [L-1-security.md](docs/sys_docs/_audit/L-1-security.md) · [L-2-concurrency.md](docs/sys_docs/_audit/L-2-concurrency.md) · [L-3-financial.md](docs/sys_docs/_audit/L-3-financial.md) · [L-4-chaos.md](docs/sys_docs/_audit/L-4-chaos.md) · [L-5-trading.md](docs/sys_docs/_audit/L-5-trading.md) · [L-6-frontend.md](docs/sys_docs/_audit/L-6-frontend.md) · [L-6-frontend-deep.md](docs/sys_docs/_audit/L-6-frontend-deep.md) · [L-7-api.md](docs/sys_docs/_audit/L-7-api.md) · [L-8-ops.md](docs/sys_docs/_audit/L-8-ops.md) |

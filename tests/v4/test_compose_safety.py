@@ -356,7 +356,12 @@ def test_ci_does_not_route_foundation_pr_from_fork_as_m2a():
 def test_ci_routes_m2a_to_only_focused_validation_checks():
     workflow = _load_workflow()
     assert workflow["permissions"] == {"contents": "read"}
-    assert workflow["on"]["pull_request"]["branches"] == ["main"]
+    assert workflow["on"]["pull_request"]["branches"] == [
+        "main",
+        "maintenance/v3",
+        "release/v3.*",
+        "release/v4.*",
+    ]
     assert "codex/nt-v4-*" in workflow["on"]["push"]["branches"]
 
     jobs = workflow["jobs"]
