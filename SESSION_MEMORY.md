@@ -1,5 +1,167 @@
 # SESSION_MEMORY
 
+## 2026-12-24T10:07:16+04:00 Asia/Dubai — PF7.1 §20.63.5 nested scalar review and final candidate freeze
+
+Same parent b20f635876abfad49fa79a18a7c105568f1fa285, validation branch, nine paths,
+authority and exclusions as below. Both preceding P2s closed on review.
+One more P2 reproduced: type membership used equality rather than
+identity in nested scalar capture. This allowed a non-wire subclass to
+contradict report status or bypass source exclusions. No live inputs.
+`PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf7_api_contract.py --tb=short -k exact_scalar_nested`:
+6 failed, then 6 passed after using exact integer/boolean identity.
+22 scalar cases, 322 API, 511 adjacent and 9 docs passed; Ruff clean.
+Same §20.63.5 contract. Discard all superseded integration runs.
+Recheck development pins and repeat the gates below on /tmp/ntv4-pf9-pniso.gEuRUBFr;
+independent review and frozen regression before staging, then scoped
+commit, push and exact-head CI. No integration commit or push yet;
+G-CORE and downstream gates remain open.
+
+## 2026-12-24T10:04:05+04:00 Asia/Dubai — PF7.1 §§20.63–20.63.5 review correction and new freeze
+
+Same parent, validation branch, nine paths, authority, rollback and
+exclusions below. PF6.4 accepted. PF7.1 correction implemented-candidate.
+Independent integration review withheld staging on two P2 findings:
+Python scalar subclasses could contradict outer state/time/identity
+and typed receipt outcomes. Reproduced both in inert probes. No other
+findings. Discard the earlier integration freeze and its broad evidence.
+Do not use the older PF7.1 isolated source for this revision.
+
+`PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf7_api_contract.py --tb=short -k exact_scalar`:
+16 failed before SDK change, then 16 passed. Plain strings and exact
+integer timestamps only. Same focused, adjacent, docs and lint commands
+as below: 316, 505, 9 passed and Ruff clean. All six contradictory
+examples rejected. No changes to ordinary fixture results. Repin after
+coordinator updates. Recheck all gates below in /tmp/ntv4-pf9-psiso.OW7nimfa
+and get independent nine-path re-review before exact staging. No staged
+files, commit, push or exact-head CI for this correction yet. Next task
+after acceptance: PF7.2/PF7.3. No change to runtime or release gates.
+
+## 2026-12-24T10:00:05+04:00 Asia/Dubai — PF7.1 correction — implemented-candidate, validation freeze
+
+Same clean start and nine owned paths below. Parent b20f635876abfad49fa79a18a7c105568f1fa285;
+PR #156 draft, 28 worktrees. PF6.4 push and PR accepted as recorded below
+after independent nine-path review and 4625 broad tests in 364.14s.
+No PF7.1 correction commit, push or CI at this freeze. The next bounded
+closeout records its actual head, independent result and exact CI; do
+not rewrite frozen files for a self-referential receipt.
+
+Transfer checks in the validation worktree (before coordinator closeout):
+- `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf7_api_contract.py --tb=short`: 25 passed on parent, then with new tests only
+  and --tb=no: 249 failed, 51 passed. Reviewed SDK + spec: 300 passed.
+- `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf7_api_contract.py --tb=short tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf7_operational_controls_contract.py`: 489 passed.
+- `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme`: 9 passed.
+- `ruff check --no-cache nui/sdk/api_contract.py tests/v4/test_pf7_api_contract.py`: clean. Synthetic calculator comparison:
+  five cases, 95 exported metrics. Source/payload back-references
+  rejected after one read, stale reasons kept, shared value read once.
+- No subsequent task-payload change. Recompute development pins.
+  Verify the same nine files independently in /tmp/ntv4-pf9-p719iso.Wplx0CTw,
+  rerun focused, adjacent and documentation checks plus
+  `python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB`, `git diff --check`, synthetic integration
+  and `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py`. Require clean
+  scoped review and no movement before staging. Recheck remote,
+  commit and push only the exact validation branch. Accept only both
+  green exact-head runs, all five jobs and 16 selected steps each.
+
+No merge, tag, release, settings, publication, Docker, database, restore,
+credential, external data, exchange, deployment, production or cutover
+action. No unrelated cleanup. Preserve both checkpoint branches.
+Roll back only these task changes and associated records/pins. The
+following are isolated source references, not integrated acceptance;
+recheck all identities, parent dependencies and scope at transfer.
+
+PF7.1 §§20.63–20.63.4 on PF6.4 parent b20f635876abfad49fa79a18a7c105568f1fa285.
+Use /tmp/ntv4-pf9-pf71fix.om6W2jlQ only (not pf71actual or apistatus).
+Eight-file SHA-256 be922be5f233a78119832465eb666fc6451400a388bbe3bf450b11c19d1d91ef.
+SDK/test/spec SHA-256 bd50481fc7795c0e2fb3c6624ad2587a3482da80486129393be7da4e51866fa3.
+Independent approval after 300 tests and closure of post-yield mutations,
+shared observations and outer cycle findings. Final 4900 passed in 407.08s.
+13 checks incl 300 API, 489 adjacent, 9 docs, Ruff, lock, duplicate and
+mapping probes, 95 metrics. 896 synthetic integration passed in memory.
+Do not use superseded or moving-state evidence. After PF6.4 acceptance
+rerun TDD against validation and final tests, review and exact-head CI.
+PF7.2/PF7.3 §§20.53–54.3 and 20.64–64.1 after PF7.1 acceptance.
+Use /tmp/ntv4-pf9-polcut.wwHmrpIV on b20f635876abfad49fa79a18a7c105568f1fa285, not healthfix.
+Nine paths b1c18380f3a8256d3cf78dfdd62dc1548f9ac5c4e387057868edd6c043dadeeb.
+SDK/test/spec/fixture 15c77e3ea1bfe0919fc86ce48897d1f67bd33ff979da8d68a3e795e1498492cb.
+Independent review approved 271 tests after closure of three P2s:
+approval views, denial replay and repeated projection of shared graphs.
+17 local gates incl 271 focused, 779 adjacent, nine docs, 726 controls
+and 1320 lease checks. 4864 broad in 400.03s. 896 synthetic integration
+with PF7.1 candidate and PF11 harness. Exclude moving runs. No activation.
+Before PF8.1 §20.90 integrate PF2.2 §20.87 from /tmp/ntv4-pf9-datacut.KqVJk8aO.
+Confirmed both PF2.2 files identical to /tmp/ntv4-pf9-readycmd.8n6JLq6a.
+PF8.1 synthetic comparison with current readiness yielded four false
+ALLOW for matching zero pins; §20.87 denied all 12 placeholder cases,
+retained 24 nonzero controls, no entry or runtime authority. Recheck at integration.
+PF2.1 §§20.76/84 use
+/tmp/ntv4-pf9-instrumentcut.a87ufneH host + test and §20.94 over
+dca4a8c934f0c85ef3c05a20cc0f9773d2b5800d. Frozen seven paths
+5046c9ffce0c62a42a53d34a2a8ca7ece3d7c0c271e6f7833588016f3121f747, independent approval after
+account-wide reconciliation guard; 122 focused, 407 related, 572 synthetic
+and host, 9 docs, 6049 broad on final freeze. PF10.1 §§20.83/89 include
+§20.95 required host modules from /tmp/ntv4-pf9-wheelcut.CPqbZnnZ, same base,
+cec4d1870506818aa4730dc3d5c9cd5b3780329fa8db0067ffb7c34d62be3471. Independent offline review,
+106 denial cases, 373 manifest and 713 adjacent, 9 docs, 6140 broad on final freeze. Coordinating docs
+and fleet-lock pins are snapshot-specific; transfer only each scoped
+section and recompute, never bulk replace. No runtime or release claim.
+PF10.2 §20.93.1 use /tmp/ntv4-pf9-qplatform.KqNNqeCm on the same checkpoint.
+Seven frozen paths d4df56ff4f56c7cff1a83c922d7cd31c97a4da485c8a64c179ee5f21c8a23d9e.
+Script and test 9d1dd8a49dda17ef4d667d5775931301709e81ac0e7c0c2283bcc7377b74dbf7.
+Independent approval after four extra manifest mutations. 121 focused,
+1001 PF10, 9 docs, lock and 180 synthetic denials passed. Broad: 6093 passed in 426.29s (0:07:06).
+Offline comparison only: no host, image, backup or shutdown authority.
+PF8.1 §§20.67, 20.71, 20.90–20.90.2 after PF2.2 §20.87.
+Use /tmp/ntv4-pf9-oncut.IZZOfaGy on b20f635876abfad49fa79a18a7c105568f1fa285.
+Eleven frozen paths 33e54858bd12d9f3492aa3f1704bd962a9bf23d04ab6b689f3f4b37fdf7d0ed2.
+Six payload paths b3b64da1dd8f4bd3ca30a461b03adee4322f1b1834b8e62164ae6c5177420f7a.
+Both PF2.2 files match datacut. First-observation checks and iterator
+invalidation: 7 RED, then 7 GREEN. Independent re-review closed P3;
+437 combined, 238 onboarding, 457 data, 1139 lifecycle, 9 docs, Ruff,
+lock and diff clean. 896 combined synthetic. Final broad 4914 passed in
+380.87s; discard prior moving 4907 run. No command or deployment effect.
+
+## 2026-12-24T09:59:32+04:00 Asia/Dubai — PF6.4 accepted; PF7.1 correction integration start
+
+PF6.4 §§20.66–20.66.3: implemented-verified at
+`b20f635876abfad49fa79a18a7c105568f1fa285`. Both
+[push 51513767629](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51513767629)
+and [pull_request 51513776684](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51513776684)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: reject ambiguous receipts
+and query evidence; compare whole writer names and reserve private
+per-attempt snapshot destinations before stopping writers. No execution
+of the restore wrapper, backup, database, service or restore authority.
+
+Local and remote codex/nt-v4-m2b1-validation at the head above in
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation.
+Clean upstream 0/0; main and maintenance/v3 ahead of candidate / candidate ahead: 0/128 and 11/128.
+1584 ignored names, NUL-sorted SHA-256
+f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c. No cleanup.
+
+PF7.1 §§20.63–20.63.4 approved; in progress. Bounded offline
+development (§§20.20 and 20.23), no new authority. Test first:
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf7_api_contract.py --tb=short.
+Only task (first three) and coordinator paths:
+
+- nui/sdk/api_contract.py
+- tests/v4/test_pf7_api_contract.py
+- docs/superpowers/specs/2026-12-21-v4-pf7-api-contract.md
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+- AGENT_MEMORY.md
+- SESSION_MEMORY.md
+- config/v4/fleet.lock.yaml
+- CHANGELOG.md
+
+No concurrent edits observed. Next: reproduce the isolated RED;
+transfer reviewed implementation and specification, refresh coordinator
+evidence and development pins, verify in isolation and review before
+exact-path stage, scoped commit, push and exact-head CI. G-SOURCE and
+G-CONTRACT bounded only; G-CORE, G-EXTERNAL, G-STRATEGY, G-RELEASE and
+G-CUTOVER remain open. No live data or operational action.
+
 ## 2026-12-24T08:53:32+04:00 Asia/Dubai — PF6.3 acceptance; PF6.4 final integration freeze
 
 /home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation

@@ -7,8 +7,8 @@ reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
 integrity and review evidence subsets are accepted, not the full release
-task. Next: PF6.4 restore evidence (§§20.66–20.66.3), then PF7.1
-API contract (§§20.63, 20.63.1 and 20.63.2).
+task. Next: PF7.1 projection and receipt correction (§§20.63–20.63.5),
+then PF7.2/PF7.3 operational controls (§§20.53–20.54.3 and 20.64–20.64.1).
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -55,6 +55,20 @@ and current CI acceptance. A run URL, ID and commit alone do not establish
 a successful conclusion. The two-run receipt requires external provenance
 and current attempts; never treat a normalized map as proof that the
 source contained no duplicate or omitted jobs.
+
+## PF6.4 restore evidence acceptance
+
+PF6.4 §§20.66–20.66.3: implemented-verified at
+`b20f635876abfad49fa79a18a7c105568f1fa285`. Both
+[push 51513767629](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51513767629)
+and [pull_request 51513776684](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51513776684)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: reject ambiguous receipts
+and query evidence; compare whole writer names and reserve private
+per-attempt snapshot destinations before stopping writers. No execution
+of the restore wrapper, backup, database, service or restore authority.
 
 ## PF6.3 recovery replay acceptance
 
@@ -768,3 +782,22 @@ revision are required. Query failure or ambiguous output is not proof.
 PF6.4 §20.66.3: reserve a fresh private directory per bound attempt
 before stopping writers. Never reuse a prior directory or rely on wall
 clock uniqueness for the mandatory dump. Retain failed attempts.
+
+PF7.1 §20.63.1: receipt identifiers, idempotency keys and verbs use
+the existing exact projection identity predicate, not normalization.
+
+PF7.1 §20.63.2: preserve report status and reasons independently of
+observation freshness and metric state on embedded PF5.2 exports.
+A known value does not establish a complete report.
+
+PF7.1 §§20.63 and 20.63.3: require unique outer fields on export
+and matching source, calculator and observation evidence. A mapping
+cannot prove that an earlier decoder preserved duplicate keys.
+
+PF7.1 §20.63.4: source and payload share one capture per operation.
+Detach values as delivered; never reread supplied mutable evidence.
+This cannot prove upstream atomicity.
+
+PF7.1 §20.63.5: scalar subclasses may compare differently from their
+serialized values. Compare only plain wire scalars across projection,
+export and receipt boundaries.

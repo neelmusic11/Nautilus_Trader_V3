@@ -134,3 +134,82 @@ across all five required jobs.
 Rollback is additive: stop consuming the PF7.1 envelope/receipts and retain
 the existing readers and immutable evidence. Do not edit or delete PF5.1
 journal facts, PF3 command facts or PF6 recovery evidence.
+
+## §20.63 — snapshot and export invariants
+
+A fresh observation has a timestamp, source generation and journal
+watermark. Validate nested JSON evidence on a detached copy. Reject
+legacy live_trades lineage at any depth. The ten v1 envelope fields
+are exact; export revalidates them once and uses that validated result.
+No secondary or unvalidated metadata overrides the source.
+
+Fresh metrics are nonempty and exclude the __projection__ sentinel.
+KNOWN carries fixed-point ASCII decimal text, without a reason; STALE
+and UNKNOWN carry explicit null and a nonempty reason. Envelope
+freshness describes the observation, not the availability of each
+metric. Never replace gaps with zero or recompute accounting values.
+
+The plain metrics-only v1 form remains supported. Embedded PF5.2
+calculator evidence requires its contract, USDT reporting currency,
+status, reasons, method/version, timestamp and read-only source.
+Complete reports cannot carry reasons or unavailable metrics.
+Timestamps, calculator identity and source generation/watermark must
+match the outer observation. This checks consistency, not authenticity,
+signature validity, completeness of upstream data or trading authority.
+
+PF5.2 report fields (calculator, reporting_currency, status or reasons)
+require the report bindings even if a caller omits the contract marker.
+Reserve source_generation and journal_watermark for the source and
+method/version for the envelope, not metric or direct payload fields.
+Metric fields are state, value, optional reason, unit and definition.
+Reject the exact legacy marker (including case/whitespace aliases)
+as a key or string anywhere in source or payload JSON.
+
+When present, as_of_ms, method and method_version on the outer or
+embedded source must match the observation exactly. A timestamp is
+an integer, never a float or Boolean. A non-fresh diagnostic with no
+observation may carry matching explicit null timestamps. Omission of
+these optional source fields remains valid.
+
+### §20.63.1 — Exact receipt identifiers
+
+For command and recovery receipts, supply nonempty, printable, unpadded
+text for every ID, idempotency key and command verb. Reject control
+characters, invisible formatting and invalid Unicode. Never trim an
+identity or change its case. The existing distinctness checks still
+apply. This is a structural check, not an authorization decision.
+
+### §20.63.2 — Embedded PF5.2 report export
+
+For an embedded PF5.2 report, each PF7.1 metric row additionally carries
+the validated report's status and an independent copy of its reasons,
+including an empty list. Do not infer either field from metric availability.
+The observation state can be fresh while the report status is INCOMPLETE
+or STALE. The metric's own metric_state and reason describe only that
+metric. Plain metrics and non-fresh diagnostic rows keep their v1 shapes.
+
+### §20.63.3 — Unique outer fields
+
+Read the supplied envelope pairs once. Require distinct string keys
+before comparing the exact ten-field schema, even for identical repeats.
+Use only the captured values for revalidation and export. This detects
+duplicates visible in the supplied pairs, not duplicates already lost
+during decoding. Producers must reject duplicate JSON keys at ingress.
+
+### §20.63.4 — Shared evidence
+
+Capture source and payload recursively as their pairs are supplied,
+before requesting the next pair. Within a single build or export, use
+the first observation of each shared mapping or list. A repeated reference
+to a completed observation is valid; an active reference is a cycle and
+must fail. Never retain caller-owned mutable evidence in the result.
+Revalidation may traverse the detached copy, not reread the producer.
+This does not synchronize producers or prove the upstream cut is atomic.
+
+### §20.63.5 — Wire scalars
+
+Require exact built-in strings for text (including contract and schema
+identity, states, reasons, outcome and verification fields) and exact
+built-in integers for non-null millisecond timestamps. Reject subclasses
+before comparison: the value serialized must be the value checked. Keep
+existing nullability, reason text, boolean and uncertainty rules.

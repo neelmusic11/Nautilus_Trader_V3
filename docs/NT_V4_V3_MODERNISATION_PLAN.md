@@ -8,11 +8,11 @@
 **PF8.1 exact-head acceptance:** bounded static/non-live implementation commit `8f9b8604702ffa9b7fa8076f393eea1aa832ace6` and coordinator receipt `79ea79574fc91b56ecd0c6edf06831b67ab60e9a` are accepted by exact-head push run `51213123926` (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51213123926`), event `push`, terminal `success` across all five required jobs: `Classify baseline v2 CI route`, `m2b-fixture-contract`, `Lint scripts + compose`, `Migration test suite` and `Accounting release contract`. PF8.1 remains bounded static/non-live and has no runtime effect.
 
 
-**Status:** consolidated platform-first development plan; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1, PF5.2, PF5.3, PF6.1, PF6.2, PF6.3, PF6.4, PF7.1, PF7.2, PF7.3 and the original PF8.1 have prior CI receipts for bounded static/non-live evidence; the PF8.1 correction is implemented-verified within §20.22. PF9.1/PF9.2 are implemented-verified within the read-only loopback scope of §20.23. PF10.1 offline checks are implemented-verified within §§20.24–26; PF10.2 offline checks are implemented-verified within §§20.27–28.1. The PF10.1 corrections in §§20.28.2–3 are implemented-verified. PF10.3 offline synthetic monitoring is implemented-verified. PF10.2 synthetic transport is implemented-verified. PF10.1 independent review and CI evidence checks are implemented-verified. PF2.1 configuration isolation is implemented-verified. PF2.2 fixed-window evidence correction is implemented-verified. PF3.1 execution journal corrections are implemented-verified. PF3.2 lifecycle evidence correction is implemented-verified. PF3.3 native restart correction is implemented-verified. PF4.2 persistent stop correction is implemented-verified. PF4.1/PF5.3 structural admission correction is implemented-verified. PF5.1 journal arithmetic correction is implemented-verified. PF5.2 calculator correction is implemented-verified. PF4.1/PF5.3 launch and calculator evidence correction is implemented-verified. PF6.1 native reconciliation correction is implemented-verified. PF6.2 recovery readiness correction is implemented-verified. PF6.3 recovery replay correction is implemented-verified. PF6.4 restore evidence correction is implemented-candidate. None of these qualifies a signed release or a host. `G-CONTRACT` retains the accepted static evidence and authorizes no effects; no schema adoption or production runtime is implemented; M2B.1 remains an unmerged, non-release candidate; runtime qualification, strategy compatibility, release, deployment and cutover remain incomplete or separately unauthorized.
+**Status:** consolidated platform-first development plan; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1, PF5.2, PF5.3, PF6.1, PF6.2, PF6.3, PF6.4, PF7.1, PF7.2, PF7.3 and the original PF8.1 have prior CI receipts for bounded static/non-live evidence; the PF8.1 correction is implemented-verified within §20.22. PF9.1/PF9.2 are implemented-verified within the read-only loopback scope of §20.23. PF10.1 offline checks are implemented-verified within §§20.24–26; PF10.2 offline checks are implemented-verified within §§20.27–28.1. The PF10.1 corrections in §§20.28.2–3 are implemented-verified. PF10.3 offline synthetic monitoring is implemented-verified. PF10.2 synthetic transport is implemented-verified. PF10.1 independent review and CI evidence checks are implemented-verified. PF2.1 configuration isolation is implemented-verified. PF2.2 fixed-window evidence correction is implemented-verified. PF3.1 execution journal corrections are implemented-verified. PF3.2 lifecycle evidence correction is implemented-verified. PF3.3 native restart correction is implemented-verified. PF4.2 persistent stop correction is implemented-verified. PF4.1/PF5.3 structural admission correction is implemented-verified. PF5.1 journal arithmetic correction is implemented-verified. PF5.2 calculator correction is implemented-verified. PF4.1/PF5.3 launch and calculator evidence correction is implemented-verified. PF6.1 native reconciliation correction is implemented-verified. PF6.2 recovery readiness correction is implemented-verified. PF6.3 recovery replay correction is implemented-verified. PF6.4 restore evidence correction is implemented-verified. PF7.1 projection and receipt correction is implemented-candidate. None of these qualifies a signed release or a host. `G-CONTRACT` retains the accepted static evidence and authorizes no effects; no schema adoption or production runtime is implemented; M2B.1 remains an unmerged, non-release candidate; runtime qualification, strategy compatibility, release, deployment and cutover remain incomplete or separately unauthorized.
 **Audit dates:** original evidence audit 2026-12-02; integrated read-only re-audit and plan reconciliation 2026-12-08; PF1.1 closeout, PF1.2 scope amendment/implementation, PF1.3 scope discovery/amendment/static implementation, PF2.1/PF2.2 offline implementation, PF3.1 discovery/implementation and PF3.2 correction 2026-12-10–2026-12-11; PF4.1/PF4.2 and PF5.1 bounded static implementation/closeout 2026-12-15–2026-12-16; PF5.2 approval and bounded implementation 2026-12-16; PF5.3 approval and bounded implementation 2026-12-17; PF6.1 approval, implementation and exact-head acceptance 2026-12-20; PF6.2/PF6.3/PF6.4 approval, implementation and static verification 2026-12-21; PF7.1/PF7.2/PF7.3 approval, implementation, coordinator closeout and exact-head acceptance 2026-12-22; PF8.1 approval, implementation, coordinator closeout and exact-head acceptance 2026-12-23 (Asia/Dubai)
 **Coordinating owner:** lead agent `/root`
 **Current platform main:** `Nautilus_Trader_V3` remote `main@31176d2b5eba2296f90227227a68d0dce847a92f`
-**Current planning/development candidate** on `codex/nt-v4-m2b1-validation` is the PF6.4 restore evidence correction in §§20.66–20.66.3, following acceptance of PF6.3 recovery replay in §§20.34, 20.65 and 20.79–20.79.5. The PF8.1 baseline `08ca383d03e19d4b710f3f3239252a8264655343` passed [push run 51222974960](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51222974960) across all five required jobs. Independent review then identified gaps outside the original test coverage. Historical receipts cover only the named revisions.
+**Current planning/development candidate** on `codex/nt-v4-m2b1-validation` is the PF7.1 projection and receipt correction in §§20.63–20.63.5, following acceptance of PF6.4 restore evidence in §§20.66–20.66.3. The PF8.1 baseline `08ca383d03e19d4b710f3f3239252a8264655343` passed [push run 51222974960](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51222974960) across all five required jobs. Independent review then identified gaps outside the original test coverage. Historical receipts cover only the named revisions.
 **Coordinator receipt state:** PF2.2 implementation exact-head push run `48695576505` and pull-request run `48695581919` completed `success` across all five required jobs. The prior coordinator receipt `7576e9a832d4fa29efdd8883ebe5dfe11c75cac0` was accepted by exact-head push run `48704330567` and pull-request run `48704336961`; final coordinator receipt `47d4571ead03467250461815145bd294c54c5822` was accepted by exact-head push run `48712164302` and pull-request run `48712169493`. All four receipt events completed `success` across all five required jobs. PF3.1 implementation/fixture correction `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` is accepted by exact-head push run `48777190720`; coordinator documentation receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is accepted by exact-head push run `48788405456`. Both PF3.1 events completed `success` across all five required jobs. PF3.2 implementation/correction `29c99d1d9ac859836c972ff9c5363fb0e1634f1d` is accepted by exact-head push run `48830169276` and pull-request run `48830182428`; coordinator receipt `2bf22f5ec817916a623aa5e34a117480790d7009` is accepted by exact-head push run `48841649386` and pull-request run `48841659877`; final coordinator documentation/lock reconciliation `2819deebb8e827c189632a35f7f150ef7d9104e1` is accepted by exact-head push run `48853996053` and pull-request run `48854007884`, all six PF3.2 events completed `success` across all five required jobs. PF4.1 coordinator receipt `49ae4bb96a569ca7edf40bd3c439432d951df9ef` is accepted by exact-head PR run `49602442264` across all five required jobs; its push run `49602423873` is retained as an external Playwright/Ubuntu 26.04 apt HTTP 403 incident. PF5.2 coordinator receipt `d4cbb4beb5034908102607e2ea6f259e07130633` is accepted by exact-head push run `49828229249` and pull-request run `49828249605`, both terminal-success across all five required jobs. The PF1.3 implementation runs `48490691371` and `48490697635`, coordinator receipt runs `48502290036` and `48502298297`, and PF1.2 receipt closeout runs `48474791999` and `48474785874` remain accepted across all five required jobs.
 **PF1.3 implementation state:** the approved `.github/workflows/ci.yml`, `config/v4/fleet.lock.yaml` and `README.md` additions select, hash-bind and document the five static tests. The six PF1.3 contract/test paths are implemented-verified at `4b38ca2f89248364b186a625144a1d297a98ddb7`; coordinator receipt `80f3d4641ba237a0af4000d1b1802fe73a90d722` is pushed and exact-head CI-green. Focused static tests pass `8/8`, the broader non-live regression passes `77`, source-lock passes `156`, independent review approved, and no runtime effect exists.
 **PF2.1/PF2.2 implementation state:** PF2.1 is implemented-verified at `d6de36952eb6fd902c56c6434bfc86abcc6369a6` with exact-head push run `48542314267` and pull-request run `48542323756` green across all five required jobs. PF2.2 is implemented-verified at pushed `1ac2d420af8baa9c06c5a16f2ff0844fbdddbf96`; exact-head push run `48695576505` and pull-request run `48695581919` completed `success` across all five required jobs. The focused readiness gate is `30 passed`, the full M2B/PF2.1/PF2.2 regression is `1123 passed`, and the source-lock/plan/PF2 gate is `204 passed`. The readiness seam is offline/static, consumes evidence from existing validation/catalog authorities, and does not enable acquisition, credentials, database, Docker, exchange, deployment, release or cutover.
@@ -1370,13 +1370,13 @@ Legacy phase mapping is explicit: `V4-0.1–0.3` and `2A.*` close through `PF0`,
 | `V4-PF6.1` — `RECON-01`, `ACCT-01`, `EXCH-01`, `POS-01`; `V4-4.1`; **implemented-verified static/non-live at `2eec43f6ff12648f02e017cc38bffa0bbc572bfc`; exact-head push/PR runs `50659100213`/`50659104120` green; §§20.61, 20.88 and 20.88.1 correction implemented-verified at `e6166aa163d02389861f7034904b55f745426cf0`** | Keep native execution reconciliation separate from accounting conservation and operator recovery. Reuse native readiness/completeness, `nui/manager/order_reconciler.py:213-567` and accounting reconciliation; implement complete pagination/gap/generation evidence. | `PF3`–`PF5`. Components: adapter/native engine/accounting. Critical false-flat/unsafe-cancel risk. | Missing/incomplete/stale/crossed generation is unknown; manual/external activity visible; exact identities, retries and dedupe; observe-only default. `VC-PF6`. | Feature/cancel action off; retain observe-only evidence. |
 | `V4-PF6.2` — `REC-01`, `RECON-01`, `RISK-01`; `V4-4.2`; **implemented-verified static/non-live at `ca32af998afc640403c7c285e032efce897060a6`; exact-head push/PR runs `50714031800`/`50714037440` green; coordinator receipt `15154c4ea19dd6df092b9197c0279248c4aa1ce8` runs `50721950590`/`50721954836` green; §§20.62 and 20.62.1 correction implemented-verified at `e9f58d158c5288506ec3baa5bae22898124344e5`** | Define the pure recovery/settlement episode evidence seam adjacent to guarded target validation in `nui/manager/recovery_ops.py`: durable episode/restart proof, pre-dispatch intent, lease/CAS fencing, bounded retry, idempotency and typed terminal/no-op/uncertain outcomes. No runtime persistence or dispatch is added. | `PF6.1`, `PF4.2`, `PF5`. Components: static recovery contract/evidence only; future recovery DB/API/LiveNode wiring remains unapproved. Critical duplicate/exposure mutation risk. | Machine-readable fixture proves manager-restart durability evidence, exact policy/risk identity, reconcile-only no mutation, explicit mutation scope/postconditions and fail-closed uncertainty. `VC-PF6`; no runtime effect. | Disable dispatch, retain read-only evidence; stay UNSETTLED/stopped. |
 | `V4-PF6.3` — `REC-01`, `STR-02`, `OBS-01`; `V4-4.3/.4`; **implemented-verified static/non-live at `25781fccc1697745db9873cd9b52122cfccf5d5f`; exact-head push/PR runs `50788380129`/`50788387539` green; §§20.34, 20.65 and 20.79–20.79.5 correction implemented-verified at `fca19c7e433e25cee3329ec760626c32132fd192`** | Adversarial cuts before/after dispatch/ACK/persistence, disconnect, timeout, duplicates, out-of-order, cancel/fill race, partial fills and database failure against a disposable in-memory simulator. | `PF6.2`. Components: static runner/recovery/monitor evidence only; no DB or runtime writer. Critical ambiguity risk. | Focused PF6.3 `13 passed`; adjacent PF1.1–PF6.3 regression `269 passed`; final docs/governance/source-lock gate `222 passed`; replay converges without duplicate/opposite order; stale/incomplete reconciliation remains stopped; protective orders retained; unknown owner never auto-cancelled; readiness never auto-resumes. `VC-PF6`; exact-SHA acceptance is recorded. | Dispose only in-memory fixture state; production mutation remains disabled. |
-| `V4-PF6.4` — `REC-01`, `DB-01`, `ACCT-01`, FND-019; new restore gate augmenting `V4-7.1/.3`; **implemented-verified bounded static/non-live at `da8f78a918c3bd90bafad485f822ada9b8f0d973`; §§20.66–20.66.3 correction implemented-candidate** | `scripts/restore.sh` is an evidence-gated isolated-target wrapper: exact writer inventory/fencing, mandatory pre-restore snapshot, checksum/schema verification, attempt/target/source/epoch-bound receipt hashes, lifecycle/uncertainty/projection/post-backup venue-delta receipt gates and no automatic service start. `PF10.2` later packages the proven path for clean hosts. | `PF5`, `PF6.1–.3`; disposable backup/storage only. Components: backup/PG/accounting/recovery. Critical financial loss risk. | Focused PF6.4 static fixture/spec test, shell syntax and static no-autostart/no-active-overwrite checks; requires all post-backup orders/fills/fees/funding/cashflows/assets/wallets receipt lines and preserves `PAUSED`/`KILLED` with entry denial. Exact-head push/PR runs `50835799429`/`50835810253` are terminal-success across all five required jobs. Runtime RPO/RTO, signed evidence, projection execution and venue tie-out remain future qualification gates. `VC-PF6-RESTORE`. | Preserve pre-restore snapshot; never start an old DB alone or discard venue delta. |
+| `V4-PF6.4` — `REC-01`, `DB-01`, `ACCT-01`, FND-019; new restore gate augmenting `V4-7.1/.3`; **implemented-verified bounded static/non-live at `da8f78a918c3bd90bafad485f822ada9b8f0d973`; §§20.66–20.66.3 correction implemented-verified at `b20f635876abfad49fa79a18a7c105568f1fa285`** | `scripts/restore.sh` is an evidence-gated isolated-target wrapper: exact writer inventory/fencing, mandatory pre-restore snapshot, checksum/schema verification, attempt/target/source/epoch-bound receipt hashes, lifecycle/uncertainty/projection/post-backup venue-delta receipt gates and no automatic service start. `PF10.2` later packages the proven path for clean hosts. | `PF5`, `PF6.1–.3`; disposable backup/storage only. Components: backup/PG/accounting/recovery. Critical financial loss risk. | Focused PF6.4 static fixture/spec test, shell syntax and static no-autostart/no-active-overwrite checks; requires all post-backup orders/fills/fees/funding/cashflows/assets/wallets receipt lines and preserves `PAUSED`/`KILLED` with entry denial. Exact-head push/PR runs `50835799429`/`50835810253` are terminal-success across all five required jobs. Runtime RPO/RTO, signed evidence, projection execution and venue tie-out remain future qualification gates. `VC-PF6-RESTORE`. | Preserve pre-restore snapshot; never start an old DB alone or discard venue delta. |
 
 #### PF7 — authoritative APIs, backend security and observability
 
 | Task / trace / status | Verified locations and intended minimal change | Dependencies; risk and affected components | Acceptance and verification | Rollback |
 |---|---|---|---|---|
-| `V4-PF7.1` — `API-01`, `ACCT-02`, `RECON-01`, `REC-01`; `V4-6.1`; **implemented-verified bounded static/non-live at `0891ca84677dc1a7fce4d4f48eabdd458ea14c5d`** | The pure `nui/sdk/api_contract.py` seam defines versioned projections/exports and command/recovery receipts over already-derived PF3–PF6 evidence. No router registration, database projection, trading/accounting calculation, dispatch or venue authority is activated. | `PF3`–`PF6`. Components: static SDK contract/fixtures/spec only. High contract-drift risk. | Same calculator/source across API/export; explicit as-of/method/version/fresh/stale/unknown/error; idempotency/correlation/outcome receipts. Focused `25 passed`; exact-head push/PR runs `50935250172`/`50935257637` and coordinator closeout runs `50944421726`/`50944429675` are terminal-success across all five required jobs. `VC-PF7`. | Keep all routes and mutating controls disabled; retain only static evidence. |
+| `V4-PF7.1` — `API-01`, `ACCT-02`, `RECON-01`, `REC-01`; `V4-6.1`; **implemented-verified bounded static/non-live at `0891ca84677dc1a7fce4d4f48eabdd458ea14c5d`; §§20.63–20.63.5 correction implemented-candidate** | The pure `nui/sdk/api_contract.py` seam defines versioned projections/exports and command/recovery receipts over already-derived PF3–PF6 evidence. No router registration, database projection, trading/accounting calculation, dispatch or venue authority is activated. | `PF3`–`PF6`. Components: static SDK contract/fixtures/spec only. High contract-drift risk. | Same calculator/source across API/export; explicit as-of/method/version/fresh/stale/unknown/error; idempotency/correlation/outcome receipts. Focused `25 passed`; exact-head push/PR runs `50935250172`/`50935257637` and coordinator closeout runs `50944421726`/`50944429675` are terminal-success across all five required jobs. `VC-PF7`. | Keep all routes and mutating controls disabled; retain only static evidence. |
 | `V4-PF7.2` — `SEC-01`, `API-01`, FND-011/021; `V4-6.3`; **implemented-verified bounded static/non-live at `647e727656907a6da83448271a6c339c08b9fbd2`** | Add a pure evidence contract for distinct principals/scopes, server-side policy evaluation, HttpOnly/TLS/CSRF/reauth/two-person rules, exact immutable target binding, minimized proxy verbs, no JS-visible tokens and durable recovery operations. No auth middleware, route, database, credential or process integration is activated. | `PF1.2/.3`, `PF7.1`. Components: static SDK contract/fixtures/spec. Critical privilege/action risk. | Fixture-backed allow/deny matrix covers self-approval, action/target-bound approvals, manager-restart durability, arbitrary-name denial and exact-target tests; no token returned to JS. Focused `32 passed`; exact-head push/PR runs `50972493174`/`50972497819` are terminal-success across all five required jobs. `VC-PF7`. | Keep all mutating controls disabled and return viewer-only evidence; never broaden privilege as rollback. |
 | `V4-PF7.3` — `OBS-01`, `INF-01`, FND-020/024; `V4-7.1`; **implemented-verified bounded static/non-live at `647e727656907a6da83448271a6c339c08b9fbd2`** | Add a pure evidence contract for separate liveness, service readiness and trading readiness, complete service/strategy inventory, command/recovery/accounting/data freshness, backup/disk/rate/authority state and alert delivery/ack/escalation. No health monitor, alert handler, auto-remediation or runtime readiness integration is activated. | `PF3`–`PF7.2`. Components: static SDK contract/fixtures/spec. High silent-failure risk. | Fixture-backed snapshots deny incomplete/stale/unknown evidence and critical alerts without delivery/escalation; no auto-remediation can create trading readiness. Focused `32 passed`; exact-head push/PR runs `50972493174`/`50972497819` are terminal-success across all five required jobs. `VC-PF7`. | Disable auto-remediation only; keep visibility/alerts and fail-closed readiness. |
 
@@ -3776,7 +3776,7 @@ of the wrapper. No DB, restore, Docker, secrets, service or venue effects.
 Existing CI selection. Run restore, recovery, documentation, lock and
 broad tests, independent review and exact CI at integration. Roll back
 only these files and development pins; keep restores unauthorized.
-Implemented-candidate; offline only.
+Implemented-verified; offline only.
 
 #### 20.66.1 PF6.4 writer inventory comparison
 
@@ -3790,7 +3790,7 @@ inventory queries fatal, existing labels and all declared writers.
 Update the same spec, coordinator files and pins as §20.66. Same checks,
 review and rollback. Synthetic strings and static syntax only. Never run
 or source the wrapper. No service, Docker, database or restore action.
-Implemented-candidate; offline only.
+Implemented-verified; offline only.
 
 #### 20.66.2 PF6.4 exact query evidence
 
@@ -3801,7 +3801,7 @@ cannot prove absence. Test the text guards first. Require successful empty
 output for the target and one exact nonblank revision token for the schema.
 Preserve all query strings, writer and lifecycle fences, approval, snapshot
 and denial semantics. Do not execute or source the wrapper; synthetic
-stdin and syntax only. No DB or operational effects. Implemented-candidate; offline only.
+stdin and syntax only. No DB or operational effects. Implemented-verified; offline only.
 
 #### 20.66.3 PF6.4 retain snapshots across attempts
 
@@ -3815,4 +3815,95 @@ separate the dump and input copy. Keep all earlier fences and no-start
 rules. Test only text, syntax and a fixed directory primitive on empty
 pytest paths, never execute or source scripts/restore.sh. Same review,
 regressions, exact CI, exclusions and scoped rollback as §20.66. No
-real backup, database, host, restore or activation. Implemented-candidate; offline only.
+real backup, database, host, restore or activation. Implemented-verified; offline only.
+
+PF6.4 §§20.66–20.66.3: implemented-verified at
+`b20f635876abfad49fa79a18a7c105568f1fa285`. Both
+[push 51513767629](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51513767629)
+and [pull_request 51513776684](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51513776684)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: reject ambiguous receipts
+and query evidence; compare whole writer names and reserve private
+per-attempt snapshot destinations before stopping writers. No execution
+of the restore wrapper, backup, database, service or restore authority.
+
+### 20.63 PF7.1 — enforce a single projection cut
+
+Under §§20.20 and 20.23, API-01, ACCT-02, RECON-01. Static export
+probes admitted missing or mixed timestamps and source generations,
+missing watermark, legacy lineage, mismatched calculator, numeric
+unknowns, binary floats and null known values.
+
+- First `tests/v4/test_pf7_api_contract.py`, then only the pure SDK
+  `nui/sdk/api_contract.py` and its existing specification
+  `docs/superpowers/specs/2026-12-21-v4-pf7-api-contract.md`.
+  Coordinator plan, guide, memories and exact development pins only.
+- Validate one detached snapshot. Require fresh time and source
+  evidence. Bind embedded PF5.2 provenance to that same cut and
+  revalidate on export. Keep fixed-point metric strings intact;
+  retain unavailable metrics as explicit null with reason. Preserve
+  existing v1 receipts, non-fresh diagnostics and valid fixtures.
+- Run focused, adjacent PF5/PF7 and synthetic core, broad regression,
+  docs, lock, independent review and exact CI at integration. Revert
+  only this change. No UI or routing changes, accounting calculation,
+  DB, service, external calls or operational actions. Implemented-candidate; offline only.
+
+#### 20.63.1 PF7.1 receipt identities
+
+API-01, EXEC-01, REC-01. Under §§20.20 and 20.23, same three task
+paths, coordinator records and pins, checks, independent review and
+rollback as §20.63. Test first. Command, recovery and correlation IDs,
+idempotency keys and the command verb must be exact printable text.
+A padded alias must not evade collision checks. Reject invalid input;
+do not normalize it. Preserve case, valid v1 fixtures and human-readable
+reason text. No change to authority, role, transport, runtime or UI.
+Implemented-candidate; offline only.
+
+#### 20.63.2 PF7.1 report status on export
+
+API-01, ACCT-02, RECON-01. Under §§20.20, 20.23 and 20.63, a fresh
+observation may include an incomplete or stale report. All five PF5.2
+fixtures lost report status on PF7.1 export even when individual values
+were correct. Risk: a known metric misread as a complete report.
+Test first in tests/v4/test_pf7_api_contract.py. Only change the pure
+projection_to_export_rows in nui/sdk/api_contract.py, its existing PF7.1
+specification, coordinator records and development hashes. Carry status
+and detached reasons from validated PF5.2 reports on every metric row.
+Preserve plain v1 and diagnostic shapes. No new accounting or authority.
+Run focused, cross-calculator, adjacent, synthetic core, documentation,
+lock, broad and independent review checks, then exact CI at integration.
+Roll back only this delta and pins. No route, UI, database, exchange,
+runtime or deployment action. Implemented-candidate; offline only.
+
+#### 20.63.3 PF7.1 distinct envelope fields
+
+API-01, ACCT-02, RECON-01; same scope, dependencies, checks, review,
+exclusions and rollback as §20.63. A set of keys masked repeated fields
+on export, including a second source or payload. Test each outer field
+first, identical and conflicting duplicates. Capture the supplied pairs
+once; require distinct string keys and the exact v1 schema. No transport
+or decoder change. Implemented-candidate; offline only.
+
+#### 20.63.4 PF7.1 shared evidence snapshot
+
+API-01, ACCT-02, RECON-01. Same paths, dependencies, tests, scope and
+rollback as §20.63. Independent review reproduced mutable evidence
+changing after pair delivery (P1) and differing repeated observations
+of shared data (P2). Test both before the fix. Detach nested values
+as supplied, preserving one capture per shared mapping/list across
+source and payload. Reject cycles. No new transport or synchronization.
+Require independent re-review, full frozen regression and exact CI.
+Implemented-candidate; offline only.
+
+#### 20.63.5 PF7.1 exact scalar comparisons
+
+API-01, ACCT-02, REC-01. Same scope, authority, dependencies, verification
+and rollback as §20.63. Independent review reproduced Python scalar
+subclasses contradicting serialized evidence: stale observations appeared
+fresh, timestamps or versions disagreed and uncertain receipts appeared
+verified. Require plain strings and integers before checking the outer
+projection, export and receipt fields. Preserve ordinary JSON and reason
+text. Test both P2 findings before changing the SDK and require independent
+re-review. Implemented-candidate; no transport or operational effects.

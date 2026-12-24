@@ -1253,3 +1253,26 @@ together. Treat any failed attempt as consumed. Keep its evidence;
 do not remove or reuse the directory. A new attempt requires new
 bindings and separate authorization. This guard does not serialize
 distinct attempts, authenticate a filesystem or qualify any restore.
+
+PF7.1 §20.63.1: reject padded or nonprintable receipt identifiers,
+keys and command verbs. Obtain the original identity from the producer;
+never trim an ambiguous receipt to make it look valid.
+
+PF7.1 §20.63.2: read status and reasons on exported PF5.2 rows
+before treating a report as complete. A fresh observation and a KNOWN
+metric can coexist with a STALE or INCOMPLETE report. Plain v1 rows
+without these report fields do not establish PF5.2 completeness.
+
+PF7.1 §§20.63, 20.63.3: export requires one validated observation.
+Match timestamp, method and version, generation and journal watermark
+across the projection and embedded report. Preserve decimals and unknowns.
+Reject duplicate envelope fields even when identical; reject duplicates
+at decoding as well, since a collapsed mapping cannot recover them.
+
+PF7.1 §20.63.4: reject cyclic evidence. The SDK preserves the first
+observed value of shared mappings and lists within one projection.
+The producer must still provide a consistent upstream observation.
+
+PF7.1 §20.63.5: supply plain strings and integer milliseconds. An SDK
+producer must not rely on comparison overrides in scalar subclasses.
+Treat rejected evidence as invalid; never coerce a receipt to verified.
