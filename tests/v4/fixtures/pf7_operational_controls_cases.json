@@ -2,10 +2,20 @@
   "schema_version": "nt-v4-pf7-operational-controls-cases/v1",
   "task": "V4-PF7.2/PF7.3",
   "status": "offline_fixture_only",
+  "trusted_target": {
+    "project_id": "nt-v4",
+    "container_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "labels": {
+      "account_uid": "acct-1",
+      "strategy_id": "s1"
+    }
+  },
   "security_cases": [
     {
       "id": "allow_scoped_pause",
       "input": {
+        "subject_id": "actor-01",
         "principal": "operator",
         "scope": "assigned_strategy_scope",
         "scope_match": true,
@@ -14,8 +24,8 @@
         "proxy_verb": "GET",
         "target": {
           "project_id": "nt-v4",
-          "container_id": "container-123",
-          "image_digest": "sha256:platform",
+          "container_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
           "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
         },
         "target_match": true,
@@ -39,6 +49,7 @@
     {
       "id": "deny_scope_mismatch",
       "input": {
+        "subject_id": "actor-01",
         "principal": "operator",
         "scope": "assigned_strategy_scope",
         "scope_match": false,
@@ -47,8 +58,8 @@
         "proxy_verb": "GET",
         "target": {
           "project_id": "nt-v4",
-          "container_id": "container-123",
-          "image_digest": "sha256:platform",
+          "container_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
           "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
         },
         "target_match": true,
@@ -72,6 +83,7 @@
     {
       "id": "deny_client_only_policy",
       "input": {
+        "subject_id": "actor-01",
         "principal": "operator",
         "scope": "assigned_strategy_scope",
         "scope_match": true,
@@ -80,8 +92,8 @@
         "proxy_verb": "GET",
         "target": {
           "project_id": "nt-v4",
-          "container_id": "container-123",
-          "image_digest": "sha256:platform",
+          "container_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
           "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
         },
         "target_match": true,
@@ -105,6 +117,7 @@
     {
       "id": "deny_session_proof",
       "input": {
+        "subject_id": "actor-01",
         "principal": "operator",
         "scope": "assigned_strategy_scope",
         "scope_match": true,
@@ -113,8 +126,8 @@
         "proxy_verb": "GET",
         "target": {
           "project_id": "nt-v4",
-          "container_id": "container-123",
-          "image_digest": "sha256:platform",
+          "container_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
           "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
         },
         "target_match": true,
@@ -138,6 +151,7 @@
     {
       "id": "allow_two_person_restore",
       "input": {
+        "subject_id": "actor-01",
         "principal": "restore_operator",
         "scope": "assigned_restore_scope",
         "scope_match": true,
@@ -146,8 +160,8 @@
         "proxy_verb": "GET",
         "target": {
           "project_id": "nt-v4",
-          "container_id": "container-123",
-          "image_digest": "sha256:platform",
+          "container_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
           "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
         },
         "target_match": true,
@@ -160,8 +174,40 @@
           "session_rotation": "on_auth_and_privilege_change"
         },
         "approvals": [
-          {"approver_id": "approver-a", "approval_id": "approval-a", "action": "restore", "target_key": "nt-v4/container-123"},
-          {"approver_id": "approver-b", "approval_id": "approval-b", "action": "restore", "target_key": "nt-v4/container-123"}
+          {
+            "approver_id": "approver-a",
+            "approval_id": "approval-a",
+            "action": "restore",
+            "target_key": "nt-v4/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "subject_id": "actor-01",
+            "operation_id": "op-restore-1",
+            "target": {
+              "project_id": "nt-v4",
+              "container_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "labels": {
+                "account_uid": "acct-1",
+                "strategy_id": "s1"
+              }
+            }
+          },
+          {
+            "approver_id": "approver-b",
+            "approval_id": "approval-b",
+            "action": "restore",
+            "target_key": "nt-v4/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "subject_id": "actor-01",
+            "operation_id": "op-restore-1",
+            "target": {
+              "project_id": "nt-v4",
+              "container_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "labels": {
+                "account_uid": "acct-1",
+                "strategy_id": "s1"
+              }
+            }
+          }
         ],
         "operation": {
           "operation_id": "op-restore-1",
@@ -174,6 +220,7 @@
     {
       "id": "deny_incomplete_two_person",
       "input": {
+        "subject_id": "actor-01",
         "principal": "restore_operator",
         "scope": "assigned_restore_scope",
         "scope_match": true,
@@ -182,41 +229,8 @@
         "proxy_verb": "GET",
         "target": {
           "project_id": "nt-v4",
-          "container_id": "container-123",
-          "image_digest": "sha256:platform",
-          "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
-        },
-        "target_match": true,
-        "session": {
-          "tls": true,
-          "httponly": true,
-          "csrf_valid": true,
-          "reauth_age_ms": 1000,
-          "token_visible_to_js": false,
-          "session_rotation": "on_auth_and_privilege_change"
-        },
-        "approvals": [{"approver_id": "approver-a", "approval_id": "approval-a", "action": "restore", "target_key": "nt-v4/container-123"}],
-        "operation": {
-          "operation_id": "op-restore-2",
-          "durable": true,
-          "manager_restart_behavior": "resume_or_unknown"
-        }
-      },
-      "expected": {"decision": "DENY", "reason": "DENY_INCOMPLETE_TWO_PERSON_APPROVAL"}
-    },
-    {
-      "id": "deny_self_approval",
-      "input": {
-        "principal": "approver-a",
-        "scope": "assigned_restore_scope",
-        "scope_match": true,
-        "action": "restore",
-        "server_policy_evaluated": true,
-        "proxy_verb": "GET",
-        "target": {
-          "project_id": "nt-v4",
-          "container_id": "container-123",
-          "image_digest": "sha256:platform",
+          "container_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
           "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
         },
         "target_match": true,
@@ -229,8 +243,92 @@
           "session_rotation": "on_auth_and_privilege_change"
         },
         "approvals": [
-          {"approver_id": "approver-a", "approval_id": "approval-a", "action": "restore", "target_key": "nt-v4/container-123"},
-          {"approver_id": "approver-b", "approval_id": "approval-b", "action": "restore", "target_key": "nt-v4/container-123"}
+          {
+            "approver_id": "approver-a",
+            "approval_id": "approval-a",
+            "action": "restore",
+            "target_key": "nt-v4/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "subject_id": "actor-01",
+            "operation_id": "op-restore-2",
+            "target": {
+              "project_id": "nt-v4",
+              "container_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "labels": {
+                "account_uid": "acct-1",
+                "strategy_id": "s1"
+              }
+            }
+          }
+        ],
+        "operation": {
+          "operation_id": "op-restore-2",
+          "durable": true,
+          "manager_restart_behavior": "resume_or_unknown"
+        }
+      },
+      "expected": {"decision": "DENY", "reason": "DENY_INCOMPLETE_TWO_PERSON_APPROVAL"}
+    },
+    {
+      "id": "deny_self_approval",
+      "input": {
+        "subject_id": "approver-a",
+        "principal": "restore_operator",
+        "scope": "assigned_restore_scope",
+        "scope_match": true,
+        "action": "restore",
+        "server_policy_evaluated": true,
+        "proxy_verb": "GET",
+        "target": {
+          "project_id": "nt-v4",
+          "container_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
+        },
+        "target_match": true,
+        "session": {
+          "tls": true,
+          "httponly": true,
+          "csrf_valid": true,
+          "reauth_age_ms": 1000,
+          "token_visible_to_js": false,
+          "session_rotation": "on_auth_and_privilege_change"
+        },
+        "approvals": [
+          {
+            "approver_id": "approver-a",
+            "approval_id": "approval-a",
+            "action": "restore",
+            "target_key": "nt-v4/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "subject_id": "approver-a",
+            "operation_id": "op-restore-self-approval",
+            "target": {
+              "project_id": "nt-v4",
+              "container_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "labels": {
+                "account_uid": "acct-1",
+                "strategy_id": "s1"
+              }
+            }
+          },
+          {
+            "approver_id": "approver-b",
+            "approval_id": "approval-b",
+            "action": "restore",
+            "target_key": "nt-v4/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "subject_id": "approver-a",
+            "operation_id": "op-restore-self-approval",
+            "target": {
+              "project_id": "nt-v4",
+              "container_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "labels": {
+                "account_uid": "acct-1",
+                "strategy_id": "s1"
+              }
+            }
+          }
         ],
         "operation": {
           "operation_id": "op-restore-self-approval",
@@ -243,6 +341,7 @@
     {
       "id": "deny_arbitrary_container_name",
       "input": {
+        "subject_id": "actor-01",
         "principal": "incident_operator",
         "scope": "assigned_strategy_scope",
         "scope_match": true,
@@ -263,8 +362,40 @@
           "session_rotation": "on_auth_and_privilege_change"
         },
         "approvals": [
-          {"approver_id": "approver-a", "approval_id": "approval-a", "action": "force_exit_or_flatten", "target_key": "nt-v4/container-123"},
-          {"approver_id": "approver-b", "approval_id": "approval-b", "action": "force_exit_or_flatten", "target_key": "nt-v4/container-123"}
+          {
+            "approver_id": "approver-a",
+            "approval_id": "approval-a",
+            "action": "force_exit_or_flatten",
+            "target_key": "nt-v4/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "subject_id": "actor-01",
+            "operation_id": "op-flatten-1",
+            "target": {
+              "project_id": "nt-v4",
+              "container_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "labels": {
+                "account_uid": "acct-1",
+                "strategy_id": "s1"
+              }
+            }
+          },
+          {
+            "approver_id": "approver-b",
+            "approval_id": "approval-b",
+            "action": "force_exit_or_flatten",
+            "target_key": "nt-v4/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "subject_id": "actor-01",
+            "operation_id": "op-flatten-1",
+            "target": {
+              "project_id": "nt-v4",
+              "container_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "labels": {
+                "account_uid": "acct-1",
+                "strategy_id": "s1"
+              }
+            }
+          }
         ],
         "operation": {
           "operation_id": "op-flatten-1",
@@ -277,6 +408,7 @@
     {
       "id": "deny_unapproved_proxy_verb",
       "input": {
+        "subject_id": "actor-01",
         "principal": "operator",
         "scope": "assigned_strategy_scope",
         "scope_match": true,
@@ -285,8 +417,8 @@
         "proxy_verb": "POST",
         "target": {
           "project_id": "nt-v4",
-          "container_id": "container-123",
-          "image_digest": "sha256:platform",
+          "container_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
           "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
         },
         "target_match": true,
@@ -310,6 +442,7 @@
     {
       "id": "deny_js_token",
       "input": {
+        "subject_id": "actor-01",
         "principal": "operator",
         "scope": "assigned_strategy_scope",
         "scope_match": true,
@@ -318,8 +451,8 @@
         "proxy_verb": "GET",
         "target": {
           "project_id": "nt-v4",
-          "container_id": "container-123",
-          "image_digest": "sha256:platform",
+          "container_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
           "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
         },
         "target_match": true,
@@ -343,6 +476,7 @@
     {
       "id": "deny_non_durable_recovery",
       "input": {
+        "subject_id": "actor-01",
         "principal": "recovery_operator",
         "scope": "assigned_recovery_scope",
         "scope_match": true,
@@ -351,8 +485,8 @@
         "proxy_verb": "GET",
         "target": {
           "project_id": "nt-v4",
-          "container_id": "container-123",
-          "image_digest": "sha256:platform",
+          "container_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
           "labels": {"account_uid": "acct-1", "strategy_id": "s1"}
         },
         "target_match": true,
@@ -392,8 +526,14 @@
         "operations": {
           "backup": {"state": "known", "age_seconds": 60},
           "disk": {"state": "known", "headroom_percent": 50},
-          "rate": {"state": "known", "budget_fraction": 0.5},
-          "authority": {"state": "known", "lease": "current"}
+          "rate": {"state": "known", "budget_basis": "used", "budget_fraction": 0.5},
+          "authority": {
+            "state": "known",
+            "lease": "current",
+            "leases": {
+              "s1": {"generation": 7, "renewed_at_ms": 1700000000000, "expires_at_ms": 1700000030000}
+            }
+          }
         },
         "no_unsafe_auto_remediation": true,
         "as_of_ms": 1700000001000
@@ -447,8 +587,14 @@
         "operations": {
           "backup": {"state": "known", "age_seconds": 60},
           "disk": {"state": "known", "headroom_percent": 50},
-          "rate": {"state": "known", "budget_fraction": 0.5},
-          "authority": {"state": "known", "lease": "current"}
+          "rate": {"state": "known", "budget_basis": "used", "budget_fraction": 0.5},
+          "authority": {
+            "state": "known",
+            "lease": "current",
+            "leases": {
+              "s1": {"generation": 7, "renewed_at_ms": 1700000000000, "expires_at_ms": 1700000030000}
+            }
+          }
         },
         "no_unsafe_auto_remediation": true,
         "as_of_ms": 1700000001000
@@ -472,8 +618,14 @@
         "operations": {
           "backup": {"state": "unknown", "age_seconds": null},
           "disk": {"state": "known", "headroom_percent": 50},
-          "rate": {"state": "known", "budget_fraction": 0.5},
-          "authority": {"state": "known", "lease": "current"}
+          "rate": {"state": "known", "budget_basis": "used", "budget_fraction": 0.5},
+          "authority": {
+            "state": "known",
+            "lease": "current",
+            "leases": {
+              "s1": {"generation": 7, "renewed_at_ms": 1700000000000, "expires_at_ms": 1700000030000}
+            }
+          }
         },
         "no_unsafe_auto_remediation": true,
         "as_of_ms": 1700000001000
@@ -497,8 +649,14 @@
         "operations": {
           "backup": {"state": "known", "age_seconds": 60},
           "disk": {"state": "known", "headroom_percent": 50},
-          "rate": {"state": "known", "budget_fraction": 0.5},
-          "authority": {"state": "known", "lease": "current"}
+          "rate": {"state": "known", "budget_basis": "used", "budget_fraction": 0.5},
+          "authority": {
+            "state": "known",
+            "lease": "current",
+            "leases": {
+              "s1": {"generation": 7, "renewed_at_ms": 1700000000000, "expires_at_ms": 1700000030000}
+            }
+          }
         },
         "no_unsafe_auto_remediation": false,
         "as_of_ms": 1700000001000

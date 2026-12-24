@@ -5,6 +5,19 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 projection evidence (2026-12-24)
+
+PF7.1 §§20.63–20.63.5: implemented-verified at
+`994d2c2b5aca5dbcfb6c505495f6b5fd856f2183`. Both
+[push 51524710383](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51524710383)
+and [pull_request 51524716904](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51524716904)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: one projection observation,
+exact receipt and scalar identities, report status and reasons preserved
+on export. No route, accounting calculation, dispatch or live authority.
+
 ## [Unreleased] — NT V4 restore evidence (2026-12-24)
 
 PF6.4 §§20.66–20.66.3: implemented-verified at

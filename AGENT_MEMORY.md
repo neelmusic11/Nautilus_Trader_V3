@@ -7,8 +7,8 @@ reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
 integrity and review evidence subsets are accepted, not the full release
-task. Next: PF7.1 projection and receipt correction (§§20.63–20.63.5),
-then PF7.2/PF7.3 operational controls (§§20.53–20.54.3 and 20.64–20.64.1).
+task. Next: PF7.2/PF7.3 operational controls (§§20.53–20.54.3 and
+20.64–20.64.2), then PF2.2 §20.87 before PF8.1 onboarding.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -55,6 +55,19 @@ and current CI acceptance. A run URL, ID and commit alone do not establish
 a successful conclusion. The two-run receipt requires external provenance
 and current attempts; never treat a normalized map as proof that the
 source contained no duplicate or omitted jobs.
+
+## PF7.1 projection and receipt acceptance
+
+PF7.1 §§20.63–20.63.5: implemented-verified at
+`994d2c2b5aca5dbcfb6c505495f6b5fd856f2183`. Both
+[push 51524710383](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51524710383)
+and [pull_request 51524716904](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51524716904)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: one projection observation,
+exact receipt and scalar identities, report status and reasons preserved
+on export. No route, accounting calculation, dispatch or live authority.
 
 ## PF6.4 restore evidence acceptance
 
@@ -801,3 +814,24 @@ This cannot prove upstream atomicity.
 PF7.1 §20.63.5: scalar subclasses may compare differently from their
 serialized values. Compare only plain wire scalars across projection,
 export and receipt boundaries.
+
+PF7.2 §20.53.1: the immutable target must contain nonzero image and
+container identifiers even if every synthetic approval agrees.
+
+PF7.3 §20.54.2: agreement on malformed inventory names or a partial
+interpretation of the probe set cannot establish trading readiness.
+
+PF7.3 §20.54.3: health validation, lease freshness and the resulting
+receipt must use the same captured fields and expected generations.
+No repeated mapping key can override an earlier failed observation.
+
+Capture shared mappings and inventory sequences once. Reject cyclic
+health evidence and paths deeper than the five-container v1 lease path.
+
+PF7.2/PF7.3 §20.64.1: use one detached observation of policy and
+alert evidence per evaluation. No repeated field is valid proof.
+Preserve independent expected targets and the plain target requirement.
+
+PF7.2/PF7.3 §20.64.2: a policy or readiness result cannot silently
+discard additional contradictory evidence. Trusted target and expected
+generation inputs are separate from the request.

@@ -1276,3 +1276,30 @@ The producer must still provide a consistent upstream observation.
 PF7.1 §20.63.5: supply plain strings and integer milliseconds. An SDK
 producer must not rely on comparison overrides in scalar subclasses.
 Treat rejected evidence as invalid; never coerce a receipt to verified.
+
+PF7.2 §20.53.1: all-zero container and image identifiers are not
+observations. Obtain a fresh, independent target record. Never substitute
+a container name or infer permission from matching placeholders.
+
+PF7.3 §20.54.2: incomplete inventory includes malformed names, even
+on both sides. Unexpected probe dimensions also block entry. Check
+the producer against v1; do not drop reported failures or rename records.
+
+PF7.3 §20.54.3: supply one consistent health capture and independently
+expected generations. Lease expiry is exclusive. A later read cannot
+repair an expired observation; obtain a new complete snapshot. Reject
+ambiguous fields rather than selecting the last value. No automatic
+remediation or entry follows from a static receipt.
+
+Keep inventory sequences stable when capturing evidence. Shared containers
+refer to one observation, not independent readings. Health v1 rejects
+cycles and nesting beyond the strategy lease record (five containers).
+
+PF7.2/PF7.3 §20.64.1: obtain a fresh, consistent observation when
+policy or alert records conflict. Never select a preferred occurrence,
+reconstruct missing evidence or promote a mapping view into trusted
+target data. One receipt is not proof of upstream atomicity or delivery.
+
+PF7.2/PF7.3 §20.64.2: reject unexpected fields at the policy, session,
+operation and health boundaries. Pass trusted targets and generations
+separately. Do not strip extra fields and retry a rejected observation.
