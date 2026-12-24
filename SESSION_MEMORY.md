@@ -1,5 +1,174 @@
 # SESSION_MEMORY
 
+## 2026-12-24T08:53:32+04:00 Asia/Dubai — PF6.3 acceptance; PF6.4 final integration freeze
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation: HEAD = origin = fca19c7e433e25cee3329ec760626c32132fd192,
+upstream 0/0; main 0/127; maintenance/v3 11/127. PR #156 draft.
+28 worktrees, 1584 ignored names (unchanged inventory SHA-256
+f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c).
+Only these task (first three) and coordinator paths; no concurrent edits:
+- scripts/restore.sh
+- tests/v4/test_pf6_restore.py
+- docs/superpowers/specs/2026-12-21-v4-pf6-restore-contract.md
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+- AGENT_MEMORY.md
+- SESSION_MEMORY.md
+- config/v4/fleet.lock.yaml
+- CHANGELOG.md
+
+PF6.3 §§20.34, 20.65 and 20.79–20.79.5: implemented-verified at
+`fca19c7e433e25cee3329ec760626c32132fd192`. Both
+[push 51506066570](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51506066570)
+and [pull_request 51506072777](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51506072777)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: replay preserves missing
+cancel and reconciliation evidence. Fills and a cancelled remainder
+alone cannot establish an IOC cancellation race. An unverified goal
+cannot establish convergence. No dispatch, protection change, live
+reconciliation, database, lease or trading authority.
+
+PF6.4 §§20.66–20.66.3 implemented-candidate. Independent approval,
+165 tests and syntax passed at eight-path SHA-256
+eb3139003d5228c273af3fe31c377628b0ded54392d58667fa1f7137ae4449d9.
+Coordinator: 4625 passed in 367.87s; focused, related, documentation,
+source-lock and retention checks below passed. Additional static operations
+suite 176 passed. 540 synthetic receipt permutations: 108 controls and
+432 denials as expected (conflict, repeat, unrelated duplicate or malformed
+line; varying order and final newline). Another 399 character boundary
+cases: 283 exact printable strings, 116 denials. No execution or sourcing
+of restore.sh.
+Payload unchanged. Only receipt, coordinator records and development pins
+updated since the eight-path freeze. Repeat all checks below plus:
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/test_e_ops_scripts.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_pf6_restore.py --tb=short
+
+Pending final nine-path review and isolated regression, exact-path staging,
+commit, push and new exact-head CI. Keep G-SOURCE and G-CONTRACT bounded;
+G-CORE, G-EXTERNAL, G-STRATEGY, G-RELEASE and G-CUTOVER unmet. No merge,
+settings, tags, release, image operations, Docker startup, DB effects,
+backup/restore, credentials, exchange, deployment, production, cutover
+or unrelated cleanup. V3 remains fallback.
+
+Queued offline work (not included as payload or accepted here):
+PF7.1 §§20.63, 20.63.1, 20.63.2: integrate only after PF6.4 acceptance,
+test first. Source /tmp/ntv4-pf9-apistatus.IqG5ZnTp, based on the cumulative checkpoint
+dca4a8c934f0c85ef3c05a20cc0f9773d2b5800d. Eight-file review:
+b9ced523a9bedbff4eec951fd647e4f2f9f161338b501ea70f44d05d33c5f96f.
+API, test and spec: 3c7541819e2964cdf730daef6156213f32b29fd1da5636f3906eea2ec58b176a.
+Review passed with P3 coverage advice: include STALE and INCOMPLETE
+reports with all metrics KNOWN when adding the tests at integration.
+Four independent controls passed. Coordinator: 62 invalid report
+combinations denied, 19 preserved, five plain or diagnostic rows unchanged.
+Five PF5.2 fixtures: 95/95 rows preserve validated report fields after
+correction. Final frozen regression 6039 passed in 410.75s. No claim of actual API deployment. Do not merge or update
+preservation refs or overwrite the other candidate-specific pins.
+PF7.2/PF7.3 after PF7.1: §§20.53, 20.53.1, 20.54, 20.54.2–3 and 20.64.
+Source /tmp/ntv4-pf9-healthfix.ux4F4zam based on dca4a8c934f0c85ef3c05a20cc0f9773d2b5800d.
+Reviewed eight paths f460213b995bf8d617f39249f60e1c53f53caef4d91086092197e9f03bd642f2.
+Module, test, spec then checkpoint fixture: cb140d4ad4a1322167804c5caf2e0926f2c67ece0b793a7c0b96063191c91515.
+Use this correction only. Superseded first §20.54.3 review was blocked.
+Re-review closed two P1s and one P2 after independent 225 tests and
+146 probes. Coordinator: 16 focused, 225 controls, 1235 adjacent, 557
+synthetic platform, 9 docs and 1320 boundary cases. 6050 broad in 428.71s.
+Separate in-memory joint PF6.3+PF7.1+PF7.3 with queued PF11 harness:
+896 passed. Repeat on validation after integration. No grant or G-CORE.
+PF2.1 §§20.76/84 use
+/tmp/ntv4-pf9-instrumentcut.a87ufneH host + test and §20.94 over
+dca4a8c934f0c85ef3c05a20cc0f9773d2b5800d. Frozen seven paths
+5046c9ffce0c62a42a53d34a2a8ca7ece3d7c0c271e6f7833588016f3121f747, independent approval after
+account-wide reconciliation guard; 122 focused, 407 related, 572 synthetic
+and host, 9 docs, 6049 broad on final freeze. PF10.1 §§20.83/89 include
+§20.95 required host modules from /tmp/ntv4-pf9-wheelcut.CPqbZnnZ, same base,
+cec4d1870506818aa4730dc3d5c9cd5b3780329fa8db0067ffb7c34d62be3471. Independent offline review,
+106 denial cases, 373 manifest and 713 adjacent, 9 docs, 6140 broad on final freeze. Coordinating docs
+and fleet-lock pins are snapshot-specific; transfer only each scoped
+section and recompute, never bulk replace. No runtime or release claim.
+PF10.2 §20.93.1 use /tmp/ntv4-pf9-qplatform.KqNNqeCm on the same checkpoint.
+Seven frozen paths d4df56ff4f56c7cff1a83c922d7cd31c97a4da485c8a64c179ee5f21c8a23d9e.
+Script and test 9d1dd8a49dda17ef4d667d5775931301709e81ac0e7c0c2283bcc7377b74dbf7.
+Independent approval after four extra manifest mutations. 121 focused,
+1001 PF10, 9 docs, lock and 180 synthetic denials passed. Broad: 6093 passed in 426.29s (0:07:06).
+Offline comparison only: no host, image, backup or shutdown authority.
+
+## 2026-12-24T08:07:35+04:00 Asia/Dubai — PF6.4 restore evidence correction — candidate freeze
+
+Parent fca19c7e433e25cee3329ec760626c32132fd192; branch and paths below unchanged.
+Eight paths only. No staged or concurrent changes. Approved offline
+scope §§20.19, 20.23 and 20.66–20.66.3. Implemented-candidate.
+Test-only RED: 145 failed / 20 passed against unchanged parent wrapper.
+GREEN: 165 restore including 6 reservation, 1118 related, 9 docs,
+one legacy confirmation; bash syntax, Ruff and diff clean. Three
+synthetic removal mutations rejected. No changes to the three payload
+files since, aggregate 06ae001982f76729735c953e1b5e74867da1de66f8cb30095dfa1b91b0106fad.
+The earlier isolated review prompted a retention guard. Independent
+review of this integration and final regression pending. Recheck pins
+and frozen bytes in /tmp/ntv4-pf9-rgactual.1dpWysQK with:
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_restore.py --tb=short -k snapshot_reservation
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_restore.py --tb=short
+bash -n scripts/restore.sh
+ruff check --no-cache tests/v4/test_pf6_restore.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_reconciliation.py --tb=short tests/v4/platform/test_restart_state.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/platform/test_lifecycle_commands.py tests/v4/test_pf4_risk_stops.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+git diff --check
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/test_e_ops_scripts.py::test_restore_requires_explicit_confirm --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+~~~
+
+Repin only development hashes. Do not stage before final independent
+approval, frozen checks and PF6.3 exact-head CI acceptance. No PF6.4
+commit, push, or CI yet. Same rollback, exclusions and gates as below.
+Neither execute nor source the wrapper. No database or operational
+actions. A static guard does not establish durable snapshot integrity,
+writer fencing, actual recovery, or restart safety.
+
+## 2026-12-24T08:06:37+04:00 Asia/Dubai — PF6.3 push and PF6.4 offline validation integration start
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation, local = origin = fca19c7e433e25cee3329ec760626c32132fd192.
+Tree fa24b41c0b8826b82801e0bccd64db88010ccaba, upstream 0/0, main 0/127,
+maintenance/v3 11/127. 28 worktrees. 1584 ignored names, hash
+f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+Clean baseline, no staged, concurrent or untracked changes. PR #156 draft.
+
+PF6.3 implemented-candidate. Final reviewed nine paths:
+8b476adeaf619e7e947b1bfdd41ba55484b811d05a44d8717b8a7d9be0a3c5c8.
+Independent approval after 358 tests and 1012 probes; coordinator rechecked
+358 and all pins. No movement. Final isolated command:
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+4464 passed in 361.37s. Cached diff identical; scoped commit, then
+git push origin HEAD:refs/heads/codex/nt-v4-m2b1-validation.
+GitHub confirmed head, tree and parent. Exact SHA CI pending on both:
+pull_request https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51506072777
+push https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51506066570
+Both classified successfully. Require 5/5 jobs and all 16 selected steps
+on each before accepting PF6.3 or staging PF6.4. PF6.2 receipt below.
+
+PF6.4 §§20.19, 20.23, 20.66–20.66.3, REC-01, DB-01, ACCT-01, FND-019.
+Approved; in progress. Integrate only:
+- scripts/restore.sh
+- tests/v4/test_pf6_restore.py
+- docs/superpowers/specs/2026-12-21-v4-pf6-restore-contract.md
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+- AGENT_MEMORY.md
+- SESSION_MEMORY.md
+- config/v4/fleet.lock.yaml
+First three task paths, remainder coordinator only. No CI or README change:
+existing selection and link. Candidate source /tmp/ntv4-pf9-snapjoin.z7XNAUiR,
+12-path aggregate a67339fe0752a7fa7663ed6e8d90aabc5529cb9c9e41908e11154fefff777169.
+Baseline: PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_restore.py --tb=short
+4 passed. Next RED on new test only, then wrapper text and spec,
+focused and broad tests, pins, independent review. Roll back only the
+above correction and hashes. No execution or sourcing of restore.sh,
+DB, Docker, maintenance, secrets, venue, release or operational effects.
+G-SOURCE/G-CONTRACT bounded; no other gate satisfied.
+
 ## 2026-12-24T07:59:30+04:00 Asia/Dubai — PF6.2 accepted; PF6.3 validation integration freeze
 
 /home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation

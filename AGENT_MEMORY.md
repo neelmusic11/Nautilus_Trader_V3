@@ -7,8 +7,8 @@ reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
 integrity and review evidence subsets are accepted, not the full release
-task. Next: PF6.3 recovery replay (§§20.34, 20.65 and 20.79–20.79.5),
-then PF6.4 restore evidence (§§20.66–20.66.3).
+task. Next: PF6.4 restore evidence (§§20.66–20.66.3), then PF7.1
+API contract (§§20.63, 20.63.1 and 20.63.2).
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -55,6 +55,21 @@ and current CI acceptance. A run URL, ID and commit alone do not establish
 a successful conclusion. The two-run receipt requires external provenance
 and current attempts; never treat a normalized map as proof that the
 source contained no duplicate or omitted jobs.
+
+## PF6.3 recovery replay acceptance
+
+PF6.3 §§20.34, 20.65 and 20.79–20.79.5: implemented-verified at
+`fca19c7e433e25cee3329ec760626c32132fd192`. Both
+[push 51506066570](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51506066570)
+and [pull_request 51506072777](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51506072777)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: replay preserves missing
+cancel and reconciliation evidence. Fills and a cancelled remainder
+alone cannot establish an IOC cancellation race. An unverified goal
+cannot establish convergence. No dispatch, protection change, live
+reconciliation, database, lease or trading authority.
 
 ## PF6.2 recovery readiness acceptance
 
@@ -746,3 +761,10 @@ PF6.3 §20.79.5: preserve reconciled terminal observations despite
 missing messages. A fill with CANCELED blocks convergence but cannot
 prove a separate cancellation request or acknowledgement. Keep the
 remaining-goal hold distinct from a confirmed cancel/fill race.
+
+PF6.4 §20.66.2: successful empty target inventory and a single exact
+revision are required. Query failure or ambiguous output is not proof.
+
+PF6.4 §20.66.3: reserve a fresh private directory per bound attempt
+before stopping writers. Never reuse a prior directory or rely on wall
+clock uniqueness for the mandatory dump. Retain failed attempts.

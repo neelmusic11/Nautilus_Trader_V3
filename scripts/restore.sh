@@ -7,6 +7,7 @@
 # separately authorize the database/venue/deployment effects.
 
 set -euo pipefail
+shopt -u nocasematch
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
@@ -68,25 +69,33 @@ require_file() {
   [[ -n "$path" && -f "$path" ]] || fail_restore "missing ${label}: ${path:-unset}"
 }
 
+# Read one exact field, rejecting malformed lines or duplicate keys anywhere.
+receipt_value() {
+  local path="$1"
+  local key="$2"
+  LC_ALL=C awk -F= -v expected_key="$key" '
+    !/^[a-z][a-z0-9_]*=[!-~]([ -~]*[!-~])?$/ || seen[$1]++ { invalid=1 }
+    $1 == expected_key { found=1; value=substr($0, index($0, "=") + 1) }
+    END { if (invalid || !found) exit 1; print value }
+' < "$path"
+}
+
 require_receipt_line() {
   local path="$1"
   local line="$2"
-  grep -Fqx "$line" "$path" || fail_restore "missing receipt line ${line} in ${path}"
-}
-
-binding_value() {
-  local key="$1"
-  awk -F= -v expected_key="$key" '
-    $1 == expected_key { count++; value=substr($0, index($0, "=") + 1) }
-    END { if (count != 1) exit 1; print value }
-  ' "$RECEIPT_BINDING"
+  local actual
+  if ! actual="$(receipt_value "$path" "${line%%=*}")"; then
+    fail_restore "missing or ambiguous receipt field ${line%%=*} in ${path}"
+  fi
+  [[ "$actual" == "${line#*=}" ]] || \
+    fail_restore "receipt mismatch for ${line%%=*} in ${path}"
 }
 
 require_binding_value() {
   local key="$1"
   local expected="$2"
   local actual
-  if ! actual="$(binding_value "$key")"; then
+  if ! actual="$(receipt_value "$RECEIPT_BINDING" "$key")"; then
     fail_restore "missing or duplicate receipt-binding key: ${key}"
   fi
   [[ "$actual" == "$expected" ]] || \
@@ -191,6 +200,18 @@ require_receipt_line "$RESTORE_RECEIPT" "restore_attempt_id=${RESTORE_ATTEMPT_ID
 require_receipt_line "$RESTORE_RECEIPT" "target_database=${TARGET_DB}"
 require_receipt_line "$RESTORE_RECEIPT" "backup_boundary=verified"
 
+# Reserve both outputs before stopping writers. A failed attempt keeps
+# its directory; a retry must have a new, independently bound identity.
+umask 077
+PRE_DUMP_DIR="${BACKUP_DIR}/pre-restore"
+if ! mkdir -p -- "$PRE_DUMP_DIR" || [[ -L "$PRE_DUMP_DIR" ]]; then
+  fail_restore "pre-restore snapshot directory is unavailable"
+fi
+ATTEMPT_DIR="${PRE_DUMP_DIR}/restore-${RESTORE_ATTEMPT_ID}"
+if ! mkdir -m 700 -- "$ATTEMPT_DIR"; then
+  fail_restore "restore attempt directory is not new or cannot be reserved"
+fi
+
 echo -e "${BLU}[restore]${RST} stopping every V4 writer before inspection..."
 if ! docker compose "${COMPOSE_ARGS[@]}" stop "${RESTORE_WRITERS[@]}"; then
   fail_restore "one or more writers could not be stopped"
@@ -199,7 +220,7 @@ if ! running_writers="$(docker compose "${COMPOSE_ARGS[@]}" ps --status running 
   fail_restore "writer stop state could not be verified"
 fi
 for writer in "${RESTORE_WRITERS[@]}"; do
-  if grep -Fqx "$writer" <<<"$running_writers"; then
+  if [[ $'\n'"$running_writers"$'\n' == *$'\n'"$writer"$'\n'* ]]; then
     fail_restore "writer remains running: $writer"
   fi
 done
@@ -211,12 +232,8 @@ fi
   fail_restore "unknown or declared writer remains running"
 WRITERS_FENCED=true
 
-PRE_DUMP_DIR="${BACKUP_DIR}/pre-restore"
-PRE_DUMP_FILE="${PRE_DUMP_DIR}/pre-restore_$(date -u +%Y%m%d_%H%M%S).sql.gz"
+PRE_DUMP_FILE="${ATTEMPT_DIR}/pre-restore.sql.gz"
 echo -e "${BLU}[restore]${RST} taking mandatory pre-restore snapshot..."
-if ! mkdir -p "$PRE_DUMP_DIR"; then
-  fail_restore "pre-restore snapshot directory could not be created"
-fi
 if ! docker exec -i "$PG_CONTAINER" pg_dump -U "$PG_USER" -d "$ACTIVE_DB" 2>/dev/null \
     | gzip -6 > "$PRE_DUMP_FILE"; then
   fail_restore "mandatory pre-restore snapshot failed"
@@ -229,7 +246,7 @@ fi
 if ! grep -Fqx "${BACKUP_DIGEST}  ${ORIGINAL_BACKUP_FILE}" "$BACKUP_MANIFEST"; then
   fail_restore "backup checksum manifest does not bind the requested backup path"
 fi
-BACKUP_SNAPSHOT="${PRE_DUMP_DIR}/restore-${RESTORE_ATTEMPT_ID}.source.sql.gz"
+BACKUP_SNAPSHOT="${ATTEMPT_DIR}/source.sql.gz"
 if ! cp -- "$ORIGINAL_BACKUP_FILE" "$BACKUP_SNAPSHOT"; then
   fail_restore "immutable backup snapshot could not be created"
 fi
@@ -245,19 +262,18 @@ require_receipt_line "$SCHEMA_MANIFEST" "schema_revision=${EXPECTED_SCHEMA_REVIS
 require_receipt_line "$SCHEMA_MANIFEST" "migration_compatibility=verified"
 
 echo -e "${BLU}[restore]${RST} checking durable lifecycle and uncertain-command evidence..."
-if ! grep -Eq '^state=(PAUSED|KILLED)$' "$LIFECYCLE_STATE"; then
-  fail_restore "PAUSED/KILLED lifecycle state is not preserved"
+if ! preserved_state="$(receipt_value "$LIFECYCLE_STATE" "state")"; then
+  fail_restore "missing or ambiguous lifecycle state"
 fi
+[[ "$preserved_state" == PAUSED || "$preserved_state" == KILLED ]] || \
+  fail_restore "PAUSED/KILLED lifecycle state is not preserved"
 require_receipt_line "$LIFECYCLE_STATE" "state_hash_or_version=verified"
 require_receipt_line "$UNCERTAIN_COMMANDS" "uncertain_commands=0"
 
 echo -e "${BLU}[restore]${RST} creating isolated restore target ${TARGET_DB}..."
-if ! target_exists="$(docker exec -i "$PG_CONTAINER" psql -U "$PG_USER" -d postgres -Atqc \
-    "SELECT 1 FROM pg_database WHERE datname='${TARGET_DB}'")"; then
+if ! docker exec -i "$PG_CONTAINER" psql -U "$PG_USER" -d postgres -Atqc \
+    "SELECT 1 FROM pg_database WHERE datname='${TARGET_DB}'" | LC_ALL=C awk 'END { exit (NR != 0) }'; then
   fail_restore "isolated target existence could not be verified"
-fi
-if [[ "$target_exists" == "1" ]]; then
-  fail_restore "isolated target database already exists"
 fi
 if ! docker exec -i "$PG_CONTAINER" psql -U "$PG_USER" -d postgres -v ON_ERROR_STOP=1 \
     -c "CREATE DATABASE \"${TARGET_DB}\" OWNER \"${PG_USER}\";"; then
@@ -278,7 +294,7 @@ fi
 
 echo -e "${BLU}[restore]${RST} verifying restored schema revision..."
 if ! restored_revision="$(docker exec -i "$PG_CONTAINER" psql -U "$PG_USER" -d "$TARGET_DB" -Atqc \
-    "SELECT version_num FROM alembic_version" | tr -d '[:space:]')"; then
+    "SELECT version_num FROM alembic_version" | LC_ALL=C awk '{ rev=$0 } END { if (NR != 1 || rev !~ /^[!-~]+$/) exit 1; print rev }')"; then
   fail_restore "restored schema revision could not be read"
 fi
 [[ "$restored_revision" == "$EXPECTED_SCHEMA_REVISION" ]] || \

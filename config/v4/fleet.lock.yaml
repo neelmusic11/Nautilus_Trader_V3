@@ -209,7 +209,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: 4250dc8d96e34c6710255438eda643ec9551b85b8a0de68672cf4389d20d9d27
+  candidate_plan_sha256: 7c95157e6730b58883fcad98dd553b30e8f7daa413f5bb99d419a85c9a8ff64f
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -277,13 +277,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: 636679193c7f8a9b81a58ccb8ebe9de3144b71ffc22a59dc904238157477eba3
+        sha256: ac64051915cb05f47836ad3e35451c085c22051e555a88ae53e0407cb51ea179
       - path: CHANGELOG.md
-        sha256: 05be63af81d421cf1828b3e3fb4f1dc53e260aadf19abe67fd0a312a87580dba
+        sha256: 89d1f3540ff0df111c27fc1fab4bd9d68815df9e28deebefcb0691d20de19e7d
       - path: README.md
         sha256: 9530b7467c4102d06caea9d9d482749b4255dec0c3654611d4a1d91dc2832e5c
       - path: SESSION_MEMORY.md
-        sha256: da5c06ee61db1818c0234d12fbb69675a856bf9bcaabd4d92482dfedb11720dc
+        sha256: 4252081222096574c7705aea0444ccbc658d4059df194a586518e18dfe08b2a2
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -301,9 +301,9 @@ sources:
       - path: docker-compose.yml
         sha256: 6831b96f2ed109221a0c4e5cf6f99be3f02b37fc89c55d59962b951d97cd2aef
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
-        sha256: 97ac0f1aff85c5fa7edb59b5484d0bfebd9724e18d650870d4b21379513cde4b
+        sha256: e7b4c3c4c37e5d84b7f6659355dc6b247e3a132e7dd4fdc284689c77a5c4abdc
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: 4250dc8d96e34c6710255438eda643ec9551b85b8a0de68672cf4389d20d9d27
+        sha256: 7c95157e6730b58883fcad98dd553b30e8f7daa413f5bb99d419a85c9a8ff64f
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -349,7 +349,7 @@ sources:
       - path: docs/superpowers/specs/2026-12-21-v4-pf6-recovery-contract.md
         sha256: f93d3fa7c765ebf0b81a3ac8716d6096927337f875e7b59ae48cbcda5cc1b04e
       - path: docs/superpowers/specs/2026-12-21-v4-pf6-restore-contract.md
-        sha256: ae020cf26536fb684f21f8ebad96497a848d71aaafde5a1f9fbfaee7b30ad6ef
+        sha256: 394adf6f79fd9e08f9f35a2c51ac7d37d7b4c2c0c9e0c38c97459460109dfbca
       - path: docs/superpowers/specs/2026-12-21-v4-pf7-api-contract.md
         sha256: e0e47f579840acb3f571aa0c1c643a05af16cd3064e3876c01ff1b2002947cbd
       - path: docs/superpowers/specs/2026-12-22-v4-pf7-security-observability-contract.md
@@ -507,7 +507,7 @@ sources:
       - path: scripts/audit-nautilus-patches.py
         sha256: 4a3407f46dfd7b2ce1a743d2a08b1e5c1d48b41a581e8e654790080bec428bcb
       - path: scripts/restore.sh
-        sha256: c86854771d216c00384ba2025485d8bd1e92da0bb4412f8f0170533ed396063f
+        sha256: 736c9174916f58643bc4ab853c2eddd92fc1d1a0c25cfa4f048d7226b26976b7
       - path: scripts/test-accounting-release.sh
         sha256: d726b182f6ceb229a3a0f035b2c9268f07d57a1e7e4290e4ad11b17b29316172
       - path: scripts/v4-m2b-p1y-qualification.py
@@ -741,7 +741,7 @@ sources:
       - path: tests/v4/test_pf6_recovery_adversarial.py
         sha256: 426943f04c38a92d66f5b7f3801e828888da9399bd9bd9b74be5f8b1367d7d1e
       - path: tests/v4/test_pf6_restore.py
-        sha256: b6b843874bd1d31697567d0d896f1f55fa35a803c1f26554bec4c6511fb060d1
+        sha256: 9fb19051df74b0492fbb32ec87cd8ce563844f704b19ceb0c51ffe8cb4510202
       - path: tests/v4/test_pf7_api_contract.py
         sha256: 61926ddedf5a8a549a861f057cf3d065652128fee5a761cbf55414caf210ac98
       - path: tests/v4/test_pf7_operational_controls_contract.py

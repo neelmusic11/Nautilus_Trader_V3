@@ -1233,3 +1233,23 @@ requires a fresh remaining-goal assessment outside this replay. Missing
 individual messages, a later matching observation or operator approval
 cannot establish the remaining goal. A canceled remainder alone is not
 proof of a separate request or acknowledgement. Keep protection managed; do not auto-resume.
+
+### PF6.4 §§20.66–20.66.3 — restore evidence
+
+Reject duplicate or malformed receipt fields, even if one value looks
+correct. Require the exact writer list and literal whole-line checks;
+failed lookups cannot prove writers stopped. See the PF6.4 restore
+contract for the receipt grammar. No restore is authorized.
+
+PF6.4 §20.66.2: any target inventory row is a stop condition, not
+proof of absence. Require exactly one schema revision token. Preserve
+unexpected output for investigation; do not concatenate or trim it.
+Static tests do not authorize running the wrapper.
+
+PF6.4 §20.66.3: the offline wrapper design reserves a new mode-0700
+`pre-restore/restore-<attempt>` directory under a trusted private backup
+root before writer stop. Preserve pre-restore.sql.gz and source.sql.gz
+together. Treat any failed attempt as consumed. Keep its evidence;
+do not remove or reuse the directory. A new attempt requires new
+bindings and separate authorization. This guard does not serialize
+distinct attempts, authenticate a filesystem or qualify any restore.
