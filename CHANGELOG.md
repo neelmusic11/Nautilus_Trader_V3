@@ -5,6 +5,20 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 native reconciliation (2026-12-24)
+
+PF6.1 §§20.61, 20.88 and 20.88.1: implemented-verified at
+`e6166aa163d02389861f7034904b55f745426cf0`. Both
+[push 51486001310](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51486001310)
+and [pull_request 51486006803](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51486006803)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: bind observations to the
+same account and generation, check ordered page coverage and retain
+observed evidence even on malformed or interrupted input. No live
+reconciliation, cancellation, recovery dispatch or trading authority.
+
 ## [Unreleased] — NT V4 launch and calculator evidence (2026-12-24)
 
 PF4.1/PF5.3 §§20.58, 20.69.1 and 20.82: implemented-verified at

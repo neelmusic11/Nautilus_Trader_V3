@@ -7,8 +7,8 @@ reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
 integrity and review evidence subsets are accepted, not the full release
-task. Next: PF6.1 native reconciliation (§§20.61 and 20.88), then PF6.2 recovery
-readiness (§20.62).
+task. Next: PF6.2 recovery readiness (§§20.62 and 20.62.1), then PF6.3
+replay (§§20.34, 20.65 and 20.79).
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -55,6 +55,20 @@ and current CI acceptance. A run URL, ID and commit alone do not establish
 a successful conclusion. The two-run receipt requires external provenance
 and current attempts; never treat a normalized map as proof that the
 source contained no duplicate or omitted jobs.
+
+## PF6.1 native reconciliation acceptance
+
+PF6.1 §§20.61, 20.88 and 20.88.1: implemented-verified at
+`e6166aa163d02389861f7034904b55f745426cf0`. Both
+[push 51486001310](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51486001310)
+and [pull_request 51486006803](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51486006803)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: bind observations to the
+same account and generation, check ordered page coverage and retain
+observed evidence even on malformed or interrupted input. No live
+reconciliation, cancellation, recovery dispatch or trading authority.
 
 ## PF4.1/PF5.3 launch and calculator evidence acceptance
 
@@ -682,3 +696,12 @@ PF6.1 §20.88: explicit manual and external reconciliation context
 must match the cut. Top-level authority and generation describe the
 observation cut. Contradictions block attestation without erasing
 history, deduplicating activity or invalidating page-index diagnostics.
+
+PF6.2 §20.62: restart_safe requires a consistent known episode, not
+merely matching durable and restart rows. It is not restart or retry
+authority. Identity fields are printable, exact and tied to a supported
+account mode. Reconciliation cannot waive declared postconditions.
+
+PF6.2 §20.62.1: explicit identities on recovery evidence must agree with
+the episode. A mismatch blocks admission and restart safety; preserve the
+original records for reconciliation. This does not require extra fields.

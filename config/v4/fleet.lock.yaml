@@ -209,7 +209,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: 9ca38fb5ea821ebab42f7fe0873a51b282960ad821e16537fbef144e71201450
+  candidate_plan_sha256: 4d304541f0ac055646f51a9b3701ad3d5a3f7d2ed086052f01a045de93442052
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -277,13 +277,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: af668e3099d9ee200cc3652f0f4756489fc8a336f609ab66f102d0268477165d
+        sha256: ad232107c0f0c85132ad747e1adbe598207f95a00aa423f90e9d042136b2d2b1
       - path: CHANGELOG.md
-        sha256: 2b4cec35e4826e1e7ed82aa84e0fecd6d583b4a4f764bb6bd136b8bb8fa39b49
+        sha256: a19a7388d711730849ba1d15c5414aca7fed948c444e526a07061323bce5900e
       - path: README.md
         sha256: 9530b7467c4102d06caea9d9d482749b4255dec0c3654611d4a1d91dc2832e5c
       - path: SESSION_MEMORY.md
-        sha256: 06a6ff32b5046d77fbe5811b97f3c8bc9a9e51a8858bc2a4d7f12a22b02afed1
+        sha256: 3be581e7bd019264d72f6e5c0f3f6bd35903bf7e51b2526588602479f325a4d5
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -301,9 +301,9 @@ sources:
       - path: docker-compose.yml
         sha256: 6831b96f2ed109221a0c4e5cf6f99be3f02b37fc89c55d59962b951d97cd2aef
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
-        sha256: 4fa04e25691e09073f80b1cc966a9658171ebfc9a51c58c467a46c994b73e354
+        sha256: 807f8290b622a78b17ba93f67b9657be09b7c16731f94e729b527d96f048c4a9
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: 9ca38fb5ea821ebab42f7fe0873a51b282960ad821e16537fbef144e71201450
+        sha256: 4d304541f0ac055646f51a9b3701ad3d5a3f7d2ed086052f01a045de93442052
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -347,7 +347,7 @@ sources:
       - path: docs/superpowers/specs/2026-12-21-v4-pf6-recovery-adversarial-contract.md
         sha256: c3c688ca31c37743a5de1edd2ded0f6dea8836edca9e31fdad733be3677771ae
       - path: docs/superpowers/specs/2026-12-21-v4-pf6-recovery-contract.md
-        sha256: 7ce9341a3886fb7d1f0f4657674bccda89e823d65ce485b6082bfc31b53aac71
+        sha256: f93d3fa7c765ebf0b81a3ac8716d6096927337f875e7b59ae48cbcda5cc1b04e
       - path: docs/superpowers/specs/2026-12-21-v4-pf6-restore-contract.md
         sha256: ae020cf26536fb684f21f8ebad96497a848d71aaafde5a1f9fbfaee7b30ad6ef
       - path: docs/superpowers/specs/2026-12-21-v4-pf7-api-contract.md
@@ -453,7 +453,7 @@ sources:
       - path: nui/manager/order_reconciler.py
         sha256: 6a79d2ab1daa866d58e769454b9ec87982673efb3700d2a11b9e19c044a5cb15
       - path: nui/manager/recovery_ops.py
-        sha256: 6615a269795bb5a8f20d937376eae653baf4146864cf1e3f086b8828bef8acdb
+        sha256: 6e803845f77afafd96183c3eb57775a43441949959a58c7d2ae519fd391dd702
       - path: nui/manager/routers/dashboard.py
         sha256: 55f39e4bda7eb235dac92e031a15863941a697238f74573700375a1b9c64e580
       - path: nui/manager/routers/reports.py
@@ -737,7 +737,7 @@ sources:
       - path: tests/v4/test_pf6_reconciliation.py
         sha256: 5bc12dc644cd8e3ebe5406c33483c2f5505f688c791aa06aa990ee0370613e94
       - path: tests/v4/test_pf6_recovery.py
-        sha256: 59b77d71211afd750bfb039bd6d2bf9e1e1c270060003a281b5608b119f2ad8f
+        sha256: d471d6a7ef28880c5d5dca4f32a1b90efa93ff8ba1a233fbccfa4df67220c740
       - path: tests/v4/test_pf6_recovery_adversarial.py
         sha256: 1ceee5d054b5506ddb0267a96b3e6f18f1cdb14fecf88987ca601877b7615f3b
       - path: tests/v4/test_pf6_restore.py

@@ -251,7 +251,7 @@ def evaluate_recovery_episode(episode: dict[str, Any]) -> dict[str, Any]:
     }
 
     def valid_text(value: Any) -> bool:
-        return isinstance(value, str) and bool(value) and value == value.strip()
+        return type(value) is str and value.isprintable() and bool(value) and value == value.strip()
 
     reasons: list[str] = []
     if not isinstance(episode, dict):
@@ -262,6 +262,7 @@ def evaluate_recovery_episode(episode: dict[str, Any]) -> dict[str, Any]:
             "venue_mutation": False,
             "observe_only": True,
             "terminal": False,
+            "restart_safe": False,
         }
 
     if episode.get("schema_version") != "nt-v4-pf6-recovery/v1":
@@ -278,8 +279,12 @@ def evaluate_recovery_episode(episode: dict[str, Any]) -> dict[str, Any]:
         if not valid_text(value):
             reasons.append(f"missing_{field_name}")
 
+    if episode.get("account_mode") not in ("HEDGING", "NETTING"):
+        reasons.append("unsupported_account_mode")
+
     action = episode.get("action")
-    if action not in {"reconcile_only", "exchange_mutation"}:
+    if not valid_text(action) or action not in {"reconcile_only", "exchange_mutation"}:
+        action = None
         reasons.append("unsupported_action")
 
     expected_version = episode.get("expected_version")
@@ -411,7 +416,7 @@ def evaluate_recovery_episode(episode: dict[str, Any]) -> dict[str, Any]:
                 if isinstance(pending_outcome, dict)
                 else None
             )
-            if pending_type not in {"NO_OP", "TERMINAL_SUCCESS", "FAILED"}:
+            if not valid_text(pending_type) or pending_type not in {"NO_OP", "TERMINAL_SUCCESS", "FAILED"}:
                 reasons.append("retry_budget_exhausted")
 
     policy = episode.get("policy")
@@ -451,29 +456,37 @@ def evaluate_recovery_episode(episode: dict[str, Any]) -> dict[str, Any]:
             reasons.append("postconditions_episode_binding_mismatch")
         if postconditions.get("operation_id") != operation_id:
             reasons.append("postconditions_operation_binding_mismatch")
-        if action == "exchange_mutation":
-            required = postconditions.get("required")
-            if not isinstance(required, list) or not required:
-                reasons.append("postconditions_required")
-            else:
-                if any(
-                    not isinstance(condition, str)
-                    or not condition
-                    or condition not in allowed_postconditions
-                    for condition in required
-                ):
-                    reasons.append("postconditions_invalid")
-                elif len(required) != len(set(required)):
-                    reasons.append("postconditions_invalid")
-                if postconditions.get("satisfied") is not True:
-                    reasons.append("postconditions_incomplete")
-        elif not isinstance(postconditions.get("required"), list):
+        required = postconditions.get("required")
+        if action == "exchange_mutation" and (not isinstance(required, list) or not required):
+            reasons.append("postconditions_required")
+        elif not isinstance(required, list) or any(
+            not valid_text(condition) or condition not in allowed_postconditions
+            for condition in required
+        ) or len(required) != len(set(required)):
             reasons.append("postconditions_invalid")
+        if (required or "satisfied" in postconditions) and postconditions.get("satisfied") is not True:
+            reasons.append("postconditions_incomplete")
 
     outcome = episode.get("outcome")
+    # Optional context cannot contradict the episode, even on evidence
+    # whose required v1 fields bind only a subset of the identity.
+    for record in (
+        lease, intent, durable, restart, idempotency, retry, policy,
+        policy.get("identity") if isinstance(policy, dict) else None,
+        risk, postconditions, outcome,
+    ):
+        if isinstance(record, dict) and any(
+            key in record and (not valid_text(record[key]) or record[key] != episode.get(key))
+            for key in ("episode_id", "operation_id", *identity_fields)
+        ):
+            reasons.append("evidence_identity_mismatch")
+            break
+
     outcome_type = outcome.get("type") if isinstance(outcome, dict) else None
     outcome_known = outcome.get("known") if isinstance(outcome, dict) else False
-    if not isinstance(outcome, dict) or outcome_type not in {
+    if not valid_text(outcome_type):
+        outcome_type = None
+    if outcome_type not in {
         "RECONCILED",
         "NO_OP",
         "TERMINAL_SUCCESS",
@@ -546,18 +559,7 @@ def evaluate_recovery_episode(episode: dict[str, Any]) -> dict[str, Any]:
         "observe_only": action == "reconcile_only",
         "terminal": final_outcome
         in {"terminal_no_op", "terminal_success", "terminal_failure"},
-        "restart_safe": not any(
-            reason
-            in {
-                "restart_durability_missing",
-                "restart_reconciliation_missing",
-                "durable_episode_binding_mismatch",
-                "durable_operation_binding_mismatch",
-                "restart_episode_binding_mismatch",
-                "restart_operation_binding_mismatch",
-            }
-            for reason in reasons
-        ),
+        "restart_safe": not reasons,
     }
 
 

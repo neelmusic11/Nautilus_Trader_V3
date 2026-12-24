@@ -512,3 +512,127 @@ def test_pf62_evaluator_has_no_io_dispatch_or_mutating_helper_calls() -> None:
 def test_pf62_fixture_loader_rejects_duplicate_json_keys() -> None:
     with pytest.raises(ValueError, match="duplicate JSON key"):
         _strict_json_loads('{"x": 1, "x": 2}')
+
+
+def _assert_blocked(episode, reason, outcome="denied"):
+    result = recovery_ops.evaluate_recovery_episode(episode)
+    assert result["outcome"] == outcome
+    assert reason in result["reasons"]
+    assert result["dispatch_allowed"] is False
+    assert result["venue_mutation"] is False
+    assert result["terminal"] is False
+    assert result["restart_safe"] is False
+
+
+@pytest.mark.parametrize("mode", ["UNKNOWN", "hedging", "HEDGE", {}, []])
+def test_pf62_matching_policy_cannot_establish_an_unknown_mode(mode):
+    episode = _dispatch_episode(_fixture())
+    episode["account_mode"] = episode["policy"]["identity"]["account_mode"] = mode
+    _assert_blocked(episode, "unsupported_account_mode")
+
+
+@pytest.mark.parametrize("field", ["strategy_id", "account_uid", "source_identity",
+                                   "config_identity", "accounting_epoch"])
+@pytest.mark.parametrize("separator", ["\0", "\n", "\u200b"])
+def test_pf62_matching_policy_cannot_mask_control_characters(field, separator):
+    episode = _dispatch_episode(_fixture())
+    value = "a" + separator + "b"
+    episode[field] = episode["policy"]["identity"][field] = value
+    episode["policy"]["scope"] = "account:" + episode["account_uid"]
+    _assert_blocked(episode, "missing_" + field)
+
+
+@pytest.mark.parametrize("selector", ["action", "outcome"])
+@pytest.mark.parametrize("value", [[], {}])
+@pytest.mark.parametrize("exhausted", [True, False])
+def test_pf62_unhashable_selector_has_typed_denial(selector, value, exhausted):
+    episode = _dispatch_episode(_fixture())
+    if exhausted:
+        episode["retry"]["attempt"] = episode["retry"]["max_attempts"]
+    if selector == "action":
+        episode["action"] = value
+        _assert_blocked(episode, "unsupported_action")
+    else:
+        episode["outcome"]["type"] = value
+        _assert_blocked(episode, "outcome_type_invalid")
+
+
+@pytest.mark.parametrize("required,satisfied,reason", [
+    ([None], True, "postconditions_invalid"),
+    (["bogus"], True, "postconditions_invalid"),
+    (["flat_or_verified"] * 2, True, "postconditions_invalid"),
+    (["fresh_reconciliation"], False, "postconditions_incomplete"),
+    (["fresh_reconciliation"], 1, "postconditions_incomplete"),
+    ([], False, "postconditions_incomplete"),
+    ([], None, "postconditions_incomplete"),
+    ([], 1, "postconditions_incomplete"),
+])
+def test_pf62_reconcile_only_must_prove_declared_conditions(required, satisfied, reason):
+    episode = _fixture()["base_episode"]
+    episode["postconditions"].update(required=required, satisfied=satisfied)
+    _assert_blocked(episode, reason)
+
+
+@pytest.mark.parametrize("field", ["episode_id", "operation_id"])
+def test_pf62_consistently_missing_binding_cannot_establish_restart_safety(field):
+    episode = _dispatch_episode(_fixture())
+    for record in (episode, *episode.values()):
+        if isinstance(record, dict):
+            record.pop(field, None)
+    _assert_blocked(episode, "episode_identity_missing")
+
+
+def test_pf62_non_object_has_negative_restart_evidence():
+    _assert_blocked(None, "episode_not_object")
+
+
+@pytest.mark.parametrize("mode", ["HEDGING", "NETTING"])
+def test_pf62_only_valid_known_episodes_have_positive_restart_evidence(mode):
+    payload = _fixture()
+    for case in payload["cases"]:
+        episode = _episode_for_case(payload, case)
+        if episode["account_mode"] == episode["policy"]["identity"]["account_mode"]:
+            episode["account_mode"] = episode["policy"]["identity"]["account_mode"] = mode
+        result = recovery_ops.evaluate_recovery_episode(episode)
+        expected = case["expected"]["outcome"]
+        assert result["outcome"] == expected, case["id"]
+        assert result["restart_safe"] is (expected not in {"denied", "uncertain"}), case["id"]
+        assert result["dispatch_allowed"] is (expected == "ready_for_scoped_dispatch")
+        assert result["venue_mutation"] is False
+
+
+@pytest.mark.parametrize("required", [[], ["fresh_reconciliation"]])
+def test_pf62_reconcile_only_must_prove_declared_conditions_when_flag_omitted(required):
+    episode = _fixture()["base_episode"]
+    episode["postconditions"].pop("satisfied")
+    episode["postconditions"]["required"] = required
+    if required:
+        _assert_blocked(episode, "postconditions_incomplete")
+    else:
+        result = recovery_ops.evaluate_recovery_episode(episode)
+        assert result["outcome"] == "reconcile_only" and not result["reasons"]
+        assert result["restart_safe"] is True and result["observe_only"] is True
+        assert result["dispatch_allowed"] is False and result["venue_mutation"] is False
+
+
+@pytest.mark.parametrize("section", [
+    "lease", "intent", "durable", "restart", "idempotency", "retry",
+    "policy", "policy.identity", "risk", "postconditions", "outcome",
+])
+@pytest.mark.parametrize("field", [
+    "episode_id", "operation_id", "account_uid", "account_mode", "strategy_id",
+    "config_identity", "source_identity", "accounting_epoch",
+])
+def test_pf62_explicit_record_identity_cannot_cross_episode(section, field):
+    episode = _dispatch_episode(_fixture())
+    record = episode["policy"]["identity"] if section == "policy.identity" else episode[section]
+    record[field] = episode[field]
+    control = recovery_ops.evaluate_recovery_episode(episode)
+    assert control["dispatch_allowed"] and control["restart_safe"]
+    assert not control["venue_mutation"]
+    for bad in ("other", None, True):
+        record[field] = bad
+        result = recovery_ops.evaluate_recovery_episode(episode)
+        assert result["outcome"] == "denied" and result["reasons"]
+        assert not result["restart_safe"] and not result["dispatch_allowed"]
+        assert not result["venue_mutation"] and not result["terminal"]

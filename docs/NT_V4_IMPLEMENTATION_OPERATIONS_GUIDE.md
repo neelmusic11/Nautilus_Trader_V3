@@ -1179,3 +1179,14 @@ watermarks. Still examine context and staleness, and retain valid record
 observations and conflicts. An interrupted observation iterator invalidates
 the cut without discarding the prefix already consumed. Neither case is
 authority to act.
+
+### PF6.2 §20.62 — recovery evidence
+
+Treat denied or uncertain results as unsafe to resume. Reconcile first;
+never redrive a dispatch because a durable row exists. A recorded
+terminal failure that survives restart is still a failure. Reconcile-only
+is always observational even with every named condition satisfied.
+
+PF6.2 §20.62.1: explicit identities on recovery evidence must agree with
+the episode. A mismatch blocks admission and restart safety; preserve the
+original records for reconciliation. This does not require extra fields.

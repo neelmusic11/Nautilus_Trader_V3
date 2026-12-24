@@ -1,5 +1,228 @@
 # SESSION_MEMORY
 
+## 2026-12-24T06:51:52+04:00 Asia/Dubai — PF6.1 acceptance and PF6.2 correction freeze
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation, local/remote e6166aa163d02389861f7034904b55f745426cf0.
+Upstream 0/0; main 0/125, maintenance/v3 11/125; PR #156 open draft.
+28 worktrees; 1584 ignored names, f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+No concurrent dirt or staged changes. Exact working scope:
+nui/manager/recovery_ops.py, tests/v4/test_pf6_recovery.py, docs/superpowers/specs/2026-12-21-v4-pf6-recovery-contract.md, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml, CHANGELOG.md.
+
+PF6.1 §§20.61, 20.88 and 20.88.1: implemented-verified at
+`e6166aa163d02389861f7034904b55f745426cf0`. Both
+[push 51486001310](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51486001310)
+and [pull_request 51486006803](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51486006803)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: bind observations to the
+same account and generation, check ordered page coverage and retain
+observed evidence even on malformed or interrupted input. No live
+reconciliation, cancellation, recovery dispatch or trading authority.
+Verified via gh run view <id> --json databaseId,event,status,conclusion,headSha,url,workflowName,jobs
+and gh api repos/neelmusic11/Nautilus_Trader_V3/actions/runs/<id>.
+Original backup 5bbf494b46299f84dc1aa7243e786300fbfac121 push 51486239241 passed
+5/5 and 16/16. Separate user-approved preservation (not for merge):
+codex/nt-v4-checkpoint-20261224-recovery at dca4a8c934f0c85ef3c05a20cc0f9773d2b5800d,
+tree 7486bab066b1e373444975e4347eac75e292238d confirmed by GitHub. 23 paths
+after the original checkpoint; 6034 broad, 1508 independent, preservation
+only. Push 51492333342 in progress at freeze. Neither backup is a gate.
+
+PF6.2 §§20.62 and 20.62.1 implemented-candidate. Initial eight files
+408a52547362fbe3f19bb8c97bb24686a78faec9431b5bbc156567cfb19a17c0: 155 focused,
+776 related, 9 docs, 4283 broad, independent review 164; scopes overlap.
+No recovery payload changes since review. Rerun the exact PF6.2 commands
+below on the final nine files including the PF6.1 receipt, repinned lock
+and this note in /tmp/ntv4-pf9-exactual.oHbe8c6c. Require independent
+review, exact staging and diff review, scoped commit, explicit push and
+terminal exact-head CI before acceptance. Roll back only this delta.
+
+Separate offline queue; do not import entire snapshots or coordinator files:
+- PF6.3 §20.79.4 in /tmp/ntv4-pf9-racecut.FnMgXtDi, parent as above.
+  RED 2/8, GREEN 174, 937 related, 4444 broad, 329 independent plus
+  222 probes. Cancel acknowledgement before a late fill had 20 false
+  convergences including two READY in 80 histories; now zero.
+- PF6.3 and PF11.1 §20.35.3 isolated compatibility /tmp/ntv4-pf9-raceproof.BMJwO3oc
+  on the recovery checkpoint. RED 2/4, then 4/4, 561 platform, 1092 related,
+  6046 broad. Independent 735; P3 missing-sequence advisory resolved and
+  re-reviewed. Use that test's explicit runtime_effect assertion at PF6.3
+  integration. Keep PF11 synthetic cases separate until their dependencies.
+- Next after PF6.2 acceptance: PF6.3 §§20.34, 20.65, 20.79–20.79.4.
+  Reproduce RED on the actual parent before porting only the replay delta.
+  PF6.4, PF7, PF8 and PF10 corrections remain queued; no automatic promotion.
+
+§20.23 standing development only. G-SOURCE/G-CONTRACT bounded; G-CORE,
+G-EXTERNAL, G-STRATEGY, G-RELEASE and G-CUTOVER remain unmet. No merge,
+tag, release, settings change, image publication, Docker startup, database,
+restore, credentials, exchange, deployment, production, cutover or cleanup.
+
+## 2026-12-24T05:54:49+04:00 Asia/Dubai — PF6.2 §§20.62–20.62.1 integration candidate
+
+Same parent, authority and eight paths. No other shared files changed.
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_recovery.py --tb=short -k explicit_record_identity
+RED 69 failed, 19 passed; includes policy.identity. GREEN 88/88
+with matching controls, conflicting, null and boolean fields. Focused
+155 passed, Ruff clean. Original 80-case probe zero conflicts admitted.
+Pure payload 5615e63d2dd8c10859a844b0cbb6198fbfc6c72ad44284a2f15277a3d359141c.
+Repeat the frozen gates and independent review in /tmp/ntv4-pf9-exactual.oHbe8c6c.
+No acceptance or effects; await PF6.1 exact-SHA CI before staging.
+
+## 2026-12-24T05:54:20+04:00 Asia/Dubai — PF6.2 §20.62.1 evidence mismatch
+
+Same scope and parent. §20.62 RED 42 failed, 25 passed. GREEN 67 with
+and without optional dependencies, 688 related, 16384 decisions, zero
+false restart flags in that matrix. Additional one-field probe:
+67/80 explicit conflicts passed; matching controls 80/80. The binding
+checks inspect required fields only. Test the eight declared identities
+on the ten records and policy.identity. No other paths or actions.
+
+~~~bash
+python3 -B -c 'from tests.v4.test_pf6_recovery import _fixture,_dispatch_episode,recovery_ops
+from collections import Counter
+from itertools import product
+sections=("lease","intent","durable","restart","idempotency","retry","policy","risk","postconditions","outcome")
+fields=("episode_id","operation_id","strategy_id","account_uid","account_mode","config_identity","source_identity","accounting_epoch")
+admitted=Counter()
+for section,field in product(sections,fields):
+ e=_dispatch_episode(_fixture())
+ e[section][field]="other"
+ d=recovery_ops.evaluate_recovery_episode(e)
+ assert not d["venue_mutation"]
+ if d["restart_safe"] or d["dispatch_allowed"]:admitted[section]+=1
+print(sum(admitted.values()),"of",len(sections)*len(fields),"conflicts admitted",admitted)'
+~~~
+
+## 2026-12-24T05:53:21+04:00 Asia/Dubai — PF6.1 push and PF6.2 §20.62 integration start
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation, local and remote e6166aa163d02389861f7034904b55f745426cf0.
+Upstream 0/0; main 0/125, maintenance/v3 11/125. Clean before this record,
+28 worktrees. Ignored names 1584, f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+PF6.1 §§20.61, 20.88 and 20.88.1 implemented-candidate. Both P2 findings
+closed in independent re-review (115+9). No movement on frozen nine paths
+bcfdd4d87bc656c5a6e1fc00e13f80d3a9964946a935e9c73f32eaa341f4e42e; isolated /tmp/ntv4-pf9-rxfinal.HSBJQ1b2.
+115 focused, 645 related, 9 documentation, 4152 broad; checks overlap.
+Ruff, lock, 15024 permutations, diff and exact cached review passed.
+Pushed tree 5f550646f4958677e709501070ac5afc51b71588 confirmed on GitHub.
+Push 51486001310 and PR 51486006803 in progress. No staging before acceptance.
+Separate user-approved Git backup codex/nt-v4-checkpoint-20261224 at
+5bbf494b46299f84dc1aa7243e786300fbfac121, 52 paths including four new synthetic
+PF11 files, 5793 broad, independent preservation review; push 51486239241
+pending. Not an integration or merge source. Both remotes confirmed.
+
+PF6.2 §§20.17, 20.23, 20.62 approved; in progress. Exact scope:
+nui/manager/recovery_ops.py, tests/v4/test_pf6_recovery.py, docs/superpowers/specs/2026-12-21-v4-pf6-recovery-contract.md, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml.
+CHANGELOG.md reserved for the prior acceptance receipt. Original 24 passed;
+2047 false restart flags in 16384 inputs, unsupported mode admitted.
+First reproduce with tests; only change evaluate_recovery_episode and
+its existing specification, tests and scoped records. Revert only this
+delta. No DB, lease, secrets, Docker, runtime, deployment or venue action.
+G-SOURCE and G-CONTRACT bounded only; all subsequent gates pending.
+
+~~~bash
+python3 -B -c 'from tests.v4.test_pf6_recovery import _fixture,_dispatch_episode,recovery_ops
+from itertools import product
+from collections import Counter
+from copy import deepcopy
+template=_dispatch_episode(_fixture())
+counts=Counter()
+mismatch=Counter()
+for flags in product((False,True),repeat=14):
+    cas,gen,intent,pre,durable,alive,recovered,duplicate,conflict,retry,policy,risk,post,unknown=flags
+    e=deepcopy(template)
+    if cas:e["observed_version"]+=1
+    if gen:e["lease"]["generation"]+=1
+    if intent:e["intent"]["persisted"]=False
+    if pre:e["intent"]["pre_dispatch"]=False
+    if durable:e["durable"]["persisted"]=False
+    if alive:e["durable"]["survives_restart"]=False
+    if recovered:e["restart"]["recovered"]=False
+    if duplicate:e["idempotency"]["prior_terminal"]=True
+    if conflict:e["idempotency"]["duplicate_conflict"]=True
+    if retry:e["retry"]["attempt"]=e["retry"]["max_attempts"]
+    if policy:e["policy"]["scope_approved"]=False
+    if risk:e["risk"]["allowed"]=False
+    if post:e["postconditions"]["satisfied"]=False
+    if unknown:e["outcome"]["known"]=False
+    d=recovery_ops.evaluate_recovery_episode(e)
+    if d["dispatch_allowed"] is not (not any(flags)): mismatch["dispatch"]+=1
+    if d["restart_safe"] is not (not any(flags)): mismatch["restart_safe"]+=1
+    assert not d["venue_mutation"] and not d["terminal"]
+    counts[d["outcome"]]+=1
+print(mismatch,sum(counts.values()),counts,"no venue mutation")'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_recovery.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_recovery.py --tb=short -k 'matching_policy or unhashable_selector or reconcile_only_must or consistently_missing or non_object or only_valid_known'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_reconciliation.py --tb=short tests/v4/platform/test_restart_state.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/platform/test_lifecycle_commands.py tests/v4/test_pf4_risk_stops.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+ruff check --no-cache nui/manager/recovery_ops.py tests/v4/test_pf6_recovery.py
+python3 -B -c 'from tests.v4.test_pf6_recovery import _fixture,_dispatch_episode,recovery_ops as r
+for f in ("control","mode","embedded","null_operation","action","outcome","uncertain","cas","lost_intent","bad_postcondition"):
+ e=_dispatch_episode(_fixture())
+ if f=="mode":e["account_mode"]=e["policy"]["identity"]["account_mode"]="UNKNOWN"
+ if f=="embedded":e["source_identity"]=e["policy"]["identity"]["source_identity"]="src\x00alias"
+ if f=="null_operation":
+  for v in (e,*e.values()):
+   if isinstance(v,dict):v.pop("operation_id",None)
+ if f=="action":e["action"]=[]
+ if f=="outcome":e["outcome"]["type"]={}
+ if f=="uncertain":e["outcome"]["known"]=False
+ if f=="cas":e["observed_version"]=0
+ if f=="lost_intent":e["intent"]["persisted"]=False
+ if f=="bad_postcondition":
+  e=_fixture()["base_episode"]
+  e["postconditions"].update(required=[None],satisfied=False)
+ try:
+  x=r.evaluate_recovery_episode(e)
+  print(f,x["outcome"],x["dispatch_allowed"],x["restart_safe"])
+ except Exception as exc:print(f,type(exc).__name__)'
+python3 -B -c 'from tests.v4.test_pf6_recovery import _fixture,recovery_ops as r
+for required in ([],["fresh_reconciliation"]):
+ d=_fixture()["base_episode"]
+ d["postconditions"].pop("satisfied")
+ d["postconditions"]["required"]=required
+ print(required,r.evaluate_recovery_episode(d)["outcome"])'
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys,pytest
+class Guard:
+ @staticmethod
+ def find_spec(name,*args):
+  if name.split(".")[0] in ("psycopg","redis","docker","fastapi","strategies"):
+   raise ModuleNotFoundError(name)
+sys.meta_path.insert(0,Guard())
+raise SystemExit(pytest.main(["-q","-p","no:cacheprovider","--tb=short","tests/v4/test_pf6_recovery.py"]))'
+python3 -B -c 'from tests.v4.test_pf6_recovery import _fixture,_dispatch_episode,recovery_ops
+from itertools import product
+from collections import Counter
+from copy import deepcopy
+template=_dispatch_episode(_fixture())
+counts=Counter()
+for flags in product((False,True),repeat=14):
+    cas,gen,intent,pre,durable,alive,recovered,duplicate,conflict,retry,policy,risk,post,unknown=flags
+    e=deepcopy(template)
+    if cas:e["observed_version"]+=1
+    if gen:e["lease"]["generation"]+=1
+    if intent:e["intent"]["persisted"]=False
+    if pre:e["intent"]["pre_dispatch"]=False
+    if durable:e["durable"]["persisted"]=False
+    if alive:e["durable"]["survives_restart"]=False
+    if recovered:e["restart"]["recovered"]=False
+    if duplicate:e["idempotency"]["prior_terminal"]=True
+    if conflict:e["idempotency"]["duplicate_conflict"]=True
+    if retry:e["retry"]["attempt"]=e["retry"]["max_attempts"]
+    if policy:e["policy"]["scope_approved"]=False
+    if risk:e["risk"]["allowed"]=False
+    if post:e["postconditions"]["satisfied"]=False
+    if unknown:e["outcome"]["known"]=False
+    d=recovery_ops.evaluate_recovery_episode(e)
+    assert d["dispatch_allowed"] is d["restart_safe"] is (not any(flags)), (flags,d)
+    assert not d["venue_mutation"] and not d["terminal"]
+    counts[d["outcome"]]+=1
+print(sum(counts.values()),counts,"no venue mutation")'
+git diff --check
+~~~
+
 ## 2026-12-24T05:42:17+04:00 Asia/Dubai — PF6.1 re-freeze (§20.88.1)
 
 Same nine paths and parent as below. Review of b61ab97dd3df57f7deaa4fafa938aec3b5fe64d739d65a218ad552a190a83bbb

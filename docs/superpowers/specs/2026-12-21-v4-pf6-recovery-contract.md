@@ -51,6 +51,7 @@ dispatch an exchange command, or authorize a venue mutation.
     "idempotency": "key, episode_id and operation_id bind the same episode; prior_terminal and duplicate_conflict are booleans; same terminal operation is a typed no-op; conflicting duplicate is denied",
     "retry": "attempts are bounded and exhaustion denies a nonterminal dispatch",
     "policy": "identity and exact account scope must match",
+    "evidence_binding": "each explicit required_identity_fields entry on lease, intent, durable, restart, idempotency, retry, policy, policy.identity, risk, postconditions or outcome must match the episode",
     "risk": "risk episode_id and operation_id must equal the episode and admission must be explicitly allowed",
     "uncertainty": "unknown command/order result remains uncertain and cannot dispatch",
     "postconditions": "postcondition episode_id and operation_id must equal the episode; exchange mutation requires explicit scope approval and satisfied typed postconditions",
@@ -85,3 +86,19 @@ dispatch an exchange command, or authorize a venue mutation.
 The evaluator is intentionally pure and fail-closed. Runtime recovery,
 settlement persistence, postcondition verification, and any exchange mutation
 remain later effect-bearing gates and require their own evidence.
+
+## §20.62 — interpreting recovery evidence
+
+The policy and episode must agree on a supported mode (HEDGING or
+NETTING). Identities must be printable, nonempty and already trimmed.
+Malformed selectors do not raise or allow dispatch. Reconcile-only
+requires no mutation conditions, but any conditions declared must be
+distinct supported identifiers and explicitly satisfied. If supplied
+even for an empty set, satisfied must be true.
+
+restart_safe describes the consistency of the supplied episode for
+recovery after restart. Denied or uncertain episodes always report
+false, even when durable and restart records agree. A known terminal
+failure can be recovered as a failure, never retried on that basis.
+Neither restart_safe nor dispatch_allowed authorizes an actual restart,
+lease acquisition, retry, settlement or exchange operation.
