@@ -86,3 +86,34 @@ def assemble_online(
     if sum(map(len, files.values())) > TOTAL_LIMIT:
         raise ValueError("online bundle exceeds aggregate limit")
     return f"nt-v4-{manifest['version']}-online-linux-amd64.tar.gz", _archive(files)
+
+
+def verify_received_online(
+    *, tag: str, name: str, archive: bytes, archive_pin: str,
+    manifest: bytes, manifest_pin: str, payload: Path, signature: bytes,
+    trusted_public_key: bytes, trusted_key_sha256: str,
+) -> dict:
+    """Pair independently pinned compressed bytes with one fully inspected RC.
+
+    Verifier side only, using the producer's compression toolchain. Compare
+    the received bytes as opaque data. Do not unpack or execute them.
+    """
+    if (
+        type(archive) is not bytes or not 20 <= len(archive) <= 17 << 20
+        or type(archive_pin) is not str or sha256(archive).hexdigest() != archive_pin
+        or type(tag) is not str or type(name) is not str
+    ):
+        raise ValueError("invalid online archive identity")
+    expected_name, expected = assemble_online(
+        manifest, manifest_pin, payload, signature, trusted_public_key, trusted_key_sha256,
+    )
+    version = _verifier["load_json_strict"](manifest)["version"]
+    if tag != "v" + version or name != expected_name or archive != expected:
+        raise ValueError("online archive mismatch")
+    return {
+        "tag": tag,
+        "manifest_sha256": manifest_pin,
+        "archive_sha256": archive_pin,
+        "release_eligible": False,
+        "install_authorized": False,
+    }

@@ -5,15 +5,18 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 from pathlib import Path
 import random
 import runpy
+import shutil
 import struct
 import subprocess
 import sys
 import tarfile
 import zipfile
 
+from jsonschema import Draft202012Validator
 import pytest
 
 from ntv4.validation.canonical import canonical_json_bytes
@@ -213,7 +216,7 @@ def wheel(version, platform, case=None):
     return buf.getvalue()
 
 
-def sample(directory, wheel_case=None):
+def sample(directory, wheel_case=None, *, make_pair=None):
     files = {}
 
     def add(name, raw=None):
@@ -278,10 +281,15 @@ def sample(directory, wheel_case=None):
     images = {}
     for name in IMAGES:
         ref = "ghcr.io/neelmusic11/nt-v4-" + name
-        platforms = {
-            arch: "sha256:" + digest((ref + arch).encode())
-            for arch in ("linux/amd64", "linux/arm64")
-        }
+        platforms, sizes = {}, {}
+        for arch in ("linux/amd64", "linux/arm64"):
+            if make_pair is None:
+                platforms[arch] = "sha256:" + digest((ref + arch).encode())
+                sizes[arch] = 100
+            else:
+                platforms[arch], sizes[arch] = make_pair(
+                    name, arch.split("/")[1], files["platform.tar"]
+                )
         sha = add(
             name + ".index.json",
             canonical_json_bytes(
@@ -295,7 +303,7 @@ def sample(directory, wheel_case=None):
                                 "architecture": arch.split("/")[1],
                             },
                             "digest": hash_value,
-                            "size": 100,
+                            "size": sizes[arch],
                             "mediaType": "application/vnd.oci.image.manifest.v1+json",
                         }
                         for arch, hash_value in platforms.items()
@@ -779,6 +787,117 @@ def test_review_binding_requires_separate_pins_and_exact_bytes(review_case):
         check(trusted_key_sha256=receipt["trusted_key_sha256"])
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        ("source", "commit"),
+        ("source", "tree"),
+        ("ci", "workflow_commit"),
+        ("source", "fleet_lock_sha256"),
+        ("source", "context_files", "ntv4/runtime/native_host.py"),
+        ("core", "patch_delta_sha256"),
+        ("files", "installer"),
+        ("images", "manager", "digest"),
+        ("images", "manager", "base_digest"),
+        ("images", "manager", "platforms", "linux/amd64"),
+        ("images", "manager", "platforms", "linux/arm64"),
+    ],
+)
+def test_material_identity_rejects_zero_not_leading_zero(check, tmp_path, path):
+    data = sample(tmp_path)
+    target = data
+    for key in path[:-1]:
+        target = target[key]
+    field = path[-1]
+    prefix = "sha256:" if target[field].startswith("sha256:") else ""
+    zero = prefix + "0" * (len(target[field]) - len(prefix))
+
+    # Schema validity alone does not imply matching material bytes.
+    schema = json.loads((ROOT / "schemas/v4/release-manifest.schema.json").read_bytes())
+    target[field] = zero[:-1] + "1"
+    Draft202012Validator(schema).validate(data)
+
+    target[field] = zero
+    if field == "base_digest":
+        proof = tmp_path / "manager.intoto.json"
+        proof.write_bytes(proof.read_bytes().replace(b"1" * 64, b"0" * 64))
+        data["files"][proof.name] = digest(proof.read_bytes())
+    raw = canonical_json_bytes(data)
+    with pytest.raises(ValueError, match="unexpected manifest shape"):
+        check(raw, digest(raw), tmp_path)
+
+
+@pytest.fixture
+def rc_copy(check, tmp_path):
+    source = tmp_path / "candidate"
+    source.mkdir()
+    data = sample(source)
+    raw = canonical_json_bytes(data)
+    pin = digest(raw)
+    original = check(raw, pin, source)
+    copied = shutil.copytree(source, tmp_path / "copy")
+    assert check(raw, pin, copied) == original == {
+        "integrity_checked": True,
+        "manifest_sha256": pin,
+        "signature_verified": False,
+        "release_eligible": False,
+    }
+    return copied, data, raw, pin
+
+
+@pytest.mark.parametrize(
+    "name,reason",
+    [
+        ("wheel", "artifact hash mismatch"),
+        ("platform-payload.tar", "artifact hash mismatch"),
+        ("installer", "artifact hash mismatch"),
+        ("compose.pinned.yml", "artifact hash mismatch"),
+        ("runner.index.json", "invalid evidence bytes"),
+        ("missing", "payload inventory mismatch"),
+        ("extra", "payload inventory mismatch"),
+    ],
+)
+def test_rc_copy_rechecks_destination(check, rc_copy, name, reason):
+    copied, data, raw, pin = rc_copy
+    if name == "missing":
+        (copied / "platform-payload.tar").rename(copied.parent / "omitted")
+    elif name == "extra":
+        (copied / "extra").write_bytes(b"unlisted")
+    else:
+        if name == "wheel":
+            name = next(key for key in data["files"] if key.endswith(".whl"))
+        path = copied / name
+        path.write_bytes(path.read_bytes() + b"changed")
+    with pytest.raises(ValueError, match=reason):
+        check(raw, pin, copied)
+
+
+def test_rc_copy_rejects_rehashed_replacement(check, rc_copy):
+    copied, data, raw, pin = rc_copy
+    payload = copied / "platform-payload.tar"
+    proof = copied / "payload.intoto.json"
+    payload.write_bytes(b"internally consistent replacement")
+    old = data["files"][payload.name]
+    new = digest(payload.read_bytes())
+    proof.write_bytes(proof.read_bytes().replace(old.encode(), new.encode()))
+    data["files"][payload.name] = new
+    data["files"][proof.name] = digest(proof.read_bytes())
+    replacement = canonical_json_bytes(data)
+
+    # Internally consistent evidence is insufficient without the original pin.
+    replacement_pin = digest(replacement)
+    assert check(replacement, replacement_pin, copied) == {
+        "integrity_checked": True,
+        "manifest_sha256": replacement_pin,
+        "signature_verified": False,
+        "release_eligible": False,
+    }
+    with pytest.raises(ValueError, match="unexpected manifest digest"):
+        check(replacement, pin, copied)
+    with pytest.raises(ValueError, match="artifact hash mismatch"):
+        check(raw, pin, copied)
+
+
 def test_core_integrity_does_not_authorize_release(check, tmp_path):
     data = sample(tmp_path)
     raw = canonical_json_bytes(data)
@@ -1247,3 +1366,161 @@ def test_cli_never_accepts_unverified_release(check, tmp_path):
         invalid.stdout
         == "INVALID_EVIDENCE signature_verified=false release_eligible=false\n"
     )
+
+
+def metadata_sample(root, case=None):
+    """Rebuild the fixture index, config references and all enclosing subjects."""
+    documents = {}
+
+    def make_pair(role, arch, context):
+        target = case if (role, arch) == ("runner", "arm64") else None
+        labels = {
+            "org.opencontainers.image.revision": "a" * 40,
+            "nt.v4.tree": "b" * 40,
+            "nt.v4.context.sha256": context,
+            "nt.v4.role": role,
+        }
+        config = {
+            "architecture": arch, "os": "linux",
+            "config": {"User": "10001", "Labels": labels},
+        }
+        if target == "role":
+            labels["nt.v4.role"] = "other"
+        elif target == "revision":
+            labels["org.opencontainers.image.revision"] = "b" * 40
+        elif target == "tree":
+            labels["nt.v4.tree"] = "d" * 40
+        elif target == "context":
+            labels["nt.v4.context.sha256"] = "c" * 64
+        elif target == "arch":
+            config["architecture"] = "386"
+        elif target == "os":
+            config["os"] = "windows"
+        elif target == "root":
+            config["config"]["User"] = "0"
+        elif target == "uid-number":
+            config["config"]["User"] = 10001
+        elif target == "extra":
+            config["config"]["Env"] = ["UNDECLARED=yes"]
+        body = canonical_json_bytes(config)
+        if target == "duplicate":
+            body = b'{"architecture":"amd64",' + body[1:]
+        elif target == "trailing":
+            body += b" "
+        descriptor = {
+            "mediaType": "application/vnd.oci.image.config.v1+json",
+            "digest": "sha256:" + digest(body),
+            "size": len(body),
+        }
+        if target == "config-size":
+            descriptor["size"] += 1
+        elif target == "config-digest":
+            descriptor["digest"] = "sha256:" + "3" * 64
+        elif target == "config-kind":
+            descriptor["mediaType"] = "text/plain"
+        child = canonical_json_bytes({
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "config": descriptor,
+            "layers": ["unexpected"] if target == "layers" else [],
+        })
+        documents[role, "linux/" + arch] = (child, body)
+        pin = digest(b"x" * len(child) if target == "child-digest" else child)
+        return "sha256:" + pin, len(child) + int(target == "child-size")
+
+    return canonical_json_bytes(sample(root, make_pair=make_pair)), documents
+
+
+def test_platform_metadata_exact_inventory(check, tmp_path):
+    raw, docs = metadata_sample(tmp_path)
+    ordinary = check(raw, digest(raw), tmp_path)
+    assert "config_digests" not in ordinary
+    assert len(docs) == 22
+    expected = {role: {} for role in IMAGES}
+    for (role, platform), (_, body) in docs.items():
+        expected[role][platform] = "sha256:" + digest(body)
+    assert check.__globals__["check_image_binding"](
+        raw, tmp_path, expected_sha256=digest(raw), metadata=docs,
+    ) == {**ordinary, "config_digests": expected, "runtime_verified": False}
+
+
+@pytest.mark.parametrize("case", [
+    "role", "revision", "tree", "context", "arch", "os", "root", "uid-number",
+    "extra", "duplicate", "trailing", "config-size", "config-digest",
+    "config-kind", "layers", "child-size", "child-digest",
+])
+def test_platform_metadata_rehashed_contradiction(check, tmp_path, case):
+    raw, docs = metadata_sample(tmp_path, case)
+    assert check(raw, digest(raw), tmp_path)["integrity_checked"]
+    bind = check.__globals__["check_image_binding"]
+    with pytest.raises(ValueError, match="platform metadata"):
+        bind(raw, tmp_path, expected_sha256=digest(raw), metadata=docs)
+
+
+@pytest.mark.parametrize("case", [
+    "missing", "extra", "swapped-role", "swapped-arch", "mutable-child",
+    "mutable-config", "other-config", "list", "child", "manifest", "pin",
+    "payload", "non-mapping", "oversize", "oversize-child",
+])
+def test_platform_metadata_detached_evidence(check, tmp_path, case):
+    raw, docs = metadata_sample(tmp_path)
+    pin = digest(raw)
+    key = ("manager", "linux/amd64")
+    child, config = docs[key]
+    if case == "missing":
+        del docs["telegram-relay", "linux/arm64"]
+    elif case == "extra":
+        docs["unknown", "linux/amd64"] = docs[key]
+    elif case == "swapped-role":
+        docs[key] = docs["runner", key[1]]
+    elif case == "swapped-arch":
+        docs[key] = docs[key[0], "linux/arm64"]
+    elif case == "mutable-child":
+        docs[key] = (bytearray(child), config)
+    elif case == "mutable-config":
+        docs[key] = (child, bytearray(config))
+    elif case == "other-config":
+        docs[key] = (child, docs["runner", key[1]][1])
+    elif case == "list":
+        docs[key] = [child, config]
+    elif case == "child":
+        docs[key] = (child + b" ", config)
+    elif case == "manifest":
+        raw = bytearray(raw)
+    elif case == "pin":
+        pin = "a" * 64
+    elif case == "payload":
+        (tmp_path / "release-notes.md").write_bytes(b"replacement")
+    elif case == "non-mapping":
+        docs = list(docs.items())
+    elif case in ("oversize", "oversize-child"):
+        excess = b"x" * ((1 << 20) + 1)
+        docs[key] = (child, excess) if case == "oversize" else (excess, config)
+    bind = check.__globals__["check_image_binding"]
+    reason = "invalid platform metadata pair" if case.startswith("oversize") else None
+    with pytest.raises(ValueError, match=reason):
+        bind(raw, tmp_path, expected_sha256=pin, metadata=docs)
+
+
+@pytest.mark.parametrize("case", ["variant", "inline-data", "other-subject"])
+def test_platform_metadata_index_conflicts(check, tmp_path, monkeypatch, case):
+    encode = canonical_json_bytes
+
+    def alter_index(document):
+        if isinstance(document, dict) and "manifests" in document:
+            entry = document["manifests"][0]
+            if case == "variant":
+                entry["platform"]["variant"] = "undeclared"
+            elif case == "inline-data":
+                entry["data"] = "e30="
+            elif case == "other-subject":
+                document["subject"] = {"digest": "sha256:" + "b" * 64}
+        return encode(document)
+
+    with monkeypatch.context() as patch:
+        patch.setitem(sample.__globals__, "canonical_json_bytes", alter_index)
+        raw, docs = metadata_sample(tmp_path)
+    assert check(raw, digest(raw), tmp_path)["integrity_checked"]
+    bind = check.__globals__["check_image_binding"]
+    with pytest.raises(ValueError, match="platform metadata"):
+        bind(raw, tmp_path, expected_sha256=digest(raw), metadata=docs)

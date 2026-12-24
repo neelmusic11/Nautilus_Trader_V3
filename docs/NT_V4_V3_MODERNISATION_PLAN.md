@@ -3273,3 +3273,1199 @@ balance risk. Only the three pure PF5.1 checks, no existing writer call.
   and matching pins; hold on unreliable evidence. No database, Docker,
   image, deployment, credentials, exchange or actual release action.
   Implemented-candidate.
+
+### 20.83 PF10.1 reject unavailable synthetic material identities
+
+Under §§12.5–6, 20.23–24, 20.42 and 20.76; REL-01, GIT-01,
+INF-01, SEC-01, FND-012. Recomputed synthetic payloads with an all-zero
+Git commit, tree, base image or architecture digest passed integrity.
+Risk: internally consistent references to unavailable material.
+
+- Test first in `tests/v4/test_release_manifest.py`, then narrow only
+  `schemas/v4/release-manifest.schema.json` for the existing synthetic
+  RC integrity profile. Cover every Git ID, SHA-256 and image reference.
+  Preserve leading zeroes on nonzero identities. Require rejection by
+  schema, not incidental downstream hash disagreement.
+- Keep §20.24 coordination paths, existing CI selection, review, source
+  lock, adjacent PF10, broad, docs and exact-head gates. Roll back only
+  the schema, tests, corresponding records and pins. No standalone
+  context, installer, build, signing, authentication, credential, release,
+  publication, image, DB, host, venue or strategy changes. This cannot
+  prove source or content availability. Approved; in progress.
+
+#### 20.83.1 PF10.1 same candidate payload after a synthetic copy
+
+Under §§12.6, 20.23, 20.24, 20.83 (REL-01, GIT-01, INF-01),
+recheck a second directory of exact synthetic candidate files against
+the original manifest bytes and independent pin. Risk: substitute an
+internally consistent new build for the candidate that was inspected.
+
+- Test only in `tests/v4/test_release_manifest.py` plus §20.83 records
+  and development pins. Prove sensitivity to missing rechecks in memory.
+  Include actual fixture byte copies, changed wheels, runtime payload,
+  Compose, installer, index, missing/extra entries and a replacement
+  with matching updated provenance. Reuse the existing verifier.
+- Same tests, review, rollback and integration gates as §20.83. No new
+  release format, workflow or executable change. No signing, builds,
+  image actions or actual promotion. This cannot attest a tag, establish
+  absence of rebuilding, verify registry contents, validate a stable
+  metadata wrapper or qualify a candidate. Approved; in progress.
+
+### 20.49 PF5.2 exact as-of and position inventory
+
+Under §§7.2 and 20.23 (ACCT-02, ATTR-01, RISK-01, FND-008), prevent
+a complete projection using an impossible cut, stale balances or repeated
+native positions. Preserve the single PF5.2 calculator, versioned payload,
+formulas and journal-event replay semantics. This is a validation correction
+to the pre-release calculator, not a new method or financial authority.
+
+- RED first in `tests/v4/test_pf5_pnl_calculator.py`, then correct
+  `nui/sdk/pnl_calculator.py`. Reject future journal events and repeated
+  position IDs, including identical rows. Native IDs distinguish hedge
+  legs, not the symbol alone. Mark future capital unknown and age at
+  least 30 seconds stale independently of the market mark age setting.
+  Do not propagate such balances to leverage, return or drawdown.
+- Update `docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md`,
+  plan, guide, memories, matching development pins. Existing selection.
+  Test known, unknown and stale evidence, API/export agreement, repeated
+  and distinct identities, PF4/5, broad regression, docs and lock.
+  Independent review and exact CI required. Revert only these changes
+  and pins; keep runtime admission disabled. No journal writes, signing,
+  credentials, DB, venue, host or deployment action.
+
+#### 20.49.1 PF5.2 unsupported flow evidence
+
+Same §20.49 paths and gates. Independent review identified unsupported
+performance on suspense transfers. Under §§7.2 and 7.6, suppress return and
+all drawdown fields when the selected journal has a capital transfer but
+no classified, paired and marked flow-boundary evidence. The current
+JournalFact has no such fields. Attribution alone cannot determine
+whether a transfer is internal. Also suppress performance on unresolved
+or unvalued opening allocations. Keep independent trading PnL separate
+and do not infer flows from deposits, balances or matching amounts. No
+change to method or authority. Segmented performance remains outstanding.
+
+### 20.51 PF5.2 segmented marked-equity method
+
+Under §§7.2, 7.5–6, 20.23 and 20.49 (ACCT-02, RISK-01), implement
+the worked deposit, withdrawal and loss examples in the same calculator.
+Test first in `tests/v4/test_pf5_pnl_calculator.py`; only
+`nui/sdk/pnl_calculator.py` and
+`docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md`
+plus plan, guide, memories and matching development pins. Existing
+selection. No new API method, legacy formula replacement or UI work.
+
+- Pure offline method, separate version. Require a trusted scope, epoch,
+  reference balance, generation, watermark, expected ordered cut IDs,
+  clock and complete mark/flow coverage. Only upstream-classified and
+  valued USDT flows; a confirmed in-scope match is a zero-flow mark.
+  Never infer matching from amounts, timestamps or attribution. Require
+  exact pre/post identity, every marked peak and the terminal mark.
+  Reject ambiguous chronology, duplicate, mixed or stale evidence. No
+  percentage recovery after a proven loss; bad evidence is not a breach.
+- Synthetic profile only: up to 128 ordered observations. Strictly
+  increasing millisecond cuts. Decimal inputs representable in
+  NUMERIC(38,18); retain exact ratios until a single half-even rounding
+  at 18 places for each reported scalar. No rounding policy for live
+  evidence or implicit support for gaps, overlapping or longer histories.
+- Run plan examples and adversarial precision/replay/coverage tests,
+  PF4–5, broad, documentation and development lock gates. Independent
+  review and exact-head CI. Roll back method, tests, docs and pins only;
+  leave unsupported flows unavailable. No signing, DB, live data,
+  credential, activation, release, host or venue actions.
+
+### 20.56 V4-PF5.2 — deterministic monetary arithmetic (§20.23, static only)
+
+ACCT-01/ACCT-02, RISK-01, DOC-01. Follow §§20.49–20.49.1 and 20.51.
+The ordinary report silently rounded a NUMERIC(38,18) realized loss under
+the default Decimal context and changed again at precision 3 while COMPLETE.
+Isolate monetary sums, valuation products and drawdowns from mutable caller
+and default contexts. Reject inexact money; pin final ratio rounding without
+altering report schema, leverage policy, segmented performance or authority.
+Owned: `nui/sdk/pnl_calculator.py`, `tests/v4/test_pf5_pnl_calculator.py`,
+`docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md`, plan, guide, both memories and affected fleet
+pins only. Require calculator pytest (monetary_context then full file),
+related static PF4/PF5, docs, lock, broad regression, independent review
+and exact-SHA CI. Rollback only this correction, its tests, docs and pins;
+no persisted data or runtime effect. Approved; in progress.
+
+### 20.57 PF5.2 — values for PF5.3 comparisons
+
+Under §§7.2, 20.23, 20.48 and 20.56 (ACCT-02, ATTR-01, RISK-01,
+FND-008), PF5.3 checks a loss value that ordinary v1 reports do not
+supply. Risk: credit gains, independently haircut legs or lose precision.
+Keep the existing report and export unchanged. Add a pure six-value view
+on one canonical calculation, with strategy and cut metadata. For this
+bounded example require supplied journal and marked inventory for the
+expected strategy. Only COMPLETE, known evidence; no mixed generations,
+stale values, fabricated zero position, identity inference or double haircut.
+Compare aggregate U to zero. No source-ID synthesis, signature, admission
+decision, API route, storage, live client, credential or activation.
+
+Test first in `tests/v4/test_pf5_pnl_calculator.py`. Only change
+`nui/sdk/pnl_calculator.py`, the PF5.2 calculator spec in §20.56,
+that test and the same coordinator paths and development pins. Run
+focused, calculator, adjacent, docs, lock and broad tests; independent
+review and exact CI at integration. Roll back only this view, tests,
+docs and pins. Keep runtime entry disabled. Approved; in progress.
+
+### 20.74 PF5.2 replay-stable decimal text
+
+§§7.2, 20.23, 20.56–58, ACCT-01/02, ATTR-01, API-01, RISK-01.
+Replaying the same fact with an equivalent Decimal scale changed the
+text of known API and CSV metrics according to arrival order. This can
+also break exact admission comparisons. PF5.1 treats these amounts as
+the same economic content. Do not count them twice or recalculate PnL.
+
+Test first in `tests/v4/test_pf5_pnl_calculator.py`. Resolve scale ties
+only in `nui/sdk/pnl_calculator.py` for otherwise identical replays.
+Keep the least fractional scale supplied, preserve single observations
+and reject actual conflicts. No rounding, new method, change to valid
+single-cut output, authority or schema. Update
+`docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md`,
+plan, guide, memories and scoped development pins. Reuse CI selection.
+Check replay permutations, cancellation, API/export, admission values,
+PF4/5, broad regression, docs, lock, independent review and exact-head
+CI on integration. Roll back just these deltas and pins. No DB, service,
+venue, network, deployment or live admission. Approved; in progress.
+
+#### 20.74.1 PF5.2 replay of equivalent-looking evidence tokens
+
+Same authority, path set, checks and rollback as §20.74. A review found
+that a string enum equal to a plain currency or attribution value
+failed exact token validation alone but could be hidden by replay.
+Distinguish these types in identity conflict checks before resolving
+scale. Preserve single-record validation. Cover equal and mixed scales
+in both orders, plus mixed signed zero. No other changes to the contract.
+
+### 20.77 PF5.2 exact calculator evidence records
+
+Under §§20.23, 20.49, 20.57–58 (ACCT-01/02, ATTR-01, API-01, RISK-01,
+FND-008), a substitute object without source identity or payload hash
+could yield COMPLETE and match a PF5.3 projection. Mutable inventories
+also passed the ordinary report. Risk: false evidence of completeness.
+
+Test first in `tests/v4/test_pf5_pnl_calculator.py`. At the common pure
+calculation boundary in `nui/sdk/pnl_calculator.py`, require the declared
+immutable request, inventories and row types including nested capital,
+valuation and conversion. Distinguish invalid input types from legitimately
+absent observations. Preserve known and unknown results, exact values,
+versions and disabled activation. No new source or trust authority.
+Update `docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md`,
+plan, guide, memories and development pins only. Keep CI selection. Check
+calculator, API/export, PF4/5, synthetic integration, docs, broad regression,
+lock, independent review and exact CI at integration. Roll back these
+changes and pins, retaining the admission hold. No DB, service, trading,
+signing, image, deployment or credential actions. Approved; in progress.
+
+### 20.78 PF5.2 contemporaneous replay peaks
+
+Under §§7.6, 20.23, 20.49, 20.51 and 20.56 (ACCT-02, RISK-01,
+API-01, FND-008), the ordinary event replay divided its worst loss
+by the final peak and omitted terminal unrealized losses from both
+maxima. Example: 100 → 50 → 200 reported −25%, not −50%. Ordinary
+replay is a diagnostic and cannot prove complete marked performance.
+
+Test first in `tests/v4/test_pf5_pnl_calculator.py`. Compare worst amount
+and percentage independently at each applicable peak, including the
+terminal net mark, in `nui/sdk/pnl_calculator.py`. Keep exact comparison,
+the v1 final rounding boundary and existing positive controls. Do not
+alter segmented performance. Update only the existing PF5.2 contract
+`docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md`,
+plan, guide, memories and development pins. No extra CI selection.
+Run focused, API/CSV, PF4/5, core, docs, lock, broad regression, independent
+review and exact CI at integration. Revert only the scoped deltas and
+pins. No real inputs, writer, credential, DB, deployment or runtime action.
+No signed breach or replacement epoch inferred from an ordinary replay.
+Approved; in progress.
+
+#### 20.78.1 PF5.2 percentage recovery hold
+
+Same scope, evidence and rollback as §20.78. §7.6 prohibits a return
+to percentage performance after zero or negative equity in an epoch.
+A nonpositive opening, intermediate replay or terminal mark blocks
+return and drawdown percentages. Require INCOMPLETE and preserve
+independent known PnL. Do not infer an authenticated capital-loss breach
+from these diagnostic observations. The existing arithmetic stress test
+must continue to prove exact money under loss, not percentage eligibility.
+Amount presentation after crossing remains a separate user decision.
+
+### 20.58 PF5.3 — calculator cross-check on synthetic filled-order evidence
+
+Under §§20.15, 20.23, 20.55 and 20.57, ACCT-02, ATTR-01, RISK-01,
+FND-008. A structurally coherent proof can substitute plausible values.
+For the offline single-position example add an explicit stricter check
+using a trusted, independently supplied PF5.2 input cut and its account,
+epoch and journal-root context. Require PF4 and structural proof first.
+Bind exact native instrument and position, strategy, generation, watermark,
+time without truncation, event/fact membership and all six values. Fail
+closed on unavailable, stale, inconsistent or inexact calculator results.
+Structural checks alone never establish calculator provenance. No change
+to the existing fixture format, default disabled state or live caller.
+No signing, import-layout decision, runtime packaging or authority.
+
+Only `tests/v4/test_pf5_financial_admission.py` (RED first),
+`ntv4/risk_admission.py`, `docs/superpowers/specs/2026-12-16-v4-pf5-financial-admission-contract.md`,
+plan, guide, memories and matching development pins. Run PF4/5, docs,
+lock and broader gates, independent review and exact CI at integration.
+Rollback only the added offline check, tests, docs and pins. Keep entry
+unavailable. Approved; in progress.
+
+### 20.82 PF4.1/PF5.3 exact launch strategy binding
+
+Under §§20.23, 20.11, 20.15 and 20.55, PF1.2, EXCH-01, EXEC-01,
+RISK-01, SEC-01 and FND-008. Coherently substituting a strategy in all
+copies of a valid identity and synthetic financial proof admitted every
+one of 18 strategy/product combinations, including S11 on futures and
+excluded S2/S7 on either product. No dispatch occurred.
+
+- First test every PF1.2 launch pair in both modes, excluded and
+  unrecognized IDs, typed denial and non-dispatch in
+  `tests/v4/test_pf5_financial_admission.py`. Keep product-only tests
+  sensitive to incorrect instruments independently of strategy denial.
+- Enforce the exact PF1.2 roster in the existing offline launch product
+  check in `ntv4/risk_admission.py`. Never change the generic host,
+  infer the account, introduce a test exception or enable operation.
+  Update only the PF4.1 and PF5.3 specifications, plan, guide,
+  memories and scoped development hashes. Reuse existing CI selectors.
+- Run both admission suites, PF1.2, related lifecycle, controls, broad
+  regression, lock, docs, independent reviews and exact CI at integration.
+  Roll back only this check, test, documentation and development pins.
+  No strategy port or qualification, real identity, signature, DB,
+  lease operation, key, order, venue, deployment or runtime effect.
+  Approved; in progress.
+
+### 20.61 PF6.1 — exact native reconciliation observations
+
+Under §§20.16 and 20.23; RECON-01, ACCT-01, EXCH-01, POS-01.
+Eight probes attested malformed contexts, identities, stale/uncertain
+evidence or flags. An identical replay appeared twice in the supposedly
+deduplicated output. Page gaps also expanded an untrusted page count.
+
+- First `tests/v4/test_pf6_reconciliation.py`, then only the pure PF6.1
+  evaluator in `nui/manager/order_reconciler.py` and its contract
+  `docs/superpowers/specs/2026-12-17-v4-pf6-reconciliation-contract.md`;
+  plan, guide, memories and exact development pins. Existing CI selection.
+- Require exact identity, compatible native modes and typed evidence.
+  Reject stale or unknown scope; preserve explicit stream subsets as
+  subset evidence only. Deduplicate identical rows without hiding
+  conflicts. Snapshot nested data and bind ordered page indexes to
+  watermarks. Bound gap diagnostics without attesting missing pages.
+- Run focused, restart/recovery, PF11 synthetic, broad, docs, lock,
+  independent review and exact CI at integration. Revert only this delta.
+  No V3 behavior, reconciliation action, venue access, recovery dispatch,
+  database, deployment, cancellation or execution authority. Approved;
+  in progress.
+
+### 20.62 PF6.2 — truthful recovery readiness
+
+Under §§20.17 and 20.23, REC-01, RECON-01, EXCH-01. A matched
+unknown mode and a source with embedded NUL both passed dispatch
+checks. Malformed action and outcome raised instead of denying.
+Missing operation IDs across every binding, missing persisted intent,
+stale CAS and uncertainty could still return restart_safe true.
+
+- First `tests/v4/test_pf6_recovery.py`, then only the pure
+  evaluate_recovery_episode in `nui/manager/recovery_ops.py` and
+  `docs/superpowers/specs/2026-12-21-v4-pf6-recovery-contract.md`;
+  coordinator plan, guide, memories and exact development lock entries.
+- Require supported modes, printable identities, typed selectors,
+  valid declared postconditions and unambiguous recovery evidence.
+  No affirmative restart evidence for uncertain or denied episodes.
+  No new policy or action. Preserve valid v1 outcomes and retry rules.
+- Focused and dependency-light recovery, adjacent and broad regression,
+  docs, pins, review and exact CI on integration. Roll back only this
+  delta. No effect on V3, runtime, venue, lease, DB or actual recovery.
+  Approved; in progress.
+
+### 20.34 PF6.3 recovery proof and resume freshness
+
+Under §§20.18, 20.23 and PF11.1 exercise (REC-01, STR-02, OBS-01),
+correct false READY after unknown protection, non-boolean uncertainty or
+a stale approval. Critical restart risk. First add negative and positive
+cases in `tests/v4/test_pf6_recovery_adversarial.py`. Only the pure
+`evaluate_recovery_replay` in `nui/manager/recovery_ops.py` may change.
+Require explicit approval after the latest valid reconciliation; do not
+carry approval across any new state-changing evidence. Fail closed on
+unproved protection and malformed control fields. Preserve existing
+duplicate suppression and no runtime, automatic or venue actions.
+
+Maintain `docs/superpowers/specs/2026-12-21-v4-pf6-recovery-adversarial-contract.md`
+and §20.27 coordinator paths. Existing governance selection suffices.
+Run focused replay, PF6, broader V4, docs, lock, reviews and exact-head
+CI; revert only scoped bytes and leave the consumer disabled. No live
+recovery, Docker, service, credentials, exchange or DB access.
+
+### 20.65 PF6.3 — bind recovery replay to one context
+
+Under §§20.18, 20.23, 20.34 and 20.62, REC-01, EXEC-01, STR-02,
+RECON-01. An explicitly different account on a reconciliation, owner
+on an approval, unknown mode or nonprintable identity could produce
+READY. A sparse sequence also expanded every absent index.
+
+- First `tests/v4/test_pf6_recovery_adversarial.py`, then only
+  evaluate_recovery_replay in `nui/manager/recovery_ops.py` and
+  `docs/superpowers/specs/2026-12-21-v4-pf6-recovery-adversarial-contract.md`.
+  Coordinator plan, guide, memories and exact development hashes.
+- Require supported mode and printable identity. Bind any explicit
+  replay identity on events to its enclosing observation. Check
+  sequence continuity from 1 without allocating absent indexes. All
+  13 existing fixtures start at 1; v1 has no trusted prefix cursor. Preserve
+  v1 projections and duplicate semantics for valid evidence.
+- Run RED first, focused replay with and without optional dependencies,
+  adjacent, core, docs, lock, broad, independent review and exact CI
+  on integration. Revert these deltas only. No V3 behavior change,
+  live resume, venue, DB, service, mutating command or real authority.
+  Approved; in progress.
+
+### 20.79 PF6.3 causal dispatch evidence
+
+§§20.18, 20.23, 20.34, 20.62 and 20.65; REC-01, EXEC-01, STR-02,
+OBS-01. A complete, ordered v1 history could claim persistence with
+no preceding command intent, or show two distinct dispatch attempts,
+yet converge after reconciliation and operator approval. Critical risk:
+false readiness despite an unbound or repeated dispatch.
+
+Test first in `tests/v4/test_pf6_recovery_adversarial.py`. Limit the
+correction to `evaluate_recovery_replay` in `nui/manager/recovery_ops.py`,
+the existing `docs/superpowers/specs/2026-12-21-v4-pf6-recovery-adversarial-contract.md`,
+plan, guide, memories and exact development pins. Preserve identical
+redelivery suppression, observation-only histories, stopped outcomes,
+and the absence of automatic or real effects. No contract for executing
+a retry. Run PF6.3, adjacent recovery and core suites, documentation,
+lock and broad regression, independent review and exact CI at integration.
+Roll back only these deltas and pins; remain stopped on ambiguity. No
+writer, database, credential, exchange, process control or deployment.
+Approved; in progress.
+
+#### 20.79.1 PF6.3 monotonic command observations
+
+Same paths, tests, review and rollback as §20.79. Apply the §7.8
+monotonicity rule after duplicate suppression. Repeated identical
+command content within intent, or repeated persistence within that
+phase, does not move the operation backwards. Reject an intent after
+persistence or either phase after dispatch. Distinct attempts are
+observations, not proven suppression. V1 supplies no retry proof.
+
+### 20.66 PF6.4 unambiguous restore evidence
+
+§§20.19, 20.23; REC-01, DB-01, ACCT-01, FND-019. In isolation the
+previous text predicates accepted conflicting lifecycle, pending command,
+projection and delta statements in either order. A hash does not make
+a contradictory receipt true. Critical false preservation/tie-out risk.
+
+Only `tests/v4/test_pf6_restore.py` first, `scripts/restore.sh` receipt
+predicates and `docs/superpowers/specs/2026-12-21-v4-pf6-restore-contract.md`,
+plus plan, operations guide, memories and development hashes. Exercise
+only the text parser with synthetic stdin, static call-site checks and
+`bash -n`. Reject missing, malformed and duplicate keys; require one
+PAUSED or KILLED, exact values and all existing bindings. Retain all
+writer fences, snapshot and denial semantics. No execution or sourcing
+of the wrapper. No DB, restore, Docker, secrets, service or venue effects.
+Existing CI selection. Run restore, recovery, documentation, lock and
+broad tests, independent review and exact CI at integration. Roll back
+only these files and development pins; keep restores unauthorized.
+Approved; in progress.
+
+#### 20.66.1 PF6.4 writer inventory comparison
+
+§§20.19, 20.23 and 20.66, DB-01, REC-01, FND-019. Review found the
+writer check treated comparison-process errors as proof of absence.
+A synthetic branch probe accepted statuses 2, 126 and 127. Critical
+restore risk. Test first in `tests/v4/test_pf6_restore.py`. Replace
+only that membership check in `scripts/restore.sh` with literal,
+line-delimited shell matching of the captured service list. Keep failed
+inventory queries fatal, existing labels and all declared writers.
+Update the same spec, coordinator files and pins as §20.66. Same checks,
+review and rollback. Synthetic strings and static syntax only. Never run
+or source the wrapper. No service, Docker, database or restore action.
+Approved; in progress.
+
+### 20.63 PF7.1 — enforce a single projection cut
+
+Under §§20.20 and 20.23, API-01, ACCT-02, RECON-01. Static export
+probes admitted missing or mixed timestamps and source generations,
+missing watermark, legacy lineage, mismatched calculator, numeric
+unknowns, binary floats and null known values.
+
+- First `tests/v4/test_pf7_api_contract.py`, then only the pure SDK
+  `nui/sdk/api_contract.py` and its existing specification
+  `docs/superpowers/specs/2026-12-21-v4-pf7-api-contract.md`.
+  Coordinator plan, guide, memories and exact development pins only.
+- Validate one detached snapshot. Require fresh time and source
+  evidence. Bind embedded PF5.2 provenance to that same cut and
+  revalidate on export. Keep fixed-point metric strings intact;
+  retain unavailable metrics as explicit null with reason. Preserve
+  existing v1 receipts, non-fresh diagnostics and valid fixtures.
+- Run focused, adjacent PF5/PF7 and synthetic core, broad regression,
+  docs, lock, independent review and exact CI at integration. Revert
+  only this change. No UI or routing changes, accounting calculation,
+  DB, service, external calls or operational actions. Approved;
+  in progress.
+
+### 20.53 PF7.2 offline policy evidence correction
+
+Within §§20.23 and 20.21 (SEC-01, API-01, INF-01), enforce the PF1.3
+role/scope/action matrix and exact immutable target before returning a
+positive fixture decision. A boolean match alone cannot establish either.
+Bind two-person records to requester identity, operation and complete
+target, not a project/container shorthand. Keep all protected actions
+under their existing two-person policy; no lifecycle decision or effect.
+
+- RED first in `tests/v4/test_pf7_operational_controls_contract.py`.
+  Update `nui/sdk/operational_controls_contract.py`,
+  `tests/v4/fixtures/pf7_operational_controls_cases.json` and
+  `docs/superpowers/specs/2026-12-22-v4-pf7-security-observability-contract.md`.
+  Exact coordinator scope: plan, operations guide, memories and development
+  hashes. Reuse existing selectors. No PF7.3 behavior or UI changes.
+- Check positive fixtures, actor/scope and target substitutions, replay,
+  missing evidence and PF1.3 parity. Run PF7, RBAC, PF8, docs, V4 broad,
+  offline lock, independent review and exact-head CI on integration.
+  Revert only the scoped delta and pins. No authentication, principal
+  lookup, real grants, secrets, DB, runtime, proxy, Docker or venue access.
+
+### 20.54 PF7.3 offline readiness correction
+
+Under §§20.21, 20.23 and 20.53 (OBS-01, EXEC-01, INF-01), a known
+lease can be expired and a fresh label can contradict the observed age.
+Use the same four implementation/test/fixture/spec paths and coordinator
+records as §20.53. Only PF7.3 health behavior changes. Reuse existing CI.
+
+- Test first in `tests/v4/test_pf7_operational_controls_contract.py`.
+  Require nonempty inventory for positive trading readiness. Enforce
+  PF1.3 synthetic freshness and operational design bounds, current lease
+  state, independently expected positive generation and unexpired lease
+  at the capture. Verify both sides of each boundary. Keep disabled
+  service-only PF10.3 probe denials intact. No new operation or grant.
+- Run operational controls, PF1.3 health, release monitoring, dashboard
+  contract dependencies, docs, lock and broad gates, independent review
+  and exact-head CI. Roll back these health checks and their records
+  only. No changes to actual monitoring, SLOs, release eligibility,
+  venue budgets, credential, DB, process or execution authority.
+
+### 20.64 PF7.3 — alert receipt chronology
+
+Under §§20.21, 20.23, 20.53–54 (OBS-01, INF-01). Four static
+probes verified a future alert, a deadline before the alert existed,
+an aliased delivery receipt or an invalid escalation target.
+
+- First `tests/v4/test_pf7_operational_controls_contract.py`, then only
+  build_alert_receipt in `nui/sdk/operational_controls_contract.py`
+  and `docs/superpowers/specs/2026-12-22-v4-pf7-security-observability-contract.md`.
+  Plan, guide, memories, exact development pins. Reuse CI selectors.
+- Verify chronology, explicit identifiers and critical escalation
+  evidence before returning a positive observation. No invented
+  delivery timestamps or assumption about acknowledgement timeliness.
+- Run PF7, PF1.3, PF8, synthetic alerts and release monitoring,
+  docs, lock and broad gates; independent review, exact CI on
+  integration. Roll back only this delta. No delivery, escalation,
+  service, runtime, handler, deployment or external action.
+  Approved; in progress.
+
+### 20.76 PF2.1 nonzero native host references
+
+Within §§20.23, 20.44 and the PF2.1 paths in §20.6; ENG-01, EXEC-01,
+STR-01, SEC-01, FND-017. Configuration constructors accepted null Git
+objects and all-zero executable, config and deployment references.
+Risk: false source binding and inconsistent admission evidence.
+
+Test `tests/v4/test_pf2_native_host.py` first, then narrow just the
+Git object and SHA-256 validators in `ntv4/runtime/native_host.py`.
+Keep nonzero leading-zero values exact. Maintain the plan, operations
+guide, memories and development pins. Same CI selection. Check PF2,
+onboarding, admission, authority, V4, docs, lock, review and exact CI.
+Revert just these changes with activation disabled. No lookup, source
+or file attestation, node construction, credential, DB, network, venue,
+release or deployment action. Approved; in progress.
+
+### 20.67 PF8.1 supervisor preservation checks
+
+Under §§20.22–23, 20.32.1 and 20.59, STR-02, API-01, REC-01,
+FND-010/018. Six probes showed queued offline Restart, Pause
+superseding risk or operator stops, Stop superseding REDUCING, and
+acceptance of noncanonical states or command IDs. Critical authority risk.
+
+Test first in `tests/v4/platform/test_supervisor_lifecycle.py`. Limit
+code to the pure lifecycle evaluator in
+`nui/sdk/supervisor_onboarding_contract.py`. Preserve observed safety
+states and explicit fences, reject noncanonical actions, states and IDs,
+reserve offline for supervisor Start. Do not expand accepted transitions.
+No decision on Remove. Update
+`docs/superpowers/specs/2026-12-22-v4-pf8-supervisor-onboarding-cli-contract.md`,
+plan, guide, memories and development pins. Reuse CI selection. Run
+PF8, PF3, PF4 stops, legacy lifecycle, docs, lock, broader regression,
+independent review and exact-head CI at integration. Roll back only
+these deltas and pins. No CLI dispatch, process, persistence, credential,
+DB, strategy, release or venue effect. Approved; in progress.
+
+### 20.71 PF8.1 synthetic onboarding evidence boundary
+
+Under §§20.22, 20.23 and 20.67, STR-01, STR-02, RISK-01, API-01,
+SEC-01. Rehashed manifests containing risk bypass, live activation, a
+production target or an unresolved data gap could validate. An unknown
+stop field, padded action and nonprintable command ID also passed.
+Entry and dispatch stayed disabled. High false qualification risk.
+
+Only `nui/sdk/supervisor_onboarding_contract.py`, `tests/v4/platform/test_onboarding.py`, `docs/superpowers/specs/2026-12-22-v4-pf8-supervisor-onboarding-cli-contract.md`,
+plan, guide, memories and development hashes. Test the exact nested v1
+shape and bound evidence first, plus identity, dependency and command
+tokens. Preserve the existing fixture, disabled register/deploy, CLI
+and supervisor behavior. No path lookup, installs, activation,
+authority creation, service, credentials, database, Docker or venue.
+Run onboarding and adjacent suites, static broad regression, docs, lock,
+independent review and exact CI at integration. Revert only scoped deltas
+and matching pins. Approved; in progress.
+
+#### 20.71.1 PF8.1 onboarding reference parity
+
+Under §§20.23, 20.69 and 20.71, STR-01, SEC-01, RISK-01. A fresh
+manifest binding let all-zero config and deployment references validate,
+although the PF4.1 identity gate rejects them. Prevent false qualification.
+Reject these placeholders within synthetic onboarding, not in unrelated
+installer or CLI handling. Retain leading zeros on genuine nonzero
+references and the v1 wire formats. A well-formed reference is still not
+proof of a file, signature or authority. Test direct and command paths
+in `tests/v4/platform/test_onboarding.py` before the manifest check in
+`nui/sdk/supervisor_onboarding_contract.py`. Same specification, plan,
+guide, memories, pins, regression, review, CI and rollback as §20.71.
+Keep deployment disabled. No external or runtime action.
+
+### 20.30 PF11.1 isolated native-to-journal test harness
+
+Under §§20.23 and 20.3, prepare the synthetic financial slice of PF11.1
+only, not platform qualification. Trace ENG-01, STR-01, EXEC-01, POS-01,
+RISK-01, ACCT-01/02, ATTR-01, RECON-01, API-01. Depend on PF0–PF10;
+do not integrate ahead of them. Critical false-completion/double-count
+risk. All remaining PF11 acceptance and rollback requirements still apply.
+
+- First `tests/v4/platform/test_core_platform_e2e.py` and
+  `tests/v4/platform/test_core_platform_adversarial.py`, then
+  `tests/v4/platform/fixtures/synthetic_accounting.py`. Use only the
+  existing synthetic order actor and native engine; no production strategy,
+  DB, venue, network, secret, service, image, release or deployment.
+- Exercise native full/partial and risk-denied orders through existing
+  Spot projections, exact journal, ownership, one calculator and API/export.
+  Reject ambiguity, replay conflicts, stale marks and missing FX. Check
+  native balances, quantities and no duplicate fees. No synthetic evidence
+  may count as signed venue evidence or be exposed in production.
+- Add VC-PF11 targets to the network-isolated native fixture lane of
+  `.github/workflows/ci.yml`. Reuse §20.27 coordinator paths, reviews,
+  V4, docs, lock and exact-SHA gates. Roll back only scoped test, CI and
+  documentation/overlay changes. Do not touch the V3 fallback.
+
+#### 20.31.1 PF11.1 native journal correlation
+
+In the three §20.30 test files only, check §20.31 execution identity
+against the independently summarized native fill before financial
+attribution. Require one owned, non-reconciliation OrderFilled record,
+exact account, strategy, order, instrument, position, quantity, price,
+time and venue trade identity; distinguish full from partial IOC.
+Missing, repeated, conflicting or unowned evidence must stop replay.
+Keep the native event UUID outside deterministic summary and journal
+watermarks. Denials stay visible without creating a fill. Same checks,
+rollback and isolated boundaries as §20.30. No durable writer or live
+claim. Integrate only after §20.31 and PF10 dependencies.
+
+### 20.33 PF11.1 synthetic restart and reconciliation exercise
+
+Under §§20.23, 20.30–32 and §20.3, use the three §20.30 paths to
+verify the PF6.1 five-stream observe-only assessment from the same
+synthetic Spot run, then the PF3.3 restart gate and PF4.2 protection
+assessment. POS-01, REC-01, RECON-01, RISK-01, EXEC-01. An unprotected
+position must never be treated as flat or ready, even after complete
+reconciliation. Require exact content, not solely a complete page set;
+test interrupted, stale, conflicting and missing evidence. Preserve
+denials and pending uncertainty. Include an isolated identical duplicate
+balance regression. Same offline test, dependency, CI and rollback
+boundaries as §20.30. No actual restart, protection order, DB or venue.
+
+### 20.35 PF11.1 synthetic interrupted-recovery receipt
+
+Under §§20.30–34 with the same three platform test paths, CI selection,
+rollback and dependencies, exercise REC-01, POS-01, RECON-01 and API-01.
+Bind a process interruption after a native fill to the same operation,
+capture and protection assessment; run PF6.3 pure replay and project its
+uncertainty through the existing PF7 recovery receipt. Test both fill
+sizes, missing evidence, no automatic redispatch/cancel/resume and
+stable replay. No real dispatch, DB, service, venue or startup. This
+synthetic observation cannot substitute for durable recovery or G-CORE.
+
+### 20.39 PF11.1 native synthetic hedged-leg isolation
+
+Under §§20.23, 20.30–35 and the same §20.3 acceptance and rollback
+boundaries (ENG-01, POS-01, EXEC-01, RISK-01, RECON-01), cover the
+opposing-leg case absent from the native cash NETTING fixture. The
+synthetic XEUR linear perpetual uses Nautilus HEDGING and a native
+MARGIN account for futures simulation only. No launch of margin trading,
+Binance connection, production strategy, live leverage or venue proof.
+
+- Tests first: `tests/v4/platform/test_core_platform_e2e.py` and
+  `tests/v4/platform/test_core_platform_adversarial.py`. Implement only
+  `tests/v4/platform/fixtures/synthetic_hedging.py` for this fixture.
+  Use real pinned BacktestEngine through the existing deterministic
+  simulation runner, native risk and native order/position IDs. Verify
+  opposing fills and targeted reduce-only against the same instrument,
+  the other leg survives, native event linkage and no false protection.
+  Never construct a second book, risk model or authoritative PnL.
+- Keep §20.30 CI targets and add fixture lint under the same native lane.
+  Use the same coordinator paths, native/no-adapter, PF3/PF4/PF6 tests,
+  V4, docs, lock, independent review and exact-head gates. Keep real
+  adapter, account, release and host qualification blocked.
+
+### 20.41 PF11.1 synthetic native input admission
+
+Under §§20.23, 20.30–35, 20.39–40; DATA-01, ENG-01, STR-01,
+EXEC-01, OBS-01, FND-015. Risk: filling an order on missing, stale or
+mislabelled data. The existing bar-only execution tests exercise a
+specific native behavior, not PF2 readiness. Preserve them as such.
+
+- First test `tests/v4/platform/test_core_platform_e2e.py` and
+  `tests/v4/platform/test_core_platform_adversarial.py`. Extend only
+  `tests/v4/platform/fixtures/synthetic_accounting.py` for the new
+  fixture. Use the existing §20.30 CI selection, coordinator paths,
+  reviews, regression, exact-SHA and rollback requirements.
+- Bind the actual typed, ordered ALPHAUSD.XEUR quote and bar to the
+  pinned native test requirements and independent synthetic digests.
+  Evaluate PF2.2 before calling the native runner, with independently
+  declared subscription bindings. Use the same accepted inputs through
+  execution and PF3/PF5/PF7 projection. Mismatched timestamps, instrument,
+  stream, payload, dependency, finality, warm-up or stale evidence must
+  prevent native invocation. No readiness claim for any other path.
+- This checks a fixed fixture, not a provider, authenticated catalog,
+  account, strategy, venue, activation policy, live node or host. No
+  change to M2B, acquisition, production code or runtime behavior.
+
+#### 20.41.1 PF11.1 strategy-free fixture process
+
+Within §§20.23, 20.30 and 20.41 (ENG-01, STR-01, GIT-01), address a
+review finding: sharing an interpreter with M2B can carry strategy imports
+into PF11 evidence. Keep the existing M2B and native tests, pinned sources,
+job, non-eligibility and network isolation. Run the two PF11 modules in
+a fresh Python process, deny external strategy imports and use a separate
+temporary test directory. Preserve lint targets and propagate failures.
+
+- First extend the existing native-lane assertion in
+  `tests/v4/test_github_governance.py`, then adjust only that invocation
+  in `.github/workflows/ci.yml`. Same coordinator paths and checks as
+  §20.41, plus M2B CI contract and isolated shell syntax/selection probes.
+  No settings changes, workflow dispatch, dependency acquisition or
+  execution outside the approved fixture lane. Revert these changes
+  only. This is import separation, not proof of a clean deployment.
+
+### 20.43 PF11.1 native capture to restore inventory
+
+Under §§20.23, 20.30–35, 20.41 (REC-01, ACCT-01, RECON-01, EXEC-01),
+compare a synthetic backup boundary and independently replayed target
+using the existing PF10.2/PF6.4 inventory comparator. Preserve exact
+trade, order, fee, postings, attribution and balances. Reject missing
+or duplicate facts, economic drift, uncertain commands and stop loss.
+A synthetic checkpoint explicitly supplies PAUSED/KILLED and command
+evidence. Never convert interrupted recovery to a safe checkpoint.
+
+- RED first in `tests/v4/platform/test_core_platform_e2e.py` and
+  `tests/v4/platform/test_core_platform_adversarial.py`. Extend only
+  `tests/v4/platform/fixtures/synthetic_accounting.py`. Existing core
+  CI selection, coordinator records, regressions and rollback as §20.30.
+  No database, backup, live collection or restore. Matching inventories
+  deny admission and restore authority; no host or G-CORE qualification.
+
+### 20.52 PF11.1 native equity and performance cross-check
+
+Under §§7.6, 20.23, 20.30 and 20.51 (ACCT-02, RECON-01, RISK-01),
+connect fixed synthetic full and partial XEUR fills to the existing
+segmented calculator. Require native wallet equity in USDT to tie to the
+journal export before reporting this single synthetic mark. Verify a
+fee-only drawdown as well as a gain. Reject detached or uncertain results.
+
+- Test first in `tests/v4/platform/test_core_platform_e2e.py` and
+  `tests/v4/platform/test_core_platform_adversarial.py`. Only extend
+  `tests/v4/platform/fixtures/synthetic_accounting.py` plus coordinator
+  documents and matching development pins. Existing core CI selection.
+- No external flows, signed evidence, venue/account actions, extra
+  calculator, API change or admission. Fresh fixed price and FX only.
+  Use §20.30 regressions, independent review and exact-head checks;
+  roll back only this test seam and its docs/pins. Not host qualification.
+
+#### 20.54.1 PF11.1 native host test selection
+
+Under §§20.23, 20.41.1 and 20.44 (GIT-01, ENG-01, EXEC-01), the
+ordinary governance job can skip PF2.1's native configuration assertions
+when Nautilus is missing. Select the PF2.1 module as well as the two
+PF11 modules in the already native-enabled, network-isolated second
+interpreter. Keep original selection, independent failure propagation,
+pinned dependencies, lint and disabled strategy imports. Require the
+native package in that process. This tests configuration, not node boot.
+
+- First add active selection and disabled-line checks in
+  `tests/v4/test_github_governance.py`, then extend only the existing
+  fixture step in `.github/workflows/ci.yml`. Same coordinator paths,
+  checks, review, CI and rollback as §20.41.1. Do not change job
+  permissions, routing, settings, credentials, or execution authority.
+
+### 20.60 PF11.1 — synthetic reconciliation command receipts
+
+Under §§20.23, 20.30, 20.32–35, 20.59; EXEC-01, STR-02, RECON-01,
+REC-01, API-01. The interrupted-recovery exercise does not join a
+native full/partial fill, PF6 evidence, PF3.2 lifecycle CAS and PF7.1
+command receipt. Risk: treating observation as permission to restart,
+mistaking a terminal order for an open order, or losing open exposure.
+
+Only `tests/v4/platform/test_core_platform_e2e.py`,
+`tests/v4/platform/test_core_platform_adversarial.py`, then
+`tests/v4/platform/fixtures/synthetic_accounting.py`, plan, guide, both
+memories and development pins. Reuse existing native isolated CI targets.
+Test first; require generation, account and native identity agreement,
+stable command identity and no blind retry. Observe complete/uncertain
+outcomes and retain the PF3.3 restart denial. Regress native, recovery,
+receipt, docs and source gates, independent review and exact-head CI
+at integration. Roll back only these test and documentation deltas and
+pins. No runtime adapter, DB, actual commands, venue, new authority,
+credentials, service, deployment or G-CORE claim. Approved; in progress.
+
+### 20.68 PF11.1 unprotected native exposure through supervisor and alert checks
+
+§§20.23, 20.30, 20.32–35, 20.60–65 and 20.67; POS-01, STR-02,
+RISK-01, RECON-01, OBS-01, REC-01, API-01, FND-018. The native
+synthetic interruption ends at a denied restart. Verify the same simulated
+open exposure keeps entries denied through the supervisor
+and a critical alert, including when the channel evidence passes.
+Critical false restart or lost protection risk.
+
+Only `tests/v4/platform/test_core_platform_e2e.py` and
+`tests/v4/platform/test_core_platform_adversarial.py` first, then
+`tests/v4/platform/fixtures/synthetic_accounting.py`, plan, operations
+guide, memories and development pins. Same isolated native CI selection.
+Check both IOC sizes, missing or conflicting pages, pending intent,
+kill precedence and alert identity, failure and escalation. No fabricated
+authority, signature, real delivery, collector, runtime supervisor,
+activation or production exposure. Exercise only existing synthetic
+fixtures, PF3/6/7/8 evaluators, browser-free offline regressions, source
+lock, review, docs and exact CI at integration. Roll back only these test,
+record and pin deltas. Not a host test or G-CORE gate. Approved; in progress.
+
+### 20.70 PF11.1 synthetic capture boundary
+
+Under §§20.23, 20.30, 20.41 and 20.52; ACCT-01, ACCT-02, ATTR-01,
+RECON-01, DATA-01, REC-01. The fixed native replay accepted a different
+commission corroborated by changed balances and realized PnL, producing
+a different KNOWN net result. It also accepted detached inputs, an unknown
+summary version and impossible order times. Critical false qualification risk.
+
+Only `tests/v4/platform/test_core_platform_adversarial.py` and
+`tests/v4/platform/test_core_platform_e2e.py` first, then
+`tests/v4/platform/fixtures/synthetic_accounting.py`, plan, guide,
+memories and development pins. Bind the two fixed IOC profiles and
+admitted input shapes to existing native observations. Use known fixture
+values, not a fee engine or new financial authority. Validate negative
+recaptures, both positive profiles, focused and related suites, broad
+regressions, docs, source lock, independent review and exact CI at
+integration. Rollback only those test, record and pin changes. No live
+source, execution, API, release, strategy or database changes. No runtime
+qualification or G-CORE. Approved; in progress.
+
+### 20.73 PF11.1 bind synthetic export to its journal
+
+Under §§20.23, 20.30, 20.41, 20.52, 20.70; ACCT-01, ACCT-02,
+ATTR-01, RECON-01, API-01. High false-positive risk: a balanced but
+detached fee could change a known net projection with the same generation
+and watermark. Missing events and mismatched ownership were accepted.
+
+Only `tests/v4/platform/test_core_platform_e2e.py` and
+`tests/v4/platform/test_core_platform_adversarial.py` first, then
+`tests/v4/platform/fixtures/synthetic_accounting.py`, plan, guide,
+memories and development pins. Check both fixed IOC profiles against a
+fresh journal replay before projection. Use existing source capture,
+journal, attribution, exact amount and calculator adapters. No signed
+Spot root is inferred from a synthetic commission. Validate substituted
+and missing evidence, rehashed drift, exact fee conservation, full and
+partial controls, related tests, broad regression, docs, lock and
+independent review. Exact CI at integration. Rollback just this fixture,
+tests, records and pins. No production ledger, services, trading,
+database or release actions. Approved; in progress.
+
+### 20.75 PF11.1 native hedge commission attribution
+
+Under §§20.23, 20.30, 20.39, 20.73–74; POS-01, ACCT-01/02,
+ATTR-01, RECON-01, RISK-01. The opposing-leg smoke checks native
+commissions but not the link to the journal. A closing buy belongs
+to the short leg, not the long leg. Double posting, swapping trades or
+counting the native fee-inclusive PnL as income would misstate costs.
+
+First test `tests/v4/platform/test_core_platform_e2e.py` and
+`tests/v4/platform/test_core_platform_adversarial.py`. Implement only
+`tests/v4/platform/fixtures/synthetic_hedging.py` plus plan, guide,
+memories and scoped development pins. Use the existing fixed simulated
+perpetual only. Match native OrderFilled, execution observation and
+position ID before passing the observed fee to the existing synthetic
+futures journal and attribution functions. Compare rebuilt fees to native
+wallet and PF5.2. No second book, independent rate calculation, fabricated
+funding, signed source, full projection, trade admission or protection
+claim. Reuse existing isolated native CI targets. Prove both reductions,
+deterministic replay, mismatched leg/trade/cost and missing evidence
+denial; run native, PF3–5, broader, docs, lock, independent reviews and
+exact-head CI on integration. Roll back only these fixture, test, record
+and pin deltas. No DB, venue, service, release, host, strategy port or
+cutover actions. Not G-CORE. Approved; in progress.
+
+#### 20.75.1 PF11.1 consistent duplicate trade replay
+
+Within §20.75, test-only. Integration review showed the duplicate
+summary case passed even without the pre-attribution duplicate guard;
+the separate native mismatch was sufficient. In
+`tests/v4/platform/test_core_platform_adversarial.py` require denial
+before journal rebuild even when the reduction trade ID is repeated
+consistently across the native fill, execution and summary. Keep the
+existing disagreement test. Prove sensitivity with isolated in-memory
+guard removal. Same checks, review, coordinator record and rollback as
+§20.75. No change to the native runner, journal, fixture or authority.
+
+### 20.80 PF11.1 native open hedge protection observation
+
+§§20.23, 20.39, 20.46 and 20.75; ENG-01, EXEC-01, POS-01, RISK-01,
+REC-01. A filled reduction does not establish resting protection. Exercise
+accepted, untriggered native stop-market orders on the synthetic perpetual
+in the offline BacktestEngine. Critical risk: attributing one stop to two
+opposite legs. No strategy port, TradingNode, venue or durable operation.
+
+- Test first in `tests/v4/platform/test_core_platform_e2e.py` and
+  `tests/v4/platform/test_core_platform_adversarial.py`. Extend only
+  `tests/v4/platform/fixtures/synthetic_hedging.py` and coordinator plan,
+  guide, memories and development hashes. Existing selection. Keep the
+  previous fills, reductions and accounting cases unchanged.
+- Require a separate native cache binding to each open PositionId, correct
+  closing side, reduce-only, matched quantity, trigger and acceptance.
+  Use actual observations with the pure PF4.2 helper for both, one or
+  neither leg. Preserve non-bypassed risk and no fabricated stop fills.
+  Test exact duplicate and incomplete evidence. Compare independent
+  repeat captures. This tests resting state in an isolated simulator,
+  not stop execution, protection persistence, venue behavior or restart
+  authority. No parallel order book or risk calculation.
+- Run focused, related, core, dependency-light, docs, lock and broader
+  regressions. Independent reviews and exact CI at integration. Revert
+  only these changes and development pins. No database, service, live
+  data, credential, exchange, deployment or external action.
+  Approved; in progress.
+
+#### 20.80.1 PF11.1 bind the observed stop target
+
+Same authority, paths, rollback and checks as §20.80. The baseline
+native order summary has position_id null for an unfilled accepted
+stop, even with an actual cache link. Preserve that native value. Include
+the native cache link, trigger and reduce-only state in the synthetic
+actor projection before hashing. Require the matching capture before
+projecting coverage; a changed or missing binding cannot qualify. Do
+not change runner serialization, infer a target or construct protection
+from reduction history.
+
+#### 20.80.2 PF11.1 stop evidence consistency
+
+Same test-only paths, review, checks and rollback. Independent reviewers
+confirmed reduced native positions, altered side or quantity, missing or
+canceled order evidence and even rehashed contradictions could inherit
+the same synthetic result. Bind the exact run and the complete native
+inventory to the recorded cache cut before consuming stop_links. Keep
+the original simulator and PF4.2 helper unchanged. No authentication
+or real-world protection claim.
+
+#### 20.80.3 PF11.1 cross-check both native opening fills
+
+Same scope as §20.80.2. A rehashed single-stop capture omitting the
+opposite open position could hide exposure even with two opening fills.
+Require exactly two distinct opening fill position IDs covering the
+two open legs, LONG and SHORT. No assumption of a net position. Reject
+missing or repeated opening evidence even after consistent rehash.
+
+#### 20.80.4 PF11.1 fixed unreduced exposure cut
+
+Same test-only paths, checks and rollback. Review confirmed a hidden
+duplicate stop in the opening-order tuple and a smaller unprotected leg
+without a reduction. For this fixed protection exercise require exactly
+two opening orders, disjoint unique stop orders and complete fills equal
+to the open quantities. Bind the capture generation before disposal.
+Keep the independent market-reduction and fee cases separate.
+
+#### 20.80.5 PF11.1 matching-generation negative controls
+
+Test-only follow-up under §§20.23 and 20.80.2. Replacing the native
+order and position projections with declared rows in memory still
+passed nine negative cases because the digest guard ran first. In
+`tests/v4/platform/test_core_platform_adversarial.py` only, supply the
+new generation as well and assert the specific inventory or link
+denial. Keep the separate generation test. No fixture or runtime edits.
+Maintain plan, session log and matching pins. Repeat §20.80 checks,
+reviews and rollback. No new operational authority.
+
+### 20.81 PF11.1 capture native stop fills
+
+Under §§20.23, 20.39 and 20.80; EXEC-01, POS-01, RISK-01, REC-01.
+In a fourth synthetic bar crossing one or both resting stops the native
+engine recorded three or four fills, yet the fixture projected only the
+two opening executions. Missing a stop fill can obscure a closed leg.
+
+- Test first in `tests/v4/platform/test_core_platform_e2e.py`. Limit
+  the correction to `tests/v4/platform/fixtures/synthetic_hedging.py`,
+  plan, guide, memories and exact development pins. Reuse selectors.
+- Capture native fills by order identity. Prove opposite-leg isolation,
+  one event per fill, remaining accepted protection, no risk bypass and
+  deterministic repetition. Exercise both leg directions, both crossings
+  and near misses. Do not infer fill order from serialized row order.
+  The open-only protection and fee profiles must reject a closed leg.
+- Check focused, platform, adjacent, core, dependency-light, broad, docs,
+  lock, diff, independent review and exact CI at integration. Roll back
+  only this fixture, test, documentation and pins. Test only. No new
+  trigger policy, production or strategy change, TradingNode, DB, venue,
+  credentials, runtime protection or real-world execution claim.
+  Approved; in progress.
+
+#### 20.81.1 PF11.1 surviving position and native event identity
+
+Same test paths and gates. A repeated native event ID and a detached
+position on the remaining side survived the first trigger assertions.
+Check event ID equality against the native fill and uniqueness within
+one run, exact surviving opening position ID, quantity, binding and
+absence of a fill on each remaining stop. No change to the adapter.
+
+### 20.84 PF2.1 exact host identity spelling
+
+Under §§20.23, 20.44, 20.76 and PF1.2 (ENG-01, STR-01, EXEC-01,
+SEC-01, FND-017). PF2.1 accepted path aliases that PF8.1 denies and
+padded or non-printable identities denied by PF4.1. A string supplied
+as the instrument inventory became separate characters. Medium risk:
+different identities or inventories across validation boundaries.
+
+- Test first in `tests/v4/test_pf2_native_host.py`. Only update the
+  constructors' checks in `ntv4/runtime/native_host.py` and §20.76
+  coordinator records and pins. No normalization: preserve printable
+  non-padded text, exact relative source paths and unambiguous dotted
+  module:Class references. No assumption about module availability.
+  Accept plain list/tuple instrument sequences, preserve order, duplicate
+  rejection and empty default. Reject accidental mappings or iterables.
+- Same tests, review, CI selection, gates, risks and rollback as §20.76.
+  Check aliases, empty components, controls, duplicates and detached
+  inputs. Keep generic Spot and futures profiles, disabled boot and
+  non-bypassed native risk. No roster or import resolution, path lookup,
+  account inference, strategy rewrite, credential, live node, service,
+  deployment, DB or venue action. Approved; in progress.
+
+### 20.85 PF5.2 synthetic policy-equity diagnostic
+
+Under §§6.5, 7.1, 7.2.1, 7.5, 20.23 and 20.57; ACCT-02, ATTR-01,
+RISK-01, FND-008. Report capital, margin and net PnL cannot establish
+entitlement. Treating the v1 report ratio as admission leverage could
+overstate available funds. Keep §20.48 proof comparison unchanged.
+
+- Test first in `tests/v4/test_pf5_pnl_calculator.py`; then only
+  `nui/sdk/pnl_calculator.py` and
+  `docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md`
+  plus plan, guide, both memories and exact development pins.
+- Calculate C_policy and E_policy only, at one exact synthetic cut,
+  from independently supplied complete entitlement and policy evidence
+  and PF5.2 aggregate negative unrealized PnL once. Separate version;
+  no v1 report, API, export, six-value or PF4/PF5.3 changes. Missing,
+  mixed, stale or unrepresentable inputs cannot produce a partial result.
+- Test bounds, aggregate loss and gain, source and policy mismatches,
+  precision, replay and unchanged consumers. Existing CI selection;
+  calculator, admission, broader, docs, lock, independent review and
+  exact-SHA gates. Roll back only this view, tests, records and pins.
+  No entitlement booking, collateral calculation, E_admit, gross limit,
+  admission decision, live data, credential, database, order, service,
+  release, deployment or execution authority. Approved; in progress.
+
+### 20.86 PF10.2 synthetic online archive and manifest pairing
+
+Under §§12.5–7, 20.23, 20.27 and 20.38–20.38.1; INF-01, REL-01,
+SEC-01, FND-019/024. The separate compressed identity and staged checks
+cannot prove two independently matching inputs are one RC. Same version
+does not imply same bytes. Retain both existing checks.
+
+- Test first in `tests/v4/test_online_bundle.py`, implement only in
+  `scripts/v4/assemble-online-bundle.py` with plan, operations guide,
+  both memories and development pins. Existing CI selection.
+- Trusted verifier only: require independently pinned tag, archive and
+  manifest digests, independent public verification material and the full
+  stationary synthetic PF10.1 staging tree. Compare the bounded received
+  bytes and exact basename to the existing in-memory assembly after
+  rechecking the signed-input and integrity requirements. No parsing or
+  decompression of the received bytes, extraction, artifact rebuild,
+  download, host change, authorization or promotion. Fail on toolchain drift.
+- Test substitution with coherent replacement pins, changed or extra
+  data, wrong tag, limits and detached verification; run adjacent PF10,
+  broader, docs, lock, independent review and exact-SHA CI at integration.
+  Roll back only the diagnostic, tests, records and pins. No signing,
+  credentials, image, database, venue, service, deployment, installation
+  or release action. Approved; in progress.
+
+#### 20.86.1 PF10.2 literal inputs and trusted fingerprint forwarding
+
+Review of §20.86 found that omitting strict archive pin, tag and name
+type checks still passed all 17 diagnostic cases. Change only
+`tests/v4/test_online_bundle.py` and the same records and development
+pins. Test exact-value string subclasses and require failure on a wrong
+independent fingerprint before signature matching. Demonstrate sensitivity
+with in-memory type-check omissions only. No cryptographic changes, no
+real keys and no runtime authority. Same gates and rollback as §20.86.
+
+### 20.87 PF2.2 reserve all-zero readiness digests
+
+Under §§20.3, 20.23, 20.40; DATA-01, STR-01, OBS-01, FND-015.
+Matching zero catalog or metadata references produced READY in both
+synthetic probes. Reserve exactly 64 zeros for expected and observed
+catalog and metadata references only. Reject malformed input before a decision, retain valid
+leading zeros and integrity_mismatch for different nonzero digests.
+Syntax is not provenance. No change to M2B or shared validation rules.
+
+- Test first in `tests/v4/test_pf2_data_readiness.py`, change only
+  `ntv4/marketdata/readiness.py`, plan, guide, both memories and
+  matching development hashes. Preserve the 23-case fixture and v1
+  receipt shape. Cover direct construction, parsing, revalidation,
+  complete and resumed evidence, and leading zeros.
+- Existing CI selection, PF2 and related tests, broad regressions,
+  documentation, lock, review and exact-SHA CI at integration. Roll
+  back only these edits and pins. No file acquisition, catalog write,
+  strategy, network, credential, DB, Docker, venue, execution, release
+  or deployment action. Approved; in progress.
+
+### 20.88 PF6.1 manual and external observation context
+
+Under §§9.3, 20.16, 20.23 and 20.61; RECON-01, ACCT-01, EXCH-01,
+POS-01. Eight contradictory activity observations still produced a
+complete reconciliation in isolated probes. Apply the same optional
+top-level context checks to manual and external observations as to
+stream records. Preserve the observations, history and page diagnostics.
+
+- First `tests/v4/test_pf6_reconciliation.py`, then only the pure
+  evaluator in `nui/manager/order_reconciler.py` and
+  `docs/superpowers/specs/2026-12-17-v4-pf6-reconciliation-contract.md`,
+  plan, guide, memories and scoped development hashes. Reuse CI selection.
+- Require unknown for explicitly wrong, padded, invalid or null account
+  UID, mode, authority or generation. Preserve omitted fields, exact
+  context, nested metadata and successive observations. No new rules
+  for history, duplicate activity or actor identity. Run focused, related,
+  synthetic compatibility, docs, lock, broad, independent review and
+  exact CI at integration. Rollback only these changes and pins. No V3
+  behavior change, real reconciliation, DB, strategy, credential, service,
+  venue, deployment, cancellation or execution. Approved; in progress.
+
+### 20.89 PF10.1 platform metadata binding
+
+Under §§12.5–6, 20.23–24, 20.42 and 20.83 (INF-01, REL-01, SEC-01,
+GIT-01, FND-012/020). The synthetic index and SBOM checks cannot tell
+whether each platform descriptor points to the declared architecture,
+non-root user and platform material. A matching index alone could mask
+a substituted config. High impact on later runtime equivalence checks.
+
+- First test `tests/v4/test_release_manifest.py`, then extend only
+  `scripts/v4/verify-release-manifest.py` and coordinator plan, guide,
+  memories and development pins. Keep the existing CLI's limited claim.
+  Use a separate offline verifier over exact bounded synthetic metadata.
+  Require existing full integrity and independent manifest pin, all eleven
+  roles and both Linux targets, exact descriptor lengths, hashes, source
+  and user binding. Check coherent rehashes as well as missing evidence.
+- Same CI selection, independent review, relevant PF10, broader regression,
+  docs, lock, exact-head checks and scoped rollback as §20.24. No actual
+  images, layers, builds, pulls, registry or engine calls, credentials,
+  signing, host operations, installer changes, deployment or release.
+  Metadata consistency is not authentication or runtime proof.
+  Approved; in progress.
+
+### 20.90 PF8.1 data-bound synthetic onboarding
+
+Under §§20.23, 20.40, 20.67, 20.71–71.1 and 20.87; STR-01, STR-02,
+DATA-01, RISK-01, API-01, FND-015. Structural onboarding accepts
+asserted readiness and warm-up flags. Two different PF2.2 observations
+can have the same decision fingerprint. High false qualification risk.
+
+- First `tests/v4/platform/test_onboarding.py`, then
+  `nui/sdk/supervisor_onboarding_contract.py` and
+  `docs/superpowers/specs/2026-12-22-v4-pf8-supervisor-onboarding-cli-contract.md`.
+  Also plan, operations guide, memories and matching development pins.
+  Use a distinct pure command check. Preserve structural denials and
+  require a full PF2.2 re-evaluation with independent request and
+  evidence pins, bound to one synthetic manifest, dependency list,
+  instrument, closed minute stream, subscription and positive warm-up.
+- No changes to the legacy structural wire format, readiness evaluator,
+  source policy or CI selection. Verify the static import closure.
+  Reject missing, conflicting, stale, interrupted and replayed data.
+  Never issue deployment, activation, entry or dispatch authority.
+  No external data, runtime, credential, DB, actual registration, strategy
+  or release actions. Check PF8 and PF2, packaging, related, broad,
+  docs, lock and independent reviews. Exact CI on integration. Roll
+  back only these changes and matching pins. Approved; in progress.
+
+#### 20.90.1 PF8.1 observation dependency order
+
+Within §20.90's exact paths, checks and rollback, review found PF2.2
+correctly treats general dependency IDs as a set, while the synthetic
+onboarding profile promises an ordered declaration. A re-pinned reversed
+observation survived even though the request matched. Test all three
+commands with two dependencies before enforcing observation order at
+this boundary only. Add a coherently changed BID bar control. Verify
+sensitivity of both checks in memory. Do not change PF2.2 semantics.
+
+### 20.91 PF5.2 synthetic capital and gross ceilings
+
+Separate follow-on to §20.85 under §§6.5, 7.2.1 and 20.23. ACCT-02,
+RISK-01, ATTR-01, FND-008. Policy equity may exceed usable collateral;
+a second loss adjustment to already inclusive collateral is also wrong.
+High false capacity risk. Do not infer collateral from wallet or margin.
+
+- First `tests/v4/test_pf5_pnl_calculator.py`, then only
+  `nui/sdk/pnl_calculator.py`,
+  `docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md`,
+  plan, guide, both memories and matching development pins. Reuse
+  §20.85 once. Independently pin the exact normalized synthetic USDT
+  collateral record and policy limits at that cut. Require explicit
+  complete coverage including pending orders, freshness and unrealized
+  PnL already included. Compute only E_admit and the gross ceiling.
+- Require exact Decimal replay, nonnegative inputs, valid zeros and
+  fail-closed missing, stale, mixed or rehashed substitutions. Run
+  focused, related, broad, docs, lock, review and exact CI at integration;
+  same existing selection and scoped rollback as §20.85. No venue
+  field mapping, leverage choice, G, headroom, order size, admission
+  decision, v1 change, runtime, database, credential or live operation.
+  Approved; in progress.
+
+#### 20.91.1 PF5.2 precision and time guard coverage
+
+Same synthetic-only scope, owned paths, gates and rollback. Two
+out-of-profile calculations leaked Decimal exceptions instead of the
+documented ValueError. Translate arithmetic failure only at the new
+boundary. Test zero, Boolean and negative timestamps on a young cut:
+the ordinary stale cutoff must not mask a missing timestamp check.
+
+### 20.92 PF10.3 bind synthetic monitoring to the selected platform
+
+Under §§12.5, 20.23, 20.29 and 20.89; INF-01, OBS-01, REL-01,
+FND-020. A synthetic baseline and observations could agree on an arm64
+config ID for an amd64 target. All eleven whole-role substitutions
+reported service readiness; trading remained denied. The original check
+only compares to a supplied inventory. High risk of false equivalence.
+
+- First `tests/v4/test_release_monitoring.py`, then only
+  `nui/sdk/release_monitoring.py` and §20.29 coordinator records and pins.
+  Compare a trusted, independently supplied §20.89 result for the same
+  manifest to the pinned baseline on one explicit Linux target. Require
+  every role, platform and alias. Preserve existing probe and alert
+  semantics; never fall back to ordinary inventory on mismatch.
+- Use existing CI selection; run monitoring and PF10 suites, broader
+  regression, docs, lock, independent review and exact-head gates at
+  integration. Roll back only this change, tests, records and pins.
+  No host inference, runtime identity decision, operational readiness,
+  image operations, deployment, notifications, credentials, signing,
+  venue, database or release authority. Approved; in progress.
+
+#### 20.88.1 PF6.1 retention under partial observation
+
+Same RECON-01 paths, controls, tests and rollback as §§20.61 and 20.88.
+Malformed pagination for a requested stream cannot supply coverage or
+watermarks. Still examine context and staleness, and retain valid record
+observations and conflicts. An interrupted observation iterator invalidates
+the cut without discarding the prefix already consumed. Neither case is
+authority to act. Implemented-candidate.
+
+#### 20.79.2 PF6.3 repeated venue acknowledgements
+
+REC-01, EXEC-01. Same scope, isolation, review and rollback as §20.79.
+Differing acknowledgement content must not be suppressed as redelivery.
+Test distinct event identities, nested values, conflicts and malformed
+evidence before changing the evaluator. Approved; in progress.

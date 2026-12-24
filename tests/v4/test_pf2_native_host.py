@@ -312,3 +312,72 @@ def test_strategy_config_cannot_carry_credential_material() -> None:
 def test_unsupported_binance_account_mode_pair_is_rejected() -> None:
     with pytest.raises(ValueError, match="account_type/account_mode"):
         _config(account_mode=_symbols().AccountMode.NETTING)
+
+
+@pytest.mark.parametrize("field,width", [
+    ("source_commit", 40), ("source_tree", 40), ("config_sha256", 64),
+    ("source_sha256", 64), ("deployment_digest", 64),
+])
+@pytest.mark.parametrize("placeholder", [True, False])
+def test_host_reference_requires_nonzero_identity(field, width, placeholder):
+    original = _config() if field == "deployment_digest" else _identity()
+    before = getattr(original, field)
+    candidate = "0" * (width - 1) + ("0" if placeholder else "1")
+    if placeholder:
+        with pytest.raises(ValueError, match=field):
+            replace(original, **{field: candidate})
+    else:
+        updated = replace(original, **{field: candidate})
+        assert getattr(updated, field) == candidate
+    assert getattr(original, field) == before
+
+
+@pytest.mark.parametrize("field", ["strategy_path", "config_path"])
+@pytest.mark.parametrize("path", [
+    ".", "./a.py", "/a.py", "dir//a.py", "dir/./a.py", "dir/../a.py",
+    "dir/", "C:/a.py", "dir\\a.py", "a\nb.py",
+])
+def test_host_input_requires_literal_relative_path(field, path):
+    with pytest.raises(ValueError, match=field):
+        replace(_identity(), **{field: path})
+
+
+@pytest.mark.parametrize("field", ["strategy_import_path", "config_import_path"])
+@pytest.mark.parametrize("path", [
+    "module", "module:a:b", "a..b:C", "a.:C", ".a:C", "a:b.c", "a b:C", "a:b c",
+    "a\\b:C", "a:b/c", "a:", ":C",
+])
+def test_host_input_requires_one_module_and_class(field, path):
+    with pytest.raises(ValueError, match=field):
+        replace(_identity(), **{field: path})
+
+
+@pytest.mark.parametrize("value", [" uid", "uid ", "uid\n", "a\x00b", "a\u200bb"])
+def test_host_input_does_not_rewrite_identity(value):
+    with pytest.raises(ValueError, match="account_uid"):
+        replace(_config(), account_uid=value)
+    with pytest.raises(ValueError, match="strategy_id"):
+        replace(_identity(), strategy_id=value)
+
+
+@pytest.mark.parametrize("values", [
+    "XYZ", b"", {"X": 1}, {"X"}, iter(["X"]), ["X", "X"], (" Y",), ("X\nY",),
+])
+def test_host_input_requires_ordered_instruments(values):
+    with pytest.raises(ValueError, match="instrument_ids"):
+        replace(_config(), instrument_ids=values)
+
+
+def test_host_input_preserves_exact_generic_references():
+    identity = replace(
+        _identity(), strategy_id="Δ-test", strategy_path="local tests/Δ.py",
+        strategy_import_path="local_tests.Δ:Strategy",
+    )
+    values = ["Z.XEUR", "A.XEUR"]
+    config = replace(_config(), identity=identity, instrument_ids=values)
+    values.clear()
+    assert config.instrument_ids == ("Z.XEUR", "A.XEUR")
+    assert config.identity.strategy_id == "Δ-test"
+    assert config.identity.strategy_path == "local tests/Δ.py"
+    assert config.identity.strategy_import_path == "local_tests.Δ:Strategy"
+    assert replace(config, instrument_ids=[]).instrument_ids == ()

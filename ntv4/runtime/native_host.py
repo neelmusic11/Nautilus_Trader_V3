@@ -13,7 +13,6 @@ from decimal import Decimal
 from enum import Enum
 import math
 import re
-from pathlib import PurePosixPath
 from types import MappingProxyType
 from typing import Any
 
@@ -104,38 +103,38 @@ class NativeHostDisabled(RuntimeError):
 
 
 def _required_text(value: object, field_name: str) -> str:
-    if type(value) is not str or not value.strip():
-        raise ValueError(f"{field_name} must be a non-empty string")
+    if type(value) is not str or not value or not value.isprintable() or value != value.strip():
+        raise ValueError(f"{field_name} must be non-empty, printable and unpadded")
     return value
 
 
 def _relative_path(value: object, field_name: str) -> str:
     path = _required_text(value, field_name)
-    parsed = PurePosixPath(path)
-    if parsed.is_absolute() or ".." in parsed.parts:
+    # Inspect the original spelling before any path normalization.
+    if "\\" in path or ":" in path or any(p in {"", ".", ".."} for p in path.split("/")):
         raise ValueError(f"{field_name} must be a relative source path")
     return path
 
 
 def _import_path(value: object, field_name: str) -> str:
     path = _required_text(value, field_name)
-    module_name, separator, class_name = path.partition(":")
-    if not separator or not module_name or not class_name or "/" in path:
+    # Dotted module and one class token, without attempting an import.
+    if not re.fullmatch(r"[^.:/\\\s]+(?:\.[^.:/\\\s]+)*:[^.:/\\\s]+", path):
         raise ValueError(f"{field_name} must be a module:Class import path")
     return path
 
 
 def _git_object_id(value: object, field_name: str) -> str:
     value = _required_text(value, field_name)
-    if not _SHA40.fullmatch(value):
-        raise ValueError(f"{field_name} must be a lowercase 40-character Git object ID")
+    if not _SHA40.fullmatch(value) or value == "0" * 40:
+        raise ValueError(f"{field_name} must be a nonzero lowercase 40-character Git object ID")
     return value
 
 
 def _sha256(value: object, field_name: str) -> str:
     value = _required_text(value, field_name)
-    if not _SHA64.fullmatch(value):
-        raise ValueError(f"{field_name} must be a lowercase 64-character SHA-256")
+    if not _SHA64.fullmatch(value) or value == "0" * 64:
+        raise ValueError(f"{field_name} must be a nonzero lowercase 64-character SHA-256")
     return value
 
 
@@ -227,6 +226,8 @@ class NativeHostConfig:
             raise TypeError("native_risk_bypass must be bool")
         if self.native_risk_bypass:
             raise ValueError("native_risk_bypass must remain false")
+        if type(self.instrument_ids) not in (list, tuple):
+            raise ValueError("instrument_ids must be a list or tuple")
         instruments = tuple(
             _required_text(value, "instrument_ids entry")
             for value in self.instrument_ids

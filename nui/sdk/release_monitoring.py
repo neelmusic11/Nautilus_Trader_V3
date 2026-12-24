@@ -249,3 +249,54 @@ def assess_monitoring(*, manifest, baseline, baseline_sha256, capture, now_ms, a
                           else _alert(alert, alert_id, at, now_ms)),
         "host_verified": False, "release_eligible": False,
     }
+
+
+def assess_platform_monitoring(
+    *, target_platform, image_binding, manifest, baseline, baseline_sha256,
+    capture, now_ms, alert=None,
+):
+    """Require the independently verified §20.89 result for this synthetic cut.
+
+    Supply the target separately and pass check_image_binding's trusted
+    in-memory output, never claims from the monitored services. This checks
+    consistency, not evidence authenticity or the running host.
+    """
+    rows = _inventory(_object(manifest), _object(baseline), baseline_sha256)
+    platforms = {"linux/amd64", "linux/arm64"}
+    images = manifest["images"]
+    binding = _object(image_binding)
+    configs = _object(binding.get("config_digests"))
+    if not (
+        type(target_platform) is str and target_platform in platforms
+        and binding.keys() == {
+            "integrity_checked", "manifest_sha256", "signature_verified",
+            "runtime_verified", "release_eligible", "config_digests",
+        }
+        and binding["manifest_sha256"] == baseline["manifest_sha256"]
+        and binding["integrity_checked"] is True
+        and binding["signature_verified"] is False
+        and binding["runtime_verified"] is False
+        and binding["release_eligible"] is False
+        and configs.keys() == images.keys()
+    ):
+        raise ValueError("invalid synthetic platform binding")
+
+    # An index, child manifest and config have different identities.
+    seen = set()
+    for role, image in images.items():
+        children = _object(image.get("platforms"))
+        pair = _object(configs[role])
+        if children.keys() != platforms or pair.keys() != platforms:
+            raise ValueError("incomplete platform inventory")
+        for digest in (image["digest"], *children.values(), *pair.values()):
+            if not _digest(digest, "sha256:") or digest in seen:
+                raise ValueError("invalid platform digest")
+            seen.add(digest)
+    for name, row in rows.items():
+        if row["image_id"] != configs[_ALIASES.get(name, name)][target_platform]:
+            raise ValueError("service platform mismatch")
+
+    return assess_monitoring(
+        manifest=manifest, baseline=baseline, baseline_sha256=baseline_sha256,
+        capture=capture, now_ms=now_ms, alert=alert,
+    )

@@ -48,6 +48,11 @@ schema.
     "csrf_protection": true,
     "reauthentication_for_sensitive_actions": true,
     "two_person_controls": true,
+    "authorization_profile": "pf7.2-bound-target/2",
+    "principal_matrix": "PF1.3 rbac.role_scope_action_matrix",
+    "independent_expected_target": true,
+    "subject_id_required": true,
+    "approval_binding": ["subject_id", "operation_id", "action", "target_key", "target"],
     "two_person_actions": [
       "authority_transfer",
       "restore",
@@ -93,6 +98,12 @@ schema.
     ],
     "operational_dimensions": ["backup", "disk", "rate", "authority"],
     "operational_evidence_typed": true,
+    "freshness_limits_exclusive_seconds": {"command": 30, "recovery": 30, "accounting": 30, "market_data": 60},
+    "backup_max_age_seconds": 86400,
+    "disk_headroom_min_percent": 30,
+    "used_budget_fraction_exclusive_max": 1,
+    "authority_lease_max_age_exclusive_ms": 30000,
+    "independently_expected_strategy_generations": true,
     "unknown_is_not_fresh": true,
     "delivery_required": true,
     "acknowledgement_required": true,
@@ -124,6 +135,21 @@ schema.
 
 ## PF7.2 security semantics
 
+The bound-target profile rejects legacy requests lacking separately
+supplied server target evidence. The PF1.3 role/scope/action matrix
+is normative. The principal field denotes the server-established role;
+subject_id identifies its actor, not a display name. The caller supplies
+a trusted expected_target scoped to that actor, independently of the
+request. A true match flag cannot replace it. This profile is for ordinary
+JSON objects with duplicate keys already rejected, two exact synthetic
+labels (account_uid, strategy_id), a 64-character lowercase hexadecimal
+container ID and a sha256: digest with 64 lowercase hexadecimal digits.
+Use canonical, externally resolved, lowercase ASCII IDs. Each approval
+binds the requesting subject, operation ID, action, project/container
+key and complete target. Unclassified actions are denied. An ALLOW
+tests only RBAC consistency; it cannot approve lifecycle policy, verify
+identity or freshness, confer a grant, or enable any command.
+
 The pure evaluator accepts a proposed action plus already-observed policy,
 scope, target, session, approval, and durable-operation evidence. It returns an
 explicit `ALLOW` or typed `DENY` record. A denial is never converted into a
@@ -151,6 +177,18 @@ entry readiness. Backup, disk, rate-budget, and authority-lease state must be
 known before readiness can be allowed, and known backup age, disk headroom,
 rate budget and authority lease values must be typed and bounded.
 
+For positive synthetic readiness require a manager and exactly one
+`runner:<strategy>` per strategy in a nonempty inventory. Supply
+`expected_generations` independently of the observed snapshot. Require
+matching positive integer generations for every strategy, current lease
+state, renewal no later than capture and less than 30 seconds old, and
+expiry strictly after capture. Command/recovery/accounting age must be
+under 30 seconds; market data under 60. The PF1.3 synthetic backup bound
+is inclusive at 86400 seconds, disk headroom at least 30%, and the rate
+fraction is explicitly used capacity below 1. No clock reading, lease
+operation, identity attestation or grant occurs. These fixture checks
+do not replace release monitoring, RPO evidence or live admission.
+
 Alert receipts preserve unique delivery-attempt receipt identities,
 acknowledgement deadline/status, and escalation outcomes. Required delivery
 failure, missing acknowledgement, absent/failed critical escalation, or an
@@ -170,3 +208,18 @@ PF8, route activation, authentication/RBAC integration, health/alert delivery
 integration, database/DDL, credentials, venues, Docker, release, deployment,
 strategy qualification, production mutation, and cutover remain separately
 gated.
+
+## §20.64 — alert evidence chronology
+
+Use the exact v1 record shapes. Do not discard extra alert IDs or
+conflicting remediation fields when projecting a receipt. Alert,
+channel, delivery and recipient identifiers are nonempty, printable
+and already trimmed. Both capture and acknowledgement deadline must
+be at or after alert creation. Timestamps are nonnegative integers
+through 2^53−1. Capture after a deadline does not establish when an
+acknowledgement occurred. No acknowledgement timestamp is inferred.
+
+For critical alerts, require at least one escalation and a delivered
+result for every recorded escalation. A simultaneous not_required
+cannot replace proof. No actual delivery, acknowledgement or escalation
+occurs; a positive synthetic receipt is not permission to operate.

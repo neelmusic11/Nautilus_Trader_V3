@@ -134,3 +134,39 @@ across all five required jobs.
 Rollback is additive: stop consuming the PF7.1 envelope/receipts and retain
 the existing readers and immutable evidence. Do not edit or delete PF5.1
 journal facts, PF3 command facts or PF6 recovery evidence.
+
+## §20.63 — snapshot and export invariants
+
+A fresh observation has a timestamp, source generation and journal
+watermark. Validate nested JSON evidence on a detached copy. Reject
+legacy live_trades lineage at any depth. The ten v1 envelope fields
+are exact; export revalidates them once and uses that validated result.
+No secondary or unvalidated metadata overrides the source.
+
+Fresh metrics are nonempty and exclude the __projection__ sentinel.
+KNOWN carries fixed-point ASCII decimal text, without a reason; STALE
+and UNKNOWN carry explicit null and a nonempty reason. Envelope
+freshness describes the observation, not the availability of each
+metric. Never replace gaps with zero or recompute accounting values.
+
+The plain metrics-only v1 form remains supported. Embedded PF5.2
+calculator evidence requires its contract, USDT reporting currency,
+status, reasons, method/version, timestamp and read-only source.
+Complete reports cannot carry reasons or unavailable metrics.
+Timestamps, calculator identity and source generation/watermark must
+match the outer observation. This checks consistency, not authenticity,
+signature validity, completeness of upstream data or trading authority.
+
+PF5.2 report fields (calculator, reporting_currency, status or reasons)
+require the report bindings even if a caller omits the contract marker.
+Reserve source_generation and journal_watermark for the source and
+method/version for the envelope, not metric or direct payload fields.
+Metric fields are state, value, optional reason, unit and definition.
+Reject the exact legacy marker (including case/whitespace aliases)
+as a key or string anywhere in source or payload JSON.
+
+When present, as_of_ms, method and method_version on the outer or
+embedded source must match the observation exactly. A timestamp is
+an integer, never a float or Boolean. A non-fresh diagnostic with no
+observation may carry matching explicit null timestamps. Omission of
+these optional source fields remains valid.

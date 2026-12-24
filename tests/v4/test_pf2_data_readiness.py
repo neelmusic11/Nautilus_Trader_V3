@@ -386,3 +386,45 @@ def test_ci_selects_pf22_in_the_non_live_governance_lane() -> None:
         'governance_contracts+=("$data_readiness_test")' in workflow,
         "PF2.2 test is not appended to the governance lane",
     )
+
+
+@pytest.mark.parametrize("digest", ["catalog_sha256", "metadata_sha256"])
+@pytest.mark.parametrize("side", ["request", "evidence"])
+@pytest.mark.parametrize("boundary", ["parse", "construct", "evaluate"])
+def test_nonzero_digest_required_for_material(digest, side, boundary):
+    from dataclasses import replace
+
+    api = _symbols()
+    case = _cases()[0]
+    request = api.DataReadinessRequest.from_dict(case["request"])
+    evidence = api.DataReadinessEvidence.from_dict(case["evidence"])
+    field = "expected_" + digest if side == "request" else digest
+    target = request if side == "request" else evidence
+    with pytest.raises(ValueError, match=field):
+        if boundary == "parse":
+            type(target).from_dict({**case[side], field: "0" * 64})
+        elif boundary == "construct":
+            replace(target, **{field: "0" * 64})
+        else:
+            object.__setattr__(target, field, "0" * 64)
+            api.evaluate_data_readiness(request, evidence)
+
+
+@pytest.mark.parametrize("digest", ["catalog_sha256", "metadata_sha256"])
+@pytest.mark.parametrize("case_id", ["ready.complete", "ready.restart_after_interruption"])
+def test_nonzero_digest_matching_zeros_cannot_establish_readiness(digest, case_id):
+    case = next(item for item in _cases() if item["id"] == case_id)
+    case["request"]["expected_" + digest] = case["evidence"][digest] = "0" * 64
+    with pytest.raises(ValueError, match=digest):
+        _receipt(case)
+
+
+@pytest.mark.parametrize("digest", ["catalog_sha256", "metadata_sha256"])
+def test_nonzero_digest_leading_zeros_preserve_decisions(digest):
+    api = _symbols()
+    case = _cases()[0]
+    case["request"]["expected_" + digest] = case["evidence"][digest] = "0" * 63 + "1"
+    assert _receipt(case).status is api.ReadinessStatus.READY
+    case["evidence"][digest] = "0" * 63 + "2"
+    denied = _receipt(case)
+    assert not denied.activation_allowed and denied.reasons == ("integrity_mismatch",)

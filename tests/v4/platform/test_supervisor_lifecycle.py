@@ -248,3 +248,99 @@ def test_pf81_unknown_lifecycle_action_is_denied_without_mutation() -> None:
         "entry_admission": "DENY",
         "venue_mutation": False,
     }
+
+
+@pytest.mark.parametrize("action", ["start", "pause", "stop", "resume", "restart"])
+@pytest.mark.parametrize(
+    "observed,risk,operator,retained",
+    [
+        ("KILLED", False, False, "KILLED"),
+        ("REDUCING", False, False, "REDUCING"),
+        ("REDUCING", False, True, "REDUCING"),
+        ("REDUCING", True, True, "KILLED"),
+        ("PAUSED", False, True, "STOPPED"),
+        ("RUNNING", True, False, "KILLED"),
+        ("RUNNING", True, True, "KILLED"),
+        ("RUNNING", False, True, "STOPPED"),
+    ],
+)
+def test_supervisor_intent_cannot_replace_a_latch(action, observed, risk, operator, retained):
+    result = _evaluate(
+        action, observed_state=observed, risk_stop=risk, operator_stop=operator,
+        supervisor_owned=True, reconciliation_complete=True, gates_current=True,
+        native_state_known=True, persistence_succeeded=True, uncertain_commands=0,
+    )
+    if action == "stop" and retained == "STOPPED":
+        # A pending operator stop must still be allowed to finish fencing.
+        assert result["outcome"] == "QUEUED"
+        assert result["stays_stopped"] is True
+        assert result["flatten"] is False
+    else:
+        assert result["outcome"] == "DENY"
+        assert not {"dispatch", "process_termination", "flatten"} & result.keys()
+    assert result["desired_state"] == retained
+    assert result["exit_and_protection"] == "CONTINUE_MANAGED"
+    assert result["entry_admission"] == "DENY"
+    assert result["venue_mutation"] is False
+
+
+@pytest.mark.parametrize("state", ["RUNNING", "OFFLINE", "PAUSED"])
+def test_supervisor_restart_only_from_stopped(state):
+    assert _evaluate("restart", observed_state=state)["outcome"] == "DENY"
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("observed_state", "ſtopped"), ("observed_state", "stopped "),
+        ("command_id", "cmd\x7f2"), ("command_id", "cmd\u200b2"),
+        ("command_id", "\ud800"), ("command_id", "cmd\u00852"),
+    ],
+)
+def test_supervisor_rejects_ambiguous_lifecycle_identity(field, value):
+    result = _evaluate("restart", **{field: value})
+    assert result["outcome"] == "DENY"
+    if field == "command_id":
+        assert "command_id" not in result
+
+
+@pytest.mark.parametrize("action", [" restart", "restart\n", "restart\t"])
+def test_supervisor_does_not_repair_actions(action):
+    case = next(c for c in _fixture()["lifecycle_cases"] if c["action"] == "restart")
+    evaluate = _contract_module().evaluate_supervisor_lifecycle
+    assert evaluate(action, **case["inputs"])["outcome"] == "DENY"
+
+
+@pytest.mark.parametrize("observed,risk,operator,desired", [
+    ("KILLED", False, False, "KILLED"),
+    ("REDUCING", True, False, "KILLED"),
+    ("REDUCING", False, True, "REDUCING"),
+    ("RUNNING", False, True, "STOPPED"),
+    (None, True, True, "KILLED"),
+])
+@pytest.mark.parametrize("fault,reason", [
+    ({"supervisor_owned": False}, "SUPERVISOR_REQUIRED"),
+    ({"persistence_succeeded": False}, "DESIRED_STATE_PERSISTENCE_FAILED"),
+    ({"command_id": None}, "INVALID_LIFECYCLE_EVIDENCE"),
+    ({"uncertain_commands": True}, "INVALID_LIFECYCLE_EVIDENCE"),
+])
+def test_supervisor_failure_preserves_independent_latch(observed, risk, operator, desired, fault, reason):
+    result = _evaluate("restart", observed_state=observed, risk_stop=risk, operator_stop=operator, **fault)
+    if observed is None:
+        reason = "INVALID_LIFECYCLE_EVIDENCE"
+    assert result["reason"] == reason
+    assert result["outcome"] == ("FAILED" if reason == "DESIRED_STATE_PERSISTENCE_FAILED" else "DENY")
+    assert result["desired_state"] == desired
+    assert result["exit_and_protection"] == "CONTINUE_MANAGED"
+    assert "dispatch" not in result
+    assert result["entry_admission"] == "DENY"
+
+
+@pytest.mark.parametrize("state", ["STOPPED", "OFFLINE"])
+def test_supervisor_inactive_stop_retains_operator_fence(state):
+    result = _evaluate("stop", observed_state=state, operator_stop=True, risk_stop=False)
+    assert result["outcome"] == "DENY"
+    assert result["desired_state"] == "STOPPED"
+    assert result["exit_and_protection"] == "CONTINUE_MANAGED"
+    assert "process_termination" not in result
+    assert "dispatch" not in result

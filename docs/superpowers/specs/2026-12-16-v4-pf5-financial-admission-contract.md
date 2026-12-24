@@ -101,9 +101,11 @@ runtime admission disabled.
 
 ## Admission and replay behavior
 
-An invalid request or non-mapping proof returns `INVALID_REQUEST` before
-authority checks. For a valid request and mapping proof, PF5.3 evaluates
-PF4.1 before proof content. A stale lease, identity mismatch, unavailable
+For `evaluate_financial_admission`, an invalid request or non-mapping
+proof returns `INVALID_REQUEST` before authority checks. With a valid
+request and mapping proof, this structural gate evaluates PF4.1 before
+proof content. The separate `evaluate_calculator_bound_admission` checks
+PF4.1 before inspecting the proof. A stale lease, identity mismatch, unavailable
 authority store, non-`RUNNING` desired state, incomplete reconciliation,
 uncertain command, unavailable native risk, stale evidence, unverified
 signature, or unbound calculator remains a denial. `PAUSED`, `REDUCING`, and
@@ -153,6 +155,39 @@ integration must first preserve the append-only journal and native Nautilus
 Trader execution/risk authority, then pass the reconciliation and
 runtime gates defined in the canonical plan, including G-CORE.
 
+## Offline independent calculation check (§20.58)
+
+The two-argument structural fixture evaluator is insufficient for a
+calculator-backed comparison. For the single marked position example
+use evaluate_calculator_bound_admission with an independent trusted PF5.2
+CalculatorInput and the account UID, accounting epoch and journal root
+from its enclosing evidence. Never construct these from the claimed
+projection. Accept only a plain JSON proof. Require prior PF4.1 and PF5.3
+structural checks; do not treat the result as execution permission.
+
+Require exact calculator ID/version, watermark, generation and
+millisecond-to-nanosecond equality (no truncation), position ID, instrument,
+strategy, event membership and all six canonical value strings. The
+bounded fixture uses one realized component per fill, one commission per
+fee and one funding component per funding event, each economic root the
+corresponding native event ID. Every value refers to this entire journal
+cut. No duplicated or omitted facts. This example does not support other
+component mappings, partial or split histories, multiple positions, an
+empty inventory or zero-margin Spot. No fallback to structural checks
+on a failed calculation.
+
+The check cannot verify the upstream trust assertions, establish actual
+root derivation, authenticate signatures or configuration, prove coverage
+of all economic events or qualify a runtime package. No venue dispatch or
+runtime integration. Keep the seam disabled.
+
+Require a separately supplied native base asset; never parse it from
+the symbol. The bounded comparison supports only USDT marks without
+conversion. Recheck underlying freshness at decision time without rounding
+nanoseconds. Capital expires at 30 seconds inclusive; the mark expires
+strictly beyond its configured window. Check PF4 denial precedence before
+reading the proof. Preserve disabled, lease and native-risk denials.
+
 ### Financial proof references (§20.69)
 
 PF4.1 reference checks also apply to PF5.3. A null object ID, placeholder
@@ -161,3 +196,12 @@ context. An invalid request denies admission before proof comparison.
 An invalid event identity in the proof is a chain failure. Exact printable
 values are not rewritten. These checks do not authenticate an evidence
 provider, verify a signature or authorize dispatch.
+
+### Strategy eligibility (§20.82)
+
+The structural and calculator-bound entry points inherit PF4.1’s PF1.2
+launch binding before comparing journal lineage. Consistent relabelling
+does not authorize a strategy on another product. The cash fixture uses
+the identifier S11 on a synthetic account to exercise the Spot profile.
+It does not load strategy code or prove S11 eligibility, leverage
+semantics, calculator-bound Spot admission or release qualification.

@@ -300,3 +300,309 @@ def test_pf7_module_is_pure_and_has_no_transport_or_accounting_authority():
         )
         for node in ast.walk(tree)
     )
+
+
+def _single_cut():
+    data = next(c["input"] for c in _fixture()["projection_cases"] if c["id"] == "fresh_projection")
+    data["payload"].update(
+        contract="V4-PF5.2",
+        calculator={"id": data["method"], "version": data["method_version"]},
+        as_of_ms=data["as_of_ms"],
+        source={k: v for k, v in data["source"].items() if k != "kind"},
+        reporting_currency="USDT",
+        status="COMPLETE",
+        reasons=[],
+    )
+    return data
+
+
+@pytest.mark.parametrize("export", [False, True])
+@pytest.mark.parametrize("path,bad", [
+    ("as_of_ms", None),
+    ("source.source_generation", True),
+    ("source.journal_watermark", ""),
+    ("source.kind", " signed_journal"),
+    ("source.lineage", [{"table": " LIVE_TRADES "}]),
+    ("source.lineage", {"live_trades": True}),
+    ("payload.as_of_ms", 1_699_999_999_999),
+    ("payload.as_of_ms", 1_700_000_000_000.0),
+    ("payload.source.read_only", 1),
+    ("payload.source.kind", "live_trades"),
+    ("payload.source.kind", "other"),
+    ("payload.source.journal_watermark", "other"),
+    ("payload.source.source_generation", "other"),
+    ("payload.source.lineage", ["live_trades"]),
+    ("payload.calculator.id", "other"),
+    ("payload.calculator.version", "other"),
+    ("payload.reporting_currency", "BTC"),
+    ("payload.metrics", {}),
+    ("payload.metrics.__projection__", {"value": "1", "state": "KNOWN"}),
+    ("payload.metrics.net_pnl.value", None),
+    ("payload.metrics.net_pnl.value", 1.5),
+    ("payload.metrics.net_pnl.value", True),
+    ("payload.metrics.net_pnl.value", "1e3"),
+    ("payload.metrics.net_pnl.value", "NaN"),
+    ("payload.metrics.net_pnl.value", "١٠"),
+    ("payload.metrics.net_pnl.value", "1\n"),
+    ("payload.metrics.net_pnl.reason", "unknown"),
+    ("payload.metrics.net_pnl.state", "other"),
+])
+def test_single_cut_rejects_mixed_or_invalid_projection(path, bad, export):
+    api = _contract_module()
+    data = _single_cut()
+    if export:
+        data = api.build_projection_envelope(**data)
+    target = data
+    *prefix, name = path.split(".")
+    for key in prefix:
+        target = target[key]
+    target[name] = bad
+    with pytest.raises(ValueError):
+        if export:
+            api.projection_to_export_rows(data)
+        else:
+            api.build_projection_envelope(**data)
+
+
+@pytest.mark.parametrize("field", ["as_of_ms", "source", "calculator"])
+def test_single_cut_declared_calculator_cannot_lose_its_bindings(field):
+    data = _single_cut()
+    del data["payload"][field]
+    with pytest.raises(ValueError):
+        _contract_module().build_projection_envelope(**data)
+
+
+@pytest.mark.parametrize("field", ["journal_watermark", "source_generation"])
+def test_single_cut_fresh_even_without_embedded_calculator_requires_source(field):
+    data = _single_cut()
+    data["payload"] = {"metrics": data["payload"]["metrics"]}
+    del data["source"][field]
+    with pytest.raises(ValueError):
+        _contract_module().build_projection_envelope(**data)
+
+
+@pytest.mark.parametrize("state", ["STALE", "UNKNOWN"])
+@pytest.mark.parametrize("bad", ["numeric", "no_reason", "no_value", "complete"])
+def test_single_cut_unavailable_is_not_zero_or_complete(state, bad):
+    data = _single_cut()
+    payload = data["payload"]
+    payload["status"] = "STALE" if state == "STALE" else "INCOMPLETE"
+    metric = payload["metrics"]["net_pnl"]
+    metric.update(state=state, value=None, reason="unavailable")
+    if bad == "numeric":
+        metric["value"] = "0"
+    elif bad == "no_reason":
+        del metric["reason"]
+    elif bad == "no_value":
+        del metric["value"]
+    else:
+        payload["status"] = "COMPLETE"
+    with pytest.raises(ValueError):
+        _contract_module().build_projection_envelope(**data)
+
+
+@pytest.mark.parametrize("state", ["STALE", "UNKNOWN"])
+def test_single_cut_preserves_decimal_text_and_missing_evidence(state):
+    api = _contract_module()
+    data = _single_cut()
+    payload = data["payload"]
+    payload["status"] = "STALE" if state == "STALE" else "INCOMPLETE"
+    payload["metrics"]["gross_pnl"]["value"] = "-9007199254740993.00000100"
+    payload["metrics"]["net_pnl"].update(state=state, value=None, reason="gap")
+    envelope = api.build_projection_envelope(**data)
+    payload["source"].clear()
+    data["source"].clear()
+    payload["metrics"].clear()
+    gross, net = api.projection_to_export_rows(envelope)
+    assert gross["value"] == "-9007199254740993.00000100"
+    assert net["metric_state"] == state and net["value"] is None and net["reason"] == "gap"
+    assert gross["source_generation"] == net["source_generation"] == "epoch:7"
+    assert gross["journal_watermark"] == net["journal_watermark"] == "journal:42"
+
+
+def test_single_cut_export_does_not_reread_validated_metadata():
+    api = _contract_module()
+
+    class ChangingEnvelope(dict):
+        reads = 0
+
+        def __getitem__(self, key):
+            if key == "method":
+                self.reads += 1
+                if self.reads > 1:
+                    return "changed"
+            return super().__getitem__(key)
+
+    envelope = ChangingEnvelope(api.build_projection_envelope(**_single_cut()))
+    rows = api.projection_to_export_rows(envelope)
+    assert [r["method"] for r in rows] == ["nt-v4-pnl", "nt-v4-pnl"]
+
+
+@pytest.mark.parametrize("fault", [
+    "bad_status", "missing_status", "inconsistent_complete", "other_contract",
+    "missing_contract", "outer_blank", "missing_calculator_id", "missing_generation",
+    "embedded_kind", "wrong_currency", "outer_journal", "outer_generation",
+])
+def test_single_cut_pf52_declared_provenance_cannot_be_downgraded(fault):
+    data = _single_cut()
+    payload = data["payload"]
+    if fault == "bad_status":
+        payload["status"] = "VERIFIED"
+    elif fault == "missing_status":
+        del payload["status"]
+    elif fault == "inconsistent_complete":
+        payload["reasons"].append("not tied out")
+    elif fault == "other_contract":
+        payload["contract"] = "V4-PF5.1"
+    elif fault == "missing_contract":
+        del payload["contract"]
+    elif fault == "outer_blank":
+        data["source"]["journal_watermark"] = payload["source"]["journal_watermark"] = " "
+    elif fault == "missing_calculator_id":
+        del payload["calculator"]["id"]
+    elif fault == "missing_generation":
+        del payload["source"]["source_generation"]
+    elif fault == "embedded_kind":
+        payload["source"]["kind"] = "signed_journal"
+    elif fault == "wrong_currency":
+        payload["reporting_currency"] = "EUR"
+    elif fault == "outer_journal":
+        data["journal_watermark"] = "other"
+    else:
+        data["source_generation"] = "other"
+    with pytest.raises(ValueError):
+        _contract_module().projection_to_export_rows(
+            dict(data, contract="V4-PF7.1", schema_version="1.0.0")
+        )
+
+
+@pytest.mark.parametrize("bad", ["cycle", "key", "nan", "tuple"])
+def test_single_cut_non_wire_evidence_fails_closed(bad):
+    data = _single_cut()
+    source = data["source"]
+    source["lineage"] = {
+        "cycle": source, "key": {0: "x"}, "nan": float("nan"), "tuple": ("live_trades",)
+    }[bad]
+    with pytest.raises(ValueError):
+        _contract_module().build_projection_envelope(**data)
+
+
+@pytest.mark.parametrize("scope", ["calculator", "metric", "payload", "extra"])
+@pytest.mark.parametrize("export", [False, True])
+def test_single_cut_rejects_contradictory_lineage_anywhere(scope, export):
+    data = _single_cut()
+    api = _contract_module()
+    if export:
+        data = api.build_projection_envelope(**data)
+    payload = data["payload"]
+    if scope == "calculator":
+        payload["calculator"]["lineage"] = ["live_trades"]
+    elif scope == "metric":
+        payload["metrics"]["net_pnl"]["source"] = {"kind": "live_trades"}
+    elif scope == "payload":
+        payload["lineage"] = [{" LIVE_TRADES ": True}]
+    else:
+        payload["metadata"] = [{"authority": "Live_Trades"}]
+    with pytest.raises(ValueError):
+        if export:
+            api.projection_to_export_rows(data)
+        else:
+            api.build_projection_envelope(**data)
+
+
+@pytest.mark.parametrize("key", ["status", "reasons", "reporting_currency", "all"])
+def test_single_cut_rejects_orphaned_report_metadata(key):
+    data = _single_cut()
+    payload = data["payload"]
+    payload.update(reporting_currency="BTC", reasons=["not complete"])
+    data["payload"] = {
+        name: value for name, value in payload.items()
+        if name in ("metrics", key) or (key == "all" and name not in ("calculator", "contract"))
+    }
+    with pytest.raises(ValueError):
+        _contract_module().build_projection_envelope(**data)
+
+
+@pytest.mark.parametrize("location", ["metric", "payload"])
+@pytest.mark.parametrize("key,value", [
+    ("source_generation", "other"),
+    ("journal_watermark", "other"),
+    ("method", "other"),
+    ("method_version", "0.0.0"),
+])
+def test_single_cut_cannot_hide_second_provenance_in_export(location, key, value):
+    data = _single_cut()
+    api = _contract_module()
+    envelope = api.build_projection_envelope(**data)
+    target = envelope["payload"]
+    if location == "metric":
+        target = target["metrics"]["net_pnl"]
+    target[key] = value
+    with pytest.raises(ValueError):
+        api.projection_to_export_rows(envelope)
+
+
+@pytest.mark.parametrize("export", [False, True])
+@pytest.mark.parametrize("embedded", [False, True])
+@pytest.mark.parametrize("field,invalid", [
+    ("as_of_ms", 1_699_999_999_999), ("as_of_ms", 1_700_000_000_000.0),
+    ("as_of_ms", None), ("as_of_ms", True), ("as_of_ms", "1700000000000"),
+    ("method", "other"), ("method_version", "other"),
+])
+def test_single_cut_source_cannot_contradict_observation(embedded, export, field, invalid):
+    data = _single_cut()
+    api = _contract_module()
+    if export:
+        data = api.build_projection_envelope(**data)
+    target = data["payload"] if embedded else data
+    target["source"][field] = invalid
+    with pytest.raises(ValueError):
+        if export:
+            api.projection_to_export_rows(data)
+        else:
+            api.build_projection_envelope(**data)
+
+
+def test_single_cut_preserves_consistent_explicit_source_time_and_method():
+    data = _single_cut()
+    api = _contract_module()
+    for target in (data, data["payload"]):
+        for key in ("as_of_ms", "method", "method_version"):
+            target["source"][key] = data[key]
+    rows = api.projection_to_export_rows(api.build_projection_envelope(**data))
+    for row in rows:
+        for key in ("as_of_ms", "method", "method_version"):
+            assert row["source"][key] == row[key] == data[key]
+
+
+@pytest.mark.parametrize("state", ["stale", "unknown", "error"])
+@pytest.mark.parametrize("export", [False, True])
+@pytest.mark.parametrize("field,value", [
+    ("as_of_ms", 1), ("as_of_ms", True), ("as_of_ms", 1.0),
+    ("method", "other"), ("method_version", "other"),
+])
+def test_single_cut_nonfresh_source_cannot_contradict_diagnostic(state, export, field, value):
+    api = _contract_module()
+    data = next(c["input"] for c in _fixture()["projection_cases"] if c["input"]["state"] == state)
+    if export:
+        data = api.build_projection_envelope(**data)
+    data["source"][field] = value
+    with pytest.raises(ValueError):
+        if export:
+            api.projection_to_export_rows(data)
+        else:
+            api.build_projection_envelope(**data)
+
+
+@pytest.mark.parametrize("state", ["stale", "unknown", "error"])
+@pytest.mark.parametrize("at", [None, 0, 123])
+def test_single_cut_nonfresh_source_can_preserve_explicit_diagnostic(state, at):
+    api = _contract_module()
+    data = next(c["input"] for c in _fixture()["projection_cases"] if c["input"]["state"] == state)
+    data["as_of_ms"] = at
+    for key in ("as_of_ms", "method", "method_version"):
+        data["source"][key] = data[key]
+    row, = api.projection_to_export_rows(api.build_projection_envelope(**data))
+    assert row["value"] is None and row["state"] == state
+    assert row["as_of_ms"] == row["source"]["as_of_ms"] == at
+    assert row["reason"] == data["reason"]

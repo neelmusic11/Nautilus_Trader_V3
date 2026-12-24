@@ -2,13 +2,17 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "NT-V4 synthetic core RC integrity profile (not a release authorization)",
   "$defs": {
+    "git_id": {
+      "type": "string",
+      "pattern": "^(?!0{40})[a-f0-9]{40}$"
+    },
     "sha256": {
       "type": "string",
-      "pattern": "^[a-f0-9]{64}$"
+      "pattern": "^(?!0{64})[a-f0-9]{64}$"
     },
     "digest": {
       "type": "string",
-      "pattern": "^sha256:[a-f0-9]{64}$"
+      "pattern": "^sha256:(?!0{64})[a-f0-9]{64}$"
     },
     "image": {
       "type": "object",
@@ -113,12 +117,10 @@
           "const": "https://github.com/neelmusic11/Nautilus_Trader_V3"
         },
         "commit": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{40}$"
+          "$ref": "#/$defs/git_id"
         },
         "tree": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{40}$"
+          "$ref": "#/$defs/git_id"
         },
         "context_files": {
           "type": "object",
@@ -205,8 +207,7 @@
       ],
       "properties": {
         "workflow_commit": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{40}$"
+          "$ref": "#/$defs/git_id"
         },
         "run_id": {
           "type": "integer",

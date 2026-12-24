@@ -7,6 +7,7 @@
 # separately authorize the database/venue/deployment effects.
 
 set -euo pipefail
+shopt -u nocasematch
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
@@ -68,25 +69,33 @@ require_file() {
   [[ -n "$path" && -f "$path" ]] || fail_restore "missing ${label}: ${path:-unset}"
 }
 
+# Read one exact field, rejecting malformed lines or duplicate keys anywhere.
+receipt_value() {
+  local path="$1"
+  local key="$2"
+  LC_ALL=C awk -F= -v expected_key="$key" '
+    !/^[a-z][a-z0-9_]*=[!-~]([ -~]*[!-~])?$/ || seen[$1]++ { invalid=1 }
+    $1 == expected_key { found=1; value=substr($0, index($0, "=") + 1) }
+    END { if (invalid || !found) exit 1; print value }
+' < "$path"
+}
+
 require_receipt_line() {
   local path="$1"
   local line="$2"
-  grep -Fqx "$line" "$path" || fail_restore "missing receipt line ${line} in ${path}"
-}
-
-binding_value() {
-  local key="$1"
-  awk -F= -v expected_key="$key" '
-    $1 == expected_key { count++; value=substr($0, index($0, "=") + 1) }
-    END { if (count != 1) exit 1; print value }
-  ' "$RECEIPT_BINDING"
+  local actual
+  if ! actual="$(receipt_value "$path" "${line%%=*}")"; then
+    fail_restore "missing or ambiguous receipt field ${line%%=*} in ${path}"
+  fi
+  [[ "$actual" == "${line#*=}" ]] || \
+    fail_restore "receipt mismatch for ${line%%=*} in ${path}"
 }
 
 require_binding_value() {
   local key="$1"
   local expected="$2"
   local actual
-  if ! actual="$(binding_value "$key")"; then
+  if ! actual="$(receipt_value "$RECEIPT_BINDING" "$key")"; then
     fail_restore "missing or duplicate receipt-binding key: ${key}"
   fi
   [[ "$actual" == "$expected" ]] || \
@@ -199,7 +208,7 @@ if ! running_writers="$(docker compose "${COMPOSE_ARGS[@]}" ps --status running 
   fail_restore "writer stop state could not be verified"
 fi
 for writer in "${RESTORE_WRITERS[@]}"; do
-  if grep -Fqx "$writer" <<<"$running_writers"; then
+  if [[ $'\n'"$running_writers"$'\n' == *$'\n'"$writer"$'\n'* ]]; then
     fail_restore "writer remains running: $writer"
   fi
 done
@@ -245,9 +254,11 @@ require_receipt_line "$SCHEMA_MANIFEST" "schema_revision=${EXPECTED_SCHEMA_REVIS
 require_receipt_line "$SCHEMA_MANIFEST" "migration_compatibility=verified"
 
 echo -e "${BLU}[restore]${RST} checking durable lifecycle and uncertain-command evidence..."
-if ! grep -Eq '^state=(PAUSED|KILLED)$' "$LIFECYCLE_STATE"; then
-  fail_restore "PAUSED/KILLED lifecycle state is not preserved"
+if ! preserved_state="$(receipt_value "$LIFECYCLE_STATE" "state")"; then
+  fail_restore "missing or ambiguous lifecycle state"
 fi
+[[ "$preserved_state" == PAUSED || "$preserved_state" == KILLED ]] || \
+  fail_restore "PAUSED/KILLED lifecycle state is not preserved"
 require_receipt_line "$LIFECYCLE_STATE" "state_hash_or_version=verified"
 require_receipt_line "$UNCERTAIN_COMMANDS" "uncertain_commands=0"
 

@@ -6,6 +6,7 @@ import importlib.util
 import json
 import re
 from copy import deepcopy
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -287,3 +288,345 @@ def test_pf81_register_validate_deploy_are_truthful_static_commands(
     )
     for key, expected in case["expected"].items():
         assert result[key] == expected
+
+
+def _bind_onboarding(manifest, evidence):
+    encoded = json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return dict(evidence, manifest_sha256=sha256(encoded.encode("ascii")).hexdigest())
+
+
+@pytest.mark.parametrize("field,extra", [
+    ("manifest", {"live": True}), ("risk", {"bypass": True}), ("native", {"enable_live": True}),
+    ("deployment", {"production": True}), ("data", {"gap": True}),
+    ("data", {"unknown": False}), ("evidence", {"risk_stop": True}),
+    ("evidence", {"entry_admission": "ALLOW"}), ("evidence", {"extra": False}),
+])
+def test_strict_onboarding_closed_schema_even_with_fresh_binding(field, extra):
+    payload = _fixture()
+    manifest, evidence = payload["base_manifest"], payload["base_evidence"]
+    target = {"manifest": manifest, "evidence": evidence, **manifest}[field]
+    target.update(extra)
+    evidence = _bind_onboarding(manifest, evidence)
+    original = deepcopy((manifest, evidence))
+    api = _contract_module()
+    reason = "EVIDENCE_INVALID" if field == "evidence" else "MANIFEST_INVALID"
+    for result in [
+        api.evaluate_onboarding(manifest, evidence),
+        *(api.evaluate_onboarding_command(action, manifest, evidence, command_id="test")
+          for action in ("validate", "register", "deploy")),
+    ]:
+        assert result["outcome"] == "DENY" and result["reason"] == reason
+        assert result["entry_admission"] == "DENY" and result["venue_mutation"] is False
+    assert (manifest, evidence) == original
+
+
+@pytest.mark.parametrize("field,bad", [
+    ("strategy_id", "x\u200by"), ("config_id", "id\x7f"), ("strategy_version", "a\u202eb"),
+    ("executable_path", "test/\u200bstrategy.py"), ("config_path", "config\x7f.yaml"),
+    ("deployment.livenode_id", "a\u200bb"), ("deployment.deployment_id", "a\x7fb"),
+    ("data.bar_type", "x\u200by"), ("data.instrument", "BTC\x7f"),
+    ("dependencies", ["nautilus_trader==1.224.0", " other==1"]),
+    ("dependencies", ["nautilus_trader==1.224.0", "other==1\nother==2"]),
+])
+def test_strict_onboarding_identity_tokens(field, bad):
+    payload = _fixture()
+    manifest = payload["base_manifest"]
+    group, _, key = field.rpartition(".")
+    (manifest[group] if group else manifest)[key] = bad
+    result = _contract_module().evaluate_onboarding(
+        manifest, _bind_onboarding(manifest, payload["base_evidence"])
+    )
+    assert result["outcome"] == "DENY" and result["reason"] == "MANIFEST_INVALID"
+
+
+@pytest.mark.parametrize("action,command", [
+    (" validate ", "cmd"), ("validate\n", "cmd"), ("validate", "cmd\u200b1"),
+    ("deploy", "cmd\x7f"), ("register", "cmd\u202e"),
+])
+def test_strict_onboarding_command_tokens(action, command):
+    payload = _fixture()
+    result = _contract_module().evaluate_onboarding_command(
+        action, payload["base_manifest"], payload["base_evidence"], command_id=command
+    )
+    assert result["outcome"] == "DENY" and "command_id" not in result
+
+
+@pytest.mark.parametrize("mode", ["HEDGING", "NETTING"])
+def test_strict_onboarding_valid_bindings(mode):
+    payload = _fixture()
+    manifest = payload["base_manifest"]
+    manifest["native"].update(oms_type=mode, account_mode=mode)
+    manifest["dependencies"].append("synthetic-helper==1.0")
+    evidence = _bind_onboarding(manifest, payload["base_evidence"])
+    for action in ("VaLiDaTe", "REGISTER", "Deploy"):
+        result = _contract_module().evaluate_onboarding_command(
+            action, manifest, evidence, command_id="cmd"
+        )
+        assert result["outcome"] == ("ALLOW" if action.lower() == "validate" else "DISABLED")
+        assert result["entry_admission"] == "DENY" and result["venue_mutation"] is False
+
+
+@pytest.mark.parametrize("field", ["config_sha256", "digest", "source_commit"])
+@pytest.mark.parametrize("action", [None, "validate", "register", "deploy"])
+@pytest.mark.parametrize("placeholder", [True, False])
+def test_onboarding_reference_rejects_null_not_leading_zeros(field, action, placeholder):
+    payload = _fixture()
+    manifest = payload["base_manifest"]
+    target = manifest["deployment"] if field == "digest" else manifest
+    width = 40 if field == "source_commit" else 64
+    prefix = "sha256:" if field == "digest" else ""
+    target[field] = prefix + "0" * (width - 1) + ("0" if placeholder else "1")
+    evidence = _bind_onboarding(manifest, payload["base_evidence"])
+    before = deepcopy((manifest, evidence))
+    api = _contract_module()
+    if action is None:
+        result = api.evaluate_onboarding(manifest, evidence)
+    else:
+        result = api.evaluate_onboarding_command(action, manifest, evidence, command_id="test")
+    if placeholder:
+        assert result["outcome"] == "DENY"
+        assert result["reason"] == "MANIFEST_INVALID"
+    else:
+        assert result["outcome"] == ("ALLOW" if action in (None, "validate") else "DISABLED")
+    assert result["entry_admission"] == "DENY" and result["venue_mutation"] is False
+    assert (manifest, evidence) == before
+
+
+def _pf8_pin(document):
+    encoded = json.dumps(document, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return sha256(encoded.encode("ascii")).hexdigest()
+
+
+def _minute_data(*, resumed=False):
+    fixture = _fixture()
+    manifest = fixture["base_manifest"]
+    evidence = fixture["base_evidence"]
+    data = manifest["data"]
+    minute = 60_000_000_000
+    end = minute * 100
+    generation = 2 if resumed else 1
+    bar = data["bar_type"]
+    subscription = data["instrument"] + ":" + bar
+    common = {
+        "schema_version": "nt-v4-data-readiness/v1",
+        "fixture_id": "pf8.synthetic.minute",
+        "data_requirements_id": "pf8:" + evidence["manifest_sha256"],
+        "source_binding_id": manifest["source_commit"],
+        "provider_adapter_id": "synthetic",
+        "provider_capability_id": "synthetic.minute",
+        "instrument_set_id": data["instrument"],
+        "catalog_id": "synthetic.closed",
+        "dependency_ids": list(manifest["dependencies"]),
+    }
+    request = dict(
+        deepcopy(common), subscription_ids=[subscription],
+        window_start_ns=0, window_end_exclusive_ns=end,
+        streams=[dict(stream_id=bar, duration_ns=minute, warmup_observations=100,
+                      max_staleness_ns=minute)],
+        finality_policy="last_fully_closed_bar", retention_start_ns=0,
+        retention_end_ns=end, minimum_free_bytes=100,
+        expected_catalog_sha256="c" * 64, expected_metadata_sha256="d" * 64,
+    )
+    resume = 50 * minute if resumed else None
+    observation = dict(
+        common, subscriptions=[dict(subscription_id=subscription, stream_id=bar, active=True)],
+        streams=[dict(
+            stream_id=bar, observed_open_ns=list(range(0, end, minute)),
+            warmup_observations=100, settled_through_ns=end,
+            cursor_previous_next_open_ns=resume, cursor_next_open_ns=end,
+            cursor_generation=generation, available=True, age_ns=minute,
+            retained_from_ns=0, retained_through_ns=end,
+            backfill_requested_open_ns=[], backfill_completed_open_ns=[],
+            resumed_from_open_ns=resume,
+        )],
+        catalog_sha256="c" * 64, metadata_sha256="d" * 64,
+        acquisition_state="resumed" if resumed else "complete",
+        checkpoint_generation=generation, storage_available=True, storage_free_bytes=100,
+    )
+    return dict(manifest=manifest, evidence=evidence, command_id="command-1",
+                request=request, observation=observation,
+                expected_request_sha256=_pf8_pin(request),
+                expected_evidence_sha256=_pf8_pin(observation))
+
+
+@pytest.mark.parametrize("action", ["validate", "register", "deploy"])
+@pytest.mark.parametrize("resumed", [False, True])
+def test_data_bound_onboarding_static_only(action, resumed):
+    api = _contract_module()
+    values = _minute_data(resumed=resumed)
+    original = deepcopy(values)
+    result = api.evaluate_data_bound_onboarding_command(action, **values)
+    assert values == original
+    assert result["outcome"] == ("ALLOW" if action == "validate" else "DISABLED")
+    assert result["deployment"] == "DISABLED_SYNTHETIC_ONLY"
+    assert result["command_id"] == "command-1"
+    assert result["entry_admission"] == "DENY"
+    assert result["venue_mutation"] is result["runtime_effect"] is False
+    assert "activation_allowed" not in result
+    assert result["request_sha256"] == values["expected_request_sha256"]
+    assert result["evidence_sha256"] == values["expected_evidence_sha256"]
+    assert result["checkpoint_generation"] == (2 if resumed else 1)
+    assert result["manifest_sha256"] == values["evidence"]["manifest_sha256"]
+
+
+@pytest.mark.parametrize("action", ["register", "validate", "deploy"])
+@pytest.mark.parametrize("case", [
+    "gap", "stale", "warmup", "cursor", "inactive", "partial", "nonfinal",
+    "interrupted", "storage", "missing", "malformed", "zero", "claimed",
+])
+def test_data_bound_onboarding_rechecks_pf2_despite_flags(action, case):
+    api = _contract_module()
+    values = _minute_data()
+    obs = values["observation"]
+    row = obs["streams"][0]
+    if case == "gap":
+        row["observed_open_ns"].pop(5)
+    elif case == "stale":
+        row["age_ns"] += 1
+    elif case == "warmup":
+        row["warmup_observations"] -= 1
+    elif case == "cursor":
+        row["cursor_generation"] += 1
+    elif case == "inactive":
+        obs["subscriptions"][0]["active"] = False
+    elif case == "partial":
+        row["backfill_requested_open_ns"] = [0]
+    elif case == "nonfinal":
+        row["settled_through_ns"] -= 1
+    elif case == "interrupted":
+        obs["acquisition_state"] = "interrupted"
+    elif case == "storage":
+        obs["storage_available"] = False
+    elif case == "missing":
+        del obs["catalog_id"]
+    elif case == "malformed":
+        row["age_ns"] = True
+    elif case == "zero":
+        obs["catalog_sha256"] = "0" * 64
+    else:
+        values["observation"] = {"status": "READY", "activation_allowed": True}
+    values["expected_evidence_sha256"] = _pf8_pin(values["observation"])
+    assert api.evaluate_onboarding(values["manifest"], values["evidence"])["outcome"] == "ALLOW"
+    result = api.evaluate_data_bound_onboarding_command(action, **values)
+    assert result["outcome"] == "DENY"
+    assert result["command_id"] == "command-1"
+    assert result["entry_admission"] == "DENY"
+    assert result["runtime_effect"] is result["venue_mutation"] is False
+
+
+@pytest.mark.parametrize("case", [
+    "manifest", "source", "instrument", "bar", "duration", "warmup",
+    "dependency", "subscription", "provider", "request", "observation", "replay",
+])
+def test_data_bound_onboarding_rejects_other_ready_cut(case):
+    args = _minute_data()
+    req, obs = args["request"], args["observation"]
+    manifest = args["manifest"]
+    if case == "manifest":
+        manifest["config_id"] = "other"
+        args["evidence"]["manifest_sha256"] = _pf8_pin(manifest)
+    elif case == "source":
+        req["source_binding_id"] = obs["source_binding_id"] = "c" * 40
+    elif case == "instrument":
+        req["instrument_set_id"] = obs["instrument_set_id"] = "ETHUSDT"
+    elif case == "bar":
+        req["streams"][0]["stream_id"] = obs["streams"][0]["stream_id"] = "other"
+        obs["subscriptions"][0]["stream_id"] = "other"
+    elif case == "duration":
+        req["streams"][0]["duration_ns"] //= 2
+        obs["streams"][0]["observed_open_ns"] = list(
+            range(0, req["window_end_exclusive_ns"], req["streams"][0]["duration_ns"])
+        )
+    elif case == "warmup":
+        req["streams"][0]["warmup_observations"] = 1
+    elif case == "dependency":
+        req["dependency_ids"] = obs["dependency_ids"] = ["alternate"]
+    elif case == "subscription":
+        req["subscription_ids"] = ["alternate"]
+        obs["subscriptions"][0]["subscription_id"] = "alternate"
+    elif case == "provider":
+        req["provider_adapter_id"] = obs["provider_adapter_id"] = "other"
+    if case == "request":
+        req["minimum_free_bytes"] -= 1
+    elif case == "observation":
+        obs["storage_free_bytes"] += 1
+    elif case == "replay":
+        obs = args["observation"] = _minute_data(resumed=True)["observation"]
+    else:
+        args.update(expected_request_sha256=_pf8_pin(req), expected_evidence_sha256=_pf8_pin(obs))
+
+    from ntv4.marketdata import readiness as pf2
+
+    control = pf2.evaluate_data_readiness(
+        pf2.DataReadinessRequest.from_dict(req), pf2.DataReadinessEvidence.from_dict(obs)
+    )
+    assert control.status is pf2.ReadinessStatus.READY
+    result = _contract_module().evaluate_data_bound_onboarding_command("validate", **args)
+    assert result["outcome"] == "DENY"
+    assert result["entry_admission"] == "DENY"
+
+
+@pytest.mark.parametrize("case", ["action", "command_id", "risk_declared", "data_ready"])
+def test_data_bound_onboarding_preserves_prior_denial(case):
+    api = _contract_module()
+    args = _minute_data()
+    action = "remove" if case == "action" else "validate"
+    if case == "command_id":
+        args["command_id"] = ""
+    elif case != "action":
+        args["evidence"][case] = False
+    prior = api.evaluate_onboarding_command(
+        action, args["manifest"], args["evidence"], command_id=args["command_id"]
+    )
+    args["observation"] = None
+    result = api.evaluate_data_bound_onboarding_command(action, **args)
+    assert result == prior
+    assert result["outcome"] == "DENY"
+
+
+@pytest.mark.parametrize("action", ["validate", "register", "deploy"])
+@pytest.mark.parametrize("reversed_record", ["neither", "request", "observation", "both"])
+def test_data_bound_onboarding_exact_dependency_order(action, reversed_record):
+    api = _contract_module()
+    args = _minute_data()
+    manifest = args["manifest"]
+    manifest["dependencies"].append("synthetic_support==1.0")
+    args["evidence"]["manifest_sha256"] = _pf8_pin(manifest)
+    for kind in ("request", "observation"):
+        record = args[kind]
+        record["data_requirements_id"] = "pf8:" + args["evidence"]["manifest_sha256"]
+        record["dependency_ids"] = list(manifest["dependencies"])
+        if reversed_record in (kind, "both"):
+            record["dependency_ids"].reverse()
+    args["expected_request_sha256"] = _pf8_pin(args["request"])
+    args["expected_evidence_sha256"] = _pf8_pin(args["observation"])
+    result = api.evaluate_data_bound_onboarding_command(action, **args)
+    if reversed_record == "neither":
+        assert result["outcome"] == ("ALLOW" if action == "validate" else "DISABLED")
+    else:
+        assert result["outcome"] == "DENY"
+        assert result["reason"] == "READINESS_MANIFEST_MISMATCH"
+    assert result["entry_admission"] == "DENY"
+    assert result["venue_mutation"] is result["runtime_effect"] is False
+
+
+@pytest.mark.parametrize("action", ["validate", "register", "deploy"])
+def test_data_bound_onboarding_rejects_coherent_bid_profile(action):
+    args = _minute_data()
+    manifest = args["manifest"]
+    bar = "1-MINUTE-BID-EXTERNAL"
+    manifest["data"]["bar_type"] = bar
+    args["evidence"]["manifest_sha256"] = _pf8_pin(manifest)
+    subscription = manifest["data"]["instrument"] + ":" + bar
+    for record in (args["request"], args["observation"]):
+        record["data_requirements_id"] = "pf8:" + args["evidence"]["manifest_sha256"]
+        record["streams"][0]["stream_id"] = bar
+    args["request"]["subscription_ids"] = [subscription]
+    args["observation"]["subscriptions"] = [
+        dict(subscription_id=subscription, stream_id=bar, active=True)
+    ]
+    args["expected_request_sha256"] = _pf8_pin(args["request"])
+    args["expected_evidence_sha256"] = _pf8_pin(args["observation"])
+    result = _contract_module().evaluate_data_bound_onboarding_command(action, **args)
+    assert result["outcome"] == "DENY"
+    assert result["reason"] == "READINESS_MANIFEST_MISMATCH"

@@ -122,3 +122,65 @@ ordering and must not treat a disabled synthetic result as a deployment or
 trading-readiness proof. Rollback removes only this contract, its fixture and
 tests, the source-lock/CI/documentation records, and the static evaluator;
 there is no runtime state to restore.
+
+### Lifecycle preservation (§20.67)
+
+Use printable canonical command IDs and unpadded ASCII action and state
+names. The supervisor accepts Start only from OFFLINE, Resume from PAUSED
+and Restart from STOPPED. This outer supervisor policy is narrower than
+the manager's generic restart evaluator. A queue receipt is never proof
+of admission, process dispatch or native protection.
+
+For ordinary lifecycle intent, preserve a kill or active risk stop, then
+an observed REDUCING state, then an active operator stop. A persisted
+operator Stop can finish fencing a running or paused process, but cannot
+override KILLED or REDUCING. Continued management of exits and protection
+is mandatory, not proof of actual coverage. Do not infer clearance from a
+denial. Force-exit observations remain separate. No Remove decision.
+
+### Synthetic onboarding (§20.71)
+
+Use the exact v1 manifest and evidence fields above. The nested v1
+objects also have closed field sets: data (instrument, bar_type,
+warmup_bars), native (adapter, oms_type, account_mode), risk (declared,
+authority) and deployment (livenode_id, deployment_id, digest). Unknown
+fields, including activation and bypass claims, invalidate the object
+even with an updated binding. Use printable, unpadded declaration,
+dependency and command text; actions are unpadded ASCII, case-insensitive.
+Only validate can allow evidence, never execution. This check cannot prove
+identity, dependency installation, risk coverage or operational readiness.
+
+Like the source commit, the config SHA-256 and deployment digest must
+not be all-zero placeholders, even with an updated manifest binding.
+Keep leading zeros on nonzero values. Config uses 64 lowercase hex
+digits without a prefix; deployment retains the `sha256:` prefix.
+This check applies only to the synthetic onboarding manifest.
+
+### PF8.1 §20.90 — optional data-bound command comparison
+
+`evaluate_onboarding_command` still evaluates the declared structural
+evidence only. Use `evaluate_data_bound_onboarding_command` to require
+actual PF2.2 replay of one synthetic, fixed-window minute input. Supply
+the same action, command ID, manifest and structural evidence, plus
+separate PF2.2 v1 request and observation dictionaries and independent
+`expected_request_sha256` and `expected_evidence_sha256` values. Pins
+are lowercase SHA-256 on compact ASCII sorted-key JSON of the PF2.2
+records. A caller-calculated hash of untrusted data is not an independent
+pin. This comparison does not establish provenance or wall-clock freshness.
+
+For this profile use exactly one stream with ID `1-MINUTE-LAST-EXTERNAL`,
+duration 60000000000 ns, positive warm-up equal to the manifest bar count,
+instrument set ID equal to the manifest instrument, and one subscription
+named instrument:stream. Use provider adapter ID `synthetic`, the PF8.1
+manifest hash prefixed with `pf8:` for data requirements and the strategy
+source commit as source binding. Only for this fixture, PF2 dependency IDs
+are the exact ordered PF8 dependency declarations. Installation evidence
+is still required separately. Other request identities are fixed by its pin.
+
+Keep structural denials. Reject missing dependencies, malformed inputs,
+mismatched pins or declarations, and every non-ready PF2.2 result.
+On success include the manifest, request and observation hashes and
+checkpoint generation. Different observations can share one readiness
+decision fingerprint. Never return PF2 activation authority. Only validate
+can report ALLOW; register and deploy remain DISABLED, with entry denied
+and no venue or runtime effect.

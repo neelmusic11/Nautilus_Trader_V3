@@ -308,63 +308,79 @@ def evaluate_reconciliation_completeness(
     accounting, or dispatches a cancellation/recovery action.
     """
 
-    normalized_account_uid = str(account_uid or "").strip()
-    normalized_account_mode = str(account_mode or "").strip().upper()
-    normalized_generation = str(generation or "").strip()
-    normalized_authority = str(authority or "").strip()
-    normalized_observed_generation = (
-        normalized_generation
-        if observed_generation is None
-        else str(observed_generation or "").strip()
-    )
     reasons: list[str] = []
 
     def add_reason(reason: str) -> None:
         if reason not in reasons:
             reasons.append(reason)
 
-    if not normalized_account_uid or not normalized_account_mode:
+    def token(value: Any) -> str:
+        if type(value) is str and value and value.isprintable() and value == value.strip():
+            return value
+        return ""
+
+    def observations(values: Any, reason: str) -> Iterable[Any]:
+        # A cursor may reuse one mutable row. Consume it before advancing.
+        if not isinstance(values, (str, bytes, bytearray, Mapping, set, frozenset)):
+            try:
+                yield from values
+                return
+            except Exception:
+                # Iterator failures invalidate the cut, not its observed prefix.
+                pass
+        add_reason(reason)
+
+    def snapshot(value: Any) -> Any:
+        # Preserve JSON types; never stringify an unsupported identity or payload.
+        if type(value) is dict and all(type(key) is str for key in value):
+            return {key: snapshot(item) for key, item in value.items()}
+        if type(value) is list:
+            return [snapshot(item) for item in value]
+        if value is None or type(value) in (str, bool, int):
+            return value
+        if type(value) is float and float("-inf") < value < float("inf"):
+            return value
+        raise ValueError("invalid reconciliation observation")
+
+    normalized_account_uid = token(account_uid)
+    normalized_account_mode = token(account_mode)
+    normalized_generation = token(generation)
+    normalized_observed_generation = (
+        normalized_generation if observed_generation is None else token(observed_generation)
+    )
+    if not normalized_account_uid or normalized_account_mode not in {"NETTING", "HEDGING"}:
         add_reason("account_context_required")
     if not normalized_generation:
         add_reason("generation_required")
-    if normalized_authority != PF61_RECONCILIATION_AUTHORITY:
+    if token(authority) != PF61_RECONCILIATION_AUTHORITY:
         add_reason("authority_mismatch")
     if normalized_observed_generation != normalized_generation:
         add_reason("crossed_generation")
-    if not observe_only:
+    if observe_only is not True:
         add_reason("observe_only_required")
 
-    try:
+    if isinstance(required_streams, (set, frozenset)):
+        normalized_required_streams = tuple(sorted(map(token, required_streams)))
+    else:
         normalized_required_streams = tuple(
-            str(stream or "").strip() for stream in (required_streams or ())
+            token(stream) for stream in observations(required_streams, "required_streams_invalid")
         )
-    except TypeError:
-        normalized_required_streams = ()
-        add_reason("required_streams_invalid")
-    if not normalized_required_streams or any(
-        not stream for stream in normalized_required_streams
-    ):
+    if not normalized_required_streams or not all(normalized_required_streams):
         add_reason("required_streams_required")
     if len(set(normalized_required_streams)) != len(normalized_required_streams):
         add_reason("required_streams_duplicate")
+        normalized_required_streams = tuple(dict.fromkeys(normalized_required_streams))
     if set(normalized_required_streams) - set(PF61_RECONCILIATION_STREAMS):
         add_reason("required_streams_scope_invalid")
 
-    try:
-        page_values = list(pages or ())
-    except TypeError:
-        page_values = []
-        add_reason("pages_invalid")
-
-    stale_names: set[str] = set()
-    try:
-        stale_names = {
-            str(stream or "").strip()
-            for stream in (stale_streams or ())
-            if str(stream or "").strip()
-        }
-    except TypeError:
+    page_values = observations(pages, "pages_invalid")
+    stale_names = {
+        token(stream) for stream in observations(stale_streams, "stale_streams_invalid")
+    }
+    if stale_names - set(normalized_required_streams):
         add_reason("stale_streams_invalid")
+    if stale_names:
+        add_reason("stale_evidence")
 
     normalized_retries: dict[str, int] = {}
     if not isinstance(retry_counts, Mapping):
@@ -372,42 +388,50 @@ def evaluate_reconciliation_completeness(
     else:
         for stream in normalized_required_streams:
             value = retry_counts.get(stream)
-            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            if type(value) is not int or value < 0:
                 add_reason("retry_evidence_missing")
                 continue
             normalized_retries[stream] = value
-        if set(retry_counts) - set(normalized_required_streams):
+        if any(not token(key) or key not in normalized_required_streams for key in retry_counts):
             add_reason("retry_evidence_scope_invalid")
+
+    expected_context = {
+        "account_uid": normalized_account_uid,
+        "account_mode": normalized_account_mode,
+        "authority": PF61_RECONCILIATION_AUTHORITY,
+    }
+
+    def check_optional_context(row: Mapping[str, Any]) -> None:
+        for key, expected in expected_context.items():
+            if key in row and token(row[key]) != expected:
+                add_reason("context_mismatch")
+        if "generation" in row and token(row["generation"]) != normalized_generation:
+            add_reason("crossed_generation")
 
     def copy_activity(
         values: Iterable[Mapping[str, Any]],
         reason: str,
     ) -> list[dict[str, Any]]:
-        try:
-            raw_values = list(values or ())
-        except TypeError:
-            add_reason(reason)
-            return []
-        copied: list[dict[str, Any]] = []
-        for value in raw_values:
-            if not isinstance(value, Mapping):
+        copied = []
+        for value in observations(values, reason):
+            if not isinstance(value, Mapping) or not token(value.get("identity")):
                 add_reason(reason)
                 continue
-            copied.append(dict(value))
+            try:
+                row = snapshot(dict(value))
+                check_optional_context(row)
+                copied.append(row)
+            except (ValueError, RecursionError):
+                add_reason(reason)
         return copied
 
     manual_rows = copy_activity(manual_activity, "manual_activity_invalid")
     external_rows = copy_activity(external_activity, "external_activity_invalid")
 
     def copy_identities(values: Iterable[str], reason: str) -> list[str]:
-        try:
-            raw_values = list(values or ())
-        except TypeError:
-            add_reason(reason)
-            return []
-        copied: list[str] = []
-        for value in raw_values:
-            identity = str(value or "").strip()
+        copied = []
+        for value in observations(values, reason):
+            identity = token(value)
             if not identity:
                 add_reason(reason)
                 continue
@@ -428,55 +452,52 @@ def evaluate_reconciliation_completeness(
     records_by_stream: dict[str, list[dict[str, Any]]] = {
         stream: [] for stream in normalized_required_streams
     }
-    seen_records: dict[tuple[str, str], str] = {}
+    seen_records: dict[tuple[str, str], set[str]] = {}
+    observed_counts: dict[str, int] = defaultdict(int)
     deduplicated_identities: list[str] = []
     derived_dedupe_conflicts: list[str] = []
 
+    malformed_pagination: set[str] = set()
     for raw_page in page_values:
         if not isinstance(raw_page, Mapping):
             add_reason("page_evidence_invalid")
             continue
         page = dict(raw_page)
-        stream = str(page.get("stream") or "").strip()
+        stream = token(page.get("stream"))
         if stream not in normalized_required_streams:
             add_reason("unexpected_stream")
             continue
 
         page_index = page.get("page_index")
         page_count = page.get("page_count")
-        if (
-            isinstance(page_index, bool)
-            or not isinstance(page_index, int)
+        invalid_page = (
+            type(page_index) is not int
             or page_index < 0
-            or isinstance(page_count, bool)
-            or not isinstance(page_count, int)
+            or type(page_count) is not int
             or page_count <= 0
-        ):
+            or page_index >= page_count
+        )
+        if invalid_page:
+            malformed_pagination.add(stream)
             add_reason("pagination_incomplete")
-            continue
 
-        expected_context = {
-            "account_uid": normalized_account_uid,
-            "account_mode": normalized_account_mode,
-            "authority": PF61_RECONCILIATION_AUTHORITY,
-        }
         for key, expected in expected_context.items():
-            actual = str(page.get(key) or "").strip()
+            actual = token(page.get(key))
             if not actual:
                 add_reason("page_context_required")
             elif actual != expected:
                 add_reason("context_mismatch")
 
-        page_generation = str(page.get("generation") or "").strip()
+        page_generation = token(page.get("generation"))
         if not page_generation:
             add_reason("generation_required")
         elif page_generation != normalized_generation:
             add_reason("crossed_generation")
 
-        watermark = str(page.get("watermark") or "").strip()
+        watermark = token(page.get("watermark"))
         if not watermark:
             add_reason("watermark_required")
-        if bool(page.get("stale")) or stream in stale_names:
+        if page.get("stale", False) is not False or stream in stale_names:
             stale_names.add(stream)
             add_reason("stale_evidence")
 
@@ -485,89 +506,94 @@ def evaluate_reconciliation_completeness(
             add_reason("record_evidence_invalid")
             records = ()
 
-        stream_pages[stream].append(
-            {
-                "page_index": page_index,
-                "page_count": page_count,
-                "generation": page_generation,
-                "watermark": watermark,
-            }
-        )
+        if not invalid_page:
+            stream_pages[stream].append(
+                {
+                    "page_index": page_index,
+                    "page_count": page_count,
+                    "generation": page_generation,
+                    "watermark": watermark,
+                }
+            )
 
         for raw_record in records:
             if not isinstance(raw_record, Mapping):
                 add_reason("record_evidence_invalid")
                 continue
             record = dict(raw_record)
-            identity = str(record.get("identity") or "").strip()
+            identity = token(record.get("identity"))
             if not identity:
                 add_reason("record_identity_required")
                 continue
-            for key, expected in expected_context.items():
-                if key in record and str(record.get(key) or "").strip() != expected:
-                    add_reason("context_mismatch")
-            if "generation" in record and str(record.get("generation") or "").strip() != normalized_generation:
-                add_reason("crossed_generation")
+            check_optional_context(record)
             try:
+                record = snapshot(record)
                 fingerprint = json.dumps(
                     record,
                     sort_keys=True,
                     separators=(",", ":"),
-                    default=str,
+                    allow_nan=False,
                 )
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, RecursionError):
                 add_reason("record_evidence_invalid")
                 continue
             record_key = (stream, identity)
-            prior = seen_records.get(record_key)
-            if prior is not None:
-                if prior == fingerprint:
-                    if identity not in deduplicated_identities:
-                        deduplicated_identities.append(identity)
-                elif identity not in derived_dedupe_conflicts:
-                    derived_dedupe_conflicts.append(identity)
-                    add_reason("dedupe_conflict")
-            else:
-                seen_records[record_key] = fingerprint
-            records_by_stream.setdefault(stream, []).append(record)
+            observed_counts[stream] += 1
+            prior = seen_records.setdefault(record_key, set())
+            if fingerprint in prior:
+                if identity not in deduplicated_identities:
+                    deduplicated_identities.append(identity)
+                continue
+            if prior and identity not in derived_dedupe_conflicts:
+                derived_dedupe_conflicts.append(identity)
+                add_reason("dedupe_conflict")
+            prior.add(fingerprint)
+            records_by_stream[stream].append(record)
 
     stream_evidence: dict[str, dict[str, Any]] = {}
     missing_pages: list[dict[str, Any]] = []
+    missing_page_count = 0
     for stream in normalized_required_streams:
         entries = stream_pages.get(stream, [])
         if not entries:
             add_reason("missing_stream")
             stream_evidence[stream] = {
-                "complete": False,
+                "pagination_complete": False,
                 "page_count": 0,
                 "page_indexes": [],
                 "watermarks": [],
-                "record_count": len(records_by_stream.get(stream, [])),
-                "unique_record_count": 0,
+                "record_count": observed_counts[stream],
+                "unique_record_count": sum(name == stream for name, _ in seen_records),
             }
             continue
         counts = {entry["page_count"] for entry in entries}
-        page_count = next(iter(counts)) if len(counts) == 1 else 0
-        indexes = [entry["page_index"] for entry in entries]
+        page_count = next(iter(counts)) if len(counts) == 1 and stream not in malformed_pagination else 0
+        ordered = sorted(entries, key=lambda entry: entry["page_index"])
+        indexes = [entry["page_index"] for entry in ordered]
         if len(counts) != 1 or len(indexes) != len(set(indexes)):
             add_reason("pagination_incomplete")
-        expected_indexes = set(range(page_count)) if page_count else set()
-        present_indexes = set(indexes)
-        if expected_indexes != present_indexes:
+        complete_pages = page_count > 0 and page_count == len(indexes) and all(
+            index == expected for expected, index in enumerate(indexes)
+        )
+        if not complete_pages:
             add_reason("pagination_incomplete")
-            for page_index in sorted(expected_indexes - present_indexes):
-                missing_pages.append({"stream": stream, "page_index": page_index})
+            # Count gaps exactly while retaining only a bounded diagnostic sample.
+            next_index = 0
+            for index in indexes + [page_count]:
+                if not next_index <= index <= page_count:
+                    continue
+                missing_page_count += index - next_index
+                stop = min(index, next_index + 128 - len(missing_pages))
+                for gap in range(next_index, stop):
+                    missing_pages.append({"stream": stream, "page_index": gap})
+                next_index = index + 1
+
         stream_evidence[stream] = {
-            "complete": (
-                len(counts) == 1
-                and len(indexes) == len(set(indexes))
-                and expected_indexes == present_indexes
-                and stream not in stale_names
-            ),
+            "pagination_complete": complete_pages,
             "page_count": page_count,
-            "page_indexes": sorted(indexes),
-            "watermarks": [entry["watermark"] for entry in entries],
-            "record_count": len(records_by_stream.get(stream, [])),
+            "page_indexes": indexes,
+            "watermarks": [entry["watermark"] for entry in ordered],
+            "record_count": observed_counts[stream],
             "unique_record_count": len({
                 identity
                 for stream_name, identity in seen_records
@@ -581,6 +607,12 @@ def evaluate_reconciliation_completeness(
     if all_dedupe_conflicts:
         add_reason("dedupe_conflict")
 
+    # Contiguous pages alone cannot attest a stale, conflicting or crossed cut.
+    for summary in stream_evidence.values():
+        summary["complete"] = not reasons
+    counts_known = bool(stream_evidence) and all(
+        summary["page_count"] > 0 for summary in stream_evidence.values()
+    )
     outcome = "attested" if not reasons else "unknown"
     return {
         "outcome": outcome,
@@ -598,6 +630,8 @@ def evaluate_reconciliation_completeness(
         "streams": stream_evidence,
         "records_by_stream": records_by_stream,
         "missing_pages": missing_pages,
+        "missing_page_count": missing_page_count if counts_known else None,
+        "missing_pages_truncated": missing_page_count > len(missing_pages),
         "stale_streams": sorted(stale_names),
         "retry_counts": normalized_retries,
         "deduplicated_identities": deduplicated_identities,

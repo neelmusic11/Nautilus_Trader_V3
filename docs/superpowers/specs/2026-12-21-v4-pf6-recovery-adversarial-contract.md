@@ -92,3 +92,67 @@ The evaluator is deliberately pure and fail-closed. A future effect-bearing
 recovery implementation must preserve these invariants while remaining behind
 the separately authorized runtime, database, reconciliation, release and
 cutover gates.
+
+### Recovery approval freshness (§20.34)
+
+A replay approval applies only after the latest resolved reconciliation
+of its operation. A new non-approval observation invalidates the old
+approval; suppressed identical replays are not new observations. Explicit
+operator approval after fresh evidence remains required for READY.
+Unknown protection cannot be treated as retained or unnecessary. Demand
+a fresh complete retained observation after uncertainty, and never use
+NOT_REQUIRED to discharge a required partial-fill protection obligation.
+Use boolean uncertainty, requirement and approval flags, not integers or
+text. An omitted optional uncertain_commands flag means no additional
+uncertainty declared. Reject malformed observation states. This is a pure
+offline replay decision, not authorization to operate, restart or trade.
+
+## §20.65 — recovery replay context
+
+Each v1 list represents a whole operation history, not a suffix.
+After exact duplicate suppression, require sequences 1 through N in
+order. No trusted prefix checkpoint is part of v1. A missing prefix
+or internal gap leaves uncertainty, with no implicit protection claim.
+Inspect only supplied indices; never enumerate a missing interval.
+
+Use printable, trimmed identities and HEDGING or NETTING. An event
+may inherit the enclosing account UID, mode, strategy, config, source,
+accounting epoch and owner. An explicit field must match exactly.
+OWNER_OBSERVED with KNOWN state must supply the owner explicitly.
+Database failure/recovery events can be global, but a supplied
+operation_id must be valid and bind to the same operation even
+when observed before the first command.
+A conflicting observation must not support convergence, retention or
+restart readiness. The replay remains a pure observation; even a valid
+operator approval does not dispatch, cancel, resume or authorize a
+real-world operation.
+
+### §20.79 — command history ordering
+
+INTENT_PERSISTED needs a prior valid COMMAND_INTENT in this operation.
+An assertion of persistence cannot supply the missing command. Dispatch
+evidence requires prior valid persistence. A second distinct attempt in
+the same replay is not an identical redelivery: retain the observed
+count and keep the result uncertain and stopped. Reconciliation and
+operator approval cannot repair either contradiction. Do not attest
+retention from such a history. Suppressing a duplicate in this simulator
+does not prove that an external attempt was prevented. An observation
+of a native fill alone does not assert a local dispatch.
+
+Intent → persistence → dispatch is monotonic. Repeated matching intent
+before persistence or repeated persistence before dispatch does not
+itself imply another dispatch. Returning to an earlier phase is invalid.
+Two distinct dispatch observations cannot establish suppression, even
+after a timeout, restart or acknowledgement. V1 lacks retry authority;
+duplicate_dispatch_suppressed remains false. Identical event delivery
+is counted separately in duplicate_events_suppressed.
+
+### §20.79.2 — acknowledgement identity
+
+Across distinct deliveries of VENUE_ACK for one operation, compare
+all plain finite JSON evidence except the top-level event_id and
+sequence. Object key order is immaterial. Array order, nested delivery
+fields, types and exact string values matter. Different content
+(conflicting_acknowledgement) or malformed evidence (acknowledgement_invalid)
+precludes convergence and any retention claim even after explicit resume.
+This checks consistency, not venue acceptance or execution.

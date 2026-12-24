@@ -1471,6 +1471,77 @@ def test_m2b_fixture_lane_includes_future_synthetic_native_contract() -> None:
     assert 'pytest_targets+=("$native_test")' in run
     assert 'ruff check --no-cache "${lint_targets[@]}"' in run
     assert '"${pytest_targets[@]}"' in run
+    _assert_isolated_core(run)
+
+
+@pytest.mark.parametrize(
+    ("target", "replacement"),
+    [
+        ("tests/v4/platform/test_core_platform_e2e.py", "# tests/v4/platform/test_core_platform_e2e.py"),
+        (
+            "tests/v4/platform/test_core_platform_adversarial.py",
+            "# tests/v4/platform/test_core_platform_adversarial.py",
+        ),
+        ("tests/v4/test_pf2_native_host.py", "# tests/v4/test_pf2_native_host.py"),
+        ('import nautilus_trader; ', ''),
+        (
+            'lint_targets+=("${core_tests[@]}" tests/v4/platform/fixtures/synthetic_accounting.py)',
+            '# lint_targets+=("${core_tests[@]}" tests/v4/platform/fixtures/synthetic_accounting.py)',
+        ),
+        (
+            'lint_targets+=(tests/v4/platform/fixtures/synthetic_hedging.py)',
+            '# lint_targets+=(tests/v4/platform/fixtures/synthetic_hedging.py)',
+        ),
+        ('"${core_tests[@]}"', '"${core_tests[@]}" || true'),
+        ("NT_V3_NS_STRATEGIES_DIR=/dev/null", "exit 0\nNT_V3_NS_STRATEGIES_DIR=/dev/null"),
+    ],
+)
+def test_core_lane_rejects_disabled_coverage(target: str, replacement: str) -> None:
+    steps = _workflow(CI)["jobs"]["m2b-fixture-contract"]["steps"]
+    run = next(
+        step["run"]
+        for step in steps
+        if step.get("name") == "Run the complete fixture contract without network"
+    )
+    prefix, match, suffix = run.rpartition(target)
+    assert match
+    with pytest.raises(AssertionError):
+        _assert_isolated_core(prefix + replacement + suffix)
+
+
+def _assert_isolated_core(run: str) -> None:
+    # Use a new interpreter, not the M2B process with loaded strategy overlays.
+    assert 'pytest_targets=(tests/v4/m2b tests/v4/test_source_lock.py)' in run
+    assert 'pytest_targets+=("${core_tests[@]}")' not in run
+    inner = run.split("unshare --net -- bash --noprofile --norc -c '", 1)[1]
+    lines = [line.strip() for line in inner.strip().splitlines()]
+    assert lines[0] == "set -euo pipefail"
+    assert lines.count("core_tests=(") == 1
+    start = lines.index("core_tests=(")
+    assert lines[start : start + 5] == [
+        "core_tests=(",
+        "tests/v4/platform/test_core_platform_e2e.py",
+        "tests/v4/platform/test_core_platform_adversarial.py",
+        "tests/v4/test_pf2_native_host.py",
+        ")",
+    ]
+    assert lines[start + 5 : start + 7] == [
+        'lint_targets+=("${core_tests[@]}" tests/v4/platform/fixtures/synthetic_accounting.py)',
+        'lint_targets+=(tests/v4/platform/fixtures/synthetic_hedging.py)',
+    ]
+    assert sum("core_tests" in line for line in lines) == 3
+    previous = lines.index('"${pytest_targets[@]}"')
+    assert start < previous < len(lines) - 5
+    assert all(not line or line.startswith("#") for line in lines[previous + 1 : -5])
+    # Require an active final command; shell failure must propagate to the job.
+    assert lines[-5:] == [
+        'NT_V3_NS_STRATEGIES_DIR=/dev/null "$M2B_VENV/bin/python" -B -c \\',
+        r'"import sys; sys.modules[\"strategies\"] = None; import nautilus_trader; import pytest; '
+        'raise SystemExit(pytest.main())" \\',
+        '-q -p no:cacheprovider --basetemp "$RUNNER_TEMP/pf11-fixture-pytest" \\',
+        '"${core_tests[@]}"',
+        "'",
+    ]
 
 
 def test_accounting_lane_isolates_synthetic_strategy_fixture_environment() -> None:

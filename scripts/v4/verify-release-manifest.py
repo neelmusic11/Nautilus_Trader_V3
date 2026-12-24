@@ -557,6 +557,88 @@ def verify_integrity(raw: bytes, expected_sha256: str, payload: Path) -> dict:
     }
 
 
+def check_image_binding(
+    raw: bytes,
+    payload: Path,
+    *,
+    expected_sha256: str,
+    metadata: dict[tuple[str, str], tuple[bytes, bytes]],
+) -> dict:
+    """Check detached synthetic child/config pairs, not layers or a runtime.
+
+    The verified index pins the child, which pins the config. Compare the
+    exact canonical documents for this fixed, layerless fixture profile;
+    do not read paths, URLs or instructions from supplemental evidence.
+    """
+    if type(raw) is not bytes or type(metadata) is not dict:
+        raise ValueError("invalid platform metadata inputs")
+    result = verify_integrity(raw, expected_sha256, payload)
+    data = load_json_strict(raw)
+    targets = {
+        (role, platform)
+        for role, image in data["images"].items()
+        for platform in image["platforms"]
+    }
+    if metadata.keys() != targets:
+        raise ValueError("incomplete platform metadata")
+    digests = {}
+    for role, image in data["images"].items():
+        name = role + ".index.json"
+        index = _evidence(payload / name, data["files"][name])
+        if index.keys() != {"schemaVersion", "mediaType", "manifests"}:
+            raise ValueError("unexpected platform metadata index")
+        digests[role] = {}
+        for entry in index["manifests"]:
+            platform = entry["platform"]
+            if (
+                entry.keys() != {"mediaType", "size", "digest", "platform"}
+                or platform.keys() != {"os", "architecture"}
+            ):
+                raise ValueError("unexpected platform metadata descriptor")
+            arch = platform["architecture"]
+            target = "linux/" + arch
+            pair = metadata[role, target]
+            if (
+                type(pair) is not tuple or len(pair) != 2
+                or any(type(b) is not bytes or not 0 < len(b) <= 1 << 20 for b in pair)
+            ):
+                raise ValueError("invalid platform metadata pair")
+            child, config = pair
+            config_digest = "sha256:" + hashlib.sha256(config).hexdigest()
+            expected_config = {
+                "architecture": arch,
+                "os": "linux",
+                "config": {
+                    "User": str(image["runtime_uid"]),
+                    "Labels": {
+                        "org.opencontainers.image.revision": data["source"]["commit"],
+                        "nt.v4.tree": data["source"]["tree"],
+                        "nt.v4.context.sha256": data["files"]["platform.tar"],
+                        "nt.v4.role": role,
+                    },
+                },
+            }
+            expected_child = {
+                "schemaVersion": 2,
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "config": {
+                    "mediaType": "application/vnd.oci.image.config.v1+json",
+                    "digest": config_digest,
+                    "size": len(config),
+                },
+                "layers": [],
+            }
+            if (
+                config != canonical_json_bytes(expected_config)
+                or child != canonical_json_bytes(expected_child)
+                or entry["size"] != len(child)
+                or entry["digest"] != "sha256:" + hashlib.sha256(child).hexdigest()
+            ):
+                raise ValueError("inconsistent platform metadata")
+            digests[role][target] = config_digest
+    return {**result, "config_digests": digests, "runtime_verified": False}
+
+
 # Ordinary development CI only. No inference from a successful job name:
 # a conditional route can omit the steps required for this profile.
 _CI_STEPS = {

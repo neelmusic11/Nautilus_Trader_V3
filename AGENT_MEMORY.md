@@ -588,3 +588,66 @@ digits plus carry. Check corrections and transfer legs with exact sign
 reversal; unary minus and running totals in the caller's context can
 round a nonzero difference away. Only the pure PF5.1 validators change.
 Preserve the single ledger input pin in the static Task 4.7 list.
+
+PF10.1 §20.83: reject unavailable all-zero Git, SHA-256 and OCI
+identities at the synthetic manifest boundary even with consistent
+dependent evidence. This is not source verification or release authority.
+
+PF2.1 §20.76 rejects null object IDs and all-zero source, config and
+deployment references at host construction. This validates syntax only;
+disabled boot and independent source qualification remain mandatory.
+
+PF2.1 §20.84 validates exact identity text, relative source path spelling,
+import reference structure and explicit ordered instrument sequences.
+No parsing shortcut, automatic normalization or runtime lookup.
+
+PF5.2 §20.85: nt-v4-policy-equity/1 is an arithmetic diagnostic only.
+Independently verify checkpoint amounts, policy, journal and execution
+envelope at one cut. Never infer entitlement from report capital or
+net PnL. Cap before applying aggregate unrealized losses once. Neither
+bound establishes collateral or admission.
+
+PF10.2 §20.86: bind the synthetic compressed archive to the same
+fully verified RC manifest on the trusted verifier. Tag equality alone
+does not establish byte identity. Never regenerate a release or update
+a pin to resolve a mismatch. No unpacking or installation authority.
+
+PF2.2 §20.87: only the expected and observed catalog and metadata
+references reserve the all-zero digest in readiness v1. Reject these
+placeholders before evaluation even when both sides match. No change to
+shared digest syntax, receipts, acquisition or separate M2B contracts.
+
+PF6.1 §20.88: explicit manual and external reconciliation context
+must match the cut. Top-level authority and generation describe the
+observation cut. Contradictions block attestation without erasing
+history, deduplicating activity or invalidating page-index diagnostics.
+
+PF10.1 §20.89: supplemental synthetic metadata binds the verified
+index through each child to a fixed layerless config across 22 targets.
+Index-only integrity does not check those documents. No actual image,
+authentication, release eligibility or runtime equivalence follows.
+
+PF8.1 §20.90: Boolean onboarding evidence alone is structural. The
+single-minute synthetic check separately binds the PF2.2 request and
+observation, replays readiness and preserves disabled registration and
+deployment. No evidence of installation, provenance or current market data.
+
+PF5.2 §20.91: only compare a complete independently pinned inclusive
+collateral ceiling and exact gross limits at the same §20.85 cut. Never
+apply a second loss haircut. These bounds do not prove gross exposure,
+available trading capacity, authenticated venue evidence or permission.
+
+PF10.3 §20.92: service readiness relative to a supplied inventory
+cannot prove platform consistency. Require an independently selected
+Linux target and the same-manifest §20.89 output for that comparison.
+Whole-project agreement can still be for the wrong platform. This
+synthetic check is not runtime attestation or a release decision.
+
+PF6.3 §20.79.2: only identical acknowledgement content can be suppressed
+across deliveries. Exclude only top-level event_id and sequence; no
+conflict is cleared by subsequent matching data or operator approval.
+
+The user approved preservation of the current NT-V4 development state
+on Git. The checkpoint is an isolated compatibility snapshot, not an
+accepted baseline, release branch, gate transition or change in authority.
+Use the validation branch for current integration and CI receipts.

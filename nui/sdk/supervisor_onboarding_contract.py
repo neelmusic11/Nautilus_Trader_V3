@@ -162,6 +162,12 @@ def _digest(value: Any) -> bool:
     )
 
 
+def _onboarding_text(name: str, value: Any) -> str:
+    if type(value) is not str or not value.isprintable():
+        raise ValueError(f"{name} must be printable text")
+    return _text(name, value)
+
+
 def _valid_manifest(manifest: Mapping[str, Any]) -> bool:
     try:
         if set(manifest) != set(_MANIFEST_FIELDS):
@@ -175,8 +181,9 @@ def _valid_manifest(manifest: Mapping[str, Any]) -> bool:
             "executable_path",
             "config_path",
         ):
-            _text(f"manifest.{field}", manifest.get(field))
-        if not _HEX64.fullmatch(str(manifest["config_sha256"])):
+            _onboarding_text(f"manifest.{field}", manifest.get(field))
+        config_hash = manifest["config_sha256"]
+        if not _HEX64.fullmatch(config_hash) or config_hash == "0" * 64:
             return False
         if (
             not _GIT_OBJECT_ID.fullmatch(manifest["source_commit"])
@@ -197,7 +204,8 @@ def _valid_manifest(manifest: Mapping[str, Any]) -> bool:
             or not isinstance(dependencies, Sequence)
             or not dependencies
             or any(
-                not isinstance(item, str) or not item.strip() for item in dependencies
+                type(item) is not str or not item.isprintable() or item != item.strip() or not item
+                for item in dependencies
             )
         ):
             return False
@@ -211,26 +219,33 @@ def _valid_manifest(manifest: Mapping[str, Any]) -> bool:
         ):
             return False
         data = _mapping("manifest.data", manifest["data"])
-        _text("instrument", data.get("instrument"))
-        _text("bar_type", data.get("bar_type"))
+        if set(data) != {"instrument", "bar_type", "warmup_bars"}:
+            return False
+        _onboarding_text("instrument", data.get("instrument"))
+        _onboarding_text("bar_type", data.get("bar_type"))
         _non_negative_int("warmup_bars", data.get("warmup_bars"))
         native = _mapping("manifest.native", manifest["native"])
         if (
-            native.get("adapter") != "SYNTHETIC_NATIVE"
+            set(native) != {"adapter", "oms_type", "account_mode"}
+            or native.get("adapter") != "SYNTHETIC_NATIVE"
             or native.get("oms_type") not in ("NETTING", "HEDGING")
             or native.get("account_mode") != native["oms_type"]
         ):
             return False
         risk = _mapping("manifest.risk", manifest["risk"])
         if (
-            risk.get("declared") is not True
+            set(risk) != {"declared", "authority"}
+            or risk.get("declared") is not True
             or risk.get("authority") != "nautilus_trader_native_risk"
         ):
             return False
         deployment = _mapping("manifest.deployment", manifest["deployment"])
+        if set(deployment) != {"livenode_id", "deployment_id", "digest"}:
+            return False
         for field in ("livenode_id", "deployment_id"):
-            _text(f"manifest.deployment.{field}", deployment.get(field))
-        if not _digest(deployment.get("digest")):
+            _onboarding_text(f"manifest.deployment.{field}", deployment.get(field))
+        digest = deployment["digest"]
+        if not _digest(digest) or digest == "sha256:" + "0" * 64:
             return False
     except (KeyError, TypeError, ValueError):
         return False
@@ -270,6 +285,8 @@ def evaluate_onboarding(
             deployment="DISABLED_SYNTHETIC_ONLY",
         )
     try:
+        if set(evidence_map) != {*_EVIDENCE_FIELDS, "manifest_sha256"}:
+            raise ValueError("unexpected onboarding evidence")
         for field in _EVIDENCE_FIELDS:
             _bool(f"evidence.{field}", evidence_map[field])
     except ValueError:
@@ -332,11 +349,11 @@ def evaluate_onboarding_command(
 ) -> dict[str, Any]:
     """Evaluate register/validate/deploy semantics without performing them."""
 
-    action_name = str(action).strip().lower()
+    action_name = action.lower() if type(action) is str and action.isascii() else ""
     if action_name not in {"register", "validate", "deploy"}:
         return _static_result(outcome="DENY", reason="UNKNOWN_ONBOARDING_ACTION")
     try:
-        command = _text("command_id", command_id)
+        command = _onboarding_text("command_id", command_id)
     except ValueError:
         return _static_result(outcome="DENY", reason="INVALID_COMMAND_ID")
     result = evaluate_onboarding(manifest, evidence)
@@ -351,6 +368,83 @@ def evaluate_onboarding_command(
         ),
         command_id=command,
         deployment="DISABLED_SYNTHETIC_ONLY",
+    )
+
+
+def evaluate_data_bound_onboarding_command(
+    action: str,
+    manifest: Mapping[str, Any],
+    evidence: Mapping[str, Any],
+    *,
+    command_id: str | None = None,
+    request: dict[str, Any],
+    observation: dict[str, Any],
+    expected_request_sha256: str,
+    expected_evidence_sha256: str,
+) -> dict[str, Any]:
+    """Compare one synthetic closed-minute cut with independent PF2.2 pins."""
+    result = evaluate_onboarding_command(
+        action, manifest, evidence, command_id=command_id
+    )
+    if result["outcome"] == "DENY":
+        return result
+
+    def deny(reason: str) -> dict[str, Any]:
+        return _static_result(
+            outcome="DENY", reason=reason, command_id=command_id,
+            deployment="DISABLED_SYNTHETIC_ONLY", runtime_effect=False,
+        )
+
+    try:
+        from ntv4.marketdata.readiness import (
+            DataReadinessEvidence,
+            DataReadinessRequest,
+            ReadinessStatus,
+            evaluate_data_readiness,
+        )
+
+        req = DataReadinessRequest.from_dict(request)
+        observed = DataReadinessEvidence.from_dict(observation)
+        encoded = json.dumps(req.to_dict(), sort_keys=True, separators=(",", ":"))
+        request_pin = hashlib.sha256(encoded.encode("ascii")).hexdigest()
+        manifest_pin = evidence["manifest_sha256"]
+        if (
+            type(expected_request_sha256) is not str
+            or expected_request_sha256 != request_pin
+            or type(expected_evidence_sha256) is not str
+            or type(manifest_pin) is not str
+        ):
+            return deny("READINESS_BINDING_MISMATCH")
+
+        data = manifest["data"]
+        bar = data["bar_type"]
+        instrument = data["instrument"]
+        if (
+            req.data_requirements_id != "pf8:" + manifest_pin
+            or req.source_binding_id != manifest["source_commit"]
+            or req.provider_adapter_id != "synthetic"
+            or req.instrument_set_id != instrument
+            or req.dependency_ids != tuple(manifest["dependencies"])
+            or observed.dependency_ids != req.dependency_ids
+            or req.subscription_ids != (instrument + ":" + bar,)
+            or len(req.streams) != 1
+            or bar != "1-MINUTE-LAST-EXTERNAL"
+            or req.streams[0].stream_id != bar
+            or req.streams[0].duration_ns != 60_000_000_000
+            or req.streams[0].warmup_observations != data["warmup_bars"]
+        ):
+            return deny("READINESS_MANIFEST_MISMATCH")
+        receipt = evaluate_data_readiness(req, observed)
+    except (ImportError, KeyError, TypeError, ValueError, OverflowError):
+        return deny("READINESS_UNAVAILABLE")
+    if receipt.evidence_sha256 != expected_evidence_sha256:
+        return deny("READINESS_BINDING_MISMATCH")
+    if receipt.status is not ReadinessStatus.READY:
+        return deny("READINESS_BLOCKED")
+    return dict(
+        result, runtime_effect=False, manifest_sha256=manifest_pin,
+        request_sha256=request_pin, evidence_sha256=receipt.evidence_sha256,
+        checkpoint_generation=receipt.checkpoint_generation,
     )
 
 
@@ -382,25 +476,33 @@ def evaluate_supervisor_lifecycle(
 ) -> dict[str, Any]:
     """Evaluate desired/observed lifecycle semantics fail-closed."""
 
-    action_name = str(action).strip().lower()
+    action_name = action.lower() if type(action) is str and action.isascii() else ""
     if action_name not in _MUTATING_ACTIONS:
         return _static_result(
             outcome="DENY",
             reason="UNKNOWN_ACTION",
         )
     activating = action_name in {"start", "resume", "restart"}
-    exit_pending = {}
-    if action_name == "force_exit":
-        exit_pending = dict(
-            desired_state="KILLED"
-            if risk_stop is True
-            or (isinstance(observed_state, str) and observed_state.upper() == "KILLED")
-            else "REDUCING",
-            exit_and_protection="CONTINUE_MANAGED",
-        )
+    # An unrelated malformed field cannot erase independently known stops.
+    observed = observed_state.upper() if type(observed_state) is str and observed_state.isascii() else ""
+    preserved = {}
+    retained = None
+    if activating or action_name in {"pause", "stop", "force_exit"}:
+        if observed == "KILLED" or risk_stop is True:
+            retained = "KILLED"
+        elif observed == "REDUCING" or action_name == "force_exit":
+            retained = "REDUCING"
+        elif operator_stop is True:
+            retained = "STOPPED"
+        if retained:
+            preserved = dict(desired_state=retained, exit_and_protection="CONTINUE_MANAGED")
     command = None
     try:
+        if type(command_id) is not str or not command_id.isprintable():
+            raise ValueError("invalid command identity")
         command = _text("command_id", command_id)
+        if type(observed_state) is not str or not observed_state.isascii():
+            raise ValueError("invalid observed state")
         state = _state(observed_state)
         persistence = _bool("persistence_succeeded", persistence_succeeded)
         owner = _bool("supervisor_owned", supervisor_owned)
@@ -427,7 +529,7 @@ def evaluate_supervisor_lifecycle(
             outcome="DENY",
             reason="INVALID_LIFECYCLE_EVIDENCE",
             command_id=command,
-            **exit_pending,
+            **preserved,
         )
 
     if state not in PF81_STATES:
@@ -435,26 +537,30 @@ def evaluate_supervisor_lifecycle(
             outcome="DENY",
             reason="INVALID_OBSERVED_STATE",
             command_id=command,
-            **exit_pending,
+            **preserved,
         )
     if not persistence:
         return _static_result(
             outcome="FAILED",
             reason="DESIRED_STATE_PERSISTENCE_FAILED",
-            **exit_pending,
+            **preserved,
             command_id=command,
         )
     if action_name in {"start", "restart"} and not owner:
         return _static_result(
             outcome="DENY",
             reason="SUPERVISOR_REQUIRED",
+            **preserved,
             command_id=command,
         )
-    if activating and (operator_stop or risk_stop):
+    # A persisted operator stop may still need to finish its own fencing.
+    completing_stop = action_name == "stop" and retained == "STOPPED" and state in {"RUNNING", "PAUSED"}
+    if retained and not completing_stop and action_name != "force_exit":
         return _static_result(
             outcome="DENY",
             reason="PERSISTENT_STOP_ACTIVE",
             command_id=command,
+            **preserved,
         )
 
     if activating and uncertain_commands:
@@ -491,7 +597,7 @@ def evaluate_supervisor_lifecycle(
         )
 
     if action_name == "stop":
-        if state not in {"RUNNING", "PAUSED", "REDUCING"}:
+        if state not in {"RUNNING", "PAUSED"}:
             return _static_result(
                 outcome="DENY", reason="STOP_REQUIRES_ACTIVE_STATE", command_id=command
             )
@@ -499,7 +605,8 @@ def evaluate_supervisor_lifecycle(
             outcome="QUEUED",
             reason="STOP_ACCEPTED",
             command_id=command,
-            desired_state="KILLED" if risk_stop else "STOPPED",
+            desired_state="STOPPED",
+            exit_and_protection="CONTINUE_MANAGED",
             restart_fenced=restart_fence_verified,
             process_termination="OBSERVED" if process_absent else "REQUIRED",
             stays_stopped=restart_fence_verified and process_absent,
@@ -508,10 +615,8 @@ def evaluate_supervisor_lifecycle(
         )
 
     if action_name in {"resume", "restart"}:
-        allowed_states = (
-            {"PAUSED"} if action_name == "resume" else {"STOPPED", "OFFLINE"}
-        )
-        if state not in allowed_states:
+        required_state = "PAUSED" if action_name == "resume" else "STOPPED"
+        if state != required_state:
             return _static_result(
                 outcome="DENY",
                 reason="INVALID_OBSERVED_STATE_FOR_ACTION",
@@ -606,20 +711,20 @@ def evaluate_supervisor_lifecycle(
                 outcome="DENY",
                 reason="FORCE_EXIT_REQUIRES_FLAT_STATE",
                 command_id=command,
-                **exit_pending,
+                **preserved,
             )
         if force_exit_outcome in ("FAILED", "UNCERTAIN"):
             return _static_result(
                 outcome=force_exit_outcome,
                 reason="FORCE_EXIT_OUTCOME_NOT_VERIFIED",
                 command_id=command,
-                **exit_pending,
+                **preserved,
             )
         return _static_result(
             outcome="DENY",
             reason="FORCE_EXIT_EVIDENCE_REQUIRED",
             command_id=command,
-            **exit_pending,
+            **preserved,
         )
 
     return _static_result(

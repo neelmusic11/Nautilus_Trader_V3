@@ -93,6 +93,11 @@ def _sha256(value: object, name: str) -> str:
     return value
 
 
+def _require_material_digest(value: object, name: str) -> None:
+    if _sha256(value, name) == "0" * 64:
+        raise ValueError(f"{name} cannot be an all-zero placeholder")
+
+
 def _string_tuple(
     value: object, name: str, *, require_nonempty: bool = True
 ) -> tuple[str, ...]:
@@ -240,8 +245,8 @@ class DataReadinessRequest:
         if retention_start > start or retention_end < end:
             raise ValueError("retention bounds must cover the requested window")
         _nonnegative_int(self.minimum_free_bytes, "minimum_free_bytes")
-        _sha256(self.expected_catalog_sha256, "expected_catalog_sha256")
-        _sha256(self.expected_metadata_sha256, "expected_metadata_sha256")
+        _require_material_digest(self.expected_catalog_sha256, "expected_catalog_sha256")
+        _require_material_digest(self.expected_metadata_sha256, "expected_metadata_sha256")
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -552,8 +557,8 @@ class DataReadinessEvidence:
         ):
             if len(set(values)) != len(values):
                 raise ValueError(f"{name} must not contain duplicates")
-        _sha256(self.catalog_sha256, "catalog_sha256")
-        _sha256(self.metadata_sha256, "metadata_sha256")
+        _require_material_digest(self.catalog_sha256, "catalog_sha256")
+        _require_material_digest(self.metadata_sha256, "metadata_sha256")
         if self.acquisition_state not in {"complete", "resumed", "interrupted"}:
             raise ValueError("unsupported acquisition_state")
         _positive_int(self.checkpoint_generation, "checkpoint_generation")

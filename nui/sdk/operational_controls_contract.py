@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 import math
+import re
 from typing import Any
 
 
@@ -19,6 +20,18 @@ OBSERVABILITY_CONTRACT_ID = "V4-PF7.3"
 SCHEMA_VERSION = "1.0.0"
 
 _ALLOWED_PROXY_VERBS = frozenset({"GET", "HEAD"})
+_ROLE_ACTIONS = {
+    ("viewer", "declared_read_scope"): frozenset({"GET", "HEAD"}),
+    ("operator", "assigned_strategy_scope"): frozenset({"pause", "resume", "reduce"}),
+    ("recovery_operator", "assigned_recovery_scope"): frozenset({"reconcile", "restore_prepare"}),
+    ("authority_operator", "assigned_authority_scope"): frozenset({"authority_transfer"}),
+    ("restore_operator", "assigned_restore_scope"): frozenset({"restore"}),
+    ("incident_operator", "assigned_strategy_scope"): frozenset(
+        {"remove_or_undeploy", "force_exit_or_flatten"}
+    ),
+    ("credential_admin", "assigned_account_scope"): frozenset({"credential_rotation"}),
+    ("approver", "separate_approval_scope"): frozenset({"approve_two_person_action"}),
+}
 _TWO_PERSON_ACTIONS = frozenset(
     {
         "authority_transfer",
@@ -67,9 +80,9 @@ def _bounded_number(name: str, value: Any, *, upper: float) -> float:
     if (
         isinstance(value, bool)
         or not isinstance(value, (int, float))
-        or not math.isfinite(value)
         or value < 0
         or value > upper
+        or not math.isfinite(value)
     ):
         raise ValueError(f"{name} must be a number between 0 and {upper}")
     return float(value)
@@ -109,6 +122,7 @@ def _authorization_record(
         "decision": decision,
         "reason": reason,
         "principal": principal,
+        "subject_id": request.get("subject_id") if _identity(request.get("subject_id")) else None,
         "scope": scope,
         "action": action,
         "target": deepcopy(dict(target)),
@@ -132,7 +146,48 @@ def _authorization_record(
     }
 
 
-def evaluate_authorization(request: Mapping[str, Any]) -> dict[str, Any]:
+def _identity(value: Any) -> bool:
+    # Canonical synthetic identifiers; no alias, case or whitespace folding.
+    return type(value) is str and re.fullmatch(r"[a-z0-9][a-z0-9_.-]*", value) is not None
+
+
+def _immutable_target(value: Any) -> bool:
+    if type(value) is not dict or set(value) != {
+        "project_id", "container_id", "image_digest", "labels"
+    }:
+        return False
+    labels = value["labels"]
+    return bool(
+        _identity(value["project_id"])
+        and type(value["container_id"]) is str
+        and re.fullmatch(r"[0-9a-f]{64}", value["container_id"])
+        and type(value["image_digest"]) is str
+        and re.fullmatch(r"sha256:[0-9a-f]{64}", value["image_digest"])
+        and type(labels) is dict
+        and set(labels) == {"account_uid", "strategy_id"}
+        and all(_identity(item) for item in labels.values())
+    )
+
+
+def _approval_bound(row, subject, action, operation, target):
+    return (
+        _identity(row["approver_id"])
+        and _identity(row["approval_id"])
+        and row == {
+            "approver_id": row["approver_id"],
+            "approval_id": row["approval_id"],
+            "action": action,
+            "operation_id": operation["operation_id"],
+            "subject_id": subject,
+            "target_key": f"{target['project_id']}/{target['container_id']}",
+            "target": target,
+        }
+    )
+
+
+def evaluate_authorization(
+    request: Mapping[str, Any], *, expected_target: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
     """Evaluate already-observed authorization evidence fail-closed.
 
     This is a policy-evidence evaluator, not an authentication or request
@@ -243,7 +298,13 @@ def evaluate_authorization(request: Mapping[str, Any]) -> dict[str, Any]:
             decision="DENY",
             reason="DENY_CLIENT_ONLY_AUTHORIZATION",
         )
-    if not scope_match:
+    subject = request_map.get("subject_id")
+    if (
+        not scope_match
+        or not _identity(subject)
+        or action not in _ROLE_ACTIONS.get((principal, scope), ())
+        or (action in _ALLOWED_PROXY_VERBS and action != proxy_verb)
+    ):
         return _authorization_record(
             request=request_map,
             principal=principal,
@@ -265,7 +326,12 @@ def evaluate_authorization(request: Mapping[str, Any]) -> dict[str, Any]:
             decision="DENY",
             reason="DENY_ARBITRARY_NAME_TARGET",
         )
-    if not target_match:
+    if (
+        not target_match
+        or not _immutable_target(target)
+        or not _immutable_target(expected_target)
+        or target != expected_target
+    ):
         return _authorization_record(
             request=request_map,
             principal=principal,
@@ -315,22 +381,28 @@ def evaluate_authorization(request: Mapping[str, Any]) -> dict[str, Any]:
             decision="DENY",
             reason="DENY_TOKEN_EXPOSURE",
         )
+    if not _identity(operation_copy["operation_id"]):
+        return _authorization_record(
+            request=request_map,
+            principal=principal,
+            scope=scope,
+            action=action,
+            target=target,
+            operation=operation_copy,
+            decision="DENY",
+            reason="DENY_INVALID_OPERATION_ID",
+        )
     if action in _TWO_PERSON_ACTIONS:
         approver_ids = [item["approver_id"] for item in approval_records]
         approval_ids = [item["approval_id"] for item in approval_records]
-        expected_target_key = (
-            f"{target['project_id']}/{target['container_id']}"
-            if target_has_immutable_id
-            else ""
-        )
         if (
             len(approval_records) < 2
             or len(set(approver_ids)) != len(approver_ids)
             or len(set(approval_ids)) != len(approval_ids)
-            or principal in approver_ids
-            or any(item["action"] != action for item in approval_records)
-            or any(
-                item["target_key"] != expected_target_key for item in approval_records
+            or subject in approver_ids
+            or not all(
+                _approval_bound(row, subject, action, operation_copy, target)
+                for row in approvals
             )
         ):
             return _authorization_record(
@@ -399,7 +471,43 @@ def _health_record(
     }
 
 
-def build_health_snapshot(request: Mapping[str, Any]) -> dict[str, Any]:
+_FRESHNESS_LIMIT_SECONDS = {"command": 30, "recovery": 30, "accounting": 30, "market_data": 60}
+
+
+def _current_leases(
+    authority: Mapping[str, Any],
+    strategies: list[str],
+    expected: Mapping[str, int] | None,
+    as_of_ms: int,
+) -> bool:
+    leases = authority.get("leases")
+    if (
+        set(authority) != {"state", "lease", "leases"}
+        or authority["lease"] != "current"
+        or not isinstance(expected, Mapping)
+        or not isinstance(leases, Mapping)
+        or set(expected) != set(strategies)
+        or set(leases) != set(strategies)
+    ):
+        return False
+    for strategy in strategies:
+        lease = leases[strategy]
+        if (
+            not isinstance(lease, Mapping)
+            or set(lease) != {"generation", "renewed_at_ms", "expires_at_ms"}
+            or any(type(value) is not int or value <= 0 for value in lease.values())
+            or type(expected[strategy]) is not int
+            or lease["generation"] != expected[strategy]
+            or not 0 <= as_of_ms - lease["renewed_at_ms"] < 30_000
+            or as_of_ms >= lease["expires_at_ms"]
+        ):
+            return False
+    return True
+
+
+def build_health_snapshot(
+    request: Mapping[str, Any], *, expected_generations: Mapping[str, int] | None = None
+) -> dict[str, Any]:
     """Build a complete, fail-closed health and trading-readiness snapshot."""
 
     request_map = _mapping("request", request)
@@ -485,7 +593,7 @@ def build_health_snapshot(request: Mapping[str, Any]) -> dict[str, Any]:
 
     freshness = _mapping("freshness", request_map["freshness"])
     freshness_copy: dict[str, dict[str, Any]] = {}
-    for name in ("command", "recovery", "accounting", "market_data"):
+    for name in _FRESHNESS_LIMIT_SECONDS:
         if name not in freshness:
             raise ValueError(f"freshness is missing dimension: {name}")
         dimension = _mapping(f"freshness.{name}", freshness[name])
@@ -496,7 +604,13 @@ def build_health_snapshot(request: Mapping[str, Any]) -> dict[str, Any]:
         if age_seconds is not None:
             _non_negative_int(f"freshness.{name}.age_seconds", age_seconds)
         freshness_copy[name] = deepcopy(dict(dimension))
-    if any(item["state"] != "fresh" for item in freshness_copy.values()):
+    if set(freshness) != set(_FRESHNESS_LIMIT_SECONDS) or any(
+        set(item) != {"state", "age_seconds"}
+        or item["state"] != "fresh"
+        or item["age_seconds"] is None
+        or item["age_seconds"] >= _FRESHNESS_LIMIT_SECONDS[name]
+        for name, item in freshness_copy.items()
+    ):
         return _health_record(
             request=base_request,
             probes=probe_copy,
@@ -561,24 +675,61 @@ def build_health_snapshot(request: Mapping[str, Any]) -> dict[str, Any]:
             entry_admission="DENY",
             reason="DENY_UNSAFE_AUTO_REMEDIATION_POLICY",
         )
+    backup = operations_copy["backup"]
+    disk = operations_copy["disk"]
+    rate = operations_copy["rate"]
+    runners = {f"runner:{strategy}" for strategy in declared_strategies}
+    if (
+        not declared_strategies
+        or "manager" not in declared_services
+        or runners != {name for name in declared_services if name.startswith("runner:")}
+    ):
+        reason = "DENY_INCOMPLETE_INVENTORY"
+    elif (
+        set(operations) != set(operations_copy)
+        or set(backup) != {"state", "age_seconds"}
+        or backup["age_seconds"] > 86_400
+        or set(disk) != {"state", "headroom_percent"}
+        or disk["headroom_percent"] < 30
+        or set(rate) != {"state", "budget_basis", "budget_fraction"}
+        or rate["budget_basis"] != "used"
+        or rate["budget_fraction"] >= 1
+        or not _current_leases(
+            operations_copy["authority"], declared_strategies, expected_generations,
+            request_map["as_of_ms"],
+        )
+    ):
+        reason = "DENY_OPERATIONAL_STATE_UNSAFE"
+    else:
+        reason = "HEALTHY"
     return _health_record(
         request=base_request,
         probes=probe_copy,
         freshness=freshness_copy,
         operations=operations_copy,
-        trading_readiness="READY",
-        entry_admission="ALLOW",
-        reason="HEALTHY",
+        trading_readiness="READY" if reason == "HEALTHY" else "DENY",
+        entry_admission="ALLOW" if reason == "HEALTHY" else "DENY",
+        reason=reason,
     )
 
 
 def build_alert_receipt(request: Mapping[str, Any]) -> dict[str, Any]:
     """Build an alert evidence receipt without delivering or escalating it."""
 
-    request_map = _mapping("request", request)
-    _required_mapping_fields(
+    def record(name, raw, fields):
+        row = dict(_mapping(name, raw))
+        if set(row) != fields:
+            raise ValueError(f"{name} fields do not match the alert contract")
+        return row
+
+    def identity(name, raw):
+        if type(raw) is not str or not raw or raw != raw.strip() or not raw.isprintable():
+            raise ValueError(f"invalid {name}")
+        return raw
+
+    request_map = record(
         "request",
-        request_map,
+        request,
         {
             "alert_id",
             "severity",
@@ -591,7 +742,7 @@ def build_alert_receipt(request: Mapping[str, Any]) -> dict[str, Any]:
             "as_of_ms",
         },
     )
-    alert_id = _text("alert_id", request_map["alert_id"])
+    alert_id = identity("alert_id", request_map["alert_id"])
     severity = _text("severity", request_map["severity"])
     if severity not in _ALERT_SEVERITIES:
         raise ValueError(f"unsupported alert severity: {severity}")
@@ -609,8 +760,10 @@ def build_alert_receipt(request: Mapping[str, Any]) -> dict[str, Any]:
     delivery_copy = []
     delivery_receipt_ids: set[str] = set()
     for index, attempt in enumerate(delivery_attempts):
-        attempt_map = _mapping(f"delivery_attempts[{index}]", attempt)
-        receipt_id = _text(
+        attempt_map = record(
+            f"delivery_attempts[{index}]", attempt, {"channel", "receipt_id", "result"}
+        )
+        receipt_id = identity(
             f"delivery_attempts[{index}].receipt_id", attempt_map.get("receipt_id")
         )
         if receipt_id in delivery_receipt_ids:
@@ -618,7 +771,7 @@ def build_alert_receipt(request: Mapping[str, Any]) -> dict[str, Any]:
         delivery_receipt_ids.add(receipt_id)
         delivery_copy.append(
             {
-                "channel": _text(
+                "channel": identity(
                     f"delivery_attempts[{index}].channel", attempt_map.get("channel")
                 ),
                 "result": _text(
@@ -629,7 +782,9 @@ def build_alert_receipt(request: Mapping[str, Any]) -> dict[str, Any]:
         )
         if delivery_copy[-1]["result"] not in _DELIVERY_RESULTS:
             raise ValueError("unsupported delivery result")
-    acknowledgement = _mapping("acknowledgement", request_map["acknowledgement"])
+    acknowledgement = record(
+        "acknowledgement", request_map["acknowledgement"], {"status", "deadline_ms"}
+    )
     acknowledgement_copy = {
         "status": _text("acknowledgement.status", acknowledgement.get("status")),
         "deadline_ms": _non_negative_int(
@@ -638,18 +793,21 @@ def build_alert_receipt(request: Mapping[str, Any]) -> dict[str, Any]:
     }
     if acknowledgement_copy["status"] not in {"acknowledged", "pending"}:
         raise ValueError("unsupported acknowledgement status")
+    deadline_ms = acknowledgement_copy["deadline_ms"]
+    if not (raised_at_ms <= as_of_ms < 2**53 and raised_at_ms <= deadline_ms < 2**53):
+        raise ValueError("invalid alert chronology or unsafe integer timestamp")
     escalation = request_map["escalation"]
     if isinstance(escalation, (str, bytes)) or not isinstance(escalation, Sequence):
         raise ValueError("escalation must be a list")
     escalation_copy = []
     for index, attempt in enumerate(escalation):
-        attempt_map = _mapping(f"escalation[{index}]", attempt)
+        attempt_map = record(f"escalation[{index}]", attempt, {"recipient", "result"})
         result = _text(f"escalation[{index}].result", attempt_map.get("result"))
         if result not in _ESCALATION_RESULTS:
             raise ValueError("unsupported escalation result")
         escalation_copy.append(
             {
-                "recipient": _text(
+                "recipient": identity(
                     f"escalation[{index}].recipient", attempt_map.get("recipient")
                 ),
                 "result": result,
@@ -673,8 +831,7 @@ def build_alert_receipt(request: Mapping[str, Any]) -> dict[str, Any]:
         activation_allowed = False
     elif severity == "critical" and (
         not escalation_copy
-        or not any(item["result"] == "delivered" for item in escalation_copy)
-        or any(item["result"] == "failed" for item in escalation_copy)
+        or any(item["result"] != "delivered" for item in escalation_copy)
     ):
         outcome = "DENY_ESCALATION_REQUIRED"
         activation_allowed = False

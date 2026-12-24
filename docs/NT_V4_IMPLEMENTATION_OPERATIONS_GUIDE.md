@@ -1058,3 +1058,166 @@ an admission result. A valid format is not proof of authenticity.
 Reject reuse of a signal, intent or order event identity for the
 position. A malformed request or non-mapping proof is invalid even if
 admission is disabled. Never use this denial to infer latch state.
+
+### PF10.1 §20.83 — synthetic material identifiers
+
+In the synthetic core manifest, an all-zero Git ID, file SHA-256 or OCI
+digest denotes unavailable evidence. Reject it even when dependent files,
+provenance and checksums agree. Leading zeroes alone are valid. Recollect
+the exact identities from trusted inputs; do not substitute invented values.
+Passing this check proves neither availability nor authenticity. Standalone
+context and installer checks do not replace full manifest verification.
+
+#### Synthetic candidate copy (§20.83.1)
+
+Recheck the destination bytes with the original independently trusted
+RC digest and manifest. A replacement manifest with matching checksums
+can describe a different payload. Never accept its own checksum as the
+original pin. This synthetic comparison does not validate new metadata
+or stable promotion.
+
+### PF2.1 host identity (§20.76)
+
+Reject all-zero Git commit and tree values and all-zero source, config
+or deployment hashes. Do not strip leading zeros, fetch missing inputs
+or generate substitute references. A valid shape cannot attest the files
+or authorize the native host.
+
+### PF2.1 exact references (§20.84)
+
+Supply printable identifiers without padding and exact relative POSIX
+file names. Empty components, dot components, backslashes and colons
+are invalid in those paths. A module:Class import needs one class
+token and a module with no empty components. Only plain instrument
+lists and tuples are supported; the host keeps an ordered immutable
+copy. Do not infer product, dependency coverage, source validity or
+execution authority from a successful constructor.
+
+### PF5.2 policy equity (§20.85)
+
+Check entitlement and the hard maximum against independently verified
+policy and checkpoint evidence for the same execution identity, epoch,
+journal and projection time. An unavailable result means investigate
+the evidence, not substitute a wallet balance or a previous limit.
+Compare the capped entitlement and the loss-adjusted amount separately.
+Do not subtract losses again, count gains as extra funding, or use
+either amount to size or approve an order.
+
+Supply finite Decimal amounts with absolute value below 10^20 USDT and
+a stored exponent from -18 through 19. The limit includes trailing zeros:
+a 19th fractional place is rejected even if zero. Investigate the source
+representation. Never round or rewrite checkpoint evidence to fit.
+
+### PF10.2 synthetic online archive pairing (§20.86)
+
+On the trusted verifier system only, use `verify_received_online` in
+`scripts/v4/assemble-online-bundle.py`. Supply the expected v-prefixed
+RC tag, exact basename and compressed bytes, the independent outer
+SHA-256, original manifest and its independent SHA-256, full stationary
+staging tree, detached signature and independently provisioned public
+verification material and fingerprint. Never take trust pins from the
+download. Do not send the build inventory to an installation target.
+
+The verifier compares opaque bytes to the in-memory transport wrapper
+from the fully checked inputs. It does not open the received archive.
+Use the same Python and compression toolchain as the producer. If even
+one byte differs, stop and investigate the candidate, pins and toolchain.
+Do not replace the candidate, repin a received file or substitute another
+artifact bearing the same version. A matching receipt binds the archive
+and manifest digests. It does not prove extraction, staging origin, host
+readiness or release eligibility. Retain the independent outer check
+and staged-file preflight. No installation or download is authorized.
+
+### PF2.2 readiness material (§20.87)
+
+Never repeat a missing digest as 64 zeros on both sides of a readiness
+comparison. The request and evidence each require nonzero catalog and
+metadata references. An all-zero reference raises a validation error;
+do not reuse a previous READY receipt. Different valid digests still
+block with integrity_mismatch. Re-establish independent identity and
+coverage before evaluating again. A nonzero value alone is not proof
+of the files or permission to trade.
+
+### PF6.1 activity context (§20.88)
+
+For manual and external rows, check supplied top-level account UID,
+mode, reconciliation authority and observation generation (§20.88).
+A conflict means the cut is unknown even if every page arrived. Keep
+the history for investigation; do not move it to another account, drop
+rows or infer attribution. Omitted context is not independent proof.
+
+### PF10.1 §20.89 — compare synthetic platform metadata
+
+Ordinary integrity verifies the image index. It cannot inspect the child
+manifest or config from a digest alone. For the supplementary offline
+comparison, call `check_image_binding` in the trusted copy of
+`scripts/v4/verify-release-manifest.py` with the same manifest bytes,
+stationary payload and independent `expected_sha256`. Provide `metadata`
+separately as a dictionary keyed by (image role, Linux platform) with
+(child manifest bytes, config bytes) tuples. Require all 11 roles on
+both linux/amd64 and linux/arm64. Keep each document within 1 MiB.
+
+The fixed canonical synthetic profile has no layers. Every index child
+must match its descriptor. Each config must match the child and declare
+the expected OS, architecture, user 10001, role, source revision, tree
+and platform.tar digest. The returned config digests identify only the
+compared bytes. Missing evidence or any mismatch means this comparison
+failed; do not fall back to ordinary integrity. This is not a reader for
+real image layouts, layer validation, authentication, proof of a running
+container or permission to install. The CLI makes no supplemental claim.
+
+### PF8.1 §20.90 — onboarding with a PF2.2 cut
+
+Treat the original onboarding result as a structural check. For one
+closed-minute synthetic stream, use the PF8.1 specification's data-bound
+command comparison. Provide independently verified hashes for both PF2.2
+input records. The request must name the exact onboarding manifest; a
+decision fingerprint alone cannot distinguish resumed from initial data.
+Recollect incomplete, stale or mismatched evidence. A denial or missing
+dependency must not fall back to the Boolean checklist.
+
+A packaged consumer needs both the supervisor onboarding module and
+`ntv4.marketdata.readiness`, including the package initializer's imports.
+Keep the release-context import check enabled. This is a static dependency,
+not approval for data acquisition. No deployment or entry is enabled.
+
+### PF5.2 §20.91 — replaying the two synthetic ceilings
+
+Use a trusted, fixed policy cut and independently pinned normalized
+collateral and limit records. The caller must verify their provenance
+and complete inventory. Do not substitute wallet balance, available
+margin, the reporting leverage ratio, or a locally computed pin.
+Only USDT collateral already inclusive of unrealized PnL is supported.
+Every coverage condition must hold, including pending orders. Account
+evidence is stale at 30 seconds relative to the calculation cut.
+
+The two ceilings describe the maximum bounds for that historical cut.
+They are not spendable headroom. There is no computation of existing or
+prospective orders or authorization for an increase. Missing evidence
+or arithmetic outside the exact profile means no result; a supplied
+zero is a real bound. Retain both records, their pins and the underlying
+calculator evidence for replay.
+
+### PF10.3 synthetic platform comparison (§20.92)
+
+For platform-specific checks supply an independent Linux target and
+the trusted in-memory result of §20.89 for the same pinned manifest.
+Use assess_platform_monitoring with the pinned project inventory,
+observations and decision clock. Check every service against its role's
+config digest, including shared roles. Never infer the target from the
+first container or use an index or child digest as the config ID.
+
+An inconsistent inventory is invalid. Do not substitute ordinary
+monitoring. Drift in a subsequent observation remains a monitoring
+fault even with a delivery receipt. Neither check authenticates inputs
+or inspects a host. Actual runtime equivalence is still unresolved.
+
+Malformed pagination for a requested stream cannot supply coverage or
+watermarks. Still examine context and staleness, and retain valid record
+observations and conflicts. An interrupted observation iterator invalidates
+the cut without discarding the prefix already consumed. Neither case is
+authority to act.
+
+PF6.3 §20.79.2: on conflicting or invalid venue acknowledgements,
+remain stopped. Preserve each delivery and reconcile the discrepancies.
+Never treat a later matching message as proof that the conflict cleared.

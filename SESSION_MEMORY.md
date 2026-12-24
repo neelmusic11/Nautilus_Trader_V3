@@ -1,5 +1,482 @@
 # SESSION_MEMORY
 
+## 2026-12-24T05:43:01+04:00 Asia/Dubai — NT-V4 preservation only
+
+codex/nt-v4-checkpoint-20261224 in /tmp/ntv4-pf9-savecut.azFRTIgM. No existing upstream.
+Base e868c388dc0f279a0d5137026e2170bef2b0bea8 of the isolated combined
+rehearsal, not the integration tip. The user requested a separate Git
+backup of current development. Never merge this snapshot as a release.
+Continue integration on codex/nt-v4-m2b1-validation at 1f8f9e2643980b1c2e295a7055f8a9276fda8316
+or its verified successor. Its plan, memory and receipts take precedence
+over the historical records in this isolated copy. No gate change.
+
+Source: 51-file compatibility candidate, original ordered path digest
+d15e79fa9dacb6edf42aca1c78e64f85cd291aa49a6fe75c7617cb4797f56b2e. Confirmed byte match before
+adding the validation changelog, PF6.1 interrupted observation and PF6.3
+ACK corrections and corresponding records/pins. PF6.1 RED 11, GREEN 115.
+PF6.3 RED 16, GREEN 151; review edge RED 1, GREEN 154. Synthetic checks
+only; pending combined tests, independent preservation review and CI.
+Snapshot task paths (including four new synthetic PF11 test files):
+.github/workflows/ci.yml
+AGENT_MEMORY.md
+SESSION_MEMORY.md
+config/v4/fleet.lock.yaml
+docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+docs/NT_V4_V3_MODERNISATION_PLAN.md
+docs/superpowers/specs/2026-12-15-v4-pf4-account-admission-contract.md
+docs/superpowers/specs/2026-12-16-v4-pf5-financial-admission-contract.md
+docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md
+docs/superpowers/specs/2026-12-17-v4-pf6-reconciliation-contract.md
+docs/superpowers/specs/2026-12-21-v4-pf6-recovery-adversarial-contract.md
+docs/superpowers/specs/2026-12-21-v4-pf6-recovery-contract.md
+docs/superpowers/specs/2026-12-21-v4-pf6-restore-contract.md
+docs/superpowers/specs/2026-12-21-v4-pf7-api-contract.md
+docs/superpowers/specs/2026-12-22-v4-pf7-security-observability-contract.md
+docs/superpowers/specs/2026-12-22-v4-pf8-supervisor-onboarding-cli-contract.md
+ntv4/marketdata/readiness.py
+ntv4/risk_admission.py
+ntv4/runtime/native_host.py
+nui/manager/order_reconciler.py
+nui/manager/recovery_ops.py
+nui/sdk/api_contract.py
+nui/sdk/operational_controls_contract.py
+nui/sdk/pnl_calculator.py
+nui/sdk/release_monitoring.py
+nui/sdk/supervisor_onboarding_contract.py
+schemas/v4/release-manifest.schema.json
+scripts/restore.sh
+scripts/v4/assemble-online-bundle.py
+scripts/v4/verify-release-manifest.py
+tests/v4/fixtures/pf7_operational_controls_cases.json
+tests/v4/platform/test_onboarding.py
+tests/v4/platform/test_supervisor_lifecycle.py
+tests/v4/test_github_governance.py
+tests/v4/test_online_bundle.py
+tests/v4/test_pf2_data_readiness.py
+tests/v4/test_pf2_native_host.py
+tests/v4/test_pf5_financial_admission.py
+tests/v4/test_pf5_pnl_calculator.py
+tests/v4/test_pf6_reconciliation.py
+tests/v4/test_pf6_recovery.py
+tests/v4/test_pf6_recovery_adversarial.py
+tests/v4/test_pf6_restore.py
+tests/v4/test_pf7_api_contract.py
+tests/v4/test_pf7_operational_controls_contract.py
+tests/v4/test_release_manifest.py
+tests/v4/test_release_monitoring.py
+tests/v4/platform/fixtures/synthetic_accounting.py
+tests/v4/platform/fixtures/synthetic_hedging.py
+tests/v4/platform/test_core_platform_adversarial.py
+tests/v4/platform/test_core_platform_e2e.py
+CHANGELOG.md
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_recovery_adversarial.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_reconciliation.py --tb=short tests/v4/platform/test_restart_state.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/platform/test_lifecycle_commands.py tests/v4/test_pf4_risk_stops.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+git diff --check
+bash -n scripts/restore.sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_github_governance.py --tb=short
+~~~
+
+Rollback: leave checkpoint unused; no runtime rollback. Exclude ignored
+data, unrelated worktrees and private material. No operational actions,
+image, live strategy, release or cutover evidence. No acceptance inferred.
+
+## 2026-12-24T01:29:42+04:00 Asia/Dubai — isolated PF10.3 §20.92 with PF7 controls
+
+/tmp/ntv4-pf9-monjoint.G1ytw63M, codex/nt-v4-m2b1-validation, local clone 0/0.
+Clean parent e868c388dc0f279a0d5137026e2170bef2b0bea8, then 49-file snapshot
+2aa2cc1bb12bef4d5c834a23b9be948c6d42ddd91132f36b29c41dbbcea0e46b. §20.23, synthetic compatibility only.
+Add only nui/sdk/release_monitoring.py, tests/v4/test_release_monitoring.py
+from the reviewed monitoring copy and related records and pins.
+Validate PF7.3 probe and alert continuity on the queued evidence changes.
+No shared worktree change, integration, runtime or qualification claim.
+No credential, actual delivery, database, service or venue action.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf7_operational_controls_contract.py --tb=short tests/v4/test_release_monitoring.py tests/v4/test_synthetic_alerts.py tests/v4/test_role_health.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+ruff check --no-cache nui/sdk/release_monitoring.py tests/v4/test_release_monitoring.py
+python3 -B -c 'from pathlib import Path
+from tempfile import TemporaryDirectory
+import json, runpy
+from nui.sdk.release_monitoring import assess_platform_monitoring
+from tests.v4 import test_release_monitoring as t, test_release_manifest as v
+with TemporaryDirectory() as directory:
+    root=Path(directory)
+    raw,docs=v.metadata_sample(root)
+    view=runpy.run_path(str(v.SCRIPT))["check_image_binding"](
+        raw,root,expected_sha256=v.digest(raw),metadata=docs)
+    manifest=json.loads(raw)
+    oracle={key:"sha256:"+v.digest(pair[1]) for key,pair in docs.items()}
+    denied=0
+    for host in ("linux/amd64","linux/arm64"):
+        case=t._platform_case(t.sample.__wrapped__(),(manifest,view,oracle),host)
+        assert not assess_platform_monitoring(**case)["findings"]
+        for role,image in manifest["images"].items():
+            rows=[row for row in case["baseline"]["services"].values()
+                  if row["image"].split("@")[0]==image["repository"]]
+            assert rows and all(row["image_id"]==oracle[role,host] for row in rows)
+            for substitute in (*oracle.values(),image["digest"],*image["platforms"].values()):
+                if substitute==oracle[role,host]:
+                    continue
+                for row in rows:
+                    row["image_id"]=substitute
+                t._repin_inventory(case)
+                try:
+                    assess_platform_monitoring(**case)
+                except ValueError as exc:
+                    assert str(exc)=="service platform mismatch"
+                    denied+=1
+                else:
+                    raise AssertionError((role,host))
+            for row in rows:
+                row["image_id"]=oracle[role,host]
+            t._repin_inventory(case)
+        assert not assess_platform_monitoring(**case)["findings"]
+    assert denied==528
+    print(denied,"coherent replacements denied; both controls ready before and after")'
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -c 'import pytest
+from nui.sdk import release_monitoring as m
+original=m.assess_platform_monitoring
+def infer(**kw):
+    if kw["target_platform"] in ("linux/amd64","linux/arm64"):
+        try:
+            pair=kw["image_binding"]["config_digests"]["manager"]
+            observed=kw["baseline"]["services"]["manager"]["image_id"]
+            kw["target_platform"]=next(k for k,v in pair.items() if v==observed)
+        except (KeyError,TypeError,StopIteration):
+            pass
+    return original(**kw)
+m.assess_platform_monitoring=infer
+rc=pytest.main(["-q","-p","no:cacheprovider","tests/v4/test_release_monitoring.py","-k","platform_inventory","--tb=short"])
+assert rc==1, rc
+print("target inference mutation detected")'
+git diff --check HEAD
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys,pytest
+class Guard:
+ @staticmethod
+ def find_spec(name,*args):
+  if name.split(".")[0] in ("psycopg","redis","docker","fastapi","strategies"):
+   raise ModuleNotFoundError(name)
+sys.meta_path.insert(0,Guard())
+raise SystemExit(pytest.main(["-q","-p","no:cacheprovider","--tb=short","tests/v4/platform/test_synthetic_native_execution.py","tests/v4/platform/test_core_platform_e2e.py","tests/v4/platform/test_core_platform_adversarial.py"]))'
+~~~
+
+## 2026-12-24T01:00:42+04:00 Asia/Dubai — isolated synthetic compatibility only
+
+/tmp/ntv4-pf9-jointcuts.8sgGadp2, codex/nt-v4-m2b1-validation, local clone 0/0,
+HEAD e868c388dc0f279a0d5137026e2170bef2b0bea8, clean at creation. Baseline:
+/tmp/ntv4-pf9-activitycore.lhZdaT5i 0d2fc6ab1418b8ae9639e3bf3290c6675dcb99b53c09a83031f00148438b9fea.
+Shared parent 990ea51615439a04aa578b80b2365df101372d9a still matches upstream,
+with its own nine-path admission candidate. No change to the branch.
+Reuse previously tested changes in scripts/v4/verify-release-manifest.py, tests/v4/test_release_manifest.py, nui/sdk/supervisor_onboarding_contract.py, tests/v4/platform/test_onboarding.py, docs/superpowers/specs/2026-12-22-v4-pf8-supervisor-onboarding-cli-contract.md, nui/sdk/pnl_calculator.py, tests/v4/test_pf5_pnl_calculator.py, docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md
+and their exact coordinator records and development pins. Only
+synthetic compatibility checks, not PF11.1 acceptance or integration.
+No service, credential, DB, host, strategy port, release or venue action.
+
+## 2026-12-24T00:21:45+04:00 Asia/Dubai — PF6.1 §20.88 compatibility check
+
+/tmp/ntv4-pf9-activitycore.lhZdaT5i at e868c388dc0f279a0d5137026e2170bef2b0bea8.
+Clean clone plus stationary §§20.85–87 synthetic overlay
+52f0cae84b795ecae0ac117b88273bcc69100dec78ce46e1531ff5f3ceb52f33.
+Recheck with the §20.88 reviewed evaluator, tests and contract only,
+plus coordinator records and matching development pins. No new logic.
+No actual reconciliation, strategies, DB, signing, services, activation,
+deployment or host qualification. Static scopes and rollback unchanged.
+
+## 2026-12-24T00:12:54+04:00 Asia/Dubai — §§20.85–87 synthetic compatibility
+
+Isolated /tmp/ntv4-pf9-allcuts.yaGBcVdp on e868c388dc0f279a0d5137026e2170bef2b0bea8.
+No integration on the shared branch (now 990ea51615439a04aa578b80b2365df101372d9a).
+Clean local clone plus the reviewed 44-path §20.84 rehearsal, digest
+3933769ec4fffb13079c74f3a9837c59c52bfff6d9bcfade1a827a41f14d03b5. Repeat the same
+test-only compatibility check with the three separate reviewed payloads.
+No new implementation or gate changes. No real DB, release, network,
+signatures, strategies, venue, host or activation. Existing authority,
+test, rollback and review requirements remain; each code change still
+needs exact CI separately. Additional or replaced paths only:
+nui/sdk/pnl_calculator.py, tests/v4/test_pf5_pnl_calculator.py, docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md, scripts/v4/assemble-online-bundle.py, tests/v4/test_online_bundle.py, ntv4/marketdata/readiness.py, tests/v4/test_pf2_data_readiness.py, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml.
+
+## 2026-12-23T23:30:32+04:00 Asia/Dubai — §20.84 synthetic compatibility recheck
+
+/tmp/ntv4-pf9-coreexact.Ysm0ID0m at e868c388dc0f279a0d5137026e2170bef2b0bea8.
+Same branch 0/0, clean local clone, empty ignored inventory. Same
+44 isolated paths, limits and rollback as below. Prior 44-path digest
+43ccadba54fdd66d04f900d810a86bcb8bc16d8d7f229a91c93a779c007cc627, 5320 broad and
+2739 independent tests passed. Recheck the only subsequent payload
+delta, §20.84 in ntv4/runtime/native_host.py and its test. No shared
+change. Retest RED on this overlay before using the reviewed two files.
+No node, runtime, network, database, venue, credential or host action.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf2_native_host.py --tb=short -k host_input
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf2_native_host.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf2_native_host.py --tb=short tests/v4/test_pf2_data_readiness.py tests/v4/platform/test_onboarding.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf5_financial_admission.py tests/v4/test_execution_authority.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_restart_state.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/platform/test_synthetic_native_execution.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_lifecycle_commands.py tests/v4/test_pf5_financial_admission.py tests/v4/test_execution_authority.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_journal.py --tb=short tests/v4/platform/test_onboarding.py tests/v4/platform/test_cli_lifecycle.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/test_pf7_api_contract.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys,pytest
+class Guard:
+ @staticmethod
+ def find_spec(name,*args):
+  if name.split(".")[0] in ("psycopg","redis","docker","fastapi","strategies"):
+   raise ModuleNotFoundError(name)
+sys.meta_path.insert(0,Guard())
+raise SystemExit(pytest.main(["-q","-p","no:cacheprovider","--tb=short","tests/v4/platform/test_synthetic_native_execution.py","tests/v4/platform/test_core_platform_e2e.py","tests/v4/platform/test_core_platform_adversarial.py"]))'
+ruff check --no-cache ntv4/runtime/native_host.py tests/v4/test_pf2_native_host.py
+python3 -B -c 'from tests.v4.test_pf2_native_host import _config, _identity, replace
+for key,values in (("strategy_path",[".","./a.py","dir//a.py","dir/./a.py","dir/","C:/a.py","dir\\a.py","a\nb.py"]),("config_path",["dir//a.cfg","cfg/"]),("account_uid",[" uid","uid\n","a\x00b"]),("strategy_import_path",["module:a:b","a..b:C","a.:C"]),("instrument_ids",["XYZ",{"X":1}])):
+ obj=_config() if key in ("account_uid","instrument_ids") else _identity()
+ accepted=[]
+ for val in values:
+  try:replace(obj,**{key:val})
+  except (ValueError,TypeError):continue
+  accepted.append(val)
+ print(key,len(accepted),len(values),repr(accepted))'
+~~~
+
+## 2026-12-23T23:21:29+04:00 Asia/Dubai — offline compatibility rehearsal only
+
+/tmp/ntv4-pf9-corejoin.dhEOevmQ
+codex/nt-v4-m2b1-validation at e868c388dc0f279a0d5137026e2170bef2b0bea8, upstream 0/0.
+Clean clone with empty ignored inventory before §20.83.1 overlay.
+Source remote agrees; eight PF5.2 shared paths untouched.
+§20.23 permits synthetic development, not PF11 integration ahead of its
+dependencies. This disposable copy joins previously tested snapshots
+only. No new production edits. Preserve prior review and RED results;
+rerun the tests together against the combined bytes and independent review.
+No runtime, release, migration, restore, service, broker, deployment,
+strategy, credential, image or external action. Not G-CORE or CI.
+Prior §20.83.1 seven-path snapshot cb174c761e7bed8ad3f598bd081b3df1c78a41eea7c91a2bbf12f25a1faf0463.
+PF5.2–5.3 fb7d970ff2a50fc2a6f69f4eaae27e2912ab1070c0ef67f5f08034454789a279.
+PF6–8 and host 5b5437e4268cc3a446156659b3ab3a9d7805a08ac54dbf044b7870d81140d78d.
+PF11 isolated tests a15f6f69f59c4c268e193327cc185d074a5656965b657b728423d3ea24dd99bd.
+Only the following paths; scope/rollback in the corresponding plan sections:
+
+- nui/sdk/pnl_calculator.py
+- tests/v4/test_pf5_pnl_calculator.py
+- docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md
+- ntv4/risk_admission.py
+- tests/v4/test_pf5_financial_admission.py
+- docs/superpowers/specs/2026-12-16-v4-pf5-financial-admission-contract.md
+- nui/manager/order_reconciler.py
+- tests/v4/test_pf6_reconciliation.py
+- docs/superpowers/specs/2026-12-17-v4-pf6-reconciliation-contract.md
+- nui/manager/recovery_ops.py
+- tests/v4/test_pf6_recovery.py
+- docs/superpowers/specs/2026-12-21-v4-pf6-recovery-contract.md
+- tests/v4/test_pf6_recovery_adversarial.py
+- docs/superpowers/specs/2026-12-21-v4-pf6-recovery-adversarial-contract.md
+- scripts/restore.sh
+- tests/v4/test_pf6_restore.py
+- docs/superpowers/specs/2026-12-21-v4-pf6-restore-contract.md
+- nui/sdk/api_contract.py
+- tests/v4/test_pf7_api_contract.py
+- docs/superpowers/specs/2026-12-21-v4-pf7-api-contract.md
+- nui/sdk/operational_controls_contract.py
+- tests/v4/test_pf7_operational_controls_contract.py
+- tests/v4/fixtures/pf7_operational_controls_cases.json
+- docs/superpowers/specs/2026-12-22-v4-pf7-security-observability-contract.md
+- ntv4/runtime/native_host.py
+- tests/v4/test_pf2_native_host.py
+- nui/sdk/supervisor_onboarding_contract.py
+- tests/v4/platform/test_supervisor_lifecycle.py
+- docs/superpowers/specs/2026-12-22-v4-pf8-supervisor-onboarding-cli-contract.md
+- tests/v4/platform/test_onboarding.py
+- docs/superpowers/specs/2026-12-15-v4-pf4-account-admission-contract.md
+- .github/workflows/ci.yml
+- tests/v4/platform/test_core_platform_e2e.py
+- tests/v4/platform/test_core_platform_adversarial.py
+- tests/v4/platform/fixtures/synthetic_accounting.py
+- tests/v4/platform/fixtures/synthetic_hedging.py
+- tests/v4/test_github_governance.py
+- schemas/v4/release-manifest.schema.json
+- tests/v4/test_release_manifest.py
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+- AGENT_MEMORY.md
+- SESSION_MEMORY.md
+- config/v4/fleet.lock.yaml
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py --tb=short -k native_stop_fills
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py --tb=short -k native_resting_stops
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py --tb=short tests/v4/test_pf5_financial_journal.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_synthetic_native_execution.py tests/v4/test_pf4_risk_stops.py tests/v4/platform/test_restart_state.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_restart_state.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/platform/test_synthetic_native_execution.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_lifecycle_commands.py tests/v4/test_pf5_financial_admission.py tests/v4/test_execution_authority.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_journal.py --tb=short tests/v4/platform/test_onboarding.py tests/v4/platform/test_cli_lifecycle.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/test_pf7_api_contract.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+ruff check --no-cache tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/platform/fixtures/synthetic_hedging.py
+ruff check --no-cache tests/v4/test_release_manifest.py
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys,pytest
+class Guard:
+ @staticmethod
+ def find_spec(name,*args):
+  if name.split(".")[0] in ("psycopg","redis","docker","fastapi","strategies"):
+   raise ModuleNotFoundError(name)
+sys.meta_path.insert(0,Guard())
+raise SystemExit(pytest.main(["-q","-p","no:cacheprovider","--tb=short","tests/v4/platform/test_synthetic_native_execution.py","tests/v4/platform/test_core_platform_e2e.py","tests/v4/platform/test_core_platform_adversarial.py"]))'
+NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'from tests.v4.platform.fixtures import synthetic_hedging as h
+from nautilus_trader.model.data import Bar
+from nautilus_trader.model.objects import Price
+from unittest.mock import patch
+base=h.synthetic_bar
+def step(*a,**kw):
+ t,b=base(*a,**kw)
+ if b.ts_event!=1200000000000:return t,b
+ return t,Bar(t,b.open,Price.from_str(hi),Price.from_str(lo),b.close,b.volume,b.ts_event,b.ts_init)
+for hi,lo in [("110.00","79.00"),("121.00","90.00"),("121.00","79.00"),("119.99","80.01")]:
+ with patch.object(h,"synthetic_bar",step):
+  r,ev,c=h.hedged_run(None,protect=("LONG","SHORT"))
+ print(hi,lo,len(r.orders),len(r.fills),len(ev),len(c.positions),len(c.resting),[(o["order_type"],o["order_status"],o["position_id"]) for o in r.orders])
+ print(r.positions[-1],r.fills[-1])'
+git diff --check
+~~~
+
+## 2026-12-23T23:20:04+04:00 Asia/Dubai — PF10.1 §20.83.1 isolated test candidate
+
+Same parent and scope below. Initial rc_copy selector absent (exit 5);
+test-only RED using in-memory controls: unsafe reuse failed 8/8;
+ignoring the original pin failed 1/8. Original verifier passed 8 copy
+tests, 231 manifest and four negative reference probes with valid control.
+Independent review passed 8, no movement. Low: replacement receipt
+flags not asserted. An in-memory false release flag survived (1 passed).
+Requiring the full receipt killed the mutation (1 failed as intended);
+unmodified verifier passed 8, Ruff and diff clean. No verifier change.
+Two-path schema/test digest 5850170820489754b15a0fce1178103f1517d01778315a129273bcf377f34c0e.
+Repin and rerun the frozen suites. No operational authority or release.
+Integration on the shared branch must recheck the actual parent and CI.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=short -k rc_copy
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=short -k material_identity
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+ruff check --no-cache tests/v4/test_release_manifest.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -c 'import pytest,runpy,hashlib
+real=runpy.run_path
+def inject(path,*args,**kwargs):
+ scope=real(path,*args,**kwargs)
+ if str(path).endswith("/scripts/v4/verify-release-manifest.py"):
+  verify=scope["verify_integrity"]
+  prior={}
+  def wrong(raw,pin,root):
+   if pin in prior:return prior[pin]
+   prior[pin]=verify(raw,pin,root)
+   return prior[pin]
+  scope["verify_integrity"]=wrong
+ return scope
+runpy.run_path=inject
+raise SystemExit(pytest.main(["-q","-p","no:cacheprovider","tests/v4/test_release_manifest.py","--tb=short","-k","rc_copy"]))'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -c 'import pytest,runpy,hashlib
+real=runpy.run_path
+def inject(path,*args,**kwargs):
+ scope=real(path,*args,**kwargs)
+ if str(path).endswith("/scripts/v4/verify-release-manifest.py"):
+  verify=scope["verify_integrity"]
+  prior={}
+  def wrong(raw,pin,root):
+   return verify(raw,hashlib.sha256(raw).hexdigest(),root)
+  scope["verify_integrity"]=wrong
+ return scope
+runpy.run_path=inject
+raise SystemExit(pytest.main(["-q","-p","no:cacheprovider","tests/v4/test_release_manifest.py","--tb=short","-k","rc_copy"]))'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -c 'import pytest,runpy,hashlib
+real=runpy.run_path
+def inject(path,*args,**kwargs):
+ scope=real(path,*args,**kwargs)
+ if str(path).endswith("/scripts/v4/verify-release-manifest.py"):
+  verify=scope["verify_integrity"]
+  prior={}
+  def wrong(raw,pin,root):
+   result=verify(raw,pin,root)
+   first=prior.setdefault("first",pin)
+   if pin!=first:result["release_eligible"]=True
+   return result
+  scope["verify_integrity"]=wrong
+ return scope
+runpy.run_path=inject
+raise SystemExit(pytest.main(["-q","-p","no:cacheprovider","tests/v4/test_release_manifest.py","--tb=short","-k","rc_copy_rejects_rehashed"]))'
+git diff --check
+~~~
+
+## 2026-12-23T23:17:35+04:00 Asia/Dubai — PF10.1 §20.83.1 isolated test start
+
+/tmp/ntv4-pf9-rccopy.uz0ss3wr, codex/nt-v4-m2b1-validation
+e868c388dc0f279a0d5137026e2170bef2b0bea8, upstream 0/0; no ignored files.
+Shared remote agrees; eight shared PF5.2 paths untouched.
+Isolated §20.83 parent overlay c7ed0210637e35322886093350cf3d29786eff27ebf8b696bbc764c76062e129.
+Only tests/v4/test_release_manifest.py, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml.
+No change to schema in this follow-up. Independent design review
+approved test-only approach. Prove failing controls before accepting
+the tests. No shared change or release action. Scope and rollback above
+in the plan. Static, synthetic only.
+
+## 2026-12-23T23:15:26+04:00 Asia/Dubai — PF10.1 §20.83 isolated candidate
+
+Same parent and seven paths below. Independent discovery confirmed
+scope and medium severity. Baseline 212 passed. RED 11 failed, 212
+deselected: ten rejected later, one coherent zero base accepted. GREEN
+11 focused, 223 manifest, Ruff and diff passed. Four rehashed profile
+probes now denied by schema, valid control accepted. Independent review
+approved, 11 passed, no skips or movement. Two-path digest
+0c3aeb8765303924e28a4c9851a4a488b1e48cd7dfc3d7c7c56850a8f9e2750f.
+Refresh development pins, then recheck all frozen files and independent
+review. No shared integration or CI on this trial; repeat on eventual
+parent. No change in eligibility or operational authority.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=short -k material_identity
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+ruff check --no-cache tests/v4/test_release_manifest.py
+git diff --check
+~~~
+
+## 2026-12-23T23:12:44+04:00 Asia/Dubai — PF10.1 §20.83 isolated discovery
+
+Under §20.23, approved; in progress. /tmp/ntv4-pf9-blankrefs.09TDCeUg
+codex/nt-v4-m2b1-validation at e868c388dc0f279a0d5137026e2170bef2b0bea8.
+Clean, local clone 0/0, no ignored files. Shared remote agrees, eight
+PF5.2 candidate paths remain untouched. Parent CI pending.
+Scope: schemas/v4/release-manifest.schema.json, tests/v4/test_release_manifest.py, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml.
+Read-only discovery: one valid control and four placeholder identities
+passed the synthetic verifier after consistent rehash. Add test before
+schema. Independent discovery review pending. Rollback and checks §20.83.
+No external evidence, signing, release, runtime or database action.
+
+~~~bash
+python3 -B -c 'import runpy,tempfile
+from pathlib import Path
+test=Path("tests/v4/test_release_manifest.py").resolve()
+verify=runpy.run_path("scripts/v4/verify-release-manifest.py")["verify_integrity"]
+src=test.read_text()
+for key,before,after in (("control","",""),("commit","\"a\" * 40","\"0\" * 40"),("tree","\"b\" * 40","\"0\" * 40"),("base","\"1\" * 64","\"0\" * 64"),("platform","digest((ref + arch).encode())","(\"0\" * 64 if name == \"runner\" and arch == \"linux/amd64\" else digest((ref + arch).encode()))")):
+ g={"__file__":str(test)}
+ exec(compile(src.replace(before,after),str(test),"exec"),g)
+ with tempfile.TemporaryDirectory() as tmp:
+  path=Path(tmp)
+  raw=g["canonical_json_bytes"](g["sample"](path))
+  try:print(key,verify(raw,g["digest"](raw),path)["integrity_checked"])
+  except ValueError as e:print(key,"denied",e)'
+~~~
+
 ## 2026-12-23T22:56:40+04:00 Asia/Dubai — PF4.1/PF5.3 accepted; PF5.1 journal arithmetic freeze
 
 PF4.1/PF5.3 §§20.47–48, 50, 55, 69 and 69.1 structural admission correction: implemented-verified at

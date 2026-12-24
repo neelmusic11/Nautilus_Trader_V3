@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import subprocess
 
+import pytest
+
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURE = REPO / "tests/v4/fixtures/restore_cases.json"
@@ -295,3 +297,218 @@ def test_restore_script_passes_bash_syntax_without_executing_it() -> None:
         text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+# Run only this fixed text parser against synthetic stdin. Never execute or
+# source the restore wrapper. Assert the production call sites use these bytes.
+_RECEIPT_PARSER = r"""
+    !/^[a-z][a-z0-9_]*=[!-~]([ -~]*[!-~])?$/ || seen[$1]++ { invalid=1 }
+    $1 == expected_key { found=1; value=substr($0, index($0, "=") + 1) }
+    END { if (invalid || !found) exit 1; print value }
+"""
+
+
+def _receipt_value(key: str, synthetic: str) -> subprocess.CompletedProcess:
+    script = RESTORE_SCRIPT.read_text(encoding="utf-8")
+    assert f'''  LC_ALL=C awk -F= -v expected_key="$key" '{_RECEIPT_PARSER}' < "$path"''' in script
+    return subprocess.run(
+        ["awk", "-F=", "-v", f"expected_key={key}", _RECEIPT_PARSER],
+        input=synthetic, env={"LC_ALL": "C"}, text=True, capture_output=True, check=False,
+    )
+
+
+@pytest.mark.parametrize("key,value", [
+    ("state", "PAUSED"), ("state", "KILLED"), ("uncertain_commands", "0"),
+    ("restore_attempt_id", "v4.1:2-3"), ("venue_delta_tieout", "verified"),
+    ("source_identity", "account=scope 2"), ("accounting_epoch", "001"),
+])
+def test_unique_receipt_field_preserves_exact_text(key: str, value: str) -> None:
+    result = _receipt_value(key, f"other=value\n{key}={value}\n")
+    assert result.returncode == 0 and result.stdout == value + "\n"
+
+
+@pytest.mark.parametrize("key,good,bad", [
+    ("state", "PAUSED", "RUNNING"), ("state", "KILLED", "PAUSED"),
+    ("uncertain_commands", "0", "1"), ("projection_checksum", "verified", "failed"),
+    ("venue_delta_tieout", "verified", "failed"), ("schema_revision", "018", "017"),
+    ("target_database", "copy", "active"), ("binding_integrity", "verified", "verified"),
+])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_conflicting_receipt_fields_never_prove_success(key, good, bad, reverse) -> None:
+    values = (bad, good) if reverse else (good, bad)
+    result = _receipt_value(key, "".join(f"{key}={v}\n" for v in values))
+    assert result.returncode != 0 and not result.stdout
+
+
+@pytest.mark.parametrize("extra", [
+    "state", " state=RUNNING", "state =RUNNING", "STATE=RUNNING", "state=",
+    "other= leading", "other=trailing ", "other=a\x00b", "other=bad\r",
+    "other=bad\ttext", "other=x\nother=y", "other=非", "",
+])
+def test_malformed_or_ambiguous_receipt_denied(extra: str) -> None:
+    result = _receipt_value("state", f"state=KILLED\n{extra}\n")
+    assert result.returncode != 0 and not result.stdout
+
+
+def test_receipt_guards_require_unique_values_before_comparison() -> None:
+    assert _receipt_value("state", "prior_state=PAUSED\n").returncode != 0
+    script = RESTORE_SCRIPT.read_text(encoding="utf-8")
+    _assert_receipt_guards(script)
+
+
+def _assert_receipt_guards(script: str) -> None:
+    # Compare complete statements, including the failure paths. A token
+    # in a comment, a disabled check or a trailing fallback is not a guard.
+    assert 'set -euo pipefail\nshopt -u nocasematch\n' in script
+    assert 'shopt -s nocasematch' not in script
+    assert 'grep -Fqx "$line"' not in script
+    assert "grep -Eq '^state=" not in script
+    for guard in (
+        '  if ! actual="$(receipt_value "$path" "${line%%=*}")"; then',
+        '  if ! actual="$(receipt_value "$RECEIPT_BINDING" "$key")"; then',
+        'if ! preserved_state="$(receipt_value "$LIFECYCLE_STATE" "state")"; then',
+    ):
+        indent = ' ' * (len(guard) - len(guard.lstrip()))
+        pattern = re.escape(guard) + rf'\n{indent}  fail_restore "[^"\n]+"\n{indent}fi$'
+        assert re.search("^" + pattern, script, re.MULTILINE)
+    for check in (
+        '  [[ "$actual" == "${line#*=}" ]] ||',
+        '  [[ "$actual" == "$expected" ]] ||',
+        '[[ "$preserved_state" == PAUSED || "$preserved_state" == KILLED ]] ||',
+    ):
+        pattern = re.escape(check + " \\") + r'\n +fail_restore "[^"\n]+"$'
+        assert re.search("^" + pattern, script, re.MULTILINE)
+    expected = '''  require_binding_value "$key" "$actual"
+require_binding_value "binding_integrity" "verified"
+require_binding_value "restore_attempt_id" "$RESTORE_ATTEMPT_ID"
+require_binding_value "active_database" "$ACTIVE_DB"
+require_binding_value "target_database" "$TARGET_DB"
+require_binding_value "source_identity" "$SOURCE_IDENTITY"
+require_binding_value "accounting_epoch" "$ACCOUNTING_EPOCH"
+require_binding_value "v3_processes" "absent"
+require_binding_value "restart_policy_fenced" "verified"
+require_binding_value "credential_revocation" "verified"
+require_binding_value "backup_file_sha256" "$BACKUP_DIGEST"
+require_bound_hash "backup_manifest_sha256" "$BACKUP_MANIFEST"
+require_bound_hash "writer_inventory_sha256" "$WRITER_INVENTORY"
+require_bound_hash "schema_manifest_sha256" "$SCHEMA_MANIFEST"
+require_bound_hash "lifecycle_state_sha256" "$LIFECYCLE_STATE"
+require_bound_hash "uncertain_commands_sha256" "$UNCERTAIN_COMMANDS"
+require_bound_hash "projection_receipt_sha256" "$PROJECTION_RECEIPT"
+require_bound_hash "venue_delta_receipt_sha256" "$VENUE_DELTA_RECEIPT"
+require_bound_hash "receipt_sha256" "$RESTORE_RECEIPT"
+require_receipt_line "$RESTORE_RECEIPT" "restore_attempt_id=${RESTORE_ATTEMPT_ID}"
+require_receipt_line "$RESTORE_RECEIPT" "target_database=${TARGET_DB}"
+require_receipt_line "$RESTORE_RECEIPT" "backup_boundary=verified"
+require_binding_value "backup_snapshot_sha256" "$snapshot_digest"
+require_receipt_line "$SCHEMA_MANIFEST" "source_immutable=verified"
+require_receipt_line "$SCHEMA_MANIFEST" "schema_revision=${EXPECTED_SCHEMA_REVISION}"
+require_receipt_line "$SCHEMA_MANIFEST" "migration_compatibility=verified"
+require_receipt_line "$LIFECYCLE_STATE" "state_hash_or_version=verified"
+require_receipt_line "$UNCERTAIN_COMMANDS" "uncertain_commands=0"
+require_binding_value "backup_snapshot_sha256" "$final_snapshot_digest"
+require_receipt_line "$PROJECTION_RECEIPT" "projection_rebuild_receipt=verified"
+require_receipt_line "$PROJECTION_RECEIPT" "projection_checksum=verified"
+require_receipt_line "$PROJECTION_RECEIPT" "row_or_event_counts=verified"
+require_receipt_line "$VENUE_DELTA_RECEIPT" "backup_boundary=verified"
+require_receipt_line "$VENUE_DELTA_RECEIPT" "complete_venue_delta=verified"
+require_receipt_line "$VENUE_DELTA_RECEIPT" "journal_ingestion=verified"
+require_receipt_line "$VENUE_DELTA_RECEIPT" "venue_delta_tieout=verified"
+for component in orders fills fees funding cashflows assets wallets; do
+  require_receipt_line "$VENUE_DELTA_RECEIPT" "venue_delta_${component}=verified"'''.splitlines()
+    before_success = script.split('echo "RESTORE_OUTCOME=ISOLATED_COPY', 1)[0]
+    calls = [line for line in before_success.splitlines() if line.lstrip().startswith((
+        "require_binding_value ", "require_bound_hash ", "require_receipt_line ", "for component in ",
+    ))]
+    assert calls == expected
+
+
+@pytest.mark.parametrize("marker", [
+    'require_receipt_line "$UNCERTAIN_COMMANDS" "uncertain_commands=0"',
+    'require_receipt_line "$VENUE_DELTA_RECEIPT" "venue_delta_tieout=verified"',
+    'require_bound_hash "lifecycle_state_sha256" "$LIFECYCLE_STATE"',
+    'require_binding_value "credential_revocation" "verified"',
+    'fail_restore "missing or ambiguous lifecycle state"',
+    'fail_restore "receipt-binding mismatch for ${key}"',
+    'fail_restore "receipt mismatch for ${line%%=*} in ${path}"',
+    "shopt -u nocasematch",
+])
+@pytest.mark.parametrize("change", ["", "# {}", "{} || :"])
+def test_static_receipt_checks_detect_disabled_guards(marker: str, change: str) -> None:
+    script = RESTORE_SCRIPT.read_text(encoding="utf-8")
+    _assert_receipt_guards(script)
+    assert script.count(marker) == 1
+    with pytest.raises(AssertionError):
+        _assert_receipt_guards(script.replace(marker, change.format(marker)))
+
+
+@pytest.mark.parametrize("writer", sorted(EXPECTED_WRITERS))
+@pytest.mark.parametrize("pattern,present", [
+    ("", False), ("{}", True), ("{}\nreader", True), ("reader\n{}", True),
+    ("reader\n{}\nother", True), ("{0}-aux\nother-{0}", False),
+])
+def test_writer_membership_uses_literal_lines_without_an_external_lookup(writer, pattern, present):
+    script = RESTORE_SCRIPT.read_text(encoding="utf-8")
+    start = script.index('for writer in "${RESTORE_WRITERS[@]}"')
+    end = script.index('if ! labeled_running_writers=', start)
+    assert script.index("writer stop state could not be verified") < start < end
+    assert end < script.index("WRITERS_FENCED=true")
+    comparison = r"""[[ $'\n'"$running_writers"$'\n' == *$'\n'"$writer"$'\n'* ]]"""
+    assert script[start:end] == (
+        'for writer in "${RESTORE_WRITERS[@]}"; do\n'
+        f'  if {comparison}; then\n'
+        '    fail_restore "writer remains running: $writer"\n'
+        '  fi\n'
+        'done\n'
+    )
+    # Only the fixed expression above with synthetic positional arguments.
+    # No shell code is read from the wrapper and no services are queried.
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         'running_writers=$1\nwriter=$2\n' + comparison, "probe", pattern.format(writer), writer],
+        env={"LC_ALL": "C"}, capture_output=True, check=False,
+    )
+    assert result.returncode == (0 if present else 1)
+
+
+def _assert_writer_fence(script: str) -> None:
+    arrays = re.findall(r"^RESTORE_WRITERS=\(\n([^)]*)\n\)$", script, re.MULTILINE)
+    assert len(arrays) == 1
+    assert sorted(arrays[0].splitlines()) == sorted(f"  {name}" for name in EXPECTED_WRITERS)
+    assert script.count("WRITERS_FENCED=true") == 1
+    assert '\n  exit 1\n}\n\nrequire_file()' in script
+    assert r"""if ! running_writers="$(docker compose "${COMPOSE_ARGS[@]}" ps --status running --services)"; then
+  fail_restore "writer stop state could not be verified"
+fi
+for writer in "${RESTORE_WRITERS[@]}"; do
+""" in script
+    assert r"""done
+if ! labeled_running_writers="$(docker ps --filter 'label=nt.v4.restore.writer' --filter status=running \
+    --format '{{.ID}}|{{.Label "com.docker.compose.service"}}')"; then
+  fail_restore "labeled writer inventory could not be verified"
+fi
+[[ -z "$labeled_running_writers" ]] || \
+  fail_restore "unknown or declared writer remains running"
+WRITERS_FENCED=true
+""" in script
+
+
+def test_writer_fence_requires_all_writers_and_both_inventories():
+    _assert_writer_fence(RESTORE_SCRIPT.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("marker", [
+    "  accounting-coordinator",
+    '  fail_restore "writer stop state could not be verified"',
+    '  fail_restore "labeled writer inventory could not be verified"',
+    '  fail_restore "unknown or declared writer remains running"',
+    "  exit 1",
+])
+@pytest.mark.parametrize("change", ["", "# {}"])
+def test_writer_fence_rejects_disabled_denials(marker, change):
+    script = RESTORE_SCRIPT.read_text(encoding="utf-8")
+    _assert_writer_fence(script)
+    assert script.splitlines().count(marker) == 1
+    mutated = script.replace("\n" + marker + "\n", "\n" + change.format(marker) + "\n")
+    with pytest.raises(AssertionError):
+        _assert_writer_fence(mutated)
