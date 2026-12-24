@@ -7,8 +7,8 @@ reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
 integrity and review evidence subsets are accepted, not the full release
-task. Next: PF7.2/PF7.3 operational controls (§§20.53–20.54.3 and
-20.64–20.64.2), then PF2.2 §20.87 before PF8.1 onboarding.
+task. Next: PF2.2 §20.87 readiness material, then PF8.1 supervisor and
+onboarding (§§20.67, 20.71–20.71.1 and 20.90–20.90.2).
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -55,6 +55,19 @@ and current CI acceptance. A run URL, ID and commit alone do not establish
 a successful conclusion. The two-run receipt requires external provenance
 and current attempts; never treat a normalized map as proof that the
 source contained no duplicate or omitted jobs.
+
+## PF7.2/PF7.3 operational evidence acceptance
+
+PF7.2/PF7.3 §§20.53–20.54.3 and 20.64–20.64.2: implemented-verified at
+`71b4b973e1f15aa5a75f69c10811607778727ef9`. Both
+[push 51534950882](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51534950882)
+and [pull_request 51534957884](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51534957884)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: bind immutable targets, approval,
+lease, freshness and alert chronology to one evidence snapshot. No
+actuator, dispatch, external alert delivery or live authority.
 
 ## PF7.1 projection and receipt acceptance
 
@@ -835,3 +848,8 @@ Preserve independent expected targets and the plain target requirement.
 PF7.2/PF7.3 §20.64.2: a policy or readiness result cannot silently
 discard additional contradictory evidence. Trusted target and expected
 generation inputs are separate from the request.
+
+PF2.2 §20.87: only the expected and observed catalog and metadata
+references reserve the all-zero digest in readiness v1. Reject these
+placeholders before evaluation even when both sides match. No change to
+shared digest syntax, receipts, acquisition or separate M2B contracts.

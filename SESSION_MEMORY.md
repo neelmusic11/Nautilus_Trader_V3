@@ -1,5 +1,200 @@
 # SESSION_MEMORY
 
+## 2026-12-24T12:12:25+04:00 Asia/Dubai — PF2.2 §20.87 — implemented-candidate; validation freeze
+
+Parent 71b4b973e1f15aa5a75f69c10811607778727ef9, same branch, eight paths,
+authority and boundaries below. Prior isolated seven-path review approved
+the same two task files (ordered sha256sum piped to sha256sum:
+30b5505afb8183852d24ac86e0828c2f1c543d687df2fd5606cd65c147587822),
+62 tests, 815 overlapping reviewer probes and 5195 broad. No runtime grant.
+Independent transfer check: 1028 comparisons per version across both
+READY fixtures and both digest fields. Parent admitted four matching
+zero pairs. Candidate rejected 516 cases containing a zero reference;
+256 identical valid pairs READY, 256 different nonzero pairs blocked.
+Include the 16 missing validation errors at parse, construction and
+revalidation or both-sides matching in the RED count below.
+
+Validation transfer (coordinator records and pins updated afterward):
+
+- PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf2_data_readiness.py --tb=short
+  Parent 44 passed. New tests, --tb=no: 16 failed, 46 passed in 0.15s.
+  With reviewed readiness guard: 62 passed in 0.14s.
+- PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf2_data_readiness.py --tb=short -k nonzero_digest: 18 passed, 44 deselected in 0.11s.
+- PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf2_data_readiness.py --tb=short tests/v4/test_pf2_native_host.py tests/v4/platform/test_onboarding.py tests/v4/m2b/test_coverage.py tests/v4/m2b/test_storage_profile.py tests/v4/m2b/test_catalog.py: 260 passed in 2.67s.
+- PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme: 9 passed in 0.07s.
+- ruff check --no-cache ntv4/marketdata/readiness.py tests/v4/test_pf2_data_readiness.py: clean.
+
+After repinning development hashes, repeat these gates on /tmp/ntv4-pf9-d87iso.4iXQ23Lq
+and run the following before exact-path staging:
+
+- python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+- git diff --check; verify full diff, scope, pins and independent review.
+- PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+
+No integration commit, push or exact-SHA CI for this freeze yet. After
+frozen verification, scoped commit and push only to codex/nt-v4-m2b1-validation.
+Check both push and PR #156 for all five jobs and 16 selected steps
+at that exact head. Reconcile the results in the next bounded closeout;
+no self-referential receipt commit. Revert only scoped changes and pins.
+No merge, tag, release, settings, image, Docker, DB, restore, credential,
+exchange, deployment, production, cutover or unrelated cleanup.
+G-SOURCE and G-CONTRACT bounded only; all remaining gates open.
+
+Queued offline candidates (not validation acceptances):
+
+PF2.1 §§20.76/84 use
+/tmp/ntv4-pf9-instrumentcut.a87ufneH host + test and §20.94 over
+dca4a8c934f0c85ef3c05a20cc0f9773d2b5800d. Frozen seven paths
+5046c9ffce0c62a42a53d34a2a8ca7ece3d7c0c271e6f7833588016f3121f747, independent approval after
+account-wide reconciliation guard; 122 focused, 407 related, 572 synthetic
+and host, 9 docs, 6049 broad on final freeze. PF10.1 §§20.83/89 include
+§20.95 required host modules from /tmp/ntv4-pf9-wheelcut.CPqbZnnZ, same base,
+cec4d1870506818aa4730dc3d5c9cd5b3780329fa8db0067ffb7c34d62be3471. Independent offline review,
+106 denial cases, 373 manifest and 713 adjacent, 9 docs, 6140 broad on final freeze. Coordinating docs
+and fleet-lock pins are snapshot-specific; transfer only each scoped
+section and recompute, never bulk replace. No runtime or release claim.
+PF10.2 §20.93.1 use /tmp/ntv4-pf9-qplatform.KqNNqeCm on the same checkpoint.
+Seven frozen paths d4df56ff4f56c7cff1a83c922d7cd31c97a4da485c8a64c179ee5f21c8a23d9e.
+Script and test 9d1dd8a49dda17ef4d667d5775931301709e81ac0e7c0c2283bcc7377b74dbf7.
+Independent approval after four extra manifest mutations. 121 focused,
+1001 PF10, 9 docs, lock and 180 synthetic denials passed. Broad: 6093 passed in 426.29s (0:07:06).
+Offline comparison only: no host, image, backup or shutdown authority.
+PF8.1 §§20.67, 20.71, 20.90–20.90.2 after PF2.2 §20.87.
+Use /tmp/ntv4-pf9-oncut.IZZOfaGy on b20f635876abfad49fa79a18a7c105568f1fa285.
+Eleven frozen paths 33e54858bd12d9f3492aa3f1704bd962a9bf23d04ab6b689f3f4b37fdf7d0ed2.
+Six payload paths b3b64da1dd8f4bd3ca30a461b03adee4322f1b1834b8e62164ae6c5177420f7a.
+Both PF2.2 files match datacut. First-observation checks and iterator
+invalidation: 7 RED, then 7 GREEN. Independent re-review closed P3;
+437 combined, 238 onboarding, 457 data, 1139 lifecycle, 9 docs, Ruff,
+lock and diff clean. 896 combined synthetic. Final broad 4914 passed in
+380.87s; discard prior moving 4907 run. No command or deployment effect.
+PF5.2 §§20.85 and 20.91–20.91.3 synthetic arithmetic before PF11.
+Use /tmp/ntv4-pf9-cecut.MINsvhtX on 994d2c2b5aca5dbcfb6c505495f6b5fd856f2183, not
+the older uncorrected checkpoint diagnostics. Eight-path SHA-256
+f277a9b3ef5ec0b54124ec0d8b28e71c1560d70104a52ab8602b26900aee143d; SDK/test/spec
+ad6c6fa892821811c0aad369b0d9ea8e10eefe2fb55255b0d40aa0244910bbe8.
+Direct unrepresentable policy replay is unavailable with original cause.
+All original nested generations must match before projection. Independent
+re-review closed the P2. 307 focused, 1081 related, 4096 independent
+integer comparisons, 896 combined synthetic and 5072 broad in 418.95s.
+No v1 change, gross inventory or trading authority.
+PF10.2 §§20.86–86.1 online pairing and PF10.3 §20.92 monitoring are
+preserved in dca4a8c934f0c85ef3c05a20cc0f9773d2b5800d. Keep this checkpoint
+immutable. Use only scoped deltas and recheck each section, review,
+regression and exact CI on integration; never merge a preservation branch.
+PF11.1 §20.73.1: use /tmp/ntv4-pf9-fjreport.iLvmVDLa/tests/v4/platform/test_core_platform_e2e.py
+for report parity, combined with §20.35.3 cancellation controls from
+/tmp/ntv4-pf9-snapjoin.z7XNAUiR. Detached base dca4a8c934f0c85ef3c05a20cc0f9773d2b5800d.
+Do not wholesale copy this temporary assembled tree. Aggregate of
+31 rehearsal paths 302d3b185a4468f51bc14e7d0952cb7540220a79c65a64e13e427e103fffaa0e.
+The original checkpoint with newer tests had 345 failures, 2197 passed;
+the 25-file compatibility payload passed the same 2542 cases. Review
+found that PF11 did not independently assert every native report status
+and reasons. The new assertions failed all six cases on the prior
+export; applying PF7.1 alone passed them. Independent re-review approved
+the delta. 580 native/core, 900 combined and 6485 broad in 415.69s
+on the updated rehearsal. Roll up only scoped tests, records and pins
+after dependencies. No clean host, external strategy or release claim.
+PF11.1 §20.96 extends §§20.35.3, 20.73.1 and 20.90.2 after dependencies.
+Use only the scoped three-file minute-to-native changes between
+/tmp/ntv4-pf9-fjreport.iLvmVDLa and /tmp/ntv4-pf9-m96cut.y1G2R4Jw, plus the
+section, guide, memories and repinned hashes. Detached rehearsal at
+dca4a8c934f0c85ef3c05a20cc0f9773d2b5800d. Reviewed 32-file SHA-256
+9b2735297d2b655f172118eda5cab98d22ccc3d3450b83fe13c920aa6476ab1b; e2e/adversarial/fixture
+de0c25214c8e0d7b2f8a415afe8d60482eaa13f2a949b0281c0455044e489a99. Native BarBuilder
+combined five checked minutes into the bar used in §20.41. One synthetic
+fill, 19 export rows, net 0.2244000000; no active authority. Test first:
+16 RED, 16 GREEN; detached catalog 1 RED, 5 passed, then 22 passed.
+Re-review closed both P2s (hidden duplicates and bar changes before
+aggregation) and P3 (cycles). Additional 13 RED, then 12 passed / 1 failed,
+then 13 GREEN. Frozen 35 focused, 615 native/core, 935 combined, 437
+readiness/onboarding, 9 docs, Ruff, lock, 67 independent probes and
+6520 broad in 447.76s in /tmp/ntv4-pf9-m96iso.xC5UiOnM. Ignore moving 6507.
+No integration, release, clean-host or cutover claim.
+PF4.1/PF5.3 §20.97 after PF2.1 and PF5.2 changes, before PF11.
+Use /tmp/ntv4-pf9-h97cut.EcLvKsrH on 71b4b973e1f15aa5a75f69c10811607778727ef9.
+Eight paths ba1a0aad79cf30e4dd693aefe8eef13c3c0c5bc8327030ab9851fec070f1e228;
+risk_admission.py, test_pf5_financial_admission.py and PF5.3 specification
+fdfb826ea0a09b9e1258623afe99c43f14fddce04bef15ee5c4f117fbea63da0.
+Missing host falsely allowed on parent; 1 behavioral failure, then
+23 pre-API failures, 23 passed. Kept Unicode/leading-zero positive
+control with matching host. Malformed host cases 3 failed / 29 passed,
+then 32 passed. Frozen 196 focused, 282 combined, 9 docs, Ruff, source
+lock and 5209 broad in 369.26s. Independent approval on unchanged freeze:
+280 passed, 2 adapter-import tests excluded by reviewer, 206 probes.
+Compatibility with queued PF2.1 host and PF5.2 calculator: 672 passed
+in /tmp/ntv4-pf9-h97iso.35u2kdV9, six-file snapshot
+a43a60bbc07015881501c3a99cc5ec1e70abef047c033ea3f0ada35f93b461cd.
+Same 648 synthetic combinations on both snapshots: 324 disabled,
+162 incomplete reconciliation, 150 mismatches, 12 admitted to native
+risk only, zero dispatch. Requires separate integration review and CI;
+no host boot, deployment attestation, secret, exchange or live authority.
+PF10.3 §20.98 after §20.92. Use only the two scoped hunks to _alert
+and the relay-profile test from /tmp/ntv4-pf9-r98cut.zJw827jX at
+71b4b973e1f15aa5a75f69c10811607778727ef9 (do not overwrite §20.92).
+Seven-file SHA-256 1067cdbea8d42814e183231f0854cbc280f5ddaa585c0ae3c4ed18a728c0f297;
+release_monitoring.py and test_release_monitoring.py 6c422fdf7ed3eea868a06eac7f5f262a0d251e5bd94c00f8152f3ee8bcd487c2.
+Three impossible receipts returned VERIFIED; 3 RED, 3 GREEN, denial
+reason 3 RED then 3 GREEN. Frozen 355 focused, 673 related, 9 docs,
+Ruff, lock, 5180 broad in 368.25s, independent approval (378 tests and
+544 overlapping probes). Same REDs and 422 focused / 740 related on
+§20.92 with PF7.3 and queued verifier in /tmp/ntv4-pf9-r98iso.lWyqiYv1
+on dca4a8c934f0c85ef3c05a20cc0f9773d2b5800d; six-path digest
+b56459bb6edf9098291d7e6cae5def36f5127bae66951d1fa695c08305ae362c.
+Both assemblies: 256-case comparison and 24 local relay checks each.
+Keep PF7.3 general alert policy unchanged. No actual external delivery,
+host, entry, release or remediation authority. Require review and CI on
+validation after integration.
+PF11.1 §20.96 read-only follow-up on /tmp/ntv4-pf9-m96cut.y1G2R4Jw: same
+onboarded synthetic fill, 19 export rows. All five individual restart
+stream omissions and complete inventory: recovery uncertain, verified
+synthetic delivery, KILLED retained, entry denied. Restore comparator
+denied 18 uncertain-command pairs; six separate clear controls passed
+comparison with restore_authorized=false. No service or DB involved.
+
+## 2026-12-24T12:11:52+04:00 Asia/Dubai — PF7.2/PF7.3 accepted; PF2.2 correction integration start
+
+PF7.2/PF7.3 §§20.53–20.54.3 and 20.64–20.64.2: implemented-verified at
+`71b4b973e1f15aa5a75f69c10811607778727ef9`. Both
+[push 51534950882](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51534950882)
+and [pull_request 51534957884](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51534957884)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: bind immutable targets, approval,
+lease, freshness and alert chronology to one evidence snapshot. No
+actuator, dispatch, external alert delivery or live authority.
+
+Local and remote codex/nt-v4-m2b1-validation at the head above in
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation.
+Clean upstream 0/0; main and maintenance/v3 ahead of candidate / candidate ahead: 0/130 and 11/130.
+1584 ignored names, NUL-sorted SHA-256
+f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c. No cleanup. Worktrees: 28.
+
+PF7.2/PF7.3: 287 focused, 1092 related, 896 combined, 5177 broad and
+independent approval. Source tree 917904f2a03ae4b71cbfdd01fbd5cdcecfe418d3.
+
+PF2.2 §20.87 approved; in progress. Bounded offline
+development (§§20.3, 20.23 and 20.40), no new authority. Test first:
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf2_data_readiness.py --tb=short.
+Only task (first two) and coordinator paths:
+
+- ntv4/marketdata/readiness.py
+- tests/v4/test_pf2_data_readiness.py
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+- AGENT_MEMORY.md
+- SESSION_MEMORY.md
+- config/v4/fleet.lock.yaml
+- CHANGELOG.md
+
+No concurrent edits observed. Next: reproduce the isolated RED;
+transfer reviewed readiness guard, refresh coordinator
+evidence and development pins, verify in isolation and review before
+exact-path stage, scoped commit, push and exact-head CI. G-SOURCE and
+G-CONTRACT bounded only; G-CORE, G-EXTERNAL, G-STRATEGY, G-RELEASE and
+G-CUTOVER remain open. No live data or operational action.
+
 ## 2026-12-24T11:14:18+04:00 Asia/Dubai — PF7.2/PF7.3 — implemented-candidate; validation freeze
 
 Parent 994d2c2b5aca5dbcfb6c505495f6b5fd856f2183, same branch, ten paths,

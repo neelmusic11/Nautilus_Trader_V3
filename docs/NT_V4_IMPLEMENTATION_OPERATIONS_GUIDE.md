@@ -1303,3 +1303,13 @@ target data. One receipt is not proof of upstream atomicity or delivery.
 PF7.2/PF7.3 §20.64.2: reject unexpected fields at the policy, session,
 operation and health boundaries. Pass trusted targets and generations
 separately. Do not strip extra fields and retry a rejected observation.
+
+### PF2.2 readiness material (§20.87)
+
+Never repeat a missing digest as 64 zeros on both sides of a readiness
+comparison. The request and evidence each require nonzero catalog and
+metadata references. An all-zero reference raises a validation error;
+do not reuse a previous READY receipt. Different valid digests still
+block with integrity_mismatch. Re-establish independent identity and
+coverage before evaluating again. A nonzero value alone is not proof
+of the files or permission to trade.
