@@ -156,3 +156,12 @@ fields, types and exact string values matter. Different content
 (conflicting_acknowledgement) or malformed evidence (acknowledgement_invalid)
 precludes convergence and any retention claim even after explicit resume.
 This checks consistency, not venue acceptance or execution.
+
+### §20.79.3 — redelivery evidence
+
+All v1 events require plain finite JSON content. Check each explicit
+operation identifier before suppressing duplicates. Compare event ID and
+sequence directly and the remaining typed content independently of object
+key order, with no Unicode folding. Malformed evidence never permits
+convergence, retention or restart. A repeated ACK with distinct delivery
+identity still follows §20.79.2.

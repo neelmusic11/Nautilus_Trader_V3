@@ -160,8 +160,10 @@ def _immutable_target(value: Any) -> bool:
     return bool(
         _identity(value["project_id"])
         and type(value["container_id"]) is str
+        and value["container_id"] != "0" * 64
         and re.fullmatch(r"[0-9a-f]{64}", value["container_id"])
         and type(value["image_digest"]) is str
+        and value["image_digest"] != "sha256:" + "0" * 64
         and re.fullmatch(r"sha256:[0-9a-f]{64}", value["image_digest"])
         and type(labels) is dict
         and set(labels) == {"account_uid", "strategy_id"}
@@ -561,9 +563,15 @@ def build_health_snapshot(
         "declared_strategies": declared_strategies,
         "observed_strategies": observed_strategies,
     }
-    if set(declared_services) != set(observed_services) or set(
-        declared_strategies
-    ) != set(observed_strategies):
+    if (
+        set(declared_services) != set(observed_services)
+        or set(declared_strategies) != set(observed_strategies)
+        or any(
+            type(name) is not str or not name.isprintable() or name != name.strip()
+            for group in (declared_services, observed_services, declared_strategies, observed_strategies)
+            for name in group
+        )
+    ):
         return _health_record(
             request=base_request,
             probes=probe_copy,
@@ -573,7 +581,7 @@ def build_health_snapshot(
             entry_admission="DENY",
             reason="DENY_INCOMPLETE_INVENTORY",
         )
-    if any(
+    if set(probes) != set(probe_copy) or any(
         probe_copy[name] != expected
         for name, expected in (
             ("liveness", "healthy"),

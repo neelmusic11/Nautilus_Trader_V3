@@ -1,5 +1,310 @@
 # SESSION_MEMORY
 
+## 2026-12-24T06:23:50+04:00 Asia/Dubai — NT-V4 post-checkpoint recovery and control preservation
+
+/tmp/ntv4-pf9-joinedcut.mhYSpm8F, codex/nt-v4-checkpoint-20261224-recovery, parent
+5bbf494b46299f84dc1aa7243e786300fbfac121. Local clone clean at 0/0
+before overlays, one worktree, no ignored paths. New branch, no upstream.
+User-approved Git preservation only. Do not merge or promote this branch.
+Use codex/nt-v4-m2b1-validation (e6166aa163d02389861f7034904b55f745426cf0 or
+its verified successor) for acceptance. No change to either earlier ref.
+The separate push and PR CI receipts on the validation branch govern
+acceptance. PF6.1 still pending at freeze. No gate transition.
+
+Reviewed PF6.2–4, PF7.1–3, PF11 synthetic exercises from
+b4f4de09d62dbf3890615218b1ad70181a3dc07f6f89370ffa6134d48cfb5ded
+and PF10.2 §20.93 from
+b629a283e0409da652a97f3497100a2e0db89b3a4f95b65b45475892484f6f81.
+PF6.2 episode function, tests and specification match validation work
+in progress; this snapshot additionally contains PF6.3 replay changes.
+PF7 collision matrix independently checked 468 combined. PF7 controls
+5818 broad on their isolated scope. PF10.2 §20.93: 6 denials RED,
+6 controls passed; 12/12 GREEN, 62 focused, 942 VC-PF10 offline,
+9 docs, lock, syntax, Ruff and independent review passed. Backup only;
+repeat combined checks and review at freeze. Roll back by retaining
+the parent. No actual shutdown, host inspection, restore, migration,
+credential, DB, Docker, exchange, release or cutover. No unrelated edits.
+The 23 paths since the original backup are:
+tests/v4/platform/fixtures/synthetic_accounting.py
+tests/v4/platform/test_core_platform_adversarial.py
+docs/NT_V4_V3_MODERNISATION_PLAN.md
+docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+AGENT_MEMORY.md
+SESSION_MEMORY.md
+config/v4/fleet.lock.yaml
+nui/manager/recovery_ops.py
+tests/v4/test_pf6_recovery_adversarial.py
+docs/superpowers/specs/2026-12-21-v4-pf6-recovery-adversarial-contract.md
+tests/v4/test_pf6_recovery.py
+docs/superpowers/specs/2026-12-21-v4-pf6-recovery-contract.md
+nui/sdk/api_contract.py
+tests/v4/test_pf7_api_contract.py
+docs/superpowers/specs/2026-12-21-v4-pf7-api-contract.md
+scripts/restore.sh
+tests/v4/test_pf6_restore.py
+docs/superpowers/specs/2026-12-21-v4-pf6-restore-contract.md
+nui/sdk/operational_controls_contract.py
+tests/v4/test_pf7_operational_controls_contract.py
+docs/superpowers/specs/2026-12-22-v4-pf7-security-observability-contract.md
+scripts/v4/check-quiescence.sh
+tests/v4/test_upgrade_rollback.py
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_restore.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf7_api_contract.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf7_api_contract.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/platform/test_lifecycle_commands.py --tb=short tests/v4/test_pf6_restore.py tests/v4/test_pf6_reconciliation.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/test_pf2_native_host.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf7_operational_controls_contract.py --tb=short tests/v4/test_pf7_api_contract.py tests/v4/test_rbac_contract.py tests/v4/test_health_contract.py tests/v4/test_alert_contract.py tests/v4/platform/test_onboarding.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/test_release_monitoring.py tests/v4/test_synthetic_alerts.py
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+bash -n scripts/restore.sh
+ruff check --no-cache nui/sdk/operational_controls_contract.py tests/v4/test_pf7_operational_controls_contract.py nui/sdk/api_contract.py tests/v4/test_pf7_api_contract.py
+git diff --check
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_upgrade_rollback.py --tb=short
+bash -n scripts/v4/check-quiescence.sh
+ruff check --no-cache tests/v4/test_upgrade_rollback.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_upgrade_rollback.py tests/v4/test_release_monitoring.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+~~~
+
+## 2026-12-24T06:18:01+04:00 Asia/Dubai — PF7.1 §20.63.1 advisory coverage freeze
+
+Same scope, branch, SHA and exclusions below. The single prior test passed
+even with the recovery key check disabled in memory. Pair coverage RED
+(no parameter matrix), now nine pairs; the same mutant fails three new
+recovery cases and passes six. Unmodified API passes all nine and 259
+focused tests; no change to implementation. PF7.2/3 independent review
+approved stable overlay; 209 focused, 1161 related, 9 docs. Combined
+review, regression and acceptance pending. No effect or gate transition.
+
+~~~bash
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -c 'import inspect, pytest
+class CollisionMutant:
+ def pytest_collection_modifyitems(self, items):
+    m=items[0].module
+    contract=m._contract_module()
+    src=inspect.getsource(contract.build_recovery_receipt)
+    guard="if idempotency_key in {episode_id, operation_id, correlation_id}:"
+    assert src.count(guard)==1
+    exec(src.replace(guard,"if False:"),vars(contract))
+    m._contract_module=lambda:contract
+raise SystemExit(pytest.main(["-q","-p","no:cacheprovider","--tb=short","tests/v4/test_pf7_api_contract.py","-k","receipt_identity_conflicts"],plugins=[CollisionMutant()]))'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf7_api_contract.py --tb=short -k receipt_identity_conflicts
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_restore.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf7_api_contract.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf7_api_contract.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/platform/test_lifecycle_commands.py --tb=short tests/v4/test_pf6_restore.py tests/v4/test_pf6_reconciliation.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/test_pf2_native_host.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf7_operational_controls_contract.py --tb=short tests/v4/test_pf7_api_contract.py tests/v4/test_rbac_contract.py tests/v4/test_health_contract.py tests/v4/test_alert_contract.py tests/v4/platform/test_onboarding.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/test_release_monitoring.py tests/v4/test_synthetic_alerts.py
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+bash -n scripts/restore.sh
+ruff check --no-cache nui/sdk/operational_controls_contract.py tests/v4/test_pf7_operational_controls_contract.py nui/sdk/api_contract.py tests/v4/test_pf7_api_contract.py
+git diff --check
+python3 -B -c 'from tests.v4.test_pf7_operational_controls_contract import _contract_module,_ready_evidence
+build=_contract_module().build_health_snapshot
+for fault in ("control","service","strategy","extra_probe","padded","space","format"):
+ d=_ready_evidence()
+ strategy="s1"
+ if fault=="service":
+    for prefix in ("declared","observed"):d[prefix+"_services"].append(" worker ")
+ if fault=="extra_probe":d["probes"]["accounting"]="failed"
+ if fault not in ("control","service","extra_probe"):
+    strategy={"strategy":"s1\x00alias","padded":" s1","space":"s1 ","format":"s1\u200b"}[fault]
+    for prefix in ("declared","observed"):
+        d[prefix+"_strategies"]=[strategy]
+        d[prefix+"_services"]=["manager","runner:"+strategy]
+    leases=d["operations"]["authority"]["leases"]
+    leases[strategy]=leases.pop("s1")
+ try:
+    r=build(d,expected_generations={strategy:7})
+    print(fault,r["trading_readiness"],r["entry_admission"],r["reason"])
+ except ValueError:print(fault,"invalid")'
+python3 -B -c 'from itertools import combinations
+from tests.v4 import test_pf7_api_contract as t
+fn=t.test_receipt_identity_conflicts_fail_closed
+expected={(family,a,b) for family,fields in (("command",("command_id","correlation_id","idempotency_key")),("recovery",("episode_id","operation_id","correlation_id","idempotency_key"))) for a,b in combinations(fields,2)}
+cases=[row for m in getattr(fn,"pytestmark",[]) if m.name=="parametrize" for row in m.args[1]]
+print(len(cases),"parameterized cases; expected",len(expected))
+assert len(cases)==9 and set(cases)==expected'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+~~~
+
+## 2026-12-24T06:17:18+04:00 Asia/Dubai — PF7.1 §20.63.1 collision coverage — approved; in progress
+
+/tmp/ntv4-pf9-paircut.UVnE6pYA, branch codex/nt-v4-checkpoint-20261224, 5bbf494b46299f84dc1aa7243e786300fbfac121.
+Clean isolated local parent, upstream 0/0, one worktree; no ignored
+or staged paths. Preserve the original remote. Overlay compatibility
+snapshot 2ed019bf4ea89341b0716d819e365ef32181b4458c3f5c2f5cf4010ebce475c8 and
+PF7.2–3 b8be76332e106b21d0d063a5f130bba38bfb491e507f08e29775be321e4110a7.
+Exact isolated paths: tests/v4/platform/fixtures/synthetic_accounting.py, tests/v4/platform/test_core_platform_adversarial.py, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml, nui/manager/recovery_ops.py, tests/v4/test_pf6_recovery_adversarial.py, docs/superpowers/specs/2026-12-21-v4-pf6-recovery-adversarial-contract.md, tests/v4/test_pf6_recovery.py, docs/superpowers/specs/2026-12-21-v4-pf6-recovery-contract.md, nui/sdk/api_contract.py, tests/v4/test_pf7_api_contract.py, docs/superpowers/specs/2026-12-21-v4-pf7-api-contract.md, scripts/restore.sh, tests/v4/test_pf6_restore.py, docs/superpowers/specs/2026-12-21-v4-pf6-restore-contract.md, nui/sdk/operational_controls_contract.py, tests/v4/test_pf7_operational_controls_contract.py, docs/superpowers/specs/2026-12-22-v4-pf7-security-observability-contract.md.
+Independent reviewer advisory: preserve all three command and six recovery
+collision pairs, not just one. Only tests/v4/test_pf7_api_contract.py and
+coordinator records/pins change beyond reviewed overlays. Check test
+sensitivity without modifying production code. Roll back only this
+test and associated notes and pins. No external systems or activation.
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf7_api_contract.py --tb=short -k receipt_identity_conflicts
+
+## 2026-12-24T06:10:35+04:00 Asia/Dubai — PF6/PF7/PF11 isolated compatibility
+
+/tmp/ntv4-pf9-receiptjoint.SCDpnVBw, codex/nt-v4-checkpoint-20261224, parent 5bbf494b46299f84dc1aa7243e786300fbfac121.
+Clean clone 0/0, no ignored paths before reviewed overlays:
+PF6.2–3 and PF11.1 7d9bffc9b8366b966d50efd66e0d892f6ca0b3629db15dfd00574889ace309ab,
+PF6.4 328c245b25a7c59090a516e87140b38a97a6fe916f186b38b8971be5e54bf983,
+PF7.1 3eeb9e3268934d62ee59eaf849a38d32bcbeed7980a1952333e1d60a74660095.
+Only tests/v4/platform/fixtures/synthetic_accounting.py, tests/v4/platform/test_core_platform_adversarial.py, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml, nui/manager/recovery_ops.py, tests/v4/test_pf6_recovery_adversarial.py, docs/superpowers/specs/2026-12-21-v4-pf6-recovery-adversarial-contract.md, tests/v4/test_pf6_recovery.py, docs/superpowers/specs/2026-12-21-v4-pf6-recovery-contract.md, nui/sdk/api_contract.py, tests/v4/test_pf7_api_contract.py, docs/superpowers/specs/2026-12-21-v4-pf7-api-contract.md, scripts/restore.sh, tests/v4/test_pf6_restore.py, docs/superpowers/specs/2026-12-21-v4-pf6-restore-contract.md.
+Rerun combined evidence; no integration, effect, authorization or change
+to the remote checkpoint. Syntax and fixed synthetic text tests only for
+the restore wrapper. Never run or source it. No service, credentials,
+database, actual node, Docker, venue, release or deployment.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_restore.py --tb=short
+bash -n scripts/restore.sh
+python3 -B -c 'from tests.v4.test_pf7_api_contract import _fixture,_contract_module
+from collections import Counter
+contract=_contract_module()
+counts=Counter()
+for family,fields in (("command",("command_id","correlation_id","idempotency_key","command")),("recovery",("episode_id","operation_id","correlation_id","idempotency_key"))):
+ build=getattr(contract,"build_"+family+"_receipt")
+ for item in _fixture()[family+"_cases"]:
+  data=item["input"]
+  assert build(**data)==item["expected"]
+  counts["control"]+=1
+  for key in fields:
+   for v in (" "+data[key],data[key]+" ","a\nb","a\x00b","a\u200bb","a\ud800b"):
+    try:build(**{**data,key:v})
+    except ValueError:counts["rejected"]+=1
+    else:counts["admitted"]+=1
+print(counts)'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf7_api_contract.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf7_api_contract.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/platform/test_lifecycle_commands.py --tb=short tests/v4/test_pf6_restore.py tests/v4/test_pf6_reconciliation.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/test_pf2_native_host.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+ruff check --no-cache nui/sdk/api_contract.py tests/v4/test_pf7_api_contract.py
+git diff --check
+ruff check --no-cache tests/v4/test_pf6_restore.py
+python3 -B -c 'from tests.v4 import test_pf6_restore as t
+from types import SimpleNamespace
+source=t.RESTORE_SCRIPT.read_text(encoding="utf-8")
+for marker in ("  fail_restore \"restored schema revision mismatch:", "set -euo pipefail"):
+    line=next(x for x in source.splitlines() if x.startswith(marker))
+    changed=source.replace(line,"  :" if marker.startswith(" ") else "# "+line)
+    t.RESTORE_SCRIPT=SimpleNamespace(read_text=lambda **opts:changed)
+    try:
+        t.test_target_absence_requires_empty_successful_output("")
+        t.test_schema_evidence_is_one_exact_token("018_epoch_owned_progress\n")
+    except AssertionError:print("caught",marker)
+    else:print("survived",marker)'
+python3 -B -c 'from tests.v4.test_pf6_recovery import _fixture,_dispatch_episode,recovery_ops
+from collections import Counter
+from itertools import product
+sections=("lease","intent","durable","restart","idempotency","retry","policy","risk","postconditions","outcome")
+fields=("episode_id","operation_id","strategy_id","account_uid","account_mode","config_identity","source_identity","accounting_epoch")
+admitted=Counter()
+for section,field in product(sections,fields):
+ e=_dispatch_episode(_fixture())
+ e[section][field]="other"
+ d=recovery_ops.evaluate_recovery_episode(e)
+ assert not d["venue_mutation"]
+ if d["restart_safe"] or d["dispatch_allowed"]:admitted[section]+=1
+print(sum(admitted.values()),"of",len(sections)*len(fields),"conflicts admitted",admitted)'
+python3 -B -c 'from tests.v4.test_pf6_recovery_adversarial import _explicit_resume,recovery_ops
+for fault in ("control","invalid_first","invalid_last","mixed","oversized"):
+    d=_explicit_resume()
+    for e in d["events"]: e["operation_id"]="operation:\U0001f600"
+    duplicate=dict(d["events"][-1])
+    if fault.startswith("invalid"):duplicate["operation_id"]="operation:\ud83d\ude00"
+    if fault=="mixed":duplicate["operation_id"]={1:1,"a":True}
+    if fault=="oversized":duplicate["sequence"]=10**5000
+    d["events"].insert(6 if fault=="invalid_first" else 7,duplicate)
+    try:
+        r=recovery_ops.evaluate_recovery_replay(d)
+        print(fault,r["readiness"],r["uncertain"],r["protective_orders_retained"],r["runtime_effect"])
+    except (TypeError,ValueError) as err:print(fault,type(err).__name__)'
+PYTHONDONTWRITEBYTECODE=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'from tests.v4.platform.fixtures.synthetic_accounting import execute,restart_pages,interrupted_recovery
+for size in ("0.250000","1.000000"):
+    run=execute(size)
+    pages=restart_pages(run)
+    receipts=[interrupted_recovery(run,subset)[1] for subset in (pages,pages[:-1],[],pages)]
+    print(size,len({(r["episode_id"],r["operation_id"],r["correlation_id"]) for r in receipts}),"operation",len({r["idempotency_key"] for r in receipts}),"keys",[r["reason"] for r in receipts])'
+~~~
+
+## 2026-12-24T06:02:56+04:00 Asia/Dubai — PF11.1 §§20.35.1–2 PF6 integration check
+
+/tmp/ntv4-pf9-jointsafe.zdyAka3W, codex/nt-v4-checkpoint-20261224, parent 5bbf494b46299f84dc1aa7243e786300fbfac121.
+Clean clone 0/0 then §20.35.2 overlay 067028a144be9e8f3118b545fc1a953fe5db4c7fee73405358fa75e47ea0573a.
+Approved independent review with one test gap: an in-memory substitution
+of accounting_tied_out for fresh_reconciliation survived all four tests.
+Add exact assertion, expect mutant to fail all four tests, rerun original.
+Then check against §§20.62.1 and 20.79.3 from /tmp/ntv4-pf9-replaysafe.HjqXVZPo.
+Exact paths tests/v4/platform/fixtures/synthetic_accounting.py, tests/v4/platform/test_core_platform_adversarial.py, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml, nui/manager/recovery_ops.py, tests/v4/test_pf6_recovery_adversarial.py, docs/superpowers/specs/2026-12-21-v4-pf6-recovery-adversarial-contract.md, tests/v4/test_pf6_recovery.py, docs/superpowers/specs/2026-12-21-v4-pf6-recovery-contract.md.
+Synthetic compatibility only. No integration, staging, runtime or CI claim.
+
+~~~bash
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import pytest
+from tests.v4.platform.fixtures import synthetic_accounting as fixture
+evaluate = fixture.evaluate_recovery_episode
+def substitute(e):
+    e["postconditions"]["required"]=["accounting_tied_out"]
+    return evaluate(e)
+fixture.evaluate_recovery_episode=substitute
+raise SystemExit(pytest.main(["-q","-p","no:cacheprovider","--tb=short","tests/v4/platform/test_core_platform_adversarial.py","-k","interruption_binds_recovery_episode"]))'
+~~~
+
+## 2026-12-24T06:00:41+04:00 Asia/Dubai — PF11.1 §20.35.2 frozen compatibility candidate
+
+Shared validation and Git preservation checkpoint unchanged. RED 4 failed,
+15 passed; GREEN 19. Additional corrupted episodes RED 3 failed, 21 passed.
+Stale CAS, missing intent and lease drift were masked by ordinary uncertainty.
+Check exact allowed reasons; GREEN 24. Recheck all §20.35.1 commands below.
+Independent review pending. Synthetic fixture only; no gate transition.
+
+## 2026-12-24T05:59:09+04:00 Asia/Dubai — PF11.1 §20.35.2 recovery exercise start
+
+/tmp/ntv4-pf9-epjoin.wIFizDQS, codex/nt-v4-checkpoint-20261224, parent 5bbf494b46299f84dc1aa7243e786300fbfac121.
+Clean clone 0/0, then seven-file §20.35.1 overlay ea79794e48a159e6b9c4c0930f273b9c6c909e9f992293955292f83f929289bc.
+Same paths tests/v4/platform/fixtures/synthetic_accounting.py, tests/v4/platform/test_core_platform_adversarial.py, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml.
+Run the same commands. Current interrupted recovery passes PF6.3 output
+to PF7.1 without PF6.2. Test first with both native sizes. Simulated
+observation-only evidence is not persisted or a real lease. No service,
+database, network, exchange, release, production or integration action.
+
+## 2026-12-24T05:57:40+04:00 Asia/Dubai — PF11.1 §20.35.1 isolated candidate
+
+Same scope. Parent 13 passed. RED 6 failed, 9 passed including both
+changing inventory controls. GREEN 15 passed. One key per interruption
+across four evidence cuts, distinct from commands and independent events.
+Ruff clean. Repeat frozen checks below. Review pending. No shared change.
+
+## 2026-12-24T05:57:08+04:00 Asia/Dubai — PF11.1 §20.35.1 isolated identity check
+
+/tmp/ntv4-pf9-idjoin.DqcbjH4F, codex/nt-v4-checkpoint-20261224, clean clone 0/0, no ignored files.
+Parent 5bbf494b46299f84dc1aa7243e786300fbfac121. No shared or remote changes.
+Synthetic only under §§20.23, 20.30, 20.35. Own tests/v4/platform/fixtures/synthetic_accounting.py, tests/v4/platform/test_core_platform_adversarial.py, docs/NT_V4_V3_MODERNISATION_PLAN.md, docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md, AGENT_MEMORY.md, SESSION_MEMORY.md, config/v4/fleet.lock.yaml.
+Full and partial execution each produced two receipt keys for the same
+interruption when inventory changed. The current key hashes the verdict.
+Test immutable identity before changing only the fixture. Preserve stopped
+results, typed uncertainty, capture and event binding. No service, runtime,
+credential, DB, live strategy, signing, venue or control. Not G-CORE.
+
+~~~bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_core_platform_adversarial.py --tb=short -k 'interrupted or interruption'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/test_pf2_native_host.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'from tests.v4.platform.fixtures.synthetic_accounting import execute,restart_pages,interrupted_recovery
+for size in ("0.250000","1.000000"):
+    run=execute(size)
+    pages=restart_pages(run)
+    receipts=[interrupted_recovery(run,subset)[1] for subset in (pages,pages[:-1],[],pages)]
+    print(size,len({(r["episode_id"],r["operation_id"],r["correlation_id"]) for r in receipts}),"operation",len({r["idempotency_key"] for r in receipts}),"keys",[r["reason"] for r in receipts])'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-strategy.TuWWAFwW --validation-strategy-root /tmp/ntv4-pf81-validation.RJtice5z --comparison-strategy-root /tmp/ntv4-pf81-comparison.okwm3mfB
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+ruff check --no-cache tests/v4/platform/fixtures/synthetic_accounting.py tests/v4/platform/test_core_platform_adversarial.py
+git diff --check
+~~~
+
 ## 2026-12-24T05:43:01+04:00 Asia/Dubai — NT-V4 preservation only
 
 codex/nt-v4-checkpoint-20261224 in /tmp/ntv4-pf9-savecut.azFRTIgM. No existing upstream.

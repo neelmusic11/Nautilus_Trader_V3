@@ -468,6 +468,20 @@ def evaluate_recovery_episode(episode: dict[str, Any]) -> dict[str, Any]:
             reasons.append("postconditions_incomplete")
 
     outcome = episode.get("outcome")
+    # Optional context cannot contradict the episode, even on evidence
+    # whose required v1 fields bind only a subset of the identity.
+    for record in (
+        lease, intent, durable, restart, idempotency, retry, policy,
+        policy.get("identity") if isinstance(policy, dict) else None,
+        risk, postconditions, outcome,
+    ):
+        if isinstance(record, dict) and any(
+            key in record and (not valid_text(record[key]) or record[key] != episode.get(key))
+            for key in ("episode_id", "operation_id", *identity_fields)
+        ):
+            reasons.append("evidence_identity_mismatch")
+            break
+
     outcome_type = outcome.get("type") if isinstance(outcome, dict) else None
     outcome_known = outcome.get("known") if isinstance(outcome, dict) else False
     if not valid_text(outcome_type):
@@ -650,7 +664,7 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
             return all(plain_json(item) for item in value)
         return value is None or type(value) in (str, int, float, bool)
 
-    ack_payloads: dict[str, str] = {}
+    payloads: dict[str, str] = {}
     unique_events: dict[str, dict[str, Any]] = {}
     input_sequences: list[int] = []
     for event in raw_events:
@@ -678,41 +692,29 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
             for name in identity_fields
         ):
             add_reason("event_context_mismatch")
-        if event_type == "VENUE_ACK":
-            # Only the delivery envelope can differ on a redelivery.
-            try:
-                if not plain_json(event):
-                    raise ValueError("non-JSON acknowledgement")
-                payload = {k: v for k, v in event.items() if k not in ("event_id", "sequence")}
-                encoded = json.dumps(payload, sort_keys=True, allow_nan=False, ensure_ascii=False)
-            except (ValueError, TypeError, RecursionError):
-                add_reason("acknowledgement_invalid")
-                continue
-            if event_id in unique_events:
-                if ack_payloads.get(event_id) == encoded and unique_events[event_id]["sequence"] == sequence:
-                    result["duplicate_events_suppressed"] += 1
-                else:
-                    add_reason("conflicting_duplicate_event")
-                continue
-            ack_payloads[event_id] = encoded
-        elif event_id in ack_payloads:
-            add_reason("conflicting_duplicate_event")
+        if "operation_id" in event and not valid_text(event["operation_id"]):
+            add_reason("event_operation_identity_invalid")
+            continue
+        # Compare the delivery envelope separately. Escaping to ASCII can
+        # alias distinct Unicode strings; sequence is already an integer.
+        try:
+            if not plain_json(event):
+                raise ValueError("non-JSON replay evidence")
+            payload = {k: v for k, v in event.items() if k not in ("event_id", "sequence")}
+            encoded = json.dumps(payload, sort_keys=True, allow_nan=False, ensure_ascii=False)
+        except (ValueError, TypeError, RecursionError):
+            add_reason("acknowledgement_invalid" if event_type == "VENUE_ACK" else "event_payload_invalid")
             continue
         if event_id in unique_events:
-            previous = json.dumps(
-                unique_events[event_id], sort_keys=True, separators=(",", ":")
-            )
-            current = json.dumps(event, sort_keys=True, separators=(",", ":"))
-            if previous == current:
+            previous = unique_events[event_id]
+            if previous["sequence"] == sequence and payloads[event_id] == encoded:
                 result["duplicate_events_suppressed"] += 1
             else:
-                if (
-                    unique_events[event_id].get("type") == "COMMAND_INTENT"
-                    and event.get("type") == "COMMAND_INTENT"
-                ):
+                if previous["type"] == event_type == "COMMAND_INTENT":
                     result["opposite_order_suppressed"] = True
                 add_reason("conflicting_duplicate_event")
             continue
+        payloads[event_id] = encoded
         unique_events[event_id] = event
         input_sequences.append(sequence)
 
@@ -862,7 +864,7 @@ def evaluate_recovery_replay(replay: dict[str, Any]) -> dict[str, Any]:
             if not dispatch_observed:
                 add_reason("ack_without_dispatch")
                 ambiguous_command = True
-            payload_text = ack_payloads[event["event_id"]]
+            payload_text = payloads[event["event_id"]]
             if first_ack is None:
                 first_ack = payload_text
             elif first_ack != payload_text:

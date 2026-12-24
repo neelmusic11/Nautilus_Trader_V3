@@ -42,7 +42,9 @@ with patch.dict(sys.modules):
 # Private module name prevents attaching a stubbed recovery module to the
 # real manager package. The fixture-only CI lane does not need FastAPI.
 with patch.dict(sys.modules, {"fastapi": SimpleNamespace(HTTPException=Exception)}):
-    evaluate_recovery_replay = _load("recovery_ops", "nui/manager").evaluate_recovery_replay
+    _recovery = _load("recovery_ops", "nui/manager")
+    evaluate_recovery_replay = _recovery.evaluate_recovery_replay
+    evaluate_recovery_episode = _recovery.evaluate_recovery_episode
 
 
 def _hash(value):
@@ -666,10 +668,38 @@ def interrupted_recovery(run, pages):
     replayed = evaluate_recovery_replay(context)
     if decision["entry_ready"] or replayed["converged"] or not replayed["uncertain"]:
         raise ValueError("unprotected capture cannot verify recovery")
+    # Reuse the synthetic PF6.2 observation profile. Its durable row, CAS and
+    # lease are scenario inputs, not real storage or permission to recover.
+    path = Path(__file__).resolve().parents[2] / "fixtures/recovery_cases.json"
+    episode = load_json_strict(path.read_bytes())["base_episode"]
+    identity = {name: context[name] for name in episode["policy"]["identity"]}
+    binding = {"episode_id": run.summary_sha256, "operation_id": operation}
+    episode.update(identity, **binding)
+    for name in ("intent", "durable", "restart", "idempotency", "risk", "postconditions"):
+        episode[name].update(binding)
+    episode["lease"]["operation_id"] = operation
+    episode["intent"]["id"] = record.native_event_id
+    episode["policy"].update(identity=identity, scope="account:" + record.account_id)
+    episode["postconditions"].update(required=["fresh_reconciliation"], satisfied=check["complete"])
+    # Later reconciliation changes the observations, not the interruption.
+    key = _hash(["idempotency_key", "INTERRUPTED_RECOVERY", run.summary_sha256, record.fingerprint])
+    episode["idempotency"]["key"] = key
+    episode["outcome"] = {"type": "UNCERTAIN", "known": False}
+    result = evaluate_recovery_episode(episode)
+    expected = {"uncertain_outcome"}
+    if not check["complete"]:
+        expected.add("postconditions_incomplete")
+    if (
+        result["outcome"] != "uncertain" or set(result["reasons"]) != expected
+        or result["observe_only"] is not True
+        or any(result[name] is not False for name in (
+            "dispatch_allowed", "venue_mutation", "restart_safe", "terminal",
+        ))
+    ):
+        raise ValueError("unsafe interrupted recovery episode")
     receipt = build_recovery_receipt(
-        episode_id=run.summary_sha256, operation_id=operation,
-        correlation_id=record.native_event_id, idempotency_key=_hash(context),
-        outcome_type="UNCERTAIN", outcome_known=False, verification_state="unknown",
+        **binding, correlation_id=record.native_event_id, idempotency_key=key,
+        outcome_type=result["outcome"].upper(), outcome_known=False, verification_state="unknown",
         as_of_ms=record.ts_event_ns // 1_000_000, reason=replayed["outcome"],
     )
     return replayed, receipt

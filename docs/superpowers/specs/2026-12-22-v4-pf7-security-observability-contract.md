@@ -223,3 +223,18 @@ For critical alerts, require at least one escalation and a delivered
 result for every recorded escalation. A simultaneous not_required
 cannot replace proof. No actual delivery, acknowledgement or escalation
 occurs; a positive synthetic receipt is not permission to operate.
+
+### §20.53.1 — Target placeholders
+
+Reject an all-zero container identifier or all-zero image SHA-256 in
+either inventory or request. Identical placeholders across every approval
+do not constitute an immutable target. Other leading zeros remain valid;
+a well-formed identifier alone is not sufficient for authorization.
+
+### §20.54.2 — Inventory and probe consistency
+
+Only nonempty printable service and strategy identifiers with no exterior
+whitespace can support readiness. Matching inventories do not correct
+malformed identifiers. The v1 probe set is exactly liveness, readiness
+and trading_readiness; an extra probe invalidates the readiness proof
+regardless of its state.

@@ -651,3 +651,34 @@ The user approved preservation of the current NT-V4 development state
 on Git. The checkpoint is an isolated compatibility snapshot, not an
 accepted baseline, release branch, gate transition or change in authority.
 Use the validation branch for current integration and CI receipts.
+
+PF11.1 §20.35.1: the synthetic interruption key binds the capture and
+native event fingerprint in its own namespace, not mutable observations.
+It is not an accounting key, durable evidence or retry permission.
+
+PF11.1 §20.35.2 exercises the PF6.2 synthetic reconcile-only profile
+between PF6.3 interruption replay and the PF7 receipt. Episode evidence
+does not authorize restart, retry or mutation.
+
+PF6.2 §20.62.1: explicit identities on recovery evidence must agree with
+the episode. A mismatch blocks admission and restart safety; preserve the
+original records for reconciliation. This does not require extra fields.
+
+PF6.3 §20.79.3: validate operation identifiers on every delivery, before
+suppression. Compare sequence directly and payload without Unicode folding.
+
+PF6.4 §20.66.2: successful empty target inventory and a single exact
+revision are required. Query failure or ambiguous output is not proof.
+
+PF7.1 §20.63.1: receipt identifiers, idempotency keys and verbs use
+the existing exact projection identity predicate, not normalization.
+
+PF7.2 §20.53.1: the immutable target must contain nonzero image and
+container identifiers even if every synthetic approval agrees.
+
+PF7.3 §20.54.2: agreement on malformed inventory names or a partial
+interpretation of the probe set cannot establish trading readiness.
+
+PF10.2 §20.93: a synthetic quiescence match requires nonzero attempt
+and configured image references, not just matching inventories. No
+authorization or gate transition follows from this comparison.

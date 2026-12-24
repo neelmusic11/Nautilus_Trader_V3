@@ -330,9 +330,9 @@ def _receipt_identity(
     third: Any,
 ) -> tuple[str, str, str]:
     values = (
-        _required_text(first_name, first),
-        _required_text(second_name, second),
-        _required_text(third_name, third),
+        _identity(first_name, first),
+        _identity(second_name, second),
+        _identity(third_name, third),
     )
     if len(set(values)) != len(values):
         raise ValueError("receipt identity fields must be distinct")
@@ -360,7 +360,7 @@ def build_command_receipt(
         third_name="idempotency_key",
         third=idempotency_key,
     )
-    command = _required_text("command", command)
+    command = _identity("command", command)
     state = _required_text("state", state)
     if state not in COMMAND_STATES:
         raise ValueError(f"unsupported command state: {state}")
@@ -414,7 +414,7 @@ def build_recovery_receipt(
         third_name="correlation_id",
         third=correlation_id,
     )
-    idempotency_key = _required_text("idempotency_key", idempotency_key)
+    idempotency_key = _identity("idempotency_key", idempotency_key)
     if idempotency_key in {episode_id, operation_id, correlation_id}:
         raise ValueError("receipt identity fields must be distinct")
     outcome_type = _required_text("outcome_type", outcome_type)

@@ -269,16 +269,50 @@ def test_recovery_receipts_preserve_uncertainty_and_verification_identity():
             assert receipt["verification"]["state"] != "verified"
 
 
-def test_receipt_identity_conflicts_fail_closed():
-    contract = _contract_module()
-    command = next(
-        item for item in _fixture()["command_cases"] if item["id"] == "verified_command"
-    )
-    bad = dict(command["input"])
-    bad["correlation_id"] = bad["idempotency_key"]
+@pytest.mark.parametrize("family,field", [
+    ("command", "command_id"), ("command", "command"),
+    ("command", "correlation_id"), ("command", "idempotency_key"),
+    ("recovery", "episode_id"), ("recovery", "operation_id"),
+    ("recovery", "correlation_id"), ("recovery", "idempotency_key"),
+])
+@pytest.mark.parametrize("value", [" padded", "padded ", "a\nb", "a\0b", "a\u200bb", "a\ud800b"])
+def test_receipt_fields_reject_ambiguous_text(family, field, value):
+    build = getattr(_contract_module(), f"build_{family}_receipt")
+    for case in _fixture()[family + "_cases"]:
+        with pytest.raises(ValueError, match=field):
+            build(**{**case["input"], field: value})
 
-    with pytest.raises(ValueError, match="receipt identity"):
-        contract.build_command_receipt(**bad)
+
+@pytest.mark.parametrize("family", ["command", "recovery"])
+def test_receipt_keys_preserve_printable_identity_without_accepting_padded_alias(family):
+    build = getattr(_contract_module(), f"build_{family}_receipt")
+    data = _fixture()[family + "_cases"][0]["input"]
+    key = "Δ:Order A"
+    assert build(**{**data, "idempotency_key": key})["idempotency_key"] == key
+    with pytest.raises(ValueError, match="idempotency_key"):
+        build(**{**data, "idempotency_key": " " + data["correlation_id"]})
+
+
+@pytest.mark.parametrize(
+    "family,left,right",
+    [
+        ("command", "command_id", "correlation_id"),
+        ("command", "command_id", "idempotency_key"),
+        ("command", "correlation_id", "idempotency_key"),
+        ("recovery", "episode_id", "operation_id"),
+        ("recovery", "episode_id", "correlation_id"),
+        ("recovery", "episode_id", "idempotency_key"),
+        ("recovery", "operation_id", "correlation_id"),
+        ("recovery", "operation_id", "idempotency_key"),
+        ("recovery", "correlation_id", "idempotency_key"),
+    ],
+)
+def test_receipt_identity_conflicts_fail_closed(family, left, right):
+    build = getattr(_contract_module(), f"build_{family}_receipt")
+    for case in _fixture()[family + "_cases"]:
+        data = case["input"]
+        with pytest.raises(ValueError, match="receipt identity"):
+            build(**{**data, left: data[right]})
 
 
 def test_pf7_module_is_pure_and_has_no_transport_or_accounting_authority():

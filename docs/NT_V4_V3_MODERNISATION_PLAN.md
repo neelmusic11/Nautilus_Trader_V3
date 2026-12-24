@@ -4469,3 +4469,102 @@ REC-01, EXEC-01. Same scope, isolation, review and rollback as §20.79.
 Differing acknowledgement content must not be suppressed as redelivery.
 Test distinct event identities, nested values, conflicts and malformed
 evidence before changing the evaluator. Approved; in progress.
+
+#### 20.35.1 PF11.1 recovery receipt identity
+
+REC-01, RECON-01, API-01. Under §§20.23, 20.30 and 20.35, test first
+in `tests/v4/platform/test_core_platform_adversarial.py` and change only
+`tests/v4/platform/fixtures/synthetic_accounting.py` plus the existing
+guide, plan, memories and development pins. The same interruption must
+not acquire a different idempotency key when its reconciliation evidence
+changes. Bind to the original synthetic capture and native event, separate
+from command and journal identities. Preserve the evolving replay and
+uncertainty; no restart, dispatch or deduplication of observations.
+Focused, native, documentation, lock, broad tests and independent review,
+exact CI on later integration only. Same dependencies, risks, rollback
+and exclusions as §20.35. Approved; in progress.
+
+#### 20.35.2 PF11.1 synthetic recovery episode
+
+REC-01, RECON-01, API-01. Same paths, CI, isolation, dependencies,
+checks and rollback as §§20.35–20.35.1. Exercise PF6.2 between replay
+and receipt, tying the synthetic observe-only intent to the original
+native operation and event. Use synthetic restart/lease/CAS evidence
+only. Complete inventory cannot resolve an unprotected exposure.
+Reject a contradictory recovery result. Test both fill sizes, gaps,
+receipt identity and no action. No actual durability, runtime, order
+path, policy, lease or deployment. Approved; in progress.
+
+#### 20.62.1 PF6.2 contradictory record identities
+
+Same scope, tests, risk and rollback as §20.62. Required pair checks
+alone ignored explicit account and operation contradictions in supplied
+evidence. Fail closed on any conflicting v1 identity on a named evidence
+record or policy.identity. Do not require new fields, interpret arbitrary
+metadata as bindings or grant dispatch authority. Approved; in progress.
+
+#### 20.79.3 PF6.3 duplicate event evidence
+
+Same scope, dependency, tests, independent review and rollback as §20.79.
+Validate explicit operation identities before redelivery suppression.
+Duplicate comparison must not alias distinct Unicode strings, coerce
+keys or serialize unbounded sequence integers. Use the same guarded,
+type-preserving comparator for all event payloads. Preserve exact duplicate
+counts, ACK semantics and conflicting intent suppression. No runtime
+effects. Approved; in progress.
+
+#### 20.66.2 PF6.4 exact query evidence
+
+DB-01, REC-01, FND-019. Under §§20.19, 20.23, 20.66–20.66.1, use the
+same files, review, rollback and static-only tests. Stripping whitespace
+from schema output merges multiple rows. An unexpected target result
+cannot prove absence. Test the text guards first. Require successful empty
+output for the target and one exact nonblank revision token for the schema.
+Preserve all query strings, writer and lifecycle fences, approval, snapshot
+and denial semantics. Do not execute or source the wrapper; synthetic
+stdin and syntax only. No DB or operational effects. Approved; in progress.
+
+#### 20.63.1 PF7.1 receipt identities
+
+API-01, EXEC-01, REC-01. Under §§20.20 and 20.23, same three task
+paths, coordinator records and pins, checks, independent review and
+rollback as §20.63. Test first. Command, recovery and correlation IDs,
+idempotency keys and the command verb must be exact printable text.
+A padded alias must not evade collision checks. Reject invalid input;
+do not normalize it. Preserve case, valid v1 fixtures and human-readable
+reason text. No change to authority, role, transport, runtime or UI.
+Approved; in progress.
+
+#### 20.53.1 PF7.2 nonzero target identities
+
+§§20.21, 20.23 and 20.53; SEC-01, API-01, INF-01. Syntactic length
+checks accepted placeholder targets. An immutable target requires a
+nonzero full container ID and nonzero image digest even when a trusted
+record and approvals contain the same placeholder. Test both single-
+and two-person cases first. Only change the existing immutable target
+predicate, test, spec and coordinator files and pins. Same dependencies,
+review, regression, rollback and exclusions as §20.53. No real grant,
+container inspection, actuator, proxy or credential use. Approved; in progress.
+
+#### 20.54.2 PF7.3 inventory and probe consistency
+
+OBS-01, EXEC-01. §§20.21, 20.23, 20.54. Same files, evidence,
+exclusions and rollback as §20.53.1; only the health evaluator is in
+scope for this correction. Malformed names can agree across inventories
+and an unexpected failed probe was ignored. Test first. Require exact
+printable unpadded identities and exactly the declared three v1 probe
+dimensions before readiness. Keep independent lease and freshness checks,
+disabled service-only monitoring and all non-effect boundaries intact.
+Approved; in progress.
+
+### 20.93 PF10.2 offline stop evidence identities
+
+INF-01, REL-01, REC-01, FND-019/024; §§20.23, 20.28, 20.83.
+The comparison accepted a missing operation identity or image digest
+when repeated throughout pinned evidence. Require a nonzero attempt and
+configured OCI digests in scripts/v4/check-quiescence.sh for backup and
+shutdown. Test first in tests/v4/test_upgrade_rollback.py with re-pinned
+observations, shared manager roles and PostgreSQL. Preserve leading zeroes
+and the host-unverified, unauthorized result. Same stop prerequisites,
+VC-PF10 offline checks, exclusions and rollback as §20.28. No image,
+process, upgrade or backup operation. Approved; in progress.

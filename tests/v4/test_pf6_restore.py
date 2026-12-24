@@ -512,3 +512,83 @@ def test_writer_fence_rejects_disabled_denials(marker, change):
     mutated = script.replace("\n" + marker + "\n", "\n" + change.format(marker) + "\n")
     with pytest.raises(AssertionError):
         _assert_writer_fence(mutated)
+
+
+# Fixed parsers only, never a command extracted from the wrapper.
+_EMPTY_TARGET = "END { exit (NR != 0) }"
+_ONE_REVISION = "{ rev=$0 } END { if (NR != 1 || rev !~ /^[!-~]+$/) exit 1; print rev }"
+
+
+def _assert_query_fences(script):
+    assert "\nset -euo pipefail\nshopt -u nocasematch\n" in script
+    assert rf'''
+if ! docker exec -i "$PG_CONTAINER" psql -U "$PG_USER" -d postgres -Atqc \
+    "SELECT 1 FROM pg_database WHERE datname='${{TARGET_DB}}'" | LC_ALL=C awk '{_EMPTY_TARGET}'; then
+  fail_restore "isolated target existence could not be verified"
+fi
+''' in script
+    assert rf'''
+if ! restored_revision="$(docker exec -i "$PG_CONTAINER" psql -U "$PG_USER" -d "$TARGET_DB" -Atqc \
+    "SELECT version_num FROM alembic_version" | LC_ALL=C awk '{_ONE_REVISION}')"; then
+  fail_restore "restored schema revision could not be read"
+fi
+[[ "$restored_revision" == "$EXPECTED_SCHEMA_REVISION" ]] || \
+  fail_restore "restored schema revision mismatch: ${{restored_revision:-missing}}"
+''' in script
+
+
+@pytest.mark.parametrize("raw", ["", "\n", "1\n", "0\n", " \n", "1\n1\n", "notice\n", "\x00"])
+def test_target_absence_requires_empty_successful_output(raw):
+    script = RESTORE_SCRIPT.read_text(encoding="utf-8")
+    _assert_query_fences(script)
+    result = subprocess.run(["awk", _EMPTY_TARGET], input=raw, text=True,
+                            env={"LC_ALL": "C"}, capture_output=True, check=False)
+    assert (result.returncode == 0) is (raw == "")
+
+
+@pytest.mark.parametrize("raw", [
+    "", "\n", "018_epoch_owned_progress\n", "001\n", "018_epoch_\nowned_progress\n",
+    "018_ epoch_owned_progress\n", "018_epoch_owned_progress\n\n", " 018\n", "018\t",
+    "018\r\n", "018\x00", "018\n018\n", "018\n019\n", "018",
+])
+def test_schema_evidence_is_one_exact_token(raw):
+    script = RESTORE_SCRIPT.read_text(encoding="utf-8")
+    _assert_query_fences(script)
+    result = subprocess.run(["awk", _ONE_REVISION], input=raw, text=True,
+                            env={"LC_ALL": "C"}, capture_output=True, check=False)
+    if re.fullmatch(r"[!-~]+\n?", raw):
+        assert result.returncode == 0 and result.stdout == raw.removesuffix("\n") + "\n"
+    else:
+        assert result.returncode != 0 and not result.stdout
+
+
+@pytest.mark.parametrize("prefix", [
+    "set -euo pipefail", "shopt -u nocasematch",
+    '  fail_restore "isolated target existence',
+    '  fail_restore "restored schema revision could not',
+    '  fail_restore "restored schema revision mismatch:',
+])
+def test_query_fences_reject_disabled_guards(prefix):
+    script = RESTORE_SCRIPT.read_text(encoding="utf-8")
+    _assert_query_fences(script)
+    line, = [row for row in script.splitlines() if row.startswith(prefix)]
+    for replacement in ("# " + line, "  :"):
+        with pytest.raises(AssertionError):
+            _assert_query_fences(script.replace(line, replacement))
+
+
+@pytest.mark.parametrize("parser,output", [(_EMPTY_TARGET, ""), (_ONE_REVISION, "018_epoch_owned_progress\n")])
+@pytest.mark.parametrize("status", [0, 1, 2, 127])
+def test_synthetic_producer_failure_overrides_acceptable_output(parser, output, status):
+    # Fixed producer and parser only. No command or argument from the wrapper.
+    _assert_query_fences(RESTORE_SCRIPT.read_text(encoding="utf-8"))
+    pipeline = r'''set -euo pipefail
+if ! { printf '%s' "$1"; exit "$2"; } | LC_ALL=C awk "$3"; then
+    exit 42
+fi'''
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c", pipeline, "probe", output, str(status), parser],
+        env={"LC_ALL": "C"}, text=True, capture_output=True, check=False,
+    )
+    assert result.stdout == output and not result.stderr
+    assert result.returncode == (42 if status else 0)

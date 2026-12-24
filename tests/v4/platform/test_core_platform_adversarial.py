@@ -450,6 +450,69 @@ def test_interrupted_unprotected_fill_has_uncertain_recovery_receipt(size, missi
     assert interrupted_recovery(run, pages) == (replayed, receipt)
 
 
+@pytest.mark.parametrize("size", ["0.250000", "1.000000"])
+@pytest.mark.parametrize("complete", [True, False])
+def test_interruption_binds_recovery_episode_to_receipt(monkeypatch, size, complete):
+    from tests.v4.platform.fixtures import synthetic_accounting as fixture
+
+    run = execute(size)
+    record, = run.executions
+    pages = fixture.restart_pages(run)
+    captured = []
+    evaluate = fixture.evaluate_recovery_episode
+
+    def capture(episode):
+        decision = evaluate(episode)
+        captured.append((episode, decision))
+        return decision
+
+    monkeypatch.setattr(fixture, "evaluate_recovery_episode", capture)
+    replayed, receipt = fixture.interrupted_recovery(run, pages if complete else pages[:-1])
+    assert len(captured) == 1
+    (episode, decision), = captured
+    assert episode["episode_id"] == receipt["episode_id"] == run.summary_sha256
+    assert episode["operation_id"] == receipt["operation_id"] == record.client_order_id
+    assert episode["account_uid"] == record.account_id
+    assert episode["strategy_id"] == fixture.OWNER and episode["account_mode"] == "NETTING"
+    assert episode["intent"]["id"] == receipt["correlation_id"] == record.native_event_id
+    assert episode["idempotency"]["key"] == receipt["idempotency_key"]
+    assert episode["postconditions"]["required"] == ["fresh_reconciliation"]
+    assert episode["postconditions"]["satisfied"] is complete
+    assert episode["action"] == "reconcile_only" and not episode["policy"]["scope_approved"]
+    assert episode["outcome"] == receipt["outcome"] == {"type": "UNCERTAIN", "known": False}
+    assert decision["outcome"] == "uncertain" and decision["observe_only"] is True
+    assert set(decision["reasons"]) == (
+        {"uncertain_outcome"} if complete else {"uncertain_outcome", "postconditions_incomplete"}
+    )
+    assert all(decision[k] is False for k in ("dispatch_allowed", "venue_mutation", "restart_safe", "terminal"))
+    assert replayed["readiness"] == "STOPPED"
+
+
+@pytest.mark.parametrize("fault", ["stale_cas", "lost_intent", "lease_drift", "wrong_action", "duplicate"])
+def test_interruption_does_not_hide_invalid_episode_as_ordinary_uncertainty(native, monkeypatch, fault):
+    from tests.v4.platform.fixtures import synthetic_accounting as fixture
+
+    pages = fixture.restart_pages(native)
+    evaluate = fixture.evaluate_recovery_episode
+
+    def corrupt(episode):
+        if fault == "stale_cas":
+            episode["observed_version"] += 1
+        elif fault == "lost_intent":
+            episode["intent"]["persisted"] = False
+        elif fault == "lease_drift":
+            episode["lease"]["generation"] += 1
+        elif fault == "wrong_action":
+            episode["action"] = "exchange_mutation"
+        else:
+            episode["idempotency"]["duplicate_conflict"] = True
+        return evaluate(episode)
+
+    monkeypatch.setattr(fixture, "evaluate_recovery_episode", corrupt)
+    with pytest.raises(ValueError, match="unsafe interrupted recovery episode"):
+        fixture.interrupted_recovery(native, pages)
+
+
 def test_interruption_import_is_scoped(native, monkeypatch):
     import runpy
     import sys
@@ -495,8 +558,36 @@ def test_interruption_replay_uses_the_native_operation_and_capture(monkeypatch, 
     for n, event in enumerate(events, 1):
         assert event["sequence"] == n and event["operation_id"] == run.orders[0]["client_order_id"]
         assert event["event_id"] == f"{run.executions[0].native_event_id}:{n}"
-    assert receipt["idempotency_key"] == sha256(canonical_json_bytes(replay)).hexdigest()
+    # The replay remains evidence, not a new recovery operation.
+    intent = ["INTERRUPTED_RECOVERY", run.summary_sha256, run.executions[0].fingerprint]
+    assert receipt["idempotency_key"] == sha256(canonical_json_bytes(["idempotency_key", *intent])).hexdigest()
     assert receipt["reason"] == result["outcome"]
+
+
+@pytest.mark.parametrize("size", ["0.250000", "1.000000"])
+def test_interruption_identity_survives_missing_and_restored_evidence(size):
+    from tests.v4.platform.fixtures import synthetic_accounting as fixture
+
+    run = execute(size)
+    pages = fixture.restart_pages(run)
+    checks = [fixture.interrupted_recovery(run, cut) for cut in (pages, pages[:-1], [], pages)]
+    assert checks[0] == checks[-1]
+    assert "reconciliation_incomplete" not in checks[0][0]["reasons"]
+    assert "reconciliation_incomplete" in checks[1][0]["reasons"]
+    for field in ("episode_id", "operation_id", "correlation_id", "idempotency_key"):
+        assert len({receipt[field] for _, receipt in checks}) == 1
+    for replayed, receipt in checks:
+        assert replayed["readiness"] == "STOPPED" and not replayed["redispatch_allowed"]
+        assert not replayed["venue_mutation"] and not replayed["runtime_effect"]
+        assert receipt["outcome"] == {"type": "UNCERTAIN", "known": False}
+        assert receipt["reason"] == replayed["outcome"]
+
+    # A command or an independent native capture must not alias the interruption.
+    key = checks[0][1]["idempotency_key"]
+    assert fixture.lifecycle_observation(run, pages, pending=False)[2]["idempotency_key"] != key
+    other = execute(size)
+    assert run.summary_sha256 == other.summary_sha256
+    assert fixture.interrupted_recovery(other, fixture.restart_pages(other))[1]["idempotency_key"] != key
 
 
 @pytest.mark.parametrize("leg", ["LONG", "SHORT"])

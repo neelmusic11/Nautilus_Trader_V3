@@ -51,6 +51,7 @@ dispatch an exchange command, or authorize a venue mutation.
     "idempotency": "key, episode_id and operation_id bind the same episode; prior_terminal and duplicate_conflict are booleans; same terminal operation is a typed no-op; conflicting duplicate is denied",
     "retry": "attempts are bounded and exhaustion denies a nonterminal dispatch",
     "policy": "identity and exact account scope must match",
+    "evidence_binding": "each explicit required_identity_fields entry on lease, intent, durable, restart, idempotency, retry, policy, policy.identity, risk, postconditions or outcome must match the episode",
     "risk": "risk episode_id and operation_id must equal the episode and admission must be explicitly allowed",
     "uncertainty": "unknown command/order result remains uncertain and cannot dispatch",
     "postconditions": "postcondition episode_id and operation_id must equal the episode; exchange mutation requires explicit scope approval and satisfied typed postconditions",

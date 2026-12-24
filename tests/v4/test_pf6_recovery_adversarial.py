@@ -365,6 +365,40 @@ def test_pf63_fixture_loader_rejects_duplicate_json_keys() -> None:
         _strict_json_loads('{"x": 1, "x": 2}')
 
 
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize("fault", ["surrogates", "mixed", "huge", "alias", "nan", "exact"])
+def test_redelivery_check_precedes_suppression(first, fault):
+    replay = _explicit_resume()
+    for event in replay["events"]:
+        event["operation_id"] = "operation:\U0001f600"
+    approval = replay["events"][-1]
+    approval["details"] = {"id": "\U0001f600"}
+    duplicate = dict(approval)
+    if fault == "surrogates":
+        duplicate["operation_id"] = "operation:\ud83d\ude00"
+    elif fault == "mixed":
+        duplicate["operation_id"] = {"id": "one", 1: "two"}
+    elif fault == "huge":
+        duplicate["sequence"] = 10**5000
+    elif fault == "alias":
+        duplicate["details"] = {"id": "\ud83d\ude00"}
+    elif fault == "nan":
+        duplicate["details"] = {"id": float("nan")}
+    replay["events"].insert(6 if first else 7, duplicate)
+    result = recovery_ops.evaluate_recovery_replay(replay)
+    if fault == "exact":
+        assert result["readiness"] == "READY" and result["duplicate_events_suppressed"] == 1
+        return
+    assert result["duplicate_events_suppressed"] == 0
+    assert result["readiness"] == "STOPPED" and result["uncertain"]
+    assert not result["protective_orders_retained"] and not result["converged"]
+    if fault in {"mixed", "surrogates"}:
+        assert "event_operation_identity_invalid" in result["reasons"]
+    if fault == "nan":
+        assert "event_payload_invalid" in result["reasons"]
+    assert not result["runtime_effect"] and not result["venue_mutation"]
+
+
 def _ack_replay(first, second):
     replay = _explicit_resume()
     for event, data in zip(replay["events"][3:5], (first, second)):

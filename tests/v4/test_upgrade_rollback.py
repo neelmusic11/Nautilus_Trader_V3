@@ -57,9 +57,9 @@ def inventory(manifest, purpose):
     return baseline, observed
 
 
-def check(root, purpose, documents, wrong_pin=None):
+def check(root, purpose, documents, wrong_pin=None, *, attempt=ATTEMPT):
     assert SCRIPT.is_file(), "missing offline stop evidence verifier"
-    args = ["bash", "-p", str(SCRIPT), "--check-only", purpose, PROJECT, ATTEMPT]
+    args = ["bash", "-p", str(SCRIPT), "--check-only", purpose, PROJECT, attempt]
     for index, document in enumerate(documents):
         path = root / str(index)
         raw = document if isinstance(document, bytes) else encode(document)
@@ -81,6 +81,26 @@ def test_matching_preflight_is_not_authority(tmp_path, manifest, purpose):
 def denied(result):
     assert result.returncode == 2
     assert result.stderr == "EVIDENCE_DENIED\n" and not result.stdout
+
+
+@pytest.mark.parametrize("purpose", ["backup", "shutdown"])
+@pytest.mark.parametrize("field", ["attempt", "manager", "postgres"])
+@pytest.mark.parametrize("value", ["0" * 64, "0" * 63 + "1"])
+def test_stop_evidence_identity(tmp_path, manifest, purpose, field, value):
+    # Recompute all pins and service aliases: a missing identity can agree everywhere.
+    candidate = deepcopy(manifest)
+    attempt = value if field == "attempt" else ATTEMPT
+    if field != "attempt":
+        candidate["images"][field]["digest"] = "sha256:" + value
+    before, after = inventory(candidate, purpose)
+    after["attempt"] = attempt
+    result = check(tmp_path, purpose, [candidate, before, after], attempt=attempt)
+    if value == "0" * 64:
+        denied(result)
+    else:
+        assert result.returncode == 0
+        assert result.stdout == "EVIDENCE_MATCH host_verified=false authorized=false\n"
+        assert not result.stderr
 
 
 @pytest.mark.parametrize("name", sorted(COMPOSE["REPOSITORIES"]))

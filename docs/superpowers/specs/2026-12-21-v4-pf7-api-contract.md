@@ -170,3 +170,11 @@ embedded source must match the observation exactly. A timestamp is
 an integer, never a float or Boolean. A non-fresh diagnostic with no
 observation may carry matching explicit null timestamps. Omission of
 these optional source fields remains valid.
+
+### §20.63.1 — Exact receipt identifiers
+
+For command and recovery receipts, supply nonempty, printable, unpadded
+text for every ID, idempotency key and command verb. Reject control
+characters, invisible formatting and invalid Unicode. Never trim an
+identity or change its case. The existing distinctness checks still
+apply. This is a structural check, not an authorization decision.

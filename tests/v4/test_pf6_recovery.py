@@ -613,3 +613,26 @@ def test_pf62_reconcile_only_must_prove_declared_conditions_when_flag_omitted(re
         assert result["outcome"] == "reconcile_only" and not result["reasons"]
         assert result["restart_safe"] is True and result["observe_only"] is True
         assert result["dispatch_allowed"] is False and result["venue_mutation"] is False
+
+
+@pytest.mark.parametrize("section", [
+    "lease", "intent", "durable", "restart", "idempotency", "retry",
+    "policy", "policy.identity", "risk", "postconditions", "outcome",
+])
+@pytest.mark.parametrize("field", [
+    "episode_id", "operation_id", "account_uid", "account_mode", "strategy_id",
+    "config_identity", "source_identity", "accounting_epoch",
+])
+def test_pf62_explicit_record_identity_cannot_cross_episode(section, field):
+    episode = _dispatch_episode(_fixture())
+    record = episode["policy"]["identity"] if section == "policy.identity" else episode[section]
+    record[field] = episode[field]
+    control = recovery_ops.evaluate_recovery_episode(episode)
+    assert control["dispatch_allowed"] and control["restart_safe"]
+    assert not control["venue_mutation"]
+    for bad in ("other", None, True):
+        record[field] = bad
+        result = recovery_ops.evaluate_recovery_episode(episode)
+        assert result["outcome"] == "denied" and result["reasons"]
+        assert not result["restart_safe"] and not result["dispatch_allowed"]
+        assert not result["venue_mutation"] and not result["terminal"]

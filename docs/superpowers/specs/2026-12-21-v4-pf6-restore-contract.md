@@ -145,3 +145,12 @@ absence. Fail closed on either inventory query failure or a running
 writer. The static suite checks the fixed Bash expression on synthetic
 service names only. Completeness and freshness of real inventory, label
 coverage and persistent restart fencing still require host qualification.
+
+### §20.66.2 Query evidence
+
+The isolated target must be proven absent: successful inventory with
+zero output rows. Any output, including a blank row, blocks creation.
+Require one nonempty printable ASCII schema revision token without
+whitespace and exact equality to the bound revision. Never combine
+multiple versions or strip whitespace to manufacture a match. These
+checks are static predicates, not proof of a performed restore.

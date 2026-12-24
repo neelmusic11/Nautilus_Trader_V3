@@ -43,6 +43,7 @@ printf '%s\n' "$manifest" "$baseline" "$observed" |
      "health-monitor"] as $services |
     ["manager","supervisor","recovery-worker","strategy","ingestion",
      "accounting-coordinator","spot-accounting-coordinator","backup-scheduler"] as $writers |
+    $attempt != ("0"*64) and
     ($m.schema=="nt-v4-core-integrity/1" and $m.scope=="synthetic-core" and $m.strategies==[]) and
     ($base | keys == ["manifest_sha256","project","services"]) and
     $base.project==$project and $base.manifest_sha256==$manifest and
@@ -56,6 +57,7 @@ printf '%s\n' "$manifest" "$baseline" "$observed" |
         ($row.id | test("^[a-f0-9]{64}\\z")) and
         ($row.image_id | test("^sha256:[a-f0-9]{64}\\z")) and
         $row.writer==(($writers | index($name)) != null) and
+        $ref.digest != ("sha256:"+("0"*64)) and
         ($ref.digest | test("^sha256:[a-f0-9]{64}\\z")) and
         $ref.repository==("ghcr.io/neelmusic11/nt-v4-"+$role) and
         $row.image==($ref.repository+"@"+$ref.digest)

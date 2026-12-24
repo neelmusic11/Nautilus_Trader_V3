@@ -1221,3 +1221,43 @@ authority to act.
 PF6.3 §20.79.2: on conflicting or invalid venue acknowledgements,
 remain stopped. Preserve each delivery and reconcile the discrepancies.
 Never treat a later matching message as proof that the conflict cleared.
+
+PF11.1 §20.35.1: compare interruption receipts by their stable identity,
+not by the evolving replay verdict. Keep all evidence, including gaps.
+The synthetic fixture makes no durable storage or restart claim.
+
+PF11.1 §20.35.2: an interrupted native synthetic fill remains uncertain
+even after full inventory. A missing inventory additionally fails the
+fresh-reconciliation condition. Treat any other episode failure as an
+invalid scenario, not a valid recovery receipt. This profile demonstrates
+neither persistent records nor a live lease.
+
+PF6.2 §20.62.1: explicit identities on recovery evidence must agree with
+the episode. A mismatch blocks admission and restart safety; preserve the
+original records for reconciliation. This does not require extra fields.
+
+PF6.3 §20.79.3: if redelivered evidence is malformed or conflicts with
+the original, retain both inputs for investigation. Do not infer approval
+from which delivery arrived first.
+
+PF6.4 §20.66.2: any target inventory row is a stop condition, not
+proof of absence. Require exactly one schema revision token. Preserve
+unexpected output for investigation; do not concatenate or trim it.
+Static tests do not authorize running the wrapper.
+
+PF7.1 §20.63.1: reject padded or nonprintable receipt identifiers,
+keys and command verbs. Obtain the original identity from the producer;
+never trim an ambiguous receipt to make it look valid.
+
+PF7.2 §20.53.1: all-zero container and image identifiers are not
+observations. Obtain a fresh, independent target record. Never substitute
+a container name or infer permission from matching placeholders.
+
+PF7.3 §20.54.2: incomplete inventory includes malformed names, even
+on both sides. Unexpected probe dimensions also block entry. Check
+the producer against v1; do not drop reported failures or rename records.
+
+PF10.2 §20.93: in §13.5 reject a placeholder consisting entirely
+of zeroes for the attempt or any configured image digest, even on both
+sides. Recollect the evidence. Leading zeroes alone are valid. This
+comparison never substitutes for full manifest verification or fencing.

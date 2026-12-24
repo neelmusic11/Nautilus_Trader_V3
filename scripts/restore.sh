@@ -263,12 +263,9 @@ require_receipt_line "$LIFECYCLE_STATE" "state_hash_or_version=verified"
 require_receipt_line "$UNCERTAIN_COMMANDS" "uncertain_commands=0"
 
 echo -e "${BLU}[restore]${RST} creating isolated restore target ${TARGET_DB}..."
-if ! target_exists="$(docker exec -i "$PG_CONTAINER" psql -U "$PG_USER" -d postgres -Atqc \
-    "SELECT 1 FROM pg_database WHERE datname='${TARGET_DB}'")"; then
+if ! docker exec -i "$PG_CONTAINER" psql -U "$PG_USER" -d postgres -Atqc \
+    "SELECT 1 FROM pg_database WHERE datname='${TARGET_DB}'" | LC_ALL=C awk 'END { exit (NR != 0) }'; then
   fail_restore "isolated target existence could not be verified"
-fi
-if [[ "$target_exists" == "1" ]]; then
-  fail_restore "isolated target database already exists"
 fi
 if ! docker exec -i "$PG_CONTAINER" psql -U "$PG_USER" -d postgres -v ON_ERROR_STOP=1 \
     -c "CREATE DATABASE \"${TARGET_DB}\" OWNER \"${PG_USER}\";"; then
@@ -289,7 +286,7 @@ fi
 
 echo -e "${BLU}[restore]${RST} verifying restored schema revision..."
 if ! restored_revision="$(docker exec -i "$PG_CONTAINER" psql -U "$PG_USER" -d "$TARGET_DB" -Atqc \
-    "SELECT version_num FROM alembic_version" | tr -d '[:space:]')"; then
+    "SELECT version_num FROM alembic_version" | LC_ALL=C awk '{ rev=$0 } END { if (NR != 1 || rev !~ /^[!-~]+$/) exit 1; print rev }')"; then
   fail_restore "restored schema revision could not be read"
 fi
 [[ "$restored_revision" == "$EXPECTED_SCHEMA_REVISION" ]] || \

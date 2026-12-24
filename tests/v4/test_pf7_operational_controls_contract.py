@@ -382,6 +382,25 @@ def test_alert_contract_rejects_duplicate_delivery_receipts_and_unrequired_criti
     assert result["outcome"] == "DENY_ESCALATION_REQUIRED"
 
 
+@pytest.mark.parametrize("restore", [False, True])
+@pytest.mark.parametrize("field,prefix", [("container_id", ""), ("image_digest", "sha256:")])
+@pytest.mark.parametrize("last", ["0", "1"])
+def test_bound_authorization_requires_nonzero_target_even_when_all_records_agree(
+    restore, field, prefix, last
+):
+    request, trusted = _policy_input(restore=restore)
+    value = prefix + "0" * 63 + last
+    trusted[field] = request["target"][field] = value
+    for row in request["approvals"]:
+        row["target"][field] = value
+        row["target_key"] = f'{trusted["project_id"]}/{trusted["container_id"]}'
+    result = _contract_module().evaluate_authorization(request, expected_target=trusted)
+    assert result["venue_mutation"] is False
+    assert (result["decision"], result["reason"]) == (
+        ("DENY", "DENY_TARGET_MISMATCH") if last == "0" else ("ALLOW", "AUTHORIZED")
+    )
+
+
 def test_bound_authorization_needs_independent_target():
     pause = _fixture()["security_cases"][0]["input"]
     assert pause["action"] == "pause" and pause["target_match"] is True
@@ -558,6 +577,38 @@ def test_readiness_proof_rejects_contradictory_claims(change):
         operations["rate"]["budget_fraction"] = 1
     result = _contract_module().build_health_snapshot(request, expected_generations={"s1": 7})
     assert result["trading_readiness"] == result["entry_admission"] == "DENY"
+
+
+@pytest.mark.parametrize("kind", ["service", "strategy"])
+@pytest.mark.parametrize("name", [" worker", "worker ", "a\nb", "a\0b", "a\u200bb", "a\ud800b", "Δ-node"])
+def test_readiness_inventory_requires_exact_names_even_on_agreement(kind, name):
+    request = _ready_evidence()
+    strategy = name if kind == "strategy" else "s1"
+    services = ["manager", "runner:" + strategy]
+    if kind == "service":
+        services.append(name)
+    for side in ("declared", "observed"):
+        request[side + "_strategies"] = [strategy]
+        request[side + "_services"] = services.copy()
+    leases = request["operations"]["authority"]["leases"]
+    leases[strategy] = leases.pop("s1")
+    result = _contract_module().build_health_snapshot(request, expected_generations={strategy: 7})
+    assert result["venue_mutation"] is False and result["auto_remediation"] is False
+    if name == "Δ-node":
+        assert result["entry_admission"] == "ALLOW" and result["trading_readiness"] == "READY"
+    else:
+        assert result["reason"] == "DENY_INCOMPLETE_INVENTORY"
+        assert result["entry_admission"] == result["trading_readiness"] == "DENY"
+
+
+@pytest.mark.parametrize("state", ["failed", "ready", "unknown"])
+def test_readiness_unknown_probe_cannot_disappear(state):
+    request = _ready_evidence()
+    request["probes"]["accounting"] = state
+    result = _contract_module().build_health_snapshot(request, expected_generations={"s1": 7})
+    assert result["entry_admission"] == result["trading_readiness"] == "DENY"
+    assert result["reason"] == "DENY_PROBE_STATE_INCOMPLETE"
+    assert not result["auto_remediation"] and not result["venue_mutation"]
 
 
 def _ready_evidence():
