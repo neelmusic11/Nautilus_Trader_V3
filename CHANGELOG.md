@@ -5,6 +5,19 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 readiness material (2026-12-24)
+
+PF2.2 §20.87: implemented-verified at
+`7f7f1d7f440d4803965b960a92c15319a7ac6b58`. Both
+[push 51544155323](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51544155323)
+and [pull_request 51544161437](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51544161437)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: reject missing catalog or metadata
+identities represented as all zeroes even when both sides agree. No
+acquisition, catalog mutation, trading or release authority.
+
 ## [Unreleased] — NT V4 operational evidence (2026-12-24)
 
 PF7.2/PF7.3 §§20.53–20.54.3 and 20.64–20.64.2: implemented-verified at

@@ -1313,3 +1313,47 @@ do not reuse a previous READY receipt. Different valid digests still
 block with integrity_mismatch. Re-establish independent identity and
 coverage before evaluating again. A nonzero value alone is not proof
 of the files or permission to trade.
+
+### Supervisor safety-state precedence (§20.67)
+
+Use supervisor Start for OFFLINE, Resume for PAUSED and Restart for
+STOPPED only. Preserve an independently known kill, risk stop, managed
+reduction or operator stop even on invalid evidence, failed persistence
+or missing ownership. A queued operator Stop can finish fencing, but a
+denial never means that protection or termination has been verified.
+
+### PF8.1 onboarding validation (§20.71)
+
+Validate the complete v1 shape including the nested data, native,
+risk and deployment fields. Deny contradictory or unknown declarations
+even if the manifest digest matches. Use printable unpadded text and
+canonical command IDs. Do not drop unfamiliar fields and retry as a
+shortcut. Synthetic validation never admits entry, registers, deploys,
+installs dependencies or establishes actual risk readiness.
+
+### PF8.1 onboarding identity (§20.71.1)
+
+Reject an all-zero commit, config hash or deployment digest even if the
+manifest hash was recomputed. Preserve leading zeros on real references.
+Use plain hex for the config and the sha256: prefix for deployment. A
+syntactically valid identity does not qualify the executable or enable it.
+
+### PF8.1 §20.90 — onboarding with a PF2.2 cut
+
+Treat the original onboarding result as a structural check. For one
+closed-minute synthetic stream, use the PF8.1 specification's data-bound
+command comparison. Provide independently verified hashes for both PF2.2
+input records. The request must name the exact onboarding manifest; a
+decision fingerprint alone cannot distinguish resumed from initial data.
+Recollect incomplete, stale or mismatched evidence. A denial or missing
+dependency must not fall back to the Boolean checklist.
+
+A packaged consumer needs both the supervisor onboarding module and
+`ntv4.marketdata.readiness`, including the package initializer's imports.
+Keep the release-context import check enabled. This is a static dependency,
+not approval for data acquisition. No deployment or entry is enabled.
+
+PF8.1 §20.90.2: provide one stable observation for validation and
+PF2.2 replay. Reject ambiguous declarations or conflicting flags.
+Recollect a full input set instead of rereading individual fields.
+Do not use a structural result alone to establish data readiness.

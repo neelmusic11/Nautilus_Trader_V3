@@ -8,11 +8,11 @@
 **PF8.1 exact-head acceptance:** bounded static/non-live implementation commit `8f9b8604702ffa9b7fa8076f393eea1aa832ace6` and coordinator receipt `79ea79574fc91b56ecd0c6edf06831b67ab60e9a` are accepted by exact-head push run `51213123926` (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51213123926`), event `push`, terminal `success` across all five required jobs: `Classify baseline v2 CI route`, `m2b-fixture-contract`, `Lint scripts + compose`, `Migration test suite` and `Accounting release contract`. PF8.1 remains bounded static/non-live and has no runtime effect.
 
 
-**Status:** consolidated platform-first development plan; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1, PF5.2, PF5.3, PF6.1, PF6.2, PF6.3, PF6.4, PF7.1, PF7.2, PF7.3 and the original PF8.1 have prior CI receipts for bounded static/non-live evidence; the PF8.1 correction is implemented-verified within §20.22. PF9.1/PF9.2 are implemented-verified within the read-only loopback scope of §20.23. PF10.1 offline checks are implemented-verified within §§20.24–26; PF10.2 offline checks are implemented-verified within §§20.27–28.1. The PF10.1 corrections in §§20.28.2–3 are implemented-verified. PF10.3 offline synthetic monitoring is implemented-verified. PF10.2 synthetic transport is implemented-verified. PF10.1 independent review and CI evidence checks are implemented-verified. PF2.1 configuration isolation is implemented-verified. PF2.2 fixed-window evidence correction is implemented-verified. PF3.1 execution journal corrections are implemented-verified. PF3.2 lifecycle evidence correction is implemented-verified. PF3.3 native restart correction is implemented-verified. PF4.2 persistent stop correction is implemented-verified. PF4.1/PF5.3 structural admission correction is implemented-verified. PF5.1 journal arithmetic correction is implemented-verified. PF5.2 calculator correction is implemented-verified. PF4.1/PF5.3 launch and calculator evidence correction is implemented-verified. PF6.1 native reconciliation correction is implemented-verified. PF6.2 recovery readiness correction is implemented-verified. PF6.3 recovery replay correction is implemented-verified. PF6.4 restore evidence correction is implemented-verified. PF7.1 projection and receipt correction is implemented-verified. PF7.2/PF7.3 operational evidence correction is implemented-verified. PF2.2 readiness material correction is implemented-candidate. None of these qualifies a signed release or a host. `G-CONTRACT` retains the accepted static evidence and authorizes no effects; no schema adoption or production runtime is implemented; M2B.1 remains an unmerged, non-release candidate; runtime qualification, strategy compatibility, release, deployment and cutover remain incomplete or separately unauthorized.
+**Status:** consolidated platform-first development plan; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1, PF5.2, PF5.3, PF6.1, PF6.2, PF6.3, PF6.4, PF7.1, PF7.2, PF7.3 and the original PF8.1 have prior CI receipts for bounded static/non-live evidence; the PF8.1 correction is implemented-verified within §20.22. PF9.1/PF9.2 are implemented-verified within the read-only loopback scope of §20.23. PF10.1 offline checks are implemented-verified within §§20.24–26; PF10.2 offline checks are implemented-verified within §§20.27–28.1. The PF10.1 corrections in §§20.28.2–3 are implemented-verified. PF10.3 offline synthetic monitoring is implemented-verified. PF10.2 synthetic transport is implemented-verified. PF10.1 independent review and CI evidence checks are implemented-verified. PF2.1 configuration isolation is implemented-verified. PF2.2 fixed-window evidence correction is implemented-verified. PF3.1 execution journal corrections are implemented-verified. PF3.2 lifecycle evidence correction is implemented-verified. PF3.3 native restart correction is implemented-verified. PF4.2 persistent stop correction is implemented-verified. PF4.1/PF5.3 structural admission correction is implemented-verified. PF5.1 journal arithmetic correction is implemented-verified. PF5.2 calculator correction is implemented-verified. PF4.1/PF5.3 launch and calculator evidence correction is implemented-verified. PF6.1 native reconciliation correction is implemented-verified. PF6.2 recovery readiness correction is implemented-verified. PF6.3 recovery replay correction is implemented-verified. PF6.4 restore evidence correction is implemented-verified. PF7.1 projection and receipt correction is implemented-verified. PF7.2/PF7.3 operational evidence correction is implemented-verified. PF2.2 readiness material correction is implemented-verified. PF8.1 supervisor and onboarding correction is implemented-candidate. None of these qualifies a signed release or a host. `G-CONTRACT` retains the accepted static evidence and authorizes no effects; no schema adoption or production runtime is implemented; M2B.1 remains an unmerged, non-release candidate; runtime qualification, strategy compatibility, release, deployment and cutover remain incomplete or separately unauthorized.
 **Audit dates:** original evidence audit 2026-12-02; integrated read-only re-audit and plan reconciliation 2026-12-08; PF1.1 closeout, PF1.2 scope amendment/implementation, PF1.3 scope discovery/amendment/static implementation, PF2.1/PF2.2 offline implementation, PF3.1 discovery/implementation and PF3.2 correction 2026-12-10–2026-12-11; PF4.1/PF4.2 and PF5.1 bounded static implementation/closeout 2026-12-15–2026-12-16; PF5.2 approval and bounded implementation 2026-12-16; PF5.3 approval and bounded implementation 2026-12-17; PF6.1 approval, implementation and exact-head acceptance 2026-12-20; PF6.2/PF6.3/PF6.4 approval, implementation and static verification 2026-12-21; PF7.1/PF7.2/PF7.3 approval, implementation, coordinator closeout and exact-head acceptance 2026-12-22; PF8.1 approval, implementation, coordinator closeout and exact-head acceptance 2026-12-23 (Asia/Dubai)
 **Coordinating owner:** lead agent `/root`
 **Current platform main:** `Nautilus_Trader_V3` remote `main@31176d2b5eba2296f90227227a68d0dce847a92f`
-**Current planning/development candidate** on `codex/nt-v4-m2b1-validation` is the PF2.2 readiness material correction in §20.87, following acceptance of PF7.2/PF7.3 in §§20.53–20.54.3 and 20.64–20.64.2. The PF8.1 baseline `08ca383d03e19d4b710f3f3239252a8264655343` passed [push run 51222974960](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51222974960) across all five required jobs. Independent review then identified gaps outside the original test coverage. Historical receipts cover only the named revisions.
+**Current planning/development candidate** on `codex/nt-v4-m2b1-validation` is the PF8.1 supervisor and onboarding correction in §§20.67, 20.71–20.71.1 and 20.90–20.90.2, following acceptance of PF2.2 §20.87. The PF8.1 baseline `08ca383d03e19d4b710f3f3239252a8264655343` passed [push run 51222974960](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51222974960) across all five required jobs. Independent review then identified gaps outside the original test coverage. Historical receipts cover only the named revisions.
 **Coordinator receipt state:** PF2.2 implementation exact-head push run `48695576505` and pull-request run `48695581919` completed `success` across all five required jobs. The prior coordinator receipt `7576e9a832d4fa29efdd8883ebe5dfe11c75cac0` was accepted by exact-head push run `48704330567` and pull-request run `48704336961`; final coordinator receipt `47d4571ead03467250461815145bd294c54c5822` was accepted by exact-head push run `48712164302` and pull-request run `48712169493`. All four receipt events completed `success` across all five required jobs. PF3.1 implementation/fixture correction `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` is accepted by exact-head push run `48777190720`; coordinator documentation receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is accepted by exact-head push run `48788405456`. Both PF3.1 events completed `success` across all five required jobs. PF3.2 implementation/correction `29c99d1d9ac859836c972ff9c5363fb0e1634f1d` is accepted by exact-head push run `48830169276` and pull-request run `48830182428`; coordinator receipt `2bf22f5ec817916a623aa5e34a117480790d7009` is accepted by exact-head push run `48841649386` and pull-request run `48841659877`; final coordinator documentation/lock reconciliation `2819deebb8e827c189632a35f7f150ef7d9104e1` is accepted by exact-head push run `48853996053` and pull-request run `48854007884`, all six PF3.2 events completed `success` across all five required jobs. PF4.1 coordinator receipt `49ae4bb96a569ca7edf40bd3c439432d951df9ef` is accepted by exact-head PR run `49602442264` across all five required jobs; its push run `49602423873` is retained as an external Playwright/Ubuntu 26.04 apt HTTP 403 incident. PF5.2 coordinator receipt `d4cbb4beb5034908102607e2ea6f259e07130633` is accepted by exact-head push run `49828229249` and pull-request run `49828249605`, both terminal-success across all five required jobs. The PF1.3 implementation runs `48490691371` and `48490697635`, coordinator receipt runs `48502290036` and `48502298297`, and PF1.2 receipt closeout runs `48474791999` and `48474785874` remain accepted across all five required jobs.
 **PF1.3 implementation state:** the approved `.github/workflows/ci.yml`, `config/v4/fleet.lock.yaml` and `README.md` additions select, hash-bind and document the five static tests. The six PF1.3 contract/test paths are implemented-verified at `4b38ca2f89248364b186a625144a1d297a98ddb7`; coordinator receipt `80f3d4641ba237a0af4000d1b1802fe73a90d722` is pushed and exact-head CI-green. Focused static tests pass `8/8`, the broader non-live regression passes `77`, source-lock passes `156`, independent review approved, and no runtime effect exists.
 **PF2.1/PF2.2 implementation state:** PF2.1 is implemented-verified at `d6de36952eb6fd902c56c6434bfc86abcc6369a6` with exact-head push run `48542314267` and pull-request run `48542323756` green across all five required jobs. PF2.2 is implemented-verified at pushed `1ac2d420af8baa9c06c5a16f2ff0844fbdddbf96`; exact-head push run `48695576505` and pull-request run `48695581919` completed `success` across all five required jobs. The focused readiness gate is `30 passed`, the full M2B/PF2.1/PF2.2 regression is `1123 passed`, and the source-lock/plan/PF2 gate is `204 passed`. The readiness seam is offline/static, consumes evidence from existing validation/catalog authorities, and does not enable acquisition, credentials, database, Docker, exchange, deployment, release or cutover.
@@ -1338,7 +1338,7 @@ Legacy phase mapping is explicit: `V4-0.1–0.3` and `2A.*` close through `PF0`,
 | Task / trace / status | Verified locations and intended minimal change | Dependencies; risk and affected components | Acceptance and verification | Rollback |
 |---|---|---|---|---|
 | `V4-PF2.1` — `ENG-01`, `EXCH-01`, `EXEC-01`; `V4-2B`, FND-017; **implemented-verified at `d6de36952eb6fd902c56c6434bfc86abcc6369a6`; exact-head push run `48542314267` and PR run `48542323756` green; §20.44 correction implemented-verified at `bb7569f418ddfe13162553c63241ce0fd6fc256d`** | Reuse native `TradingNode`, Binance factories, `LiveExecEngineConfig`, native risk engine, cache/portfolio and state assembly; add the disabled-by-default `ntv4.runtime.native_host` identity/config seam. Keep live and backtest configs distinct and do not create a parallel order path. | `PF0.4`, `PF1`. Components: runner/native host/Binance configuration. Critical order-authority risk. | The final focused PF2.1 host tests and static/source-lock gates pass; native version/commit, account mode, source/config identity and risk ownership are bound; credential-free disabled boot and native-only assembly are proven. No live node is built and no credentials or venue I/O are contacted. `VC-PF2`. | Disable/revert the V4 host/config seam; V3 remains untouched. |
-| `V4-PF2.2` — `DATA-01`, `STR-01`, `OBS-01`, FND-015; `V4-2B.1/.2`, `5.3`; **implemented-verified at `1ac2d420af8baa9c06c5a16f2ff0844fbdddbf96` after exact-head CI acceptance; §20.40 correction implemented-verified at `237a22f24854f494d751a5135ea20451619e39ca`; §20.87 correction implemented-candidate** | Reuse existing public-source, validation/catalog, coverage and storage authorities and native `ParquetDataCatalog`; add the pure offline `ntv4.marketdata.readiness` evaluator plus a machine-readable 23-case fixture covering dependency/subscription identity, warm-up/finality/cursors, integrity/coverage/backfill, availability/staleness, retention/storage and interruption/restart evidence. | `PF2.1`; approved storage evidence, not Task 13/pilot. Components: catalog/updater/instruments/strategy admission. High stale/incomplete-data risk. | Exact-head push and PR runs `48695576505`/`48695581919` complete successfully across all five required jobs. Focused readiness tests pass `30`, the M2B/PF2.1/PF2.2 regression passes `1123`, source-lock/plan/PF2 passes `204`, and independent review approves the frozen bytes. The seam consumes evidence and fails closed; it performs no acquisition, network, credential, database, Docker, exchange or runtime action. `VC-PF2`. | Disable/revert the readiness evaluator and fixture; existing acquisition/catalog/evidence authorities remain unchanged. |
+| `V4-PF2.2` — `DATA-01`, `STR-01`, `OBS-01`, FND-015; `V4-2B.1/.2`, `5.3`; **implemented-verified at `1ac2d420af8baa9c06c5a16f2ff0844fbdddbf96` after exact-head CI acceptance; §20.40 correction implemented-verified at `237a22f24854f494d751a5135ea20451619e39ca`; §20.87 correction implemented-verified at `7f7f1d7f440d4803965b960a92c15319a7ac6b58`** | Reuse existing public-source, validation/catalog, coverage and storage authorities and native `ParquetDataCatalog`; add the pure offline `ntv4.marketdata.readiness` evaluator plus a machine-readable 23-case fixture covering dependency/subscription identity, warm-up/finality/cursors, integrity/coverage/backfill, availability/staleness, retention/storage and interruption/restart evidence. | `PF2.1`; approved storage evidence, not Task 13/pilot. Components: catalog/updater/instruments/strategy admission. High stale/incomplete-data risk. | Exact-head push and PR runs `48695576505`/`48695581919` complete successfully across all five required jobs. Focused readiness tests pass `30`, the M2B/PF2.1/PF2.2 regression passes `1123`, source-lock/plan/PF2 passes `204`, and independent review approves the frozen bytes. The seam consumes evidence and fails closed; it performs no acquisition, network, credential, database, Docker, exchange or runtime action. `VC-PF2`. | Disable/revert the readiness evaluator and fixture; existing acquisition/catalog/evidence authorities remain unchanged. |
 
 #### PF3 — durable execution events, orders/positions and lifecycle intent
 
@@ -1384,7 +1384,7 @@ Legacy phase mapping is explicit: `V4-0.1–0.3` and `2A.*` close through `PF0`,
 
 | Task / trace / status | Verified locations and intended minimal change | Dependencies; risk and affected components | Acceptance and verification | Rollback |
 |---|---|---|---|---|
-| `V4-PF8.1` — `STR-01/02`, `DATA-01`, `API-01`, `SEC-01`, FND-010/011/015/018/021; `V4-3.3`, `5.3`, `6.3`; **implemented-verified (bounded review correction at `bcddfb14fe8779a03d2ae41924d49336491b4cd5`)** | Reuse CLI/onboarding scaffold `ntv3/{cli.py,strategy/new.py,strategy/deploy.py,strategy/validate.py}`; add the guarded static supervisor, generic onboarding manifest/config contract and truthful API/CLI evidence seam. Validate exact executable/config/dependencies, data/warm-up, native adapter/OMS/account mode and risk declarations before a disabled synthetic deployment. Resolve manager URL from a verified signed install config, with no hard-coded port 8000 or implicit localhost fallback. `remove` requires its explicit tombstone/state/log/pending-command decision first. | `PF2.2`, `PF3.2/.3`, `PF6`, `PF7.2`. Components: static supervisor/lifecycle evaluator, manager URL seam, CLI/onboarding evidence. Critical process/authority risk. | Platform-owned synthetic onboarding proves register/validate/deploy-disabled without any production strategy: missing dependency/data/risk/native registration fails closed; start offline; pause blocks entries while exits/protection remain; stop terminates and stays stopped without flattening; restart reconciles before entry; force-exit remains typed until flat; CLI returns command IDs/outcomes; exact target/RBAC enforced. Previous revision only, focused GREEN was `68 passed`; final `tests/v4` evidence is `1678 passed in 274.44s (0:04:34)`. Exact-head push run `51213123926` is terminal-success across all five required jobs. Recheck §20.22 with `VC-PF8` and the legacy lifecycle suite. | Disable supervisor mutations and CLI mutating verbs; retain read-only status, evidence and V3 controls. |
+| `V4-PF8.1` — `STR-01/02`, `DATA-01`, `API-01`, `SEC-01`, FND-010/011/015/018/021; `V4-3.3`, `5.3`, `6.3`; **implemented-verified (bounded review correction at `bcddfb14fe8779a03d2ae41924d49336491b4cd5`); §§20.67, 20.71–20.71.1 and 20.90–20.90.2 correction implemented-candidate** | Reuse CLI/onboarding scaffold `ntv3/{cli.py,strategy/new.py,strategy/deploy.py,strategy/validate.py}`; add the guarded static supervisor, generic onboarding manifest/config contract and truthful API/CLI evidence seam. Validate exact executable/config/dependencies, data/warm-up, native adapter/OMS/account mode and risk declarations before a disabled synthetic deployment. Resolve manager URL from a verified signed install config, with no hard-coded port 8000 or implicit localhost fallback. `remove` requires its explicit tombstone/state/log/pending-command decision first. | `PF2.2`, `PF3.2/.3`, `PF6`, `PF7.2`. Components: static supervisor/lifecycle evaluator, manager URL seam, CLI/onboarding evidence. Critical process/authority risk. | Platform-owned synthetic onboarding proves register/validate/deploy-disabled without any production strategy: missing dependency/data/risk/native registration fails closed; start offline; pause blocks entries while exits/protection remain; stop terminates and stays stopped without flattening; restart reconciles before entry; force-exit remains typed until flat; CLI returns command IDs/outcomes; exact target/RBAC enforced. Previous revision only, focused GREEN was `68 passed`; final `tests/v4` evidence is `1678 passed in 274.44s (0:04:34)`. Exact-head push run `51213123926` is terminal-success across all five required jobs. Recheck §20.22 with `VC-PF8` and the legacy lifecycle suite. | Disable supervisor mutations and CLI mutating verbs; retain read-only status, evidence and V3 controls. |
 
 #### PF9 — NUI and consumer qualification
 
@@ -4101,4 +4101,124 @@ Syntax is not provenance. No change to M2B or shared validation rules.
   documentation, lock, review and exact-SHA CI at integration. Roll
   back only these edits and pins. No file acquisition, catalog write,
   strategy, network, credential, DB, Docker, venue, execution, release
-  or deployment action. Implemented-candidate; offline only.
+  or deployment action. Implemented-verified; offline only.
+
+PF2.2 §20.87: implemented-verified at
+`7f7f1d7f440d4803965b960a92c15319a7ac6b58`. Both
+[push 51544155323](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51544155323)
+and [pull_request 51544161437](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51544161437)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: reject missing catalog or metadata
+identities represented as all zeroes even when both sides agree. No
+acquisition, catalog mutation, trading or release authority.
+
+### 20.67 PF8.1 supervisor preservation checks
+
+Under §§20.22–23, 20.32.1 and 20.59, STR-02, API-01, REC-01,
+FND-010/018. Six probes showed queued offline Restart, Pause
+superseding risk or operator stops, Stop superseding REDUCING, and
+acceptance of noncanonical states or command IDs. Critical authority risk.
+
+Test first in `tests/v4/platform/test_supervisor_lifecycle.py`. Limit
+code to the pure lifecycle evaluator in
+`nui/sdk/supervisor_onboarding_contract.py`. Preserve observed safety
+states and explicit fences, reject noncanonical actions, states and IDs,
+reserve offline for supervisor Start. Do not expand accepted transitions.
+No decision on Remove. Update
+`docs/superpowers/specs/2026-12-22-v4-pf8-supervisor-onboarding-cli-contract.md`,
+plan, guide, memories and development pins. Reuse CI selection. Run
+PF8, PF3, PF4 stops, legacy lifecycle, docs, lock, broader regression,
+independent review and exact-head CI at integration. Roll back only
+these deltas and pins. No CLI dispatch, process, persistence, credential,
+DB, strategy, release or venue effect. Implemented-candidate; offline only.
+
+### 20.71 PF8.1 synthetic onboarding evidence boundary
+
+Under §§20.22, 20.23 and 20.67, STR-01, STR-02, RISK-01, API-01,
+SEC-01. Rehashed manifests containing risk bypass, live activation, a
+production target or an unresolved data gap could validate. An unknown
+stop field, padded action and nonprintable command ID also passed.
+Entry and dispatch stayed disabled. High false qualification risk.
+
+Only `nui/sdk/supervisor_onboarding_contract.py`, `tests/v4/platform/test_onboarding.py`, `docs/superpowers/specs/2026-12-22-v4-pf8-supervisor-onboarding-cli-contract.md`,
+plan, guide, memories and development hashes. Test the exact nested v1
+shape and bound evidence first, plus identity, dependency and command
+tokens. Preserve the existing fixture, disabled register/deploy, CLI
+and supervisor behavior. No path lookup, installs, activation,
+authority creation, service, credentials, database, Docker or venue.
+Run onboarding and adjacent suites, static broad regression, docs, lock,
+independent review and exact CI at integration. Revert only scoped deltas
+and matching pins. Implemented-candidate; offline only.
+
+#### 20.71.1 PF8.1 onboarding reference parity
+
+Under §§20.23, 20.69 and 20.71, STR-01, SEC-01, RISK-01. A fresh
+manifest binding let all-zero config and deployment references validate,
+although the PF4.1 identity gate rejects them. Prevent false qualification.
+Reject these placeholders within synthetic onboarding, not in unrelated
+installer or CLI handling. Retain leading zeros on genuine nonzero
+references and the v1 wire formats. A well-formed reference is still not
+proof of a file, signature or authority. Test direct and command paths
+in `tests/v4/platform/test_onboarding.py` before the manifest check in
+`nui/sdk/supervisor_onboarding_contract.py`. Same specification, plan,
+guide, memories, pins, regression, review, CI and rollback as §20.71.
+Keep deployment disabled. No external or runtime action.
+
+### 20.90 PF8.1 data-bound synthetic onboarding
+
+Under §§20.23, 20.40, 20.67, 20.71–71.1 and 20.87; STR-01, STR-02,
+DATA-01, RISK-01, API-01, FND-015. Structural onboarding accepts
+asserted readiness and warm-up flags. Two different PF2.2 observations
+can have the same decision fingerprint. High false qualification risk.
+
+- First `tests/v4/platform/test_onboarding.py`, then
+  `nui/sdk/supervisor_onboarding_contract.py` and
+  `docs/superpowers/specs/2026-12-22-v4-pf8-supervisor-onboarding-cli-contract.md`.
+  Also plan, operations guide, memories and matching development pins.
+  Use a distinct pure command check. Preserve structural denials and
+  require a full PF2.2 re-evaluation with independent request and
+  evidence pins, bound to one synthetic manifest, dependency list,
+  instrument, closed minute stream, subscription and positive warm-up.
+- No changes to the legacy structural wire format, readiness evaluator,
+  source policy or CI selection. Verify the static import closure.
+  Reject missing, conflicting, stale, interrupted and replayed data.
+  Never issue deployment, activation, entry or dispatch authority.
+  No external data, runtime, credential, DB, actual registration, strategy
+  or release actions. Check PF8 and PF2, packaging, related, broad,
+  docs, lock and independent reviews. Exact CI on integration. Roll
+  back only these changes and matching pins. Implemented-candidate; offline only.
+
+#### 20.90.1 PF8.1 observation dependency order
+
+Within §20.90's exact paths, checks and rollback, review found PF2.2
+correctly treats general dependency IDs as a set, while the synthetic
+onboarding profile promises an ordered declaration. A re-pinned reversed
+observation survived even though the request matched. Test all three
+commands with two dependencies before enforcing observation order at
+this boundary only. Add a coherently changed BID bar control. Verify
+sensitivity of both checks in memory. Do not change PF2.2 semantics.
+
+#### 20.90.2 PF8.1 one onboarding observation
+
+STR-01, STR-02, DATA-01, RISK-01, API-01, FND-015. Same authority,
+paths, dependencies, checks and rollback as §20.90. Mutable mappings
+could repair a failed flag or substitute a different manifest pin for
+the independently supplied request and observation. High false-positive
+risk even with correct PF2.2 replay.
+
+Test the direct and command paths in tests/v4/platform/test_onboarding.py
+before changing the pure onboarding functions. Capture structural inputs
+as supplied. Never hash or compare against a second producer read.
+Preserve non-JSON denials, native risk checks and disabled registration
+and deployment. PF2.2 §20.87 is the accepted prerequisite. No PF2.2 logic change
+here. Run scoped, related, docs, lock, full offline regression
+and independent review. Exact-head CI required on integration.
+Implemented-candidate; no data, execution or deployment authority.
+
+§20.90.2 integration review (test coverage only): re-pin matching
+request and observation values for both catalog and metadata. At the
+onboarding boundary, reject all-zero references and preserve nonzero
+references with leading zeroes for initial and resumed checks through
+all three commands. No evaluator, receipt or PF2.2 change.

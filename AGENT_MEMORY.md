@@ -7,8 +7,8 @@ reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
 integrity and review evidence subsets are accepted, not the full release
-task. Next: PF2.2 §20.87 readiness material, then PF8.1 supervisor and
-onboarding (§§20.67, 20.71–20.71.1 and 20.90–20.90.2).
+task. Next: PF8.1 supervisor and onboarding (§§20.67, 20.71–20.71.1
+and 20.90–20.90.2), then PF2.1 host integration and PF5.2 arithmetic.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -55,6 +55,19 @@ and current CI acceptance. A run URL, ID and commit alone do not establish
 a successful conclusion. The two-run receipt requires external provenance
 and current attempts; never treat a normalized map as proof that the
 source contained no duplicate or omitted jobs.
+
+## PF2.2 readiness material acceptance
+
+PF2.2 §20.87: implemented-verified at
+`7f7f1d7f440d4803965b960a92c15319a7ac6b58`. Both
+[push 51544155323](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51544155323)
+and [pull_request 51544161437](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51544161437)
+completed successfully on attempt 1 at that head. Each passed all 16
+selected steps across five jobs: Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite, m2b-fixture-contract and
+Accounting release contract. Offline only: reject missing catalog or metadata
+identities represented as all zeroes even when both sides agree. No
+acquisition, catalog mutation, trading or release authority.
 
 ## PF7.2/PF7.3 operational evidence acceptance
 
@@ -853,3 +866,25 @@ PF2.2 §20.87: only the expected and observed catalog and metadata
 references reserve the all-zero digest in readiness v1. Reject these
 placeholders before evaluation even when both sides match. No change to
 shared digest syntax, receipts, acquisition or separate M2B contracts.
+
+PF8.1 supervisor intents cannot clear KILLED, REDUCING or a persistent
+operator stop. The supervisor's narrower policy reserves offline for
+Start. No queue receipt or failure grants entry or proves protection.
+
+PF8.1 §20.71: onboarding validation uses a closed v1 schema including
+nested objects and evidence. A matching digest cannot authorize risk
+bypass, live activation, deployment or an unknown field. Valid synthetic
+evidence still carries no execution authority.
+
+PF8.1 §20.71.1: require nonzero configuration and deployment digests
+in the synthetic manifest, consistent with PF4.1. A matching manifest
+hash cannot establish a real executable, install or account identity.
+
+PF8.1 §20.90: Boolean onboarding evidence alone is structural. The
+single-minute synthetic check separately binds the PF2.2 request and
+observation, replays readiness and preserves disabled registration and
+deployment. No evidence of installation, provenance or current market data.
+
+PF8.1 §20.90.2: structural checks, manifest identity and replay must
+use the same captured onboarding values. No later mapping read can
+replace a failed assertion or substitute a second manifest pin.
