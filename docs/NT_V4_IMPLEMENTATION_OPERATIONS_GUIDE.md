@@ -558,6 +558,85 @@ and any future approved installation workflow.
 
 Primary proposed target is Ubuntu 24.04 LTS x86_64 with Docker Engine/Compose; arm64 is supported only after its clean-host gate. Support online installation first. The offline bundle is required before final cutover rehearsal. Neither installation path should need a source repository or Git/Python/Node/Rust/Cargo.
 
+#### V4 host setup
+
+These steps prepare a fresh Ubuntu 24.04 LTS x86_64 host with systemd and
+sudo. They do not install NT V4 or authorize trading. The current synthetic
+preflight only checks Docker clients. The planned deployment also needs a
+running engine. Use a dedicated host. If Docker, Podman or containerd already
+runs workloads, skip the repository setup and have the administrator check
+compatibility before changing packages. Review the
+[Docker Ubuntu guide](https://docs.docker.com/engine/install/ubuntu/)
+for conflicting packages and firewall behavior before publishing ports.
+
+**1. Check the host and install utilities.** Confirm Ubuntu 24.04 and amd64
+before continuing. Use a case-sensitive filesystem. The online setup requires
+HTTPS access to Ubuntu and Docker repositories. Stop on errors.
+
+```bash
+cat /etc/os-release
+dpkg --print-architecture
+df -B1 --output=target,avail /opt /var/lib /var/log /var/backups
+sudo apt-get update
+sudo apt-get install ca-certificates curl bash coreutils diffutils mawk jq openssl tar gzip
+```
+
+Allow the greater of 50,000,000,000 bytes and the manifest minimum on
+each listed filesystem. Reserve additional space for images, data and backups.
+Bash and GNU utilities provide shell, checksum and comparison tools. Awk and
+jq read host and manifest fields. OpenSSL verifies Ed25519 signatures.
+CA certificates and curl support HTTPS downloads. Tar and gzip unpack releases.
+
+**2. Install Docker on a fresh online host.** Skip this step if an approved
+Docker installation already passes the checks below. Use Docker's signed
+Ubuntu repository. Buildx is included in Docker's standard package set.
+NT V4 uses prebuilt images and requires no local build.
+
+```bash
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+sudo tee /etc/apt/sources.list.d/docker.sources >/dev/null <<EOF
+Types: deb
+URIs: https://download.docker.com/linux/ubuntu
+Suites: noble
+Components: stable
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/docker.asc
+EOF
+sudo apt-get update
+sudo apt-get install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo systemctl enable --now docker
+```
+
+**3. Verify readiness before staging the release.** Run the client checks
+as the intended operator. Use sudo for the daemon check only.
+
+```bash
+for tool in bash awk cmp sha256sum base64 df jq openssl curl tar gzip docker; do
+  command -v "$tool" || echo "Missing $tool"
+done
+openssl list -signature-algorithms | grep -i ED25519
+docker --version
+docker compose version --short
+systemctl is-active docker
+sudo docker version
+```
+
+Resolve any missing command before proceeding. Expect an Ed25519 match,
+a Compose version, an active service and both client and server versions.
+For a missing Compose command, check `docker-compose-plugin`. If the server
+is unavailable, inspect `sudo systemctl status docker`. Record package versions
+and compare with the qualified release instructions before deployment.
+
+**Disconnected hosts.** Provision the same utilities and Docker packages
+with all dependencies from a trusted signed offline APT mirror or prepared
+machine image matching Ubuntu and the CPU architecture. Skip online downloads.
+Repeat the checks above. Stage the verified offline NT payload separately.
+Do not assume that the application bundle supplies operating system packages.
+
+#### V4 installation directories
+
 Proposed paths:
 
 - `/opt/nt-v4/releases/<tag>` immutable release files and `/opt/nt-v4/current` selected symlink;

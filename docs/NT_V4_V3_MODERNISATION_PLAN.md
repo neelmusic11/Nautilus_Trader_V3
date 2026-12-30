@@ -1484,6 +1484,11 @@ branches. Keep every branch intact pending separate cleanup approval.
   entry point. Bind every payload and document to verified release evidence.
   Keep the synthetic trial's fixed inventory unchanged until separately
   qualified. Follow the host directory boundaries in the operations guide.
+- [ ] Include the tested host dependency list in the source README, packaged
+  quick start and operations guide. Record qualified Docker Engine, CLI,
+  containerd, Compose and verification utility versions per target. Test
+  online installation and offline provisioning from a clean OS. Check missing
+  and incompatible tools before installation and show exact remediation.
 - [ ] Prebuild the patched Nautilus Core wheel and supply pinned wheels for
   every Python runtime dependency for each supported OS, CPU and Python ABI.
   Record filenames, compatibility tags and SHA-256 hashes in the signed

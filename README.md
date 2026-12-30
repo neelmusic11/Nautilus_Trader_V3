@@ -18,6 +18,31 @@ once a qualified V4 release is published. Check the version and supported
 systems before downloading. GitHub's automatic source archives omit the
 prebuilt runtime packages.
 
+### V4 host prerequisites
+
+Prepare a fresh **Ubuntu 24.04 LTS x86_64** server or computer with sudo
+access. ARM64 requires separate clean-host qualification. The V3 requirements
+below apply only to V3. V4 is still in development.
+
+1. Install the host utilities on an online Ubuntu machine.
+
+   ```bash
+   sudo apt-get update
+   sudo apt-get install ca-certificates curl bash coreutils diffutils mawk jq openssl tar gzip
+   ```
+
+2. Follow the [Docker setup and verification steps](docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md#v4-host-setup)
+   for Docker Engine, CLI, containerd and the Docker Compose plugin. Use
+   `docker compose` with a space. A legacy `docker-compose` binary alone is insufficient.
+3. Check `sudo docker version` for both client and server, then run
+   `docker compose version`. Allow at least 50 GB free on each filesystem
+   serving `/opt`, `/var/lib`, `/var/log` and `/var/backups`, or more if the
+   signed manifest requires it. This is the current preflight minimum.
+
+The planned installer uses prebuilt images. You should not need Git, Python,
+pip, Node.js, Rust, a compiler or a separate PostgreSQL server on the host.
+For disconnected computers, stage the host packages before going offline.
+
 ### Source directory guide
 
 | Task | Start here |
