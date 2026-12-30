@@ -1,5 +1,176 @@
 # SESSION_MEMORY
 
+## 2026-12-31T02:53:04+04:00 Asia/Dubai — PF11.1 §§20.119–119.1 synthetic minute actor binding — integration freeze
+
+PF11.1 §§20.114–114.1 fixed Spot account reconciliation:
+implemented-verified offline for the fixed native test profiles at
+`ccd7af55e25a3e03338e0fa0901ca6bb6c4d24cd`. Both
+[pull_request 52847346645](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52847346645) (attempt 1)
+and [push 52847339665](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52847339665) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Fermat approved nine frozen paths. Isolated regression passed 8075
+tests. Each hosted fixture job passed separate 1247 and 803 test
+selections. The four fixed Spot profiles compare native reports to an
+independent script. This does not establish venue authentication,
+installed strategy identity, G-CORE, release or deployment.
+
+PF11.1 fixed Spot parent CI: push governance job 163596265287 and
+PR governance 163596341093 matched all 6231 offline positions. Each
+passed 6214, skipped 17, including zero skipped selector checks.
+The identities of the 17 omissions were verified in local collection.
+
+Minute candidate: Fermat approved eight files at
+9ac31b9f05f8d5f35c5c87ecc7fe671ce00c82ab4d0ff31ff4df4d4978abbfae.
+Both reviewer and coordinator confirmed all 104 altered evidence and
+control outcomes denied before aggregation or native run. The valid
+profile had one fill from five closed bars, 19 distinct exported metrics
+and 0.2244 net. Exact export digest matches preflight. No entry,
+restart blocked by protection_not_attested. All four guard omissions
+reproduced expected failures (4, 1, 1, 1, combined 7). Pre-integration
+regression 8091 passed; 6214 offline passed with 17 native skips,
+all 17 passed separately. Commands and exact paths below.
+
+On validation require 17 focused failures and 36 passing controls.
+Require matching ten checks and staged tree, direct lock on a clean
+detached commit, current ignored inventory preserved, 1247 and 819
+separate results on both exact-head fixture jobs. No release or
+clean-host qualification. G-SOURCE and G-CONTRACT remain bounded.
+G-CORE, G-EXTERNAL, G-STRATEGY, G-RELEASE and G-CUTOVER remain open.
+Do not merge, publish, deploy, operate on a database or access a
+credential, venue, production process or live authority. Keep V3.
+
+Parent fixture jobs PR 163595970301 (328.29s + 6.29s) and push
+163595946203 (315.54s + 6.05s) each passed separate 1247 and 803
+selections. Each confirmed 35 pins, NautilusTrader 1.224.0,
+pytest 9.0.2, Ruff 0.15.4 and no broken requirements. Both ended
+external_p1y_qualified=false, release_eligible=false.
+Parent accounting PR 163596341092 and push 163596265273 each passed
+seven isolated tests. Other groups have optional skips and deselections.
+All five jobs succeeded on both events, attempt 1. No further change to
+the reviewed minute fixture, tests or operational authority.
+
+## 2026-12-31T01:53:33+04:00 Asia/Dubai — PF11.1 §§20.119–119.1 — isolated implemented-candidate
+
+Same parent and scope below. Three task files aggregate
+66db7b6aa73002f251256fe78680ae078631b73aa4fe5dac767f816b97d06679.
+Original selection 37 passed. Test-first revised profile: 17 failed,
+36 passed and 766 deselected against the prior data-only fixture.
+With the independent actor and config pins: 53 focused and 819
+native passed. All 96 substitutions denied before builder or native
+execution. Omitting each invariant caused 4, 1, 1 and 1 failures;
+all four omissions caused seven. 1602 host/onboarding/admission
+and 1700 monitoring/reconciliation selections passed. Governance 31,
+Ruff and both shell layers passed. No concurrent files. Next: lock,
+documentation, broad and governance on frozen paths, independent
+review and wait for parent exact CI. No shared changes, candidate
+commit, push or qualification yet.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys; sys.modules["strategies"] = None; import nautilus_trader; import pytest; raise SystemExit(pytest.main())' -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/test_pf2_native_host.py --tb=short tests/v4/platform/test_onboarding.py tests/v4/test_pf5_financial_admission.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys; sys.modules["strategies"] = None; import nautilus_trader; import pytest; raise SystemExit(pytest.main())' -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/test_pf2_native_host.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_github_governance.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+ruff check --no-cache scripts/v4/verify-offline-bundle.py tests/v4/test_offline_bundle.py nui/sdk/supervisor_onboarding_contract.py tests/v4/platform/test_onboarding.py ntv4/runtime/health.py nui/sdk/release_monitoring.py tests/v4/test_role_health.py tests/v4/test_release_monitoring.py scripts/v4/assemble-release-context.py tests/v4/test_release_context.py tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/platform/fixtures/synthetic_accounting.py tests/v4/platform/fixtures/synthetic_hedging.py tests/v4/test_github_governance.py
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+git diff --check
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys; sys.modules["strategies"] = None; import nautilus_trader; import pytest; raise SystemExit(pytest.main())' -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/test_pf2_native_host.py --tb=short tests/v4/test_release_monitoring.py tests/v4/test_synthetic_alerts.py tests/v4/test_pf6_reconciliation.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys; sys.modules["strategies"] = None; import nautilus_trader; import pytest; raise SystemExit(pytest.main())' -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/test_pf2_native_host.py --tb=short -k minute_cut
+python3 -B -c 'import subprocess,yaml
+from pathlib import Path
+steps=yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]["m2b-fixture-contract"]["steps"]
+run,=[s["run"] for s in steps if s.get("name")=="Run the complete fixture contract without network"]
+inner=run.split("unshare --net -- bash --noprofile --norc -c "+chr(39),1)[1].rsplit(chr(39),1)[0]
+for script in [run,inner]:subprocess.run(["bash","-n"],input=script,text=True,check=True)
+print("2 shell syntax checks")'
+NT_V3_NS_STRATEGIES_DIR=/dev/null PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -c 'import sys
+sys.modules["strategies"]=None
+from tests.v4.platform.fixtures import synthetic_accounting as f
+from unittest.mock import patch
+from dataclasses import replace
+from hashlib import sha256
+identity, files=f._minute_actor()
+def unexpected(*args, **kwargs):
+    raise AssertionError("invalid profile reached execution")
+count=0
+for field,path in (("source_sha256",identity.strategy_path),("config_sha256",identity.config_path)):
+    for i in (0,len(files[path])//2,len(files[path])-1):
+        for bit in range(8):
+            changed=bytearray(files[path])
+            changed[i]^=1<<bit
+            altered=dict(files)
+            altered[path]=bytes(changed)
+            for who in (identity,replace(identity,**{field:sha256(changed).hexdigest()})):
+                with patch.object(f,"_minute_actor",return_value=(who,altered)),patch.object(f,"BarBuilder",unexpected),patch.object(f.native,"_run",unexpected):
+                    try: f.execute_minutes(*f.minute_case())
+                    except ValueError as exc: assert "minute validation denied" in str(exc),exc
+                    else: raise AssertionError((field,bit))
+                count+=1
+assert count==96
+print(count,"matched-input substitutions denied before builder or native run")'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys, inspect, dataclasses, json, hashlib
+sys.modules["strategies"]=None
+import nautilus_trader, pytest
+from tests.v4.platform.fixtures import synthetic_accounting as f
+patched={}
+def change(fn, a,b):
+    code=patched.get(fn.__name__) or inspect.getsource(fn)
+    assert code.count(a)==1,a
+    patched[fn.__name__]=code.replace(a,b)
+    exec(patched[fn.__name__],vars(f))
+f.recompute=lambda identity:hashlib.sha256(json.dumps(dataclasses.asdict(identity),sort_keys=True,separators=(",",":")).encode("ascii")).hexdigest()
+change(f.minute_case, "\"8bb9457e1838bd9fa38cb0ef169a769212fc8a38a55aa5522ab0d089e9a2c6d0\"","recompute(identity)")
+change(f._capture,"type(actor.quantity) is not str or ","")
+change(f.execute_minutes," or onboarding[\"entry_admission\"] != \"DENY\"","")
+change(f.execute_minutes,"str(target.data.bar_type) != config[\"bar_type\"]","False")
+raise SystemExit(pytest.main())' -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/test_pf2_native_host.py --tb=short -k minute_cut
+```
+
+## 2026-12-31T01:52:34+04:00 Asia/Dubai — PF11.1 §§20.119–119.1 — isolated synthetic minute evidence
+
+Parent ccd7af55e25a3e03338e0fa0901ca6bb6c4d24cd, tree 75e01e446d8ccb0a7878f455d2d6ffef3361c6fb.
+Spot fixed-script candidate pushed, waiting for both exact runs:
+push 52847339665 and PR 52847346645. Fermat approved nine files at
+f5f5df45131cf0d840cfd94c6c36dc9471df4e8aadc3f37b74bd95320d343934.
+Spot frozen 8075 passed; 6214 offline passed and 17 native skips
+all passed separately. 432 reviewer probes, mutation failures 8/4/4.
+Validation reproduced 42 failures then matched all ten checks and
+staged tree. Direct development lock, focused 42, 803 native, 31
+governance, nine documentation tests and diff passed detached.
+Shared /home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+on codex/nt-v4-m2b1-validation, clean, upstream 0/0, draft PR #156,
+main 0/155 and maintenance/v3 11/155. 28 worktrees, 1584 ignored;
+inventory f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+Clean isolated /tmp/ntv4-is70.ykIYotr1, no concurrent edits.
+Under §20.23 test first, only the two test suites and fixture,
+then records (changelog only after parent acceptance) and lock:
+- tests/v4/platform/test_core_platform_e2e.py
+- tests/v4/platform/test_core_platform_adversarial.py
+- tests/v4/platform/fixtures/synthetic_accounting.py
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+- AGENT_MEMORY.md
+- SESSION_MEMORY.md
+- CHANGELOG.md
+- config/v4/fleet.lock.yaml
+Keep current platform dependencies. Require review, static tests
+and both parent CI events before transfer. No strategy activation,
+service, Docker, DB, credentials, acquisition, exchange, deployment,
+release or cutover. No change to gates.
+
+Read-only PF11.1 §20.119 preflight on 73e3b40e8f428352b76ffbeb580239fb491f2849
+plus isolated §20.114.1. Twelve of fourteen dependency files from
+the earlier candidate matched. Preserve newer role health and test
+from 5498e2e92c03ef6040dade8a4a9bd2bd7426ceb8. Compared the old
+and proposed fixture with only a process-local substitution: same
+five input bars, one synthetic fill, 19 export rows, 0.2244 net, full
+Spot coverage, entry DENY, restart entry blocked. The new profile
+additionally compared actor and config material. Both exports:
+b291cf88b2879cb4c01352a401fbae21ff124de4c9966225ca224ed34f7c3bed.
+No strategy import, activation or deployment. Rerun on accepted parent.
+
 ## 2026-12-31T01:42:15+04:00 Asia/Dubai — PF11.1 §§20.114–114.1 synthetic Spot account coverage — integration freeze
 
 PF11.1 §20.30 and related synthetic harness through §20.106.2:

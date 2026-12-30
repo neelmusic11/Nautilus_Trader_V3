@@ -2314,3 +2314,23 @@ tests. Each hosted fixture job passed separate 1247 and 761 test
 selections. Spot reconciliation here is page-only and minute data
 uses a placeholder. These checks do not establish account coverage,
 installed strategy identity, G-CORE, release or deployment.
+
+PF11.1 §20.119: the synthetic five-minute exercise checks the PF0.4
+actor file and an embedded JSON constructor profile before aggregating
+five closed one-minute bars. The config key is virtual, not an install
+path. Source checkout, loaded code, keys, production strategy identity
+and successful deployment are not attested by this comparison.
+
+PF11.1 §§20.114–114.1 fixed Spot account reconciliation:
+implemented-verified offline for the fixed native test profiles at
+`ccd7af55e25a3e03338e0fa0901ca6bb6c4d24cd`. Both
+[pull_request 52847346645](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52847346645) (attempt 1)
+and [push 52847339665](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52847339665) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Fermat approved nine frozen paths. Isolated regression passed 8075
+tests. Each hosted fixture job passed separate 1247 and 803 test
+selections. The four fixed Spot profiles compare native reports to an
+independent script. This does not establish venue authentication,
+installed strategy identity, G-CORE, release or deployment.

@@ -1537,6 +1537,108 @@ def test_minute_cut_detects_changed_bar_before_builder(monkeypatch, index, field
     with pytest.raises(ValueError, match="minute"):
         fixture.execute_minutes(changed, command)
 
+@pytest.mark.parametrize("fault", [
+    "actor_bytes", "constructor_bytes", "pin", "missing", "source_denied",
+    "actor_digest", "source_tree", "strategy_import_path", "config_import_path",
+    "entry_allowed", "target_interval",
+])
+def test_minute_cut_requires_independent_actor_evidence(monkeypatch, fault):
+    from nui.sdk import supervisor_onboarding_contract as onboarding
+    from tests.v4.platform.fixtures import synthetic_accounting as fixture
+
+    bars, command = fixture.minute_case()
+    assert {"identity", "materials", "expected_identity_sha256"} <= command.keys()
+    if fault in ("actor_bytes", "constructor_bytes"):
+        key = "executable_path" if fault == "actor_bytes" else "config_path"
+        command["materials"][command["manifest"][key]] += b" "
+    elif fault == "pin":
+        command["expected_identity_sha256"] = "b" * 64
+    elif fault == "missing":
+        del command["materials"]
+    elif fault in ("actor_digest", "source_tree", "strategy_import_path", "config_import_path"):
+        # Change both copies together. Only the independent identity pin
+        # distinguishes these well-formed variants from the intended actor.
+        identity, files = fixture._minute_actor()
+        if fault == "actor_digest":
+            files[identity.strategy_path] += b" "
+            identity = replace(identity, source_sha256=sha256(files[identity.strategy_path]).hexdigest())
+        else:
+            value = "f" * 40 if fault == "source_tree" else "synthetic:Other"
+            identity = replace(identity, **{fault: value})
+        monkeypatch.setattr(fixture, "_minute_actor", lambda: (identity, files.copy()))
+        bars, command = fixture.minute_case()
+    elif fault == "entry_allowed":
+        validate = onboarding.evaluate_source_bound_onboarding_command
+
+        def contradictory(*args, **kwargs):
+            result = validate(*args, **kwargs)
+            assert result["outcome"] == "ALLOW"
+            return dict(result, entry_admission="ALLOW")
+
+        monkeypatch.setattr(onboarding, "evaluate_source_bound_onboarding_command", contradictory)
+    elif fault == "target_interval":
+        (quote, target), evidence = fixture.feed_case()
+        wrong = replace(target, data=bars[-1])
+        monkeypatch.setattr(fixture, "feed_case", lambda: ((quote, wrong), evidence))
+    else:
+        # Keep the caller and reconstructed evidence identical. PF8 must
+        # still independently reject drift before any bar reaches the actor.
+        original = onboarding.evaluate_source_bound_onboarding_command
+
+        def drift(*args, **kwargs):
+            files = kwargs["materials"].copy()
+            files[kwargs["manifest"]["executable_path"]] += b" "
+            return original(*args, **dict(kwargs, materials=files))
+
+        monkeypatch.setattr(onboarding, "evaluate_source_bound_onboarding_command", drift)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("unverified actor reached aggregation or execution")
+
+    monkeypatch.setattr(fixture, "BarBuilder", unexpected)
+    monkeypatch.setattr(fixture.native, "_run", unexpected)
+    with pytest.raises(ValueError, match="minute"):
+        fixture.execute_minutes(bars, command)
+
+
+@pytest.mark.parametrize("fault", ["factory", "quantity", "quantity_alias", "instrument", "bar_type"])
+def test_minute_cut_rejects_substituted_actor_before_native_run(monkeypatch, fault):
+    from tests.v4.platform.fixtures import synthetic_accounting as fixture
+    from tests.v4.platform.fixtures.synthetic_order_actor import SyntheticOrderActor
+
+    bars, command = fixture.minute_case()
+    original = SyntheticOrderActor.__init__
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("unexpected actor construction or native run")
+
+    def altered(actor, bar_type, target_instrument_id, quantity):
+        original(actor, bar_type, target_instrument_id, quantity)
+        if fault == "quantity":
+            actor.quantity = "0.25"
+        elif fault == "quantity_alias":
+            class Alias(str):
+                def __eq__(self, other):
+                    return True
+
+                def __ne__(self, other):
+                    return False
+
+            actor.quantity = Alias("1.000000")
+        elif fault == "instrument":
+            actor.target_instrument_id = fixture.native.synthetic_instrument("BETAUSD", "BETA").id
+        else:
+            actor.bar_type = bars[0].bar_type
+
+    if fault == "factory":
+        monkeypatch.setattr(fixture.native, "SyntheticOrderActor", unexpected)
+    else:
+        monkeypatch.setattr(SyntheticOrderActor, "__init__", altered)
+    monkeypatch.setattr(fixture.native, "_run", unexpected)
+    with pytest.raises(ValueError, match="actor"):
+        fixture.execute_minutes(bars, command)
+
+
 def test_minute_cut_rejects_coherently_recomputed_source(monkeypatch):
     from tests.v4.platform import test_onboarding
     from tests.v4.platform.fixtures import synthetic_accounting as fixture

@@ -709,6 +709,12 @@ def test_onboarded_minute_cut_drives_one_native_fill(monkeypatch):
     monkeypatch.setattr(fixture, "BarBuilder", RecordingBuilder)
 
     def capture(actor, instruments, inputs):
+        from tests.v4.platform.fixtures.synthetic_order_actor import SyntheticOrderActor
+
+        assert type(actor) is SyntheticOrderActor
+        assert str(actor.target_instrument_id) == "ALPHAUSD.XEUR"
+        assert str(actor.bar_type) == "ALPHAUSD.XEUR-5-MINUTE-LAST-EXTERNAL"
+        assert actor.quantity == "0.250000"
         calls.append(inputs)
         return original(actor, instruments, inputs)
 
@@ -718,6 +724,11 @@ def test_onboarded_minute_cut_drives_one_native_fill(monkeypatch):
     assert onboarding["deployment"] == "DISABLED_SYNTHETIC_ONLY"
     assert onboarding["runtime_effect"] is onboarding["venue_mutation"] is False
     assert onboarding["evidence_sha256"] == command["expected_evidence_sha256"]
+    assert onboarding["manifest_sha256"] == "04d656fd424153e3a2fe336ab09f71332794d80a7627afece9244cd661f98434"
+    assert onboarding["identity_sha256"] == "8bb9457e1838bd9fa38cb0ef169a769212fc8a38a55aa5522ab0d089e9a2c6d0"
+    assert onboarding["source_sha256"] == "29d31e802f439ed26b3db1c9f997c650565c1e3edf7051177e92dd3550b5d5db"
+    assert onboarding["config_sha256"] == "169c45aea02e8109c4c302cc5f8b4c506a1c681301492a5f72b942714d790e4a"
+    assert "materials" not in onboarding
     assert readiness.activation_allowed and not readiness.reasons
     inputs, = calls
     assert len(consumed) == len(bars) and all(a is b for a, b in zip(consumed, bars, strict=True))

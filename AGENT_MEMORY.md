@@ -40,8 +40,10 @@ PF10.3 simulated listener (§§20.120–120.1) is accepted at
 `5498e2e92c03ef6040dade8a4a9bd2bd7426ceb8`.
 PF11.1 synthetic native harness (through §20.106.2) accepted at
 `73e3b40e8f428352b76ffbeb580239fb491f2849` within the page-only Spot scope.
-Next: exact-head acceptance for PF11.1 fixed Spot account coverage.
-Keep minute actor binding separate.
+PF11.1 fixed Spot account comparison (§§20.114–114.1) accepted at
+`ccd7af55e25a3e03338e0fa0901ca6bb6c4d24cd` for fixed synthetic profiles only.
+Next: exact-head acceptance for the PF11.1 synthetic minute actor.
+No host or strategy qualification follows from these checks.
 All remain bounded and non-live.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
@@ -1470,3 +1472,22 @@ PF11.1 §20.114: the synthetic Spot account comparison requires separate
 fixed account expectations, actual cache selection and all five PF6.1
 streams. Verified reconciliation neither covers protection nor authorizes
 a restart. No venue, durable writer or live coverage claim.
+
+PF11.1 §§20.114–114.1 fixed Spot account reconciliation:
+implemented-verified offline for the fixed native test profiles at
+`ccd7af55e25a3e03338e0fa0901ca6bb6c4d24cd`. Both
+[pull_request 52847346645](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52847346645) (attempt 1)
+and [push 52847339665](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52847339665) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Fermat approved nine frozen paths. Isolated regression passed 8075
+tests. Each hosted fixture job passed separate 1247 and 803 test
+selections. The four fixed Spot profiles compare native reports to an
+independent script. This does not establish venue authentication,
+installed strategy identity, G-CORE, release or deployment.
+
+PF11.1 §20.119: PF8 data validation alone does not identify the
+synthetic actor. Use the independent PF0.4 file pin and the exact
+embedded constructor profile; keep entry denied and all runtime
+and deployment gates separate.

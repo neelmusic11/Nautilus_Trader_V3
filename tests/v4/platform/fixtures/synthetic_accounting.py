@@ -21,6 +21,7 @@ from nui.sdk.accounting_types import SpotTradeEvent
 from nui.sdk.api_contract import build_projection_envelope
 from nui.sdk.execution_events import ExecutionEvent, from_native_event
 from tests.v4.platform import test_synthetic_native_execution as native
+from tests.v4.platform.fixtures.synthetic_order_actor import SyntheticOrderActor
 
 FX = Decimal("1.02")  # Synthetic, explicitly not parity or a signed observation.
 OWNER = "SyntheticOrderActor-000"
@@ -229,7 +230,18 @@ def _spot_inventory(size, quoted):
 
 def _capture(size, instrument, inputs):
     inventory = _spot_inventory(size, len(inputs) == 2)
-    actor = native.SyntheticOrderActor(inputs[-1].data.bar_type, instrument.id, size)
+    if native.SyntheticOrderActor is not SyntheticOrderActor:
+        raise ValueError("unqualified synthetic actor factory")
+    bar_type = inputs[-1].data.bar_type
+    actor = native.SyntheticOrderActor(bar_type, instrument.id, size)
+    if (
+        type(actor) is not SyntheticOrderActor
+        or type(actor.quantity) is not str or actor.quantity != size
+        or type(actor.bar_type) is not type(bar_type) or actor.bar_type != bar_type
+        or type(actor.target_instrument_id) is not type(instrument.id)
+        or actor.target_instrument_id != instrument.id
+    ):
+        raise ValueError("synthetic actor inputs changed")
     _, bypass, result = native._run(actor, (instrument,), inputs)
     if bypass or str(actor.id) != OWNER:
         raise ValueError("unqualified native actor or risk engine")
@@ -831,6 +843,34 @@ def incident_hold(run, pages, alert, *, pending, risk_stop):
     )
     return evidence, restart, supervisor, delivery
 
+def _minute_actor():
+    """PF0.4 actor file plus embedded constructor inputs, never a live strategy."""
+    from ntv4.runtime.native_host import NativeSourceIdentity
+
+    module = "tests.v4.platform.fixtures.synthetic_order_actor"
+    identity = NativeSourceIdentity(
+        strategy_id=OWNER, strategy_version="PF0.4",
+        strategy_path="tests/v4/platform/fixtures/synthetic_order_actor.py",
+        strategy_import_path=module + ":SyntheticOrderActor",
+        config_id="synthetic-minute-ioc", config_path="synthetic/actor-inputs.json",
+        config_import_path=module + ":_SyntheticOrderConfig",
+        config_sha256="169c45aea02e8109c4c302cc5f8b4c506a1c681301492a5f72b942714d790e4a",
+        source_commit="c76b8ee9931450574050b82043e22896a9a0a8de",
+        source_tree="1e1c0b18d32b2bf61d70430c3ef83ba983d1fcbc",
+        source_sha256="29d31e802f439ed26b3db1c9f997c650565c1e3edf7051177e92dd3550b5d5db",
+    )
+    # Only the fixed sibling file is read. The config key names an
+    # in-memory document, not an installed file or a strategy import.
+    materials = {
+        identity.strategy_path: Path(__file__).with_name("synthetic_order_actor.py").read_bytes(),
+        identity.config_path: canonical_json_bytes(dict(
+            bar_type="ALPHAUSD.XEUR-5-MINUTE-LAST-EXTERNAL",
+            target_instrument_id="ALPHAUSD.XEUR", quantity="0.250000",
+        )),
+    }
+    return identity, materials
+
+
 def minute_case():
     """Synthetic PF8/PF2.2 evidence for a single fixed ALPHAUSD interval."""
     from nautilus_trader.model.data import BarType
@@ -838,6 +878,13 @@ def minute_case():
     from tests.v4.platform.test_onboarding import _minute_data
 
     command = _minute_data()
+    identity, materials = _minute_actor()
+    command["manifest"].update(
+        strategy_id=identity.strategy_id, strategy_version=identity.strategy_version,
+        executable_path=identity.strategy_path, config_path=identity.config_path,
+        source_commit=identity.source_commit, config_id=identity.config_id,
+        config_sha256=identity.config_sha256,
+    )
     data = command["manifest"]["data"]
     instrument = str(native.synthetic_instrument().id)
     data.update(instrument=instrument, warmup_bars=5)
@@ -854,7 +901,8 @@ def minute_case():
     request, observed = command["request"], command["observation"]
     subscription = instrument + ":" + data["bar_type"]
     for record in (request, observed):
-        record.update(data_requirements_id="pf8:" + manifest_pin, instrument_set_id=instrument)
+        record.update(data_requirements_id="pf8:" + manifest_pin, instrument_set_id=instrument,
+                      source_binding_id=identity.source_commit)
         record["streams"][0]["warmup_observations"] = len(bars)
     request.update(subscription_ids=[subscription], window_end_exclusive_ns=_END,
                    retention_end_ns=_END, expected_catalog_sha256=catalog,
@@ -867,15 +915,17 @@ def minute_case():
     # Independent fixed PF2.2 pins: recomputing both from a drifted
     # fixture would silently bless a different source or observation.
     command.update(
-        expected_request_sha256="ae9811417cefef06754a2b0f1e6233a11da41122c0c0c87131b7933c3ee8c5e4",
-        expected_evidence_sha256="1a5a00af6925f2338065705828295c6958abbaa3802473cf9ea27957443edaf1",
+        expected_request_sha256="14e8f44f47c75bf69b42e9240c9a1fc4f989c504273f790bd0837a9f9cc1bd8e",
+        expected_evidence_sha256="ca0a8b701039b800a009acad7fd7ab2ee4c0f85cfd87b77742adf623028d0693",
+        identity=identity, materials=materials,
+        expected_identity_sha256="8bb9457e1838bd9fa38cb0ef169a769212fc8a38a55aa5522ab0d089e9a2c6d0",
     )
     return bars, command
 
 
 def execute_minutes(bars, command):
     """Validate the exact five-minute source cut before native aggregation."""
-    from nui.sdk.supervisor_onboarding_contract import evaluate_data_bound_onboarding_command
+    from nui.sdk.supervisor_onboarding_contract import evaluate_source_bound_onboarding_command
 
     expected, reference = minute_case()
     if type(bars) is not tuple or len(bars) != len(expected) or not _same_cut(command, reference):
@@ -885,17 +935,21 @@ def execute_minutes(bars, command):
             raise ValueError("minute identity mismatch")
         _check_fixed_point(bar, Bar.to_dict(original), ("open", "high", "low", "close", "volume"))
 
-    onboarding = evaluate_data_bound_onboarding_command("validate", **reference)
+    onboarding = evaluate_source_bound_onboarding_command("validate", **reference)
     if onboarding["outcome"] != "ALLOW" or onboarding["entry_admission"] != "DENY":
         raise ValueError("minute validation denied")
     (quote, target), evidence = feed_case()
+    config = load_json_strict(reference["materials"][reference["identity"].config_path])
+    if (str(target.data.bar_type) != config["bar_type"]
+            or str(target.data.bar_type.instrument_id) != config["target_instrument_id"]):
+        raise ValueError("minute actor configuration mismatch")
     builder = BarBuilder(native.synthetic_instrument(), target.data.bar_type)
     for bar in bars:
         builder.update_bar(bar, bar.volume, bar.ts_init)
     aggregate = builder.build(_END, _END)
     inputs = (quote, native.SimulationInput(target.stream_id, target.instrument_id,
                                             target.source_sequence, aggregate))
-    receipt, run = execute_ready("0.250000", inputs, evidence)
+    receipt, run = execute_ready(config["quantity"], inputs, evidence)
     return onboarding, receipt, run
 
 
