@@ -1,5 +1,262 @@
 # SESSION_MEMORY
 
+## 2026-12-30T17:52:12+04:00 Asia/Dubai — PF4.1/PF5.3 §§20.113–113.1 — integration freeze
+
+PF3.3 §20.32.2: implemented-verified for pending native protection at
+`ddf32bc8fc7514e10c6e44270521cbf6bcfbc367`. Both
+[pull_request 52753873118](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52753873118) (attempt 1)
+and [push 52753865228](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52753865228) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Curie approved the nine frozen paths. The isolated regression passed
+7106 tests. Of 20736 synthetic comparisons, 54 previously queued
+decisions now block. The validation branch reproduced 12 failures and
+266 controls before 278 module tests passed. Eight commands matched
+isolation. No venue state, actual restart or protection was verified.
+
+PF3.3 push and PR governance jobs 163277958984 and 163277682094
+reported 5926 passes and 17 skips each. All 5943 result positions
+matched the local 42-file selection. All 278 restart positions,
+including 22 pending protection cases, indicated passes. Remote logs
+did not identify individual skipped tests. The 17 corresponding native
+cases passed separately.
+
+PF4.1/PF5.3 preliminary snapshot 2aaeedf0dd81066e65af7a070739cd0175f27d2e39bc39365f5b385edf887721
+preserved all 5943 positions in order, adding 34 account coverage
+and 15 source identity tests. With native and strategy imports disabled 5975 passed with
+17 skips. Those 17 passed with native enabled and strategies disabled.
+Local selection evidence before this documentation and repin only.
+
+    NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest --collect-only -q -p no:cacheprovider tests/v4/test_github_governance.py tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/v4/test_schema_adoption_contract.py tests/v4/test_execution_authority.py tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/test_lifecycle_contract.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_rbac_contract.py tests/v4/test_health_contract.py tests/v4/test_alert_contract.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf5_financial_journal.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_admission.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/test_pf7_api_contract.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_cli_lifecycle.py tests/v4/platform/test_onboarding.py tests/v4/test_dashboard_projection.py tests/v4/test_dashboard_assets.py tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py
+    NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys;sys.modules["nautilus_trader"]=None;sys.modules["strategies"]=None;import pytest;raise SystemExit(pytest.main())' --tb=short -rs -q -p no:cacheprovider tests/v4/test_github_governance.py tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/v4/test_schema_adoption_contract.py tests/v4/test_execution_authority.py tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/test_lifecycle_contract.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_rbac_contract.py tests/v4/test_health_contract.py tests/v4/test_alert_contract.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf5_financial_journal.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_admission.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/test_pf7_api_contract.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_cli_lifecycle.py tests/v4/platform/test_onboarding.py tests/v4/test_dashboard_projection.py tests/v4/test_dashboard_assets.py tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys;sys.modules["strategies"]=None;import nautilus_trader;import pytest;raise SystemExit(pytest.main())' -q -p no:cacheprovider tests/v4/test_pf2_native_host.py::test_enabled_live_config_uses_import_identity_and_account_mode tests/v4/test_pf2_native_host.py::test_strategy_snapshot_independent_native_config_copies tests/v4/test_pf2_native_host.py::test_native_providers_load_only_bound_instruments tests/v4/test_pf2_native_host.py::test_native_providers_reject_unbound_instruments
+
+Same parent and ownership as below. Rawls approved eight unchanged
+paths for the revised comparison (§§20.113–113.1). Review finding M1
+is closed: tests use a matching source pin for each changed host but
+retain the original durable lease. With all six shared comparisons
+omitted in memory, six tests failed and 423 controls passed. Rawls
+also verified each omitted comparison separately. Before receipt and repin:
+429 module passes, including 49 focused cases, 1232 related and nine
+documentation tests passed. No shared path changed during review.
+The preliminary broad run passed all 7155 in 442.53s. A clean detached
+rehearsal reproduced seven failures with 380 controls, then 429 module,
+1232 related and 49 focused passes. The three task paths matched the
+reviewed bytes. No acceptance credit for this rehearsal or for prior
+combined overlays. Only the three task files carry the correction. Record PF3.3 acceptance
+in plan, guide, memories and changelog and repin. Run the listed tests
+on final bytes. Require broad regression and final independent review,
+then reproduce seven false admissions with 380 controls before
+transferring the remaining reviewed changes. Check cached tree, scoped
+commit, push and exact-head CI. Still implemented-candidate. Matching
+inputs cannot prove their capture or grant authority. G-SOURCE and
+G-CONTRACT remain bounded. G-CORE, G-EXTERNAL, G-STRATEGY, G-RELEASE
+and G-CUTOVER remain open. No operational effects.
+
+## 2026-12-30T17:31:21+04:00 Asia/Dubai — PF4.1/PF5.3 §§20.113–113.1 — M1 test correction frozen
+
+Same parent and paths as below. Six lease tests now carry a matching
+source pin for the changed host only. Removing these six durable checks
+in memory gave six expected failures and 423 controls. With the reviewed
+implementation unchanged, all 429 passed. Only session and pins changed
+after that run. Repeat focused and related checks, selection and review.
+After PF3.3 acceptance record its receipt, freeze again and require full
+regression and final independent review. No shared edits or gate changes.
+
+## 2026-12-30T17:30:59+04:00 Asia/Dubai — PF4.1/PF5.3 §20.113.1 — review finding M1
+
+Fresh local clone /tmp/ntv4-is51fix.roD4z5rn, same eight paths and parent.
+Rawls blocked prior candidate: the source pin masked six shared lease
+comparisons. Independently reproduced 429 passes with those six comparisons
+omitted in memory. Re-pin the submitted source in these negative tests,
+preserving the durable identity. Require all six to catch the omission
+before calculator replay. No implementation change. Re-review required.
+No shared worktree change or operational action.
+
+## 2026-12-30T17:27:08+04:00 Asia/Dubai — PF4.1/PF5.3 §§20.113–113.1 — isolated candidate freeze
+
+Same branch, parent and paths as below. Initial 414 passed. Reproduced
+six IDENTITY_MISMATCH failures against missing or changed source evidence,
+then six passed and 420 module passes. Added malformed pin, earlier denial
+and non-ASCII controls. Colliding file paths passed with a matching pin
+(1 failure and 14 controls); rejecting the collision gave 15 passes,
+49 focused and 429 module passes. Ruff clean. Only spec, coordinator
+records and pins changed after the last code run. No shared edits.
+Do not use the prior preliminary review for these changed bytes.
+Recheck these and the commands below on frozen files, including all
+prior account-cut controls. Final repin and repeat after PF3.3 acceptance.
+No activation, operational authority or change to the release gates.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short -k source_identity_pin
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short -k 'account_cut or source_identity_pin'
+```
+
+## 2026-12-30T17:24:36+04:00 Asia/Dubai — PF4.1/PF5.3 §20.113.1 — source identity follow-up in isolated copy
+
+/tmp/ntv4-is51.LIdmYpxb at ddf32bc8fc7514e10c6e44270521cbf6bcfbc367,
+same branch, clean base and exact eight pre-review paths as below.
+Shared upstream 0/0, main 0/147, maintenance 11/147; no shared task,
+coordinator or concurrent changes. 1584 ignored, unchanged. Reviewed
+§20.113 preliminary bytes reproduced; no PF8 file transferred. PF3.3
+both runs at 4/5. No shared edits until exact acceptance.
+
+- [x] Five valid substitutions outside the 15 fields still reached
+  native risk in the synthetic comparison. No dispatch. Keep the 15
+  shared fields; independently compare all 11 PF2.1 source fields.
+- [ ] Reproduce missing proof and substitutions. Check the same source
+  pin format as onboarding without importing PF8 or submitted code.
+  Preserve earlier denials. Repeat review, freeze and acceptance for
+  the combined admission change. All operational gates remain closed.
+
+## 2026-12-30T16:54:22+04:00 Asia/Dubai — PF4.1/PF5.3 §20.113 — isolated implemented-candidate
+
+Same parent and ownership as below. Eight preliminary paths excluding
+the future changelog receipt. Baseline 380 passed. On this parent:
+
+- Missing account evidence: one failure, then one pass. Updated valid
+  inputs and retained 381 passes.
+- Incomplete cuts: 20 failures with one control; then 21 and 401 passes.
+- Scope mismatch: seven failures with 24 controls; then 31 and 411 passes.
+- Zero timestamp: one failure with two controls (False accepted at zero);
+  then three, 34 focused and 414 module passes.
+
+The three task files match the prior corrected review; no prerequisite
+file transferred. Spec and coordinator records changed afterward.
+Run these checks on pinned bytes. Hold broader regression until final
+receipt and pin update. Require independent review and re-review,
+exact validation transfer, scoped commit and push, and exact-SHA CI.
+No shared edits while PF3.3 CI is pending. No operational action.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short -k account_cut_zero
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short tests/v4/test_pf4_risk_admission.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf2_native_host.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short -k account_cut
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+ruff check --no-cache ntv4/risk_admission.py tests/v4/test_pf5_financial_admission.py
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+git diff --check
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys
+sys.modules["strategies"]=None
+from tests.v4.test_pf5_financial_admission import _calculator_bound_case
+from ntv4.risk_admission import evaluate_calculator_bound_admission as check
+from collections import Counter
+seen=Counter()
+for field in _calculator_bound_case()[2]["reconciliation"]:
+ for val in [True,False,0,1,1.0,"",{},None,[""],{"identity":"rogue"}]:
+  req,proof,ctx=_calculator_bound_case()
+  ctx["reconciliation"][field]=val
+  r=check(req,proof,**ctx)
+  seen[r.reason.value]+=1
+  assert not r.venue_dispatch
+  if r.entry_admitted:print("admitted",field,repr(val))
+print(seen)'
+NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys
+sys.modules["strategies"]=None
+from tests.v4.test_pf5_financial_admission import _calculator_bound_case, _gross_evidence, _expected_proposal
+for stamp,now in [(0,0),(False,0),(False,30_000_000_000)]:
+    from dataclasses import replace
+    from ntv4.risk_admission import evaluate_calculator_bound_admission
+    from nui.sdk.pnl_calculator import GrossInventory
+    from tests.v4.test_pf5_pnl_calculator import _ceiling_pin
+
+    request, proof, context = _calculator_bound_case()
+    request["now_ns"] = now
+    for item in (request["financial_evidence"], proof, proof["projection"]):
+        item["as_of_ns"] = 0
+    original = context["calculator_input"]
+    position, = original.positions
+    mark = replace(position.valuation, valuation_time_ms=0, observed_time_ms=0)
+    cut = replace(original, as_of_ms=0, capital=replace(original.capital, as_of_ms=0),
+                  positions=(replace(position, valuation=mark),),
+                  journal_facts=tuple(replace(f, event_time_ms=0) for f in original.journal_facts))
+    evidence = _gross_evidence(request, cut)
+    funds = replace(evidence["collateral"], observed_ms=0)
+    rows = (replace(evidence["pending"][0], observed_ms=0),)
+    inventory = GrossInventory(evidence["expected"], cut.positions, cut.valuation_max_age_ms, rows, "new", True)
+    evidence.update(
+        collateral=funds, expected_collateral_sha256=_ceiling_pin("collateral", funds),
+        pending=rows, expected_exposure_sha256=_ceiling_pin("gross-exposure", inventory),
+    )
+    context.update(calculator_input=cut, gross_evidence=evidence, expected_proposal=_expected_proposal(observed_ms=0))
+    context["reconciliation"]["as_of_ns"] = stamp
+    result = evaluate_calculator_bound_admission(request, proof, **context)
+    print(repr(stamp),now,result.entry_admitted,result.reason,result.venue_dispatch)'
+NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys
+sys.modules["strategies"]=None
+from tests.v4.test_pf5_financial_admission import _calculator_bound_case, _gross_evidence, _expected_proposal
+from itertools import product
+from collections import Counter
+from decimal import Decimal
+class Alias(int): pass
+seen=Counter()
+for stamp,now in product([0,False,True,None,"0",0.0,Decimal(0),Alias(0),1,-1,[],{}],[0,1,20_000_000,29_999_999_999,30_000_000_000]):
+    from dataclasses import replace
+    from ntv4.risk_admission import evaluate_calculator_bound_admission
+    from nui.sdk.pnl_calculator import GrossInventory
+    from tests.v4.test_pf5_pnl_calculator import _ceiling_pin
+
+    request, proof, context = _calculator_bound_case()
+    request["now_ns"] = now
+    for item in (request["financial_evidence"], proof, proof["projection"]):
+        item["as_of_ns"] = 0
+    original = context["calculator_input"]
+    position, = original.positions
+    mark = replace(position.valuation, valuation_time_ms=0, observed_time_ms=0)
+    cut = replace(original, as_of_ms=0, capital=replace(original.capital, as_of_ms=0),
+                  positions=(replace(position, valuation=mark),),
+                  journal_facts=tuple(replace(f, event_time_ms=0) for f in original.journal_facts))
+    evidence = _gross_evidence(request, cut)
+    funds = replace(evidence["collateral"], observed_ms=0)
+    rows = (replace(evidence["pending"][0], observed_ms=0),)
+    inventory = GrossInventory(evidence["expected"], cut.positions, cut.valuation_max_age_ms, rows, "new", True)
+    evidence.update(
+        collateral=funds, expected_collateral_sha256=_ceiling_pin("collateral", funds),
+        pending=rows, expected_exposure_sha256=_ceiling_pin("gross-exposure", inventory),
+    )
+    context.update(calculator_input=cut, gross_evidence=evidence, expected_proposal=_expected_proposal(observed_ms=0))
+    context["reconciliation"]["as_of_ns"] = stamp
+    result = evaluate_calculator_bound_admission(request, proof, **context)
+    expected="PF5_EVIDENCE_STALE" if now>=30_000_000_000 else "ADMITTED_TO_NATIVE_RISK" if type(stamp) is int and stamp==0 else "RECONCILIATION_INCOMPLETE"
+    assert result.reason.value==expected and not result.venue_dispatch,(stamp,now,result.reason)
+    seen[expected]+=1
+print(seen)'
+```
+
+## 2026-12-30T16:53:27+04:00 Asia/Dubai — PF4.1/PF5.3 §20.113 — isolated integration start
+
+§20.23 offline development. Clean local clone /tmp/ntv4-ij48.j6DWhJWr
+of /home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation codex/nt-v4-m2b1-validation,
+HEAD ddf32bc8fc7514e10c6e44270521cbf6bcfbc367. Upstream 0/0, main 0/147,
+maintenance/v3 11/147. Shared clean after PF3.3 push, 1584 ignored
+untouched, 28 worktrees. Clone no dirty, concurrent, staged or ignored
+files at start. GitHub branch and draft #156 match. PF3.3 candidate:
+push 52753865228 and pull_request 52753873118 pending. No shared
+integration until both are accepted. Exact paths, changelog only
+after previous acceptance:
+
+- ntv4/risk_admission.py
+- tests/v4/test_pf5_financial_admission.py
+- docs/superpowers/specs/2026-12-16-v4-pf5-financial-admission-contract.md
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+- AGENT_MEMORY.md
+- SESSION_MEMORY.md
+- CHANGELOG.md
+- config/v4/fleet.lock.yaml
+
+Reproduce admission from page completeness alone. Replay the reviewed
+single-position account comparison test first. The three PF6.1 files
+are already in this parent (digest f06e9ecc79f1bd09d9d305e8d9f34e4559763d184886772ef611cf3c31de744a);
+do not copy them. Previous isolated review required rejecting Boolean
+False at zero time. Require independent re-review of this candidate.
+No installation, packaging, real account, strategy, DB, credentials,
+venue, dispatch, deployment, release or cutover. G-SOURCE/G-CONTRACT
+bounded only. No commit or push in this copy.
+
 ## 2026-12-30T16:43:40+04:00 Asia/Dubai — PF3.3 §20.32.2 — integration freeze
 
 PF3.2/PF8.1 §20.103: implemented-verified for supervisor-owned Resume at

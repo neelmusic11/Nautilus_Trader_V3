@@ -2039,3 +2039,35 @@ comparisons. The isolated regression passed 7084 tests. The validation
 branch reproduced seven expected failures and 249 controls before 256
 module tests passed. Eight comparison commands matched isolation.
 A queued Resume does not dispatch, establish persistence or grant entry.
+
+### PF4.1/PF5.3 §20.113 — reconcile before comparing a proposal
+
+For the single-position offline comparison provide PF6.1 pages and
+the independent inventory at the proof cut, including the whole
+selected instrument set and all five streams. Supply the observed
+generation, retries and uncertainty/activity lists even when empty.
+Use the PF5 financial admission contract's normalized IDs. Never use
+a page flag as a substitute. On RECONCILIATION_INCOMPLETE retain the
+evidence, resolve unknown activity and repeat the full comparison.
+Do not retry an order, infer that protection is sufficient or start
+a node from this result.
+
+For §20.113.1 also supply the independently approved whole-record
+`expected_source_identity_sha256` defined in the PF5 admission contract.
+Use the same pin for source-bound onboarding. Never calculate the
+expected pin from the submitted host or accept a receipt from an
+untrusted caller as approval. A mismatch stops the comparison before
+calculator replay. Authenticate actual bytes and deployment separately.
+
+PF3.3 §20.32.2: implemented-verified for pending native protection at
+`ddf32bc8fc7514e10c6e44270521cbf6bcfbc367`. Both
+[pull_request 52753873118](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52753873118) (attempt 1)
+and [push 52753865228](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52753865228) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Curie approved the nine frozen paths. The isolated regression passed
+7106 tests. Of 20736 synthetic comparisons, 54 previously queued
+decisions now block. The validation branch reproduced 12 failures and
+266 controls before 278 module tests passed. Eight commands matched
+isolation. No venue state, actual restart or protection was verified.

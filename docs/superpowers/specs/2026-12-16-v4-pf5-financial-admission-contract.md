@@ -218,10 +218,20 @@ inventory. On absence or mismatch return IDENTITY_MISMATCH before
 calculator replay. A structural pass alone is not a substitute.
 
 The caller authenticates input provenance, including the source files,
-imports and configuration bytes. The request has no independent fields
-for those bytes or the source file digest. Matching declarations cannot
-prove a running deployment, a lease renewal, instrument coverage or
-credential ownership. Keep both structural evaluators unchanged.
+imports and configuration bytes. The 15-field request has no independent
+source-file digest. The calculator-bound caller must additionally pass
+`expected_source_identity_sha256` (§20.113.1), an independent lowercase
+SHA-256 of all eleven fields of the intended NativeSourceIdentity. Hash
+compact sorted-key ASCII JSON of the field mapping (ensure_ascii=true,
+separators comma and colon), with no text normalization or trailing newline.
+Do not derive this pin from the presented host. The executable and config
+must have distinct paths. A missing, malformed or different pin produces
+IDENTITY_MISMATCH at the same host gate, before calculator replay.
+
+The pin does not prove that matching bytes are present, correctly loaded
+or authorized. Matching declarations cannot prove a running deployment,
+a lease renewal, instrument coverage or credential ownership. Keep both
+structural evaluators unchanged.
 
 Revalidate exact typed requests at the calculator-bound boundary before
 comparing values. Reject invalid requests as INVALID_REQUEST. Mutable
@@ -341,3 +351,41 @@ position and valuation. This enforces consistent price, asset, quote
 and side, source metadata, nonnegative timestamps and observation
 chronology. Inconsistent evidence is PF5_CAPITAL_EVIDENCE_INCOMPLETE.
 No coercion or substituted valuation; the original pins still apply.
+
+### §20.113 — full account coverage at the calculator boundary
+
+A true reconciliation flag is necessary but does not establish account
+coverage. After all existing denials, `evaluate_calculator_bound_admission`
+requires the separate `reconciliation` argument. The two structural
+evaluators remain unchanged. A missing or failed comparison yields
+`RECONCILIATION_INCOMPLETE`, never a dispatch.
+
+Supply a plain snapshot with exactly these fields:
+
+- `as_of_ns` is a nonnegative integer, never a Boolean, even at zero.
+  It and `observed_generation` must match the financial proof's
+  decision cut and source generation. The decision clock and freshness
+  checks already applied to this cut still apply.
+- `pages`, `account_inventory` and `retry_counts` as in PF6.1 §§20.94.1–2.
+  Include all five streams. The host instrument set must equal the
+  independent selection. Use the request account UID and mode, not
+  caller-selectable alternative reconciliation context.
+- `uncertain_items`, `stale_streams`, `dedupe_conflicts`, `manual_activity`
+  and `external_activity` as explicit empty lists for a passing comparison.
+  Do not discard activity or uncertainty to construct a passing cut.
+
+Replay PF6.1 on the observations. Neither page completeness alone nor
+a supplied coverage verdict suffices. In this single-position synthetic
+profile, order report identities are the filled native order ID and
+each working native ID included in gross. An unsubmitted proposal has
+no venue order. Fill identities are the normalized native fill event
+IDs in this proof; the one position ID is the proof position. All
+non-account reports must refer to the same instrument. Compare after
+PF6.1 replay deduplication. Protection stream coverage is not proof of
+protection adequacy.
+
+The caller must authenticate the independent reports and their source,
+time, payload digests and normalization. This comparison cannot establish
+that two fabricated snapshots are authentic, infer quantities from IDs,
+or replace native reconciliation, protection or financial conservation.
+No client, strategy, runtime entry point or operational action is enabled.

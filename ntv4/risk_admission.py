@@ -1120,8 +1120,14 @@ def _calculator_request(request: object) -> AdmissionRequest:
     return AdmissionRequest.from_dict(raw)
 
 
-def _matches_disabled_host(host: object, request: AdmissionRequest) -> bool:
+def _matches_disabled_host(
+    host: object, request: AdmissionRequest, expected_source_identity_sha256: str | None,
+) -> bool:
     """Compare declared PF2.1 configuration, not an attestation of a running host."""
+    from dataclasses import asdict
+    from hashlib import sha256
+    import json
+
     from ntv4.runtime.native_host import AccountMode, HostMode, NativeHostConfig, NativeSourceIdentity
 
     try:
@@ -1148,6 +1154,15 @@ def _matches_disabled_host(host: object, request: AdmissionRequest) -> bool:
         ):
             return False
         source = checked.identity
+        # File and import paths and the executable hash are outside the
+        # shared lease fields. Use the independent onboarding identity pin.
+        encoded = json.dumps(asdict(source), sort_keys=True, separators=(",", ":"))
+        if (
+            type(expected_source_identity_sha256) is not str
+            or source.strategy_path == source.config_path
+            or sha256(encoded.encode("ascii")).hexdigest() != expected_source_identity_sha256
+        ):
+            return False
         identity = {
             "account_uid": checked.account_uid, "account_mode": checked.account_mode.value,
             "credential_version": checked.credential_version,
@@ -1224,6 +1239,50 @@ def _plain_report_inputs(cut: object) -> bool:
     )
 
 
+def _account_coverage(reconciliation, proof, host, pending):
+    """Replay the independent account cut; never consume a caller's verdict."""
+    from nui.manager.order_reconciler import evaluate_reconciliation_completeness
+
+    try:
+        cut = _snapshot_proof(reconciliation)
+        if type(cut) is not dict or cut.keys() != {
+            "pages", "account_inventory", "retry_counts", "observed_generation", "as_of_ns",
+            "uncertain_items", "stale_streams", "dedupe_conflicts", "manual_activity", "external_activity",
+        }:
+            return False
+        as_of_ns = _nonnegative_int(cut.pop("as_of_ns"), "reconciliation.as_of_ns")
+        if as_of_ns != proof["as_of_ns"] or cut["observed_generation"] != proof["source_generation"]:
+            return False
+        identity = proof["identity"]
+        result = evaluate_reconciliation_completeness(
+            account_uid=identity["account_uid"], account_mode=identity["account_mode"],
+            generation=proof["source_generation"], **cut,
+        )
+        if (
+            result["account_coverage_complete"] is not True
+            or result["external_activity"] or result["manual_activity"]
+            or set(cut["account_inventory"]["selected_instruments"]) != set(host.instrument_ids)
+        ):
+            return False
+
+        # This comparison covers one open leg. Complete pages for another
+        # position, or a working order absent from gross, cannot clear it.
+        reports = result["records_by_stream"]
+        instrument = proof["projection"]["instrument_id"]
+        orders = {proof["native_order"]["order_id"]}
+        orders.update(row.native_id for row in pending if row.native_id is not None)
+        fills = {event["native_event_id"] for event in proof["economic_events"] if event["kind"] == "FILL"}
+        return (
+            all(row["instrument_id"] == instrument for stream in ("orders", "fills", "positions", "protection")
+                for row in reports[stream])
+            and {row["identity"] for row in reports["orders"]} == orders
+            and {row["identity"] for row in reports["fills"]} == fills
+            and [row["identity"] for row in reports["positions"]] == [proof["position"]["position_id"]]
+        )
+    except (KeyError, TypeError, ValueError, RuntimeError):
+        return False
+
+
 def evaluate_calculator_bound_admission(
     request: AdmissionRequest | Mapping[str, Any],
     proof: Mapping[str, Any],
@@ -1234,8 +1293,10 @@ def evaluate_calculator_bound_admission(
     base_asset: str,
     calculator_input: object,
     host_config: object = None,
+    expected_source_identity_sha256: str | None = None,
     gross_evidence: dict[str, Any] | None = None,
     expected_proposal: PendingIncrease | None = None,
+    reconciliation: dict[str, Any] | None = None,
 ) -> AdmissionDecision:
     """Cross-check a synthetic single-position proof against an independent cut.
 
@@ -1259,7 +1320,7 @@ def evaluate_calculator_bound_admission(
     except (TypeError, ValueError, RuntimeError):
         return _deny(AdmissionReason.INVALID_REQUEST, decision.binding)
 
-    if not _matches_disabled_host(host_config, request):
+    if not _matches_disabled_host(host_config, request, expected_source_identity_sha256):
         return _deny(AdmissionReason.IDENTITY_MISMATCH, decision.binding)
 
     from nui.sdk.pnl_calculator import JournalFact, PositionMark, calculate_admission_values
@@ -1440,4 +1501,6 @@ def evaluate_calculator_bound_admission(
     binding = replace(decision.binding, gross_exposure=comparison, gross_inventory=inventory)
     if not comparison.within_ceiling:
         return _deny(AdmissionReason.PF5_GROSS_LIMIT_EXCEEDED, binding)
+    if not _account_coverage(reconciliation, snapshot, host_config, pending):
+        return _deny(AdmissionReason.RECONCILIATION_INCOMPLETE, binding)
     return replace(decision, binding=binding)

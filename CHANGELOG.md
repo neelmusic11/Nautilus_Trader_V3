@@ -5,6 +5,21 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 pending native protection (2026-12-30)
+
+PF3.3 §20.32.2: implemented-verified for pending native protection at
+`ddf32bc8fc7514e10c6e44270521cbf6bcfbc367`. Both
+[pull_request 52753873118](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52753873118) (attempt 1)
+and [push 52753865228](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52753865228) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Curie approved the nine frozen paths. The isolated regression passed
+7106 tests. Of 20736 synthetic comparisons, 54 previously queued
+decisions now block. The validation branch reproduced 12 failures and
+266 controls before 278 module tests passed. Eight commands matched
+isolation. No venue state, actual restart or protection was verified.
+
 ## [Unreleased] — NT V4 supervisor-owned Resume (2026-12-30)
 
 PF3.2/PF8.1 §20.103: implemented-verified for supervisor-owned Resume at

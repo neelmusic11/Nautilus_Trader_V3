@@ -618,6 +618,39 @@ def _expected_proposal(price="942", observed_ms=19):
     )
 
 
+def _reconciliation_cut(*, working=False, as_of_ns=20_000_000):
+    """Normalized PF6.1 inputs, separate from the request and calculator."""
+    account = "binance-s1-v1c"
+    instrument = "BTCUSDT-PERP.BINANCE"
+    scope = dict(account_uid=account, account_mode="HEDGING", generation="generation-1")
+
+    def row(identity, digit):
+        return dict(identity=identity, instrument_id=instrument, report_sha256=digit * 64)
+
+    reports = {
+        "account": [dict(identity=account, report_sha256="a" * 64)],
+        "orders": [row("order:1", "b")],
+        "fills": [row("native:fill:1", "c")],
+        "positions": [row("position:1", "d")],
+        "protection": [],
+    }
+    if working:
+        reports["orders"].append(row("working", "e"))
+    pages = [
+        dict(**scope, authority="nautilus_trader", stream=stream, records=deepcopy(rows),
+             page_index=0, page_count=1, watermark=stream + ":1")
+        for stream, rows in reports.items()
+    ]
+    return dict(
+        pages=pages, observed_generation="generation-1", as_of_ns=as_of_ns,
+        account_inventory=dict(**scope, source="independent_account", complete=True,
+                               selected_instruments=[instrument], cached_instruments=[instrument],
+                               reports=reports),
+        retry_counts=dict.fromkeys(reports, 0), uncertain_items=[], stale_streams=[],
+        dedupe_conflicts=[], manual_activity=[], external_activity=[],
+    )
+
+
 def _calculator_bound_case():
     from decimal import Decimal
     from nui.sdk.pnl_calculator import (
@@ -653,6 +686,11 @@ def _calculator_bound_case():
     cut = CalculatorInput(20, "journal-watermark-1", generation, facts, (position,), capital)
     return request, proof, dict(base_asset="BTC", account_uid="binance-s1-v1c", accounting_epoch="epoch-2026-12-15-01",
                                 host_config=_independent_host(),
+                                # Pinned independently of the host under test.
+                                expected_source_identity_sha256=(
+                                    "bae472d63e16daf06243839fa233cb98b341eae75605cc4fbaa34643b72de097"
+                                ),
+                                reconciliation=_reconciliation_cut(),
                                 journal_root_sha256="5" * 64, calculator_input=cut,
                                 expected_proposal=_expected_proposal(),
                                 gross_evidence=_gross_evidence(request, cut))
@@ -883,6 +921,7 @@ def test_admission_reference_preserves_printable_text_and_leading_zeroes():
     host = cut["host_config"]
     source = replace(host.identity, source_commit="0" * 39 + "1", config_sha256="0" * 63 + "2")
     cut["host_config"] = replace(host, livenode_id="node-β", identity=source)
+    cut["expected_source_identity_sha256"] = "f00d7dc779409409e75298b7163546b189f3b1b4d144e4bc4912543bf0573933"
     cut["gross_evidence"] = _gross_evidence(request, cut["calculator_input"])
     decision = evaluate_financial_admission(request, proof)
     bound = evaluate_calculator_bound_admission(request, proof, **cut)
@@ -971,7 +1010,13 @@ def test_calculator_bound_host_mismatch(field, value, monkeypatch):
     elif field == "product":
         host = replace(host, account_type=value, account_mode="NETTING")
     elif hasattr(host.identity, field):
+        from dataclasses import asdict
+        from hashlib import sha256
+
         host = replace(host, identity=replace(host.identity, **{field: value}))
+        # Keep the source pin valid so only the durable identity can reject this change.
+        encoded = json.dumps(asdict(host.identity), sort_keys=True, separators=(",", ":"))
+        context["expected_source_identity_sha256"] = sha256(encoded.encode("ascii")).hexdigest()
     else:
         host = replace(host, **{field: value})
     context["host_config"] = host
@@ -1384,6 +1429,7 @@ def test_gross_expiry_at_or_after_cut(source, cut_ms, now_ms):
     )
     context["gross_evidence"] = evidence = _gross_evidence(request, cut, price="471")
     context["expected_proposal"] = _expected_proposal("471", observed("pending"))
+    context["reconciliation"] = _reconciliation_cut(working=True, as_of_ns=cut_ms * 1_000_000)
     funds = replace(evidence["collateral"], observed_ms=observed("collateral"))
     row = evidence["pending"][0]
     rows = (
@@ -1815,3 +1861,220 @@ def test_report_invariants_zero_times_and_coherent_marks(price, within):
     assert result.entry_admitted is within and not result.venue_dispatch
     assert result.binding.gross_exposure.gross_after == 942 + 2 * price
     assert result.binding.gross_exposure.ceilings.gross_ceiling == 1140
+
+def test_account_cut_page_flag_alone_cannot_admit():
+    from ntv4.risk_admission import evaluate_calculator_bound_admission
+
+    request, proof, context = _calculator_bound_case()
+    assert request["reconciliation_complete"] is True
+    context.pop("reconciliation", None)
+    decision = evaluate_calculator_bound_admission(request, proof, **context)
+    assert decision.reason.value == "RECONCILIATION_INCOMPLETE"
+    assert not decision.entry_admitted and not decision.venue_dispatch
+
+@pytest.mark.parametrize("fault", [
+    "uncached", "outside_orders", "outside_fills", "outside_positions", "outside_protection",
+    "missing_position", "partial", "no_inventory", "receipt", "empty", "retry", "manual",
+    "external", "conflict", "stale", "uncertain", "observed", "unknown", "clock", "clock_type",
+])
+def test_account_cut_incomplete_denies_even_with_positive_page_flag(fault):
+    from ntv4.risk_admission import evaluate_calculator_bound_admission
+
+    request, proof, context = _calculator_bound_case()
+    cut = context["reconciliation"]
+    inventory = cut["account_inventory"]
+    if fault.startswith("outside_"):
+        stream = fault.removeprefix("outside_")
+        inventory["reports"][stream].append(dict(
+            identity="missing", instrument_id="ETHUSDT-PERP.BINANCE", report_sha256="e" * 64,
+        ))
+    elif fault == "uncached":
+        inventory["cached_instruments"].clear()
+    elif fault == "partial":
+        cut["pages"][0]["partial"] = True
+    elif fault == "missing_position":
+        cut["pages"][3]["records"].clear()
+    elif fault == "no_inventory":
+        del cut["account_inventory"]
+    elif fault == "receipt":
+        context["reconciliation"] = {"account_coverage_complete": True}
+    elif fault == "empty":
+        cut["pages"] = []
+    elif fault == "retry":
+        del cut["retry_counts"]["fills"]
+    elif fault in ("external", "manual"):
+        cut[fault + "_activity"].append({"identity": "unattributed"})
+    elif fault == "conflict":
+        cut["dedupe_conflicts"].append("order:1")
+    elif fault == "stale":
+        cut["stale_streams"].append("orders")
+    elif fault == "uncertain":
+        cut["uncertain_items"].append("in-flight")
+    elif fault == "observed":
+        cut["observed_generation"] = "generation-2"
+    elif fault == "unknown":
+        cut["required_streams"] = ["account"]
+    else:
+        cut["as_of_ns"] = 20_000_001 if fault == "clock" else 20_000_000.0
+    decision = evaluate_calculator_bound_admission(request, proof, **context)
+    assert decision.reason.value == "RECONCILIATION_INCOMPLETE"
+    assert not decision.entry_admitted and not decision.venue_dispatch
+
+
+@pytest.mark.parametrize("fault", [
+    "selection", "other_uid", "other_mode", "other_generation",
+    "position", "order", "fill", "unseen_leg", "unpriced_order", "other_instrument",
+])
+def test_account_cut_consistent_reports_must_match_financial_scope(fault):
+    from ntv4.risk_admission import evaluate_calculator_bound_admission
+    from nui.manager.order_reconciler import evaluate_reconciliation_completeness
+
+    request, proof, context = _calculator_bound_case()
+    cut = context["reconciliation"]
+    inventory = cut["account_inventory"]
+    reports = inventory["reports"]
+    if fault in ("selection", "other_instrument"):
+        for key in ("selected_instruments", "cached_instruments"):
+            inventory[key].append("ETHUSDT-PERP.BINANCE")
+        if fault == "other_instrument":
+            from dataclasses import replace
+            host = context["host_config"]
+            context["host_config"] = replace(host, instrument_ids=tuple(inventory["selected_instruments"]))
+            reports["positions"][0]["instrument_id"] = "ETHUSDT-PERP.BINANCE"
+    elif fault == "other_uid":
+        inventory["account_uid"] = reports["account"][0]["identity"] = "another"
+    elif fault == "other_mode":
+        inventory["account_mode"] = "NETTING"
+    elif fault == "other_generation":
+        inventory["generation"] = cut["observed_generation"] = "generation-2"
+    elif fault in ("unseen_leg", "unpriced_order"):
+        rows = reports["positions" if fault == "unseen_leg" else "orders"]
+        rows.append(dict(rows[0], identity="extra"))
+    else:
+        reports[fault + "s"][0]["identity"] = "other"
+
+    scope = {key: inventory[key] for key in ("account_uid", "account_mode", "generation")}
+    for page in cut["pages"]:
+        page.update(scope, records=deepcopy(reports[page["stream"]]))
+    complete = evaluate_reconciliation_completeness(
+        **scope, **{k: v for k, v in cut.items() if k != "as_of_ns"},
+    )
+    assert complete["account_coverage_complete"]
+    decision = evaluate_calculator_bound_admission(request, proof, **context)
+    assert decision.reason.value == "RECONCILIATION_INCOMPLETE"
+    assert not decision.entry_admitted and not decision.venue_dispatch
+
+
+@pytest.mark.parametrize("stamp,now,denial", [
+    (0, 0, None),
+    (False, 0, "RECONCILIATION_INCOMPLETE"),
+    (False, 30_000_000_000, "PF5_EVIDENCE_STALE"),
+])
+def test_account_cut_zero_requires_integer_timestamp(stamp, now, denial):
+    from dataclasses import replace
+    from ntv4.risk_admission import evaluate_calculator_bound_admission
+    from nui.sdk.pnl_calculator import GrossInventory
+    from tests.v4.test_pf5_pnl_calculator import _ceiling_pin
+
+    request, proof, context = _calculator_bound_case()
+    request["now_ns"] = now
+    for item in (request["financial_evidence"], proof, proof["projection"]):
+        item["as_of_ns"] = 0
+    original = context["calculator_input"]
+    position, = original.positions
+    mark = replace(position.valuation, valuation_time_ms=0, observed_time_ms=0)
+    cut = replace(original, as_of_ms=0, capital=replace(original.capital, as_of_ms=0),
+                  positions=(replace(position, valuation=mark),),
+                  journal_facts=tuple(replace(f, event_time_ms=0) for f in original.journal_facts))
+    evidence = _gross_evidence(request, cut)
+    funds = replace(evidence["collateral"], observed_ms=0)
+    rows = (replace(evidence["pending"][0], observed_ms=0),)
+    inventory = GrossInventory(evidence["expected"], cut.positions, cut.valuation_max_age_ms, rows, "new", True)
+    evidence.update(
+        collateral=funds, expected_collateral_sha256=_ceiling_pin("collateral", funds),
+        pending=rows, expected_exposure_sha256=_ceiling_pin("gross-exposure", inventory),
+    )
+    context.update(calculator_input=cut, gross_evidence=evidence, expected_proposal=_expected_proposal(observed_ms=0))
+    context["reconciliation"]["as_of_ns"] = stamp
+    result = evaluate_calculator_bound_admission(request, proof, **context)
+    assert result.entry_admitted is (denial is None) and not result.venue_dispatch
+    if denial:
+        assert result.reason.value == denial
+
+
+@pytest.mark.parametrize("field,value", [
+    ("absent_pin", None),
+    ("source_sha256", "f" * 64),
+    ("strategy_path", "synthetic/other.py"),
+    ("config_path", "synthetic/other_config.py"),
+    ("strategy_import_path", "synthetic.strategy:Other"),
+    ("config_import_path", "synthetic.config:Other"),
+])
+def test_source_identity_pin_covers_executable_and_imports(field, value):
+    from dataclasses import replace
+    from ntv4.risk_admission import evaluate_calculator_bound_admission
+
+    request, proof, context = _calculator_bound_case()
+    if field == "absent_pin":
+        context.pop("expected_source_identity_sha256", None)
+    else:
+        host = context["host_config"]
+        context["host_config"] = replace(host, identity=replace(host.identity, **{field: value}))
+    result = evaluate_calculator_bound_admission(request, proof, **context)
+    assert result.reason.value == "IDENTITY_MISMATCH"
+    assert not result.entry_admitted and not result.venue_dispatch
+
+
+@pytest.mark.parametrize("pin", [None, True, b"x" * 64, "0" * 64, "a" * 64, "upper", "alias"])
+def test_source_identity_pin_is_exact_and_after_earlier_denials(pin):
+    from ntv4.risk_admission import evaluate_calculator_bound_admission
+
+    class Equal(str):
+        def __eq__(self, other):
+            return True
+
+        def __ne__(self, other):
+            return False
+
+    request, proof, context = _calculator_bound_case()
+    if pin == "upper":
+        pin = context["expected_source_identity_sha256"].upper()
+    elif pin == "alias":
+        pin = Equal("wrong")
+    context["expected_source_identity_sha256"] = pin
+    invalid = evaluate_calculator_bound_admission(request, proof, **context)
+    assert invalid.reason.value == "IDENTITY_MISMATCH"
+    assert not invalid.entry_admitted and not invalid.venue_dispatch
+    request["seam_enabled"] = False
+    earlier = evaluate_calculator_bound_admission(request, proof, **context)
+    assert earlier.reason.value == "ADMISSION_DISABLED"
+    assert not earlier.entry_admitted and not earlier.venue_dispatch
+
+
+def test_source_identity_pin_preserves_non_ascii_source_spelling():
+    from dataclasses import replace
+    from ntv4.risk_admission import evaluate_calculator_bound_admission
+
+    request, proof, context = _calculator_bound_case()
+    host = context["host_config"]
+    source = replace(host.identity, strategy_path="synthetic/δ.py")
+    context["host_config"] = replace(host, identity=source)
+    context["expected_source_identity_sha256"] = "f4a0f95c45f0745d88439c9969ea437083e29353f41be84972fa7f81c793cf58"
+    result = evaluate_calculator_bound_admission(request, proof, **context)
+    assert result.entry_admitted and not result.venue_dispatch
+
+
+def test_source_identity_pin_cannot_merge_config_and_executable():
+    from dataclasses import asdict, replace
+    from hashlib import sha256
+    from ntv4.risk_admission import evaluate_calculator_bound_admission
+
+    request, proof, context = _calculator_bound_case()
+    host = context["host_config"]
+    source = replace(host.identity, strategy_path=host.identity.config_path)
+    context["host_config"] = replace(host, identity=source)
+    raw = json.dumps(asdict(source), sort_keys=True, separators=(",", ":")).encode("ascii")
+    context["expected_source_identity_sha256"] = sha256(raw).hexdigest()
+    result = evaluate_calculator_bound_admission(request, proof, **context)
+    assert result.reason.value == "IDENTITY_MISMATCH"
+    assert not result.entry_admitted and not result.venue_dispatch
