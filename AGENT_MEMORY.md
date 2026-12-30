@@ -36,7 +36,10 @@ PF10.3 responder and probe role comparison (§§20.117–117.1) is accepted at
 `cedcaa1124a2e2950da55c25de29bff69c8a69e7`.
 PF10.1 separate manager projection layout (§20.118) is accepted at
 `28c1e1181a7385687feae593e755c3346a20b792`.
-Next: obtain exact-head acceptance for PF10.3 role-owned readiness listener (§§20.120–120.1).
+PF10.3 simulated listener (§§20.120–120.1) is accepted at
+`5498e2e92c03ef6040dade8a4a9bd2bd7426ceb8`.
+Next: exact-head acceptance for the PF11.1 synthetic native harness.
+Keep Spot account coverage and minute actor binding separate.
 All remain bounded and non-live.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
@@ -1390,3 +1393,59 @@ PF10.3 §20.120: the PID 1 role owns its fixed readiness endpoint for
 the private tmpfs lifetime. Do not replace an existing path or reuse a
 previous reply. The observer must be role-bound, fresh and bounded.
 Socket-pair tests do not qualify the service or authorize a real bind.
+
+PF10.3 §§20.120–120.1: implemented-verified offline for the role-owned
+readiness listener at
+`5498e2e92c03ef6040dade8a4a9bd2bd7426ceb8`. Both
+[pull_request 52826215460](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52826215460) (attempt 1)
+and [push 52826210025](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52826210025) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Curie approved eight frozen paths. Validation reproduced the 39
+missing-listener failures before 39 focused, 727 combined and 2433
+adjacent cases passed. All six validation checks matched isolation.
+Isolated regression passed 7383 tests. Anonymous socket pairs and
+simulated process identities do not qualify a real listener, service
+startup, clean host, release or deployment.
+
+PF11.1 §20.35.1: the synthetic interruption key binds the capture and
+native event fingerprint in its own namespace, not mutable observations.
+It is not an accounting key, durable evidence or retry permission.
+
+PF11.1 §20.35.2 exercises the PF6.2 synthetic reconcile-only profile
+between PF6.3 interruption replay and the PF7 receipt. Episode evidence
+does not authorize restart, retry or mutation.
+
+PF11.1 synthetic scope: strategy imports excluded; the PF8 closed-minute
+check precedes native aggregation and PF2.2 feed admission. Preserve report
+completeness separately from freshness. Distinguish IOC cancellation
+evidence from an observed cancel/fill race. These comparisons cannot
+satisfy G-CORE, attest runtime identity or authorize operation.
+
+PF11.1 §20.96.1: the fixed synthetic IOC execution time and protection
+are part of recovery identity, not just PnL. Require detached reasons
+for each row and explicit review of the entire isolated fixture command.
+
+PF11.1 §20.96.2: the fixed spot OrderFilled has an exact untagged
+payload and no position side. Both facts affect the recovery fingerprint;
+they cannot be inferred from the resulting position or net PnL.
+
+PF11.1 §20.94.3: compare native hedge reports to a fixed separate
+synthetic inventory, retaining the actual cache at capture. Do not
+bootstrap the expected side from a run. This is not venue evidence.
+
+PF11.1 §20.101: opposing legs may net unrealized PnL but never gross
+exposure. The isolated two-leg replay uses fixed synthetic evidence;
+it does not qualify hedged admission or runtime collateral.
+
+PF11.1 §20.106: the initialized-order probe uses a fixed synthetic
+BUY profile and compares both current and original state. Native text
+preserves scale lost by numeric conversion alone. No submission.
+
+PF11.1 §20.106.1: displayed native order text can hide raw units.
+Require a lossless round trip, plain options and unchanged event data.
+
+PF11.1 §20.106.2: require exact native number and identifier types
+in the unsubmitted order probe. Compare order and initialization IDs
+directly; displayed event values alone can hide a substitution.

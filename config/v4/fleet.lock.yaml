@@ -209,7 +209,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: 732f7a6c12ae52b8dac408f97a0b68e187216d484e62f675fbe382f7bff89d64
+  candidate_plan_sha256: 14d99af92eeb000cd6536f1896ceb459a413a95b559a3bd2abaeb48394ad8821
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -273,17 +273,17 @@ sources:
       - path: .github/workflow-dependencies.json
         sha256: 0ae1c7089a54b538204fc83f55e654905461ddde4374d35658839e8aa22c61a2
       - path: .github/workflows/ci.yml
-        sha256: 41c593ac60565fef3f03bbb72b65b3db852bdb5708977cc7ef70f152baea178d
+        sha256: 115696e39bf1d93f2298c164b5876b173bc221060f6694a0328f1b98aa8033a1
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: e518307e2c38595bdd1b34ad1602cfc90d5389b7a650d2ef8680ad4e9567f400
+        sha256: e3d7dd0f8174f7936cb36ac32bfd43d6ac92a26c2056746bac16ba3a17edaeda
       - path: CHANGELOG.md
-        sha256: 8074bccb1c017238ae2b653d5ef7931e7108befce931d8f54d29aac661e88b6b
+        sha256: 9e3f09689b24f445f22a9394274b9e9925c03c0d05efec1e95b2fb16d3618a86
       - path: README.md
         sha256: 5107556a2ce37d485a801dcbce64d93bb42e0bc35d9eb44c98aeb47edf3b177c
       - path: SESSION_MEMORY.md
-        sha256: 038a8bd93a70f57e1c4fdd638afbdf15ddd0674e43348482c8896a54c0255331
+        sha256: 686cd9a978f29cf9b1e6248e679cbb99ada89d7260800c8e1e85f730a25c4c0f
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -301,9 +301,9 @@ sources:
       - path: docker-compose.yml
         sha256: 6831b96f2ed109221a0c4e5cf6f99be3f02b37fc89c55d59962b951d97cd2aef
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
-        sha256: 8267ebe6ec514c4c4daae429107c46b2bfd7eae55b3eb822fcb29d8a81d8c9ec
+        sha256: 6e6e442a7da0a31e50604047748175aca5c0045ff84abbdf490caae7ef4b3254
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: 732f7a6c12ae52b8dac408f97a0b68e187216d484e62f675fbe382f7bff89d64
+        sha256: 14d99af92eeb000cd6536f1896ceb459a413a95b559a3bd2abaeb48394ad8821
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -680,10 +680,18 @@ sources:
         sha256: 1f939ac8e8a182bd55fcac68aba1344695bd050312f3a0e21488675696854b12
       - path: tests/v4/platform/fixtures/__init__.py
         sha256: 9f07d6334103dae076ab1352bc2d453c128d391b4fe3e6fb086cd07e53d6b8b1
+      - path: tests/v4/platform/fixtures/synthetic_accounting.py
+        sha256: 8611ca8f8f270d51b0cf2800759cb8f479ed8991ede7b1062c9d4bd5fd40c49e
+      - path: tests/v4/platform/fixtures/synthetic_hedging.py
+        sha256: bbcdb968a6f33d5f8eec8b0a9b5c6b424f275410ceec0a0767e893f15499e542
       - path: tests/v4/platform/fixtures/synthetic_order_actor.py
         sha256: 29d31e802f439ed26b3db1c9f997c650565c1e3edf7051177e92dd3550b5d5db
       - path: tests/v4/platform/test_cli_lifecycle.py
         sha256: b6feb8c0ef5efc113c87500f8b839883005744c4477edebda34249567bfe0217
+      - path: tests/v4/platform/test_core_platform_adversarial.py
+        sha256: 8f8bf0564d0fcdc457b1eea689336d9011ecadbed247b8bcc7fb740a14fd8c07
+      - path: tests/v4/platform/test_core_platform_e2e.py
+        sha256: b1169d298e0ce24ef58dfd2d950ec3d3aea3ddb52d924477e33e276f2bfaa719
       - path: tests/v4/platform/test_lifecycle_commands.py
         sha256: 4b177c88bbf0c69ab08b4af9a9505c6fccdcbb9967517e46813d5effeb1aa452
       - path: tests/v4/platform/test_onboarding.py
@@ -705,7 +713,7 @@ sources:
       - path: tests/v4/test_execution_authority.py
         sha256: e4c240565e229097cb19292bdbc1b792be9dfbb7d09a17dbd8fc82b0d9e9f526
       - path: tests/v4/test_github_governance.py
-        sha256: 7806c5c3500f42e474496e02c3b9c55aaebefb30a917bddfe1ffc59c218d4710
+        sha256: c80acd8313dc27eb4ae6c461a719629085b1730743230d03d2d0fbf280a5fe78
       - path: tests/v4/test_health_contract.py
         sha256: 624d6abbc89343970f66a45f29610f8aeec7a9ef76ad9e5b5972d043e23a04d8
       - path: tests/v4/test_installer.py

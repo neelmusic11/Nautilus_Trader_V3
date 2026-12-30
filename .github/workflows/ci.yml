@@ -1351,6 +1351,13 @@ jobs:
                 ntv4/validation scripts/v4-m2b-*.py tests/v4/m2b
                 tests/v4/test_source_lock.py
               )
+              core_tests=(
+                tests/v4/platform/test_core_platform_e2e.py
+                tests/v4/platform/test_core_platform_adversarial.py
+                tests/v4/test_pf2_native_host.py
+              )
+              lint_targets+=("${core_tests[@]}" tests/v4/platform/fixtures/synthetic_accounting.py)
+              lint_targets+=(tests/v4/platform/fixtures/synthetic_hedging.py)
               pytest_targets=(tests/v4/m2b tests/v4/test_source_lock.py)
               if [[ -f "$native_test" ]]; then
                 lint_targets+=("$native_test")
@@ -1360,6 +1367,11 @@ jobs:
               "$M2B_VENV/bin/python" -m pytest -q -p no:cacheprovider \
                 --basetemp "$RUNNER_TEMP/m2b-fixture-pytest" \
                 "${pytest_targets[@]}"
+              # Do not inherit strategy modules loaded by the M2B fixture tests.
+              NT_V3_NS_STRATEGIES_DIR=/dev/null "$M2B_VENV/bin/python" -B -c \
+                "import sys; sys.modules[\"strategies\"] = None; import nautilus_trader; import pytest; raise SystemExit(pytest.main())" \
+                -q -p no:cacheprovider --basetemp "$RUNNER_TEMP/pf11-fixture-pytest" \
+                "${core_tests[@]}"
             '
 
       - name: Record fixture-only non-eligibility

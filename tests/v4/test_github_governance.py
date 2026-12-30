@@ -1471,6 +1471,100 @@ def test_m2b_fixture_lane_includes_future_synthetic_native_contract() -> None:
     assert 'pytest_targets+=("$native_test")' in run
     assert 'ruff check --no-cache "${lint_targets[@]}"' in run
     assert '"${pytest_targets[@]}"' in run
+    _assert_isolated_core(run)
+
+
+@pytest.mark.parametrize(
+    ("target", "replacement"),
+    [
+        ("tests/v4/platform/test_core_platform_e2e.py", "# tests/v4/platform/test_core_platform_e2e.py"),
+        (
+            "tests/v4/platform/test_core_platform_adversarial.py",
+            "# tests/v4/platform/test_core_platform_adversarial.py",
+        ),
+        ("tests/v4/test_pf2_native_host.py", "# tests/v4/test_pf2_native_host.py"),
+        ('import nautilus_trader; ', ''),
+        (
+            'lint_targets+=("${core_tests[@]}" tests/v4/platform/fixtures/synthetic_accounting.py)',
+            '# lint_targets+=("${core_tests[@]}" tests/v4/platform/fixtures/synthetic_accounting.py)',
+        ),
+        (
+            'lint_targets+=(tests/v4/platform/fixtures/synthetic_hedging.py)',
+            '# lint_targets+=(tests/v4/platform/fixtures/synthetic_hedging.py)',
+        ),
+        ('"${core_tests[@]}"', '"${core_tests[@]}" || true'),
+        ("NT_V3_NS_STRATEGIES_DIR=/dev/null", "exit 0\nNT_V3_NS_STRATEGIES_DIR=/dev/null"),
+        ("core_tests=(", "exit 0\ncore_tests=("),
+        ('"$M2B_VENV/bin/python" -m ruff', '# "$M2B_VENV/bin/python" -m ruff'),
+        ("native_test=", "export PYTEST_ADDOPTS=-kminute_cut\nnative_test="),
+    ],
+)
+def test_core_lane_rejects_disabled_coverage(target: str, replacement: str) -> None:
+    steps = _workflow(CI)["jobs"]["m2b-fixture-contract"]["steps"]
+    run = next(
+        step["run"]
+        for step in steps
+        if step.get("name") == "Run the complete fixture contract without network"
+    )
+    prefix, match, suffix = run.rpartition(target)
+    assert match
+    with pytest.raises(AssertionError):
+        _assert_isolated_core(prefix + replacement + suffix)
+
+
+def _assert_isolated_core(run: str) -> None:
+    # This is an executable shell block. Checking fragments alone misses
+    # early exits, skipped lint and options that silently narrow collection.
+    # Require review of the whole invocation, including the fresh interpreter.
+    expected = r"""set -euo pipefail
+fixture_home="$RUNNER_TEMP/m2b-fixture-home"
+fixture_tmp="$RUNNER_TEMP/m2b-fixture-pytest"
+install -d -m 0700 "$fixture_home" "$fixture_tmp"
+sudo env -i \
+  HOME="$fixture_home" \
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+  GITHUB_WORKSPACE="$GITHUB_WORKSPACE" \
+  M2B_VENV="$RUNNER_TEMP/m2b-ci-venv" \
+  RUNNER_TEMP="$RUNNER_TEMP" \
+  PYTHONPATH="$GITHUB_WORKSPACE" \
+  PYTHONDONTWRITEBYTECODE=1 \
+  PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+  unshare --net -- bash --noprofile --norc -c '
+    set -euo pipefail
+    cd "$GITHUB_WORKSPACE"
+    git config --global --add safe.directory "$GITHUB_WORKSPACE/_m2b_strategy/golden"
+    git config --global --add safe.directory "$GITHUB_WORKSPACE/_m2b_strategy/deployed"
+    git config --global --add safe.directory /home/neelesh/Nautilus_Strategies/.worktrees/nt-v4-m2b1-observer
+    git config --global --add safe.directory /home/neelesh/Nautilus_Strategies/.worktrees/nt-v4-m2b1-deployed-observer
+    native_test=tests/v4/platform/test_synthetic_native_execution.py
+    lint_targets=(
+      ntv4/validation scripts/v4-m2b-*.py tests/v4/m2b
+      tests/v4/test_source_lock.py
+    )
+    core_tests=(
+      tests/v4/platform/test_core_platform_e2e.py
+      tests/v4/platform/test_core_platform_adversarial.py
+      tests/v4/test_pf2_native_host.py
+    )
+    lint_targets+=("${core_tests[@]}" tests/v4/platform/fixtures/synthetic_accounting.py)
+    lint_targets+=(tests/v4/platform/fixtures/synthetic_hedging.py)
+    pytest_targets=(tests/v4/m2b tests/v4/test_source_lock.py)
+    if [[ -f "$native_test" ]]; then
+      lint_targets+=("$native_test")
+      pytest_targets+=("$native_test")
+    fi
+    "$M2B_VENV/bin/python" -m ruff check --no-cache "${lint_targets[@]}"
+    "$M2B_VENV/bin/python" -m pytest -q -p no:cacheprovider \
+      --basetemp "$RUNNER_TEMP/m2b-fixture-pytest" \
+      "${pytest_targets[@]}"
+    # Do not inherit strategy modules loaded by the M2B fixture tests.
+    NT_V3_NS_STRATEGIES_DIR=/dev/null "$M2B_VENV/bin/python" -B -c \
+      "import sys; sys.modules[\"strategies\"] = None; import nautilus_trader; import pytest; raise SystemExit(pytest.main())" \
+      -q -p no:cacheprovider --basetemp "$RUNNER_TEMP/pf11-fixture-pytest" \
+      "${core_tests[@]}"
+  '
+"""
+    assert run == expected
 
 
 def test_accounting_lane_isolates_synthetic_strategy_fixture_environment() -> None:

@@ -5,6 +5,23 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 synthetic role listener (2026-12-30)
+
+PF10.3 §§20.120–120.1: implemented-verified offline for the role-owned
+readiness listener at
+`5498e2e92c03ef6040dade8a4a9bd2bd7426ceb8`. Both
+[pull_request 52826215460](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52826215460) (attempt 1)
+and [push 52826210025](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52826210025) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Curie approved eight frozen paths. Validation reproduced the 39
+missing-listener failures before 39 focused, 727 combined and 2433
+adjacent cases passed. All six validation checks matched isolation.
+Isolated regression passed 7383 tests. Anonymous socket pairs and
+simulated process identities do not qualify a real listener, service
+startup, clean host, release or deployment.
+
 ## [Unreleased] — NT V4 manager projection packaging (2026-12-30)
 
 PF10.1 §20.118: implemented-verified offline for separate manager

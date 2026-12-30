@@ -2207,3 +2207,87 @@ focused, 73 context and 638 adjacent tests passed. All six commands
 matched isolation. The separately pinned projection preserves nui.sdk;
 it does not replace the runner archive or qualify manager startup,
 release material binding or deployment.
+
+PF11.1 §20.35.1: compare interruption receipts by their stable identity,
+not by the evolving replay verdict. Keep all evidence, including gaps.
+The synthetic fixture makes no durable storage or restart claim.
+
+PF11.1 §20.35.2: an interrupted native synthetic fill remains uncertain
+even after full inventory. A missing inventory additionally fails the
+fresh-reconciliation condition. Treat any other episode failure as an
+invalid scenario, not a valid recovery receipt. This profile demonstrates
+neither persistent records nor a live lease.
+
+### Synthetic core exercise (§§20.30–35.3, 20.39–43, 20.52, 20.54.1, 20.60–81, 20.96)
+
+Run the §20.96 test command with strategy imports blocked. Only the
+platform test actor runs. Require five closed ALPHAUSD minutes to match
+the fixed synthetic catalog before aggregation; use the resulting bar
+and quote in the native engine. Require one fill and 19 export rows.
+A fresh envelope can still carry a stale or incomplete report. Check
+status and reasons on every row. The hedge and interrupted restart
+fixtures are separate synthetic scenarios: a cancelled IOC remainder
+alone does not establish a local race, verified local alert evidence
+does not clear a stop and no comparison authorizes restore.
+
+Do not use this fixture as a live feed, financial authority, service
+health check or release rehearsal. No clean-host evidence is produced.
+
+For the fixed IOC fixture only (§20.96.1), initialization is at the
+five-minute close with protection NONE. Contradictory metadata must
+fail before attribution. Review the full isolated shell invocation
+when changing the workflow. Do not generalize the simulated timings
+to a venue or infer real protection from the fixture.
+
+For the fixed synthetic spot IOC (§20.96.2), compare the whole native
+OrderFilled payload before replay. The order has no protection tags or
+position side. A later LONG position does not supply an order field.
+Do not infer identity from equal PnL or apply these fixture-specific
+constraints to other orders.
+
+### PF11.1 §20.94.3 — fixed synthetic hedge script
+
+The native cache and five observed streams are compared to a separate
+fixed scenario, not a second copy of the capture. Inspect every changed
+report or cache mismatch. Never regenerate expectations from an observed
+run to clear a failure. A match cannot replace independent, fresh,
+authenticated account evidence, attribution or runtime qualification.
+
+### PF11.1 §20.101 — interpreting the synthetic hedge comparison
+
+Only the fixed two-leg script is covered. The mark, entitlement,
+normalized collateral and proposal are test assumptions. They are not
+signed evidence or a mapping from venue free balance. The frozen record
+digests detect drift, not authenticity. Do not extrapolate this replay
+to order authorization, actual collateral sufficiency or PF5.3 support.
+
+### PF11.1 §20.106 — initialized order comparison
+
+The native fixture observes a synthetic unsubmitted BUY, never a live
+order. The candidate comes from the order, not the pinned inventory.
+Compare both original and current flags. Preserve native precision:
+numerically equal Decimal values can carry different price or quantity
+scale. A positive comparison here is not execution permission.
+
+Do not infer native values from displayed decimals alone (§20.106.1).
+Reject raw units not representable at the declared precision and
+mismatched initialization options. No rounding to repair evidence.
+
+For §20.106.2, do not accept lookalike numeric or identifier subtypes
+in the fixed fixture. Compare native identifiers as well as their text.
+An unchanged display alone cannot establish unchanged order identity.
+
+PF10.3 §§20.120–120.1: implemented-verified offline for the role-owned
+readiness listener at
+`5498e2e92c03ef6040dade8a4a9bd2bd7426ceb8`. Both
+[pull_request 52826215460](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52826215460) (attempt 1)
+and [push 52826210025](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52826210025) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Curie approved eight frozen paths. Validation reproduced the 39
+missing-listener failures before 39 focused, 727 combined and 2433
+adjacent cases passed. All six validation checks matched isolation.
+Isolated regression passed 7383 tests. Anonymous socket pairs and
+simulated process identities do not qualify a real listener, service
+startup, clean host, release or deployment.

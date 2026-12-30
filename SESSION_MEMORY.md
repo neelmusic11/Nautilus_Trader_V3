@@ -1,5 +1,201 @@
 # SESSION_MEMORY
 
+## 2026-12-31T00:30:44+04:00 Asia/Dubai — PF11.1 isolated native harness — integration freeze
+
+PF10.3 §§20.120–120.1: implemented-verified offline for the role-owned
+readiness listener at
+`5498e2e92c03ef6040dade8a4a9bd2bd7426ceb8`. Both
+[pull_request 52826215460](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52826215460) (attempt 1)
+and [push 52826210025](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52826210025) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Curie approved eight frozen paths. Validation reproduced the 39
+missing-listener failures before 39 focused, 727 combined and 2433
+adjacent cases passed. All six validation checks matched isolation.
+Isolated regression passed 7383 tests. Anonymous socket pairs and
+simulated process identities do not qualify a real listener, service
+startup, clean host, release or deployment.
+
+PF10.3 CI on 5498e2e92c03ef6040dade8a4a9bd2bd7426ceb8:
+PR job 163524523017 and push job 163524497864 matched the isolated
+governance sequence, 6203 passed and 17 skipped each. This includes
+39 passing PID 1 tests. The skip names come from local collection;
+all 17 native cases also passed locally with imports enabled.
+PR fixture job 163524145010 (330.17s) and push job 163524125765
+(263.36s) each passed 1247 tests. All 35 pins matched; pytest 9.0.2,
+Ruff 0.15.4, NautilusTrader 1.224.0, no broken requirements.
+external_p1y_qualified=false and release_eligible=false on each.
+
+PF11.1 isolated review: Fermat approved 11 unchanged paths at
+5b546ed1b17f6d19173408ad76fd330c6d6283854fa1fafc8b2f5a3c6f29b9e8.
+Fermat reproduced selector RED and GREEN, 761 unique native cases
+passing, both shell parses, Ruff and all development pins.
+Coordinator pre-integration: 8033 broad passed; 6214 passed with
+17 native skips in the no-native lane. Every one of the 6231 results
+matched the expected position. All 17 passed separately. Additional
+checks: 1642 adjacent, 12 exports/recovery and 10 gross cases passed.
+On validation require 10 failed and 21 passed before fixture and
+workflow changes. Require missing synthetic_accounting and
+synthetic_hedging, then ten matching local checks, identical tree,
+exact push and pull_request runs. No other gates change.
+
+The native case rerun also asserted strategies remained blocked and
+no strategies.* modules loaded (761 passed). Another 761 passed
+blocking optional numexpr, bottleneck, lz4, mpl_toolkits and the
+local apport hook. These probes are not lock equivalence: local
+python-dateutil 2.8.2, pyarrow 23.0.1 and msgspec 0.20.0 differ from
+4.0.0, 22.0.0 and 0.22.0 in runner/requirements-runtime.lock.
+Require distinct 1247 and 761 summaries on both hosted fixture jobs;
+the parent does not exercise this new CI selection.
+
+PF11.1 read-only comparison before §20.114 and §20.119 integration:
+on 5498e2e92c03ef6040dade8a4a9bd2bd7426ceb8 plus the isolated §20.106.2
+test harness, both sizes with and without quotes returned a verified
+RECONCILE receipt without full Spot account coverage. No entry was
+allowed. Substituting the reviewed §20.114 fixture only in memory
+retained the four verified results with full coverage. All 248
+inventory deletions or changes gave uncertain receipts, stable
+idempotency keys and no entry. The later §20.119 fixture also passed
+248/248. Its actor bytes and source tree match PF0.4 c76b8ee9.
+All 96 changed source/config comparisons denied before aggregation.
+Five fixed minute bars produced one native simulation fill, full
+Spot coverage and entry DENY. No changes to shared or reviewed files.
+These probes are not integration, hosted CI or launch evidence.
+Keep each change separate and require new independent review.
+
+PF10.3 PR accounting 163524522963 and push accounting 163524497781
+each passed seven isolated regressions. Other accounting groups had
+optional skips and deselections. No deployment or release qualification.
+The shared branch, worktrees and exact scope are listed below.
+G-SOURCE and G-CONTRACT remain bounded. G-CORE, G-EXTERNAL, G-STRATEGY,
+G-RELEASE and G-CUTOVER remain open. No merge, settings, tag, image
+publication, local Docker, DB, credentials, exchange or production
+actions. Preserve V3. Next: review and validate this frozen candidate,
+then scoped commit and push on the validation branch only.
+
+## 2026-12-30T23:47:56+04:00 Asia/Dubai — PF11.1 — isolated implemented-candidate, pre-integration freeze
+
+On 5498e2e92c03ef6040dade8a4a9bd2bd7426ceb8 in /tmp/ntv4-in68.n3u2DEXM, unchanged
+ownership below; CHANGELOG deferred. Six-file digest (sha256sum in
+listed order | sha256sum) 5abad14e456ded3e1ad22a4cdd1f23d6c1a117ab709018faf2525583cce8b786.
+Before fixture/selector integration: governance 10 failed and 21 passed;
+module discovery found neither synthetic_accounting nor synthetic_hedging.
+After: governance 31, native 761 (102 end-to-end, 537 adversarial,
+122 host), focused 89, adjacent 1020 and documentation 9 passed.
+Both shell layers parsed. Ruff, development lock and diff passed.
+48 initialized inputs: 47 projection mismatches and one structural
+admission. 1080 variants: 1056 insufficient, 12 admitted, 12 exceeded.
+All nine mutations detected. Deliberately altered events failed 87/89,
+disguised identifiers failed 48/89. No dispatch. Four new source pins.
+No concurrent tracked changes. Next: rerun on pinned snapshot including
+broad and offline governance, independent review, await both parent runs.
+No shared edits, candidate commit, push or CI yet. No gate change.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys; sys.modules["strategies"] = None; import nautilus_trader; import pytest; raise SystemExit(pytest.main())' -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/test_pf2_native_host.py --tb=short -k native_proposal
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys; sys.modules["strategies"] = None; import nautilus_trader; import pytest; raise SystemExit(pytest.main())' -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/test_pf2_native_host.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_github_governance.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+ruff check --no-cache tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/platform/fixtures/synthetic_accounting.py tests/v4/platform/fixtures/synthetic_hedging.py tests/v4/test_github_governance.py
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+git diff --check
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys; sys.modules["strategies"] = None; import nautilus_trader; import pytest; raise SystemExit(pytest.main())' -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/test_pf2_native_host.py --tb=short tests/v4/test_release_monitoring.py tests/v4/test_synthetic_alerts.py tests/v4/test_pf6_reconciliation.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys; sys.modules["strategies"] = None; import nautilus_trader; import pytest; raise SystemExit(pytest.main())' -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/test_pf2_native_host.py --tb=short -k 'export_preserves_report or interruption_replay_uses or cancel_ack_before_native'
+python3 -B -c 'import subprocess,yaml
+from pathlib import Path
+steps=yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]["m2b-fixture-contract"]["steps"]
+run,=[s["run"] for s in steps if s.get("name")=="Run the complete fixture contract without network"]
+inner=run.split("unshare --net -- bash --noprofile --norc -c "+chr(39),1)[1].rsplit(chr(39),1)[0]
+for script in [run,inner]:subprocess.run(["bash","-n"],input=script,text=True,check=True)
+print("2 shell syntax checks")'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys; sys.modules["strategies"] = None; import nautilus_trader; import pytest; raise SystemExit(pytest.main())' -q -p no:cacheprovider tests/v4/platform/test_core_platform_e2e.py tests/v4/platform/test_core_platform_adversarial.py tests/v4/test_pf2_native_host.py --tb=short -k hedge_gross
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short tests/v4/test_pf4_risk_admission.py tests/v4/test_pf2_native_host.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_execution_authority.py
+```
+
+## 2026-12-30T23:45:02+04:00 Asia/Dubai — PF11.1 — isolated native harness preparation
+
+Shared /home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+on codex/nt-v4-m2b1-validation, clean, upstream 0/0, main 0/153,
+maintenance/v3 11/153, 28 worktrees. Ignored paths: 1584, inventory
+f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+Local clone /tmp/ntv4-in68.n3u2DEXM clean, no ignored or concurrent files.
+Parent 5498e2e92c03ef6040dade8a4a9bd2bd7426ceb8 pushed, draft PR #156.
+PF10.3 §§20.120–120.1 implemented-candidate, CI pending on push
+52826210025 and pull_request 52826215460. Curie approved frozen
+eight-path digest ce5b5992ec06571c092228c1f1887c6b255f2e3c1e3e9157da646c8bfa6de5dc.
+39 missing-listener failures reproduced before 39 focused and 727
+combined passed. 2433 adjacent, 7383 broad, nine docs and 17 native
+passed. 6203 passed and 17 skipped with native imports disabled.
+All six shared commands matched isolation. Staged and committed
+tree a785a8e1f353d828eda088a2939f726a59cb6a18. See commands below.
+No integration before both exact runs and all platform prerequisites.
+
+PF11.1 offline tests only; approved development under §20.23 and
+the isolated fixture boundary, not clean-host qualification.
+Exact paths:
+- tests/v4/platform/test_core_platform_e2e.py
+- tests/v4/platform/test_core_platform_adversarial.py
+- tests/v4/platform/fixtures/synthetic_accounting.py
+- tests/v4/platform/fixtures/synthetic_hedging.py
+- tests/v4/test_github_governance.py
+- .github/workflows/ci.yml
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+- AGENT_MEMORY.md
+- SESSION_MEMORY.md
+- CHANGELOG.md
+- config/v4/fleet.lock.yaml
+Changelog only for accepted parent. Baseline governance 20 passed,
+native host 122 passed, development lock and diff checks passed.
+Use the reviewed six-file candidate only. Keep newer platform files
+and hold later Spot and source-bound minute changes separately.
+Replay governance and native tests before fixtures and CI selection.
+Require regression and independent review before validation transfer.
+No endpoint, operating service, network acquisition, venue, live
+strategy, credential, image, DB, release, deployment or cutover actions.
+
+PF11.1 read-only prerequisite comparison on 28c1e1181a7385687feae593e755c3346a20b792.
+The earlier native harness reviewed at base 49166ed100be8096faf153c0d0de2135639b9559
+contains older isolated dependencies. Of 24 dependency paths, nine
+matched this parent and 15 differed. git log -1 per path and git show
+matched every difference to one of seven later plan revisions:
+7901ef576c73a0c11c02365354db6552b08d9ff6
+8a6e654b73cc964a188c5e2e923440a2eed3a7f2
+357d479c4583c753b51c0510fb416a76b104fc72
+cedcaa1124a2e2950da55c25de29bff69c8a69e7
+47bab248e2be3d22ef2922c70567084418fdd9a7
+ddf32bc8fc7514e10c6e44270521cbf6bcfbc367
+667483b2b8c540f1631f15449fb77ae380194dcf
+Retain the newer inputs, never transfer the old dependency overlay.
+Both governance test and CI preimages still matched. The four proposed
+test and fixture paths were absent in the tracked parent. Recheck at
+the listener revision. Require fresh native and exact CI results after
+the PF0–10 corrections. No integration or qualification at this stage.
+
+The initialized-order test body matched all three reviewed harness
+candidates. In a separate no-bytecode PF5.3 check using PendingIncrease
+inputs, not order creation or dispatch, the older candidate dependencies
+and 28c1e1181a7385687feae593e755c3346a20b792 both returned one structural
+admission and 47 projection mismatches across the same 48 input tuples.
+On the pushed revision removing either source identity or reconciliation
+denied all 96 variants: 48 identity failures, 47 projection failures and
+one incomplete reconciliation. No venue dispatch. Preserve the newer
+calculator fixture and its two additional inputs. This does not qualify
+a native order, signed report, production strategy or live admission.
+
+PF11.1 read-only CI selection comparison on PF10.1 parent
+28c1e1181a7385687feae593e755c3346a20b792. The three isolated reviewed
+test inventories collected 761, 803 and 819 unique cases respectively:
+102/537/122, 110/571/122 and 110/587/122 across e2e, adversarial
+and PF2 native host. No earlier cases dropped. The 122 native host
+cases include all 17 omitted when native imports are disabled.
+Do not use the superseded 791-case Spot count. The existing 1247-test
+fixture summary is not the new native result. Require both summaries
+on each future exact workflow and keep fixture-only flags false.
+Collection checks neither integrate nor qualify the harness.
+
 ## 2026-12-30T23:31:33+04:00 Asia/Dubai — PF10.3 §§20.120–120.1 — integration freeze
 
 PF10.1 §20.118: implemented-verified offline for separate manager
