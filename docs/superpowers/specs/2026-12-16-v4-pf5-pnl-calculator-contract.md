@@ -298,3 +298,108 @@ Use UNKNOWN, not zero, even if the last value is positive. The report
 is incomplete and cannot establish an admission comparison. Preserve
 independent known PnL. An ordinary replay is not the §7.6 marked series,
 a durable capital-loss record or authority to reset an epoch.
+
+### Policy equity at a single cut (§20.85)
+
+`calculate_policy_equity` returns a separate immutable diagnostic,
+`nt-v4-policy-equity/1`. Supply a trusted expected PolicyCut and a
+complete EntitlementCheckpoint. Match account UID, epoch, strategy,
+execution identity digest (including product, configuration and fence),
+journal root, source generation, watermark, as-of millisecond, policy
+revision and digest, and checkpoint digest exactly. Compare generation,
+watermark and time directly with the request; require strategy coverage
+through the comparison view. The caller must independently authenticate
+the envelope, the roots and their payloads, including both amounts. The
+request itself cannot prove account or instrument provenance. Matching
+labels alone are insufficient. No signature or wall-clock check here.
+
+Require exact NUMERIC(38,18)-representable USDT inputs: signed raw
+entitlement and nonnegative approved maximum. Never infer entitlement
+from current capital, margin or net PnL: an unallocated gain need not
+reverse an earlier entitlement debit. Reuse the complete calculator
+comparison once at the supplied cut, including its freshness checks.
+For total unrealized PnL U across the strategy:
+
+- C_policy = max(0, min(raw entitlement, hard capital maximum)).
+- E_policy = max(0, C_policy + min(U, 0)).
+
+Offset gains and losses before taking the negative part. A positive
+aggregate contributes nothing. Preserve full derived precision. Missing,
+inconsistent or incomplete evidence raises ValueError (unavailable),
+not a zero result. An evidenced zero is valid. No change to v1 reporting,
+margin-based leverage, six comparison strings, API or export. This is
+not a collateral bound, E_admit, a gross limit or permission to trade.
+
+### Synthetic capital ceilings (§20.91)
+
+`calculate_capital_ceilings` is a distinct replay diagnostic
+(`nt-v4-capital-ceilings/1`). Require the §20.85 expected cut and
+calculator input, a NormalizedCollateral record and GrossLimits
+including its EntitlementCheckpoint. The caller authenticates the cut,
+valuation inventory, limit policy, records and the two independent pins.
+Never derive trusted pins from the submitted records.
+
+Pin each exact record as lowercase SHA-256 of compact sorted-key ASCII
+JSON with keys `schema` and `record`. Use `nt-v4-collateral/1` for the
+collateral record and `nt-v4-gross-limits/1` for limits. Encode nested
+dataclasses as field dictionaries. Decimal fields are fixed-point strings
+(Python format f, retaining fractional trailing zeros). No floats. The
+three additional amounts must be nonnegative and meet the same §20.85
+bounds. Confirm every coverage flag literally true, including pending
+orders, liabilities, reservations, treasury and suspense, and require
+USDT collateral already inclusive of unrealized PnL. The observation
+must be no later than the calculation cut and younger than 30,000 ms
+there. Incomplete, stale, mismatched or unsupported evidence is unavailable
+(ValueError), not zero. This does not measure current wall-clock age.
+
+Compute policy equity once. E_admit is the lesser of E_policy and
+the supplied collateral ceiling, without subtracting unrealized losses
+again. The gross ceiling is the lesser of the hard gross maximum and
+maximum leverage times E_admit. Preserve full product precision. These
+are ceilings only. This view does not calculate actual or pending gross,
+remaining capacity or order size, authorize trading, map venue fields,
+select limits, authenticate sources or change the v1 projection.
+
+### PF5.2 policy replay and gross inventory (§§20.91.2–3, 20.99)
+
+Check exact source generation text on every original journal row (including
+duplicates), capital record, mark and any conversion before deduplication.
+Inexact policy arithmetic raises ValueError with the original cause.
+
+`calculate_gross_exposure` compares a complete synthetic linear USDT cut
+against the §20.91 ceilings. The caller separately authenticates those
+inputs, the calculator evidence and the inventory, including product,
+unit multiplier, attribution, order status, coverage, conservative prices
+and which orders can increase exposure. An inventory pin binds evidence;
+it cannot establish these facts. No unsupported products or flat inventory.
+A proposal must have a client ID and no assigned native ID.
+
+Supply a third independent pin over GrossInventory using the same record
+encoding with schema `nt-v4-gross-exposure/1`. Bind the exact cut, ordered
+original position marks and pending rows including repeats, valuation age
+limit, proposed client ID and literal completeness flag. Identity text
+must be plain, printable, nonempty and unpadded. Require positive exact
+amounts in the §20.85 profile, including entry prices for both sides.
+Marks and pending prices must be younger than 30 seconds at the cut;
+also respect the existing calculator valuation age limit for marks.
+
+Use unsigned marked notional from v1. Add remaining quantity times
+conservative USDT price for each distinct pending increase including the
+proposal. Count an equivalent client replay once. Reject conflicting rows
+or any native ID shared by different clients. No credits for reductions.
+Compare the exact sum with the lesser gross ceiling, equality included.
+Missing evidence is unavailable, never zero. This diagnostic grants no
+execution, risk or accounting authority and does not change any v1 output.
+
+For each instrument all hedge legs must use the same valuation record,
+including its asset, price, generation, source, payload and timestamps.
+Validate printable unpadded position and valuation asset codes. Reject
+contradictory marks even if pinned together. Keep both leg notionals.
+
+Apply the valuation consistency rule at the standalone policy boundary
+too, before any ceiling or gross comparison. Require one conversion
+record per quote currency when FX is used. Reject malformed position or
+valuation identities and nonpositive entry prices at this boundary.
+
+Group conversions by the ASCII uppercase quote code. Retain exact
+original FX records when comparing evidence, including asset spelling.

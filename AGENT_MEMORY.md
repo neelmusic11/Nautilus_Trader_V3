@@ -923,3 +923,39 @@ PF2.1 §20.94: native reconciliation can skip reports for uncached
 instruments yet return success. Account-wide signed coverage and
 attribution must be proved independently before activation. Pending
 PF6.1/PF11 qualification; no inference from unfiltered config alone.
+
+PF2.1 §§20.76, 20.84 and 20.94: implemented-verified at
+`8370035754d79774911f4418340e9abde956b912`. Both
+[pull_request 52642700210](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52642700210) (attempt 1)
+and [push 52642691039](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52642691039) (attempt 1)
+completed successfully at that exact head. Each passed all 16 selected
+steps across five jobs: Classify baseline v2 CI route, Lint scripts +
+compose, Migration test suite, m2b-fixture-contract and Accounting release
+contract. Offline only: both native providers share the declared
+instrument inventory. Account-wide reconciliation is not filtered.
+Independent coverage of uncached instruments is still required before
+activation. No execution or deployment authority.
+
+PF5.2 §20.85: nt-v4-policy-equity/1 is an arithmetic diagnostic only.
+Independently verify checkpoint amounts, policy, journal and execution
+envelope at one cut. Never infer entitlement from report capital or
+net PnL. Cap before applying aggregate unrealized losses once. Neither
+bound establishes collateral or admission.
+
+PF5.2 §20.91: only compare a complete independently pinned inclusive
+collateral ceiling and exact gross limits at the same §20.85 cut. Never
+apply a second loss haircut. These bounds do not prove gross exposure,
+available trading capacity, authenticated venue evidence or permission.
+
+PF5.2 §§20.91.2–3/99: require exact original generations before replay
+and preserve inexact policy failure causes. Pinned linear USDT marked
+and pending gross is a synthetic comparison only. Never infer permission
+to increase exposure from a passing comparison.
+
+PF5.2 §20.99.1: require a shared valuation record across hedge legs of
+one instrument. Conflicting marks can distort both gross and loss.
+
+PF5.2 §20.99.2: policy diagnostics require consistent original marks
+and FX, and positive entry basis, even without a gross comparison.
+
+PF5.2 §20.99.3: currency case variants cannot split FX coverage.

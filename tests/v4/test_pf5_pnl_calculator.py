@@ -1116,3 +1116,576 @@ def test_replay_drawdown_timestamp_before_identity(projection_cut, tied, expecte
         report = calculate(replace(cut, journal_facts=facts))
         assert report.status == "COMPLETE"
         assert report.metrics["max_drawdown_pct"].value == expected
+
+
+def _policy_evidence(request):
+    from nui.sdk.pnl_calculator import PolicyCut, EntitlementCheckpoint
+
+    cut = PolicyCut(
+        account_uid="synthetic-1", accounting_epoch="epoch-1", strategy_id="S3",
+        execution_identity_sha256="a" * 64, journal_root_sha256="b" * 64,
+        source_generation=request.source_generation, journal_watermark=request.journal_watermark,
+        as_of_ms=request.as_of_ms, policy_revision="policy-1", policy_sha256="c" * 64,
+        checkpoint_sha256="d" * 64,
+    )
+    return cut, EntitlementCheckpoint(cut, Decimal(390), Decimal(400), complete=True)
+
+
+@pytest.mark.parametrize("raw,maximum,entry,capital,loss,equity", [
+    ("390", "400", "100", "390", "0", "390"),
+    ("500", "400", "125.75", "400", "-16.5", "383.5"),
+    ("-1", "400", "100", "0", "0", "0"),
+    ("-0", "400", "117.5", "0", "0", "0"),
+    ("10", "400", "125.75", "10", "-16.5", "0"),
+    ("390", "0", "100", "0", "0", "0"),
+    ("99999999999999999999.999999999999999999", "99999999999999999999.999999999999999999",
+     "117.500000000000000001", "99999999999999999999.999999999999999999",
+     "-0.000000000000000002", "99999999999999999999.999999999999999997"),
+])
+def test_policy_equity_exact_once(projection_cut, raw, maximum, entry, capital, loss, equity, monkeypatch):
+    from decimal import Inexact, Rounded, localcontext
+    from nui.sdk import pnl_calculator as pnl
+
+    first, second = projection_cut.positions
+    request = replace(projection_cut, positions=(replace(first, entry_price=Decimal(entry)), second))
+    cut, cp = _policy_evidence(request)
+    cp = replace(cp, raw_entitlement=Decimal(raw), hard_capital_maximum=Decimal(maximum))
+    prior = pnl.calculate_admission_values(request, strategy_id="S3")
+    calls = []
+
+    def observed(value):
+        calls.append(value)
+        return calculate(value)
+
+    monkeypatch.setattr(pnl, "calculate", observed)
+    with localcontext() as ctx:
+        ctx.prec = 2
+        ctx.traps[Inexact] = ctx.traps[Rounded] = True
+        ctx.clear_flags()
+        result = pnl.calculate_policy_equity(request, expected=cut, checkpoint=cp)
+        assert not any(ctx.flags.values())
+    assert calls == [request]
+    assert result.method == "nt-v4-policy-equity/1"
+    assert result.checkpoint == cp
+    assert result.c_policy == Decimal(capital)
+    assert result.negative_upnl == Decimal(loss)
+    assert result.e_policy == Decimal(equity)
+    assert all(not v.is_signed() for v in (result.e_policy, result.c_policy))
+    assert pnl.calculate_policy_equity(request, expected=cut, checkpoint=cp) == result
+    assert pnl.calculate_admission_values(request, strategy_id="S3") == prior
+    assert not hasattr(result, "entry_admitted") and not hasattr(result, "e_admit")
+
+
+@pytest.mark.parametrize("field,value", [
+    ("account_uid", "other"), ("accounting_epoch", "new"), ("strategy_id", "S5"),
+    ("source_generation", "different"), ("journal_watermark", "next"), ("as_of_ms", 199999),
+    ("execution_identity_sha256", "e" * 64), ("journal_root_sha256", "e" * 64),
+    ("policy_revision", "policy-2"), ("policy_sha256", "e" * 64),
+    ("checkpoint_sha256", "f" * 64),
+])
+def test_policy_equity_exact_binding(projection_cut, field, value):
+    from nui.sdk.pnl_calculator import calculate_policy_equity
+
+    cut, cp = _policy_evidence(projection_cut)
+    with pytest.raises(ValueError, match="binding"):
+        calculate_policy_equity(projection_cut, expected=replace(cut, **{field: value}), checkpoint=cp)
+
+
+@pytest.mark.parametrize("case", [
+    "missing", "partial", "truthy", "float", "nan", "precision", "range", "negative_limit",
+    "empty_epoch", "null_policy", "null_root", "no_checkpoint", "padded", "clock", "future",
+    "generation", "watermark", "wrong_strategy", "stale_mark", "stale_balance",
+])
+def test_policy_equity_unavailable(projection_cut, case):
+    from nui.sdk.pnl_calculator import calculate_policy_equity
+
+    request = projection_cut
+    cut, cp = _policy_evidence(request)
+    fields = {
+        "partial": dict(complete=False), "truthy": dict(complete=1),
+        "float": dict(raw_entitlement=1.0), "nan": dict(raw_entitlement=Decimal("sNaN")),
+        "precision": dict(raw_entitlement=Decimal("1e-19")),
+        "range": dict(hard_capital_maximum=Decimal("1e20")),
+        "negative_limit": dict(hard_capital_maximum=Decimal("-1")),
+    }
+    changes = {
+        "empty_epoch": dict(accounting_epoch=""), "null_policy": dict(policy_sha256="0" * 64),
+        "null_root": dict(journal_root_sha256="0" * 64), "no_checkpoint": dict(checkpoint_sha256=None),
+        "padded": dict(account_uid=" uid"), "clock": dict(as_of_ms=200000.0),
+        "future": dict(as_of_ms=200001), "generation": dict(source_generation="other"),
+        "watermark": dict(journal_watermark="other"), "wrong_strategy": dict(strategy_id="S5"),
+    }
+    cut = replace(cut, **changes.get(case, {}))
+    cp = None if case == "missing" else replace(cp, cut=cut, **fields.get(case, {}))
+    if case == "stale_mark":
+        request = replace(request, valuation_max_age_ms=1)
+    if case == "stale_balance":
+        request = replace(request, capital=replace(request.capital, as_of_ms=170000))
+    with pytest.raises(ValueError):
+        calculate_policy_equity(request, expected=cut, checkpoint=cp)
+
+
+def _ceiling_pin(kind, record):
+    from dataclasses import asdict
+    from hashlib import sha256
+
+    raw = json.dumps(
+        {"schema": "nt-v4-" + kind + "/1", "record": asdict(record)},
+        sort_keys=True, separators=(",", ":"), default=lambda d: format(d, "f"),
+    )
+    return sha256(raw.encode("ascii")).hexdigest()
+
+
+def _ceiling_case(request, *, collateral="380", gross="1500", leverage="3", age=0):
+    from nui.sdk import pnl_calculator as pnl
+
+    cut, checkpoint = _policy_evidence(request)
+    funds = pnl.NormalizedCollateral(
+        cut=cut, observed_ms=cut.as_of_ms - age, currency="USDT",
+        ceiling=Decimal(collateral), includes_unrealized=True,
+        treasury_reconciled=True, liabilities_covered=True, margin_covered=True,
+        holds_covered=True, eligibility_covered=True, suspense_resolved=True,
+        conversions_complete=True, pending_orders_complete=True,
+        conflict_free=True, complete=True,
+    )
+    limits = pnl.GrossLimits(checkpoint, Decimal(gross), Decimal(leverage))
+    return dict(
+        expected=cut, collateral=funds, limits=limits,
+        expected_collateral_sha256=_ceiling_pin("collateral", funds),
+        expected_limits_sha256=_ceiling_pin("gross-limits", limits),
+    )
+
+
+@pytest.mark.parametrize("entry,collateral,gross,leverage,admit,ceiling", [
+    ("100", "500", "5000", "3", "390", "1170"),
+    ("125.75", "380", "1500", "3", "373.5", "1120.5"),
+    ("125.75", "360", "1500", "3", "360", "1080"),
+    ("125.75", "360", "1010", "3", "360", "1010"),
+    ("125.75", "360", "1080", "3", "360", "1080"),
+    ("125.75", "0", "1500", "3", "0", "0"),
+    ("125.75", "360", "0", "3", "360", "0"),
+    ("125.75", "360", "1500", "0", "360", "0"),
+    ("100", "1e-18", "1", "1e-18", "1e-18", "1e-36"),
+])
+def test_capital_ceiling_exact(projection_cut, monkeypatch, entry, collateral,
+                               gross, leverage, admit, ceiling):
+    from decimal import Inexact, Rounded, localcontext
+    from nui.sdk import pnl_calculator as pnl
+
+    first, second = projection_cut.positions
+    request = replace(projection_cut, positions=(replace(first, entry_price=Decimal(entry)), second))
+    args = _ceiling_case(request, collateral=collateral, gross=gross, leverage=leverage, age=29_999)
+    policy = pnl.calculate_policy_equity
+    calls = []
+
+    def count(*a, **kw):
+        calls.append(a[0])
+        return policy(*a, **kw)
+
+    monkeypatch.setattr(pnl, "calculate_policy_equity", count)
+    with localcontext() as ctx:
+        ctx.prec = 2
+        ctx.traps[Inexact] = ctx.traps[Rounded] = True
+        ctx.clear_flags()
+        result = pnl.calculate_capital_ceilings(request, **args)
+        assert not any(ctx.flags.values())
+    assert calls == [request]
+    assert result.method == "nt-v4-capital-ceilings/1"
+    assert result.e_admit == Decimal(admit)
+    assert result.gross_ceiling == Decimal(ceiling)
+    assert result.collateral_sha256 == args["expected_collateral_sha256"]
+    assert result.limits_sha256 == args["expected_limits_sha256"]
+    assert result.policy.checkpoint == args["limits"].checkpoint
+    assert not hasattr(result, "entry_admitted")
+    assert result == pnl.calculate_capital_ceilings(request, **args)
+
+
+@pytest.mark.parametrize("field", [
+    "includes_unrealized", "treasury_reconciled", "liabilities_covered",
+    "margin_covered", "holds_covered", "eligibility_covered", "suspense_resolved",
+    "conversions_complete", "pending_orders_complete", "conflict_free", "complete",
+])
+@pytest.mark.parametrize("value", [False, None, 1])
+def test_capital_ceiling_requires_complete_coverage(projection_cut, field, value):
+    from nui.sdk import pnl_calculator as pnl
+
+    args = _ceiling_case(projection_cut)
+    args["collateral"] = replace(args["collateral"], **{field: value})
+    args["expected_collateral_sha256"] = _ceiling_pin("collateral", args["collateral"])
+    with pytest.raises(ValueError, match="collateral"):
+        pnl.calculate_capital_ceilings(projection_cut, **args)
+
+
+@pytest.mark.parametrize("age", [-1, 30_000, 30_001, 200_001])
+def test_capital_ceiling_time_boundary(projection_cut, age):
+    from nui.sdk import pnl_calculator as pnl
+
+    args = _ceiling_case(projection_cut, age=age)
+    with pytest.raises(ValueError, match="collateral"):
+        pnl.calculate_capital_ceilings(projection_cut, **args)
+
+
+@pytest.mark.parametrize("field", ["ceiling", "hard_gross_maximum", "leverage_maximum"])
+@pytest.mark.parametrize("bad", [
+    Decimal("-1"), Decimal("NaN"), Decimal("sNaN"), Decimal("Infinity"),
+    Decimal("1e20"), Decimal("1e-19"), 1, 1.0, True, None,
+])
+def test_capital_ceiling_invalid_amounts(projection_cut, field, bad):
+    from nui.sdk import pnl_calculator as pnl
+
+    args = _ceiling_case(projection_cut)
+    source = "collateral" if field == "ceiling" else "limits"
+    args[source] = replace(args[source], **{field: bad})
+    kind = "collateral" if source == "collateral" else "gross-limits"
+    args["expected_" + source + "_sha256"] = _ceiling_pin(kind, args[source])
+    with pytest.raises(ValueError, match="invalid"):
+        pnl.calculate_capital_ceilings(projection_cut, **args)
+
+
+@pytest.mark.parametrize("change", [
+    "record", "time", "maximum", "raw", "gross", "leverage", "pin",
+    "swapped", "policy", "generation", "currency", "incomplete", "boolean-time",
+])
+def test_capital_ceiling_detached_record(projection_cut, change):
+    from nui.sdk import pnl_calculator as pnl
+
+    args = _ceiling_case(projection_cut)
+    funds, limits = args["collateral"], args["limits"]
+    cp = limits.checkpoint
+    if change == "record":
+        funds = replace(funds, ceiling=Decimal(381))
+    elif change == "time":
+        funds = replace(funds, observed_ms=funds.observed_ms - 1)
+    elif change == "maximum":
+        limits = replace(limits, checkpoint=replace(cp, hard_capital_maximum=Decimal(405)))
+    elif change == "raw":
+        limits = replace(limits, checkpoint=replace(cp, raw_entitlement=Decimal(389)))
+    elif change == "gross":
+        limits = replace(limits, hard_gross_maximum=Decimal(1501))
+    elif change == "leverage":
+        limits = replace(limits, leverage_maximum=Decimal(4))
+    elif change == "pin":
+        args["expected_collateral_sha256"] = "0" * 64
+    elif change == "swapped":
+        args["expected_limits_sha256"] = args["expected_collateral_sha256"]
+    elif change in ("policy", "currency", "boolean-time"):
+        if change == "policy":
+            funds = replace(funds, cut=replace(funds.cut, policy_revision="new"))
+        elif change == "currency":
+            funds = replace(funds, currency="USD")
+        else:
+            funds = replace(funds, observed_ms=True)
+        args["expected_collateral_sha256"] = _ceiling_pin("collateral", funds)
+    else:
+        if change == "generation":
+            cp = replace(cp, cut=replace(cp.cut, source_generation="other"))
+        else:
+            cp = replace(cp, complete=False)
+        limits = replace(limits, checkpoint=cp)
+        args["expected_limits_sha256"] = _ceiling_pin("gross-limits", limits)
+    args.update(collateral=funds, limits=limits)
+    with pytest.raises(ValueError):
+        pnl.calculate_capital_ceilings(projection_cut, **args)
+
+
+@pytest.mark.parametrize("entry", ["1e-200", "117.5" + "0" * 145 + "1"])
+def test_capital_ceiling_unrepresentable_replay(projection_cut, entry):
+    from nui.sdk import pnl_calculator as pnl
+
+    first, second = projection_cut.positions
+    req = replace(projection_cut, positions=(replace(first, entry_price=Decimal(entry)), second))
+    args = _ceiling_case(req, collateral="400", leverage="1.234567890123456789")
+    with pytest.raises(ValueError, match="inexact ceiling replay"):
+        pnl.calculate_capital_ceilings(req, **args)
+
+
+@pytest.mark.parametrize("observed", [0, True, -1])
+def test_capital_ceiling_early_observation(projection_cut, observed):
+    from nui.sdk import pnl_calculator as pnl
+
+    req = replace(
+        projection_cut, as_of_ms=10_000,
+        capital=replace(projection_cut.capital, as_of_ms=10_000),
+        journal_facts=tuple(replace(row, event_time_ms=i)
+                            for i, row in enumerate(projection_cut.journal_facts)),
+        positions=tuple(replace(p, valuation=replace(
+            p.valuation, valuation_time_ms=9000, observed_time_ms=9500,
+        )) for p in projection_cut.positions),
+    )
+    args = _ceiling_case(req)
+    funds = replace(args["collateral"], observed_ms=observed)
+    args.update(collateral=funds, expected_collateral_sha256=_ceiling_pin("collateral", funds))
+    if observed == 0:
+        assert pnl.calculate_capital_ceilings(req, **args).gross_ceiling == Decimal(1140)
+    else:
+        with pytest.raises(ValueError, match="collateral"):
+            pnl.calculate_capital_ceilings(req, **args)
+
+
+@pytest.mark.parametrize("entry", ["1e-200", "117.5" + "0" * 165 + "1"])
+def test_policy_replay_arithmetic_unavailable(projection_cut, entry):
+    from nui.sdk import pnl_calculator as pnl
+
+    first, second = projection_cut.positions
+    req = replace(projection_cut, positions=(replace(first, entry_price=Decimal(entry)), second))
+    cut, checkpoint = _policy_evidence(req)
+    with pytest.raises(ValueError, match="inexact") as caught:
+        pnl.calculate_policy_equity(req, expected=cut, checkpoint=checkpoint)
+    assert isinstance(caught.value.__cause__, ArithmeticError)
+
+
+@pytest.mark.parametrize("path", ["journal", "duplicate", "capital", "mark", "conversion"])
+@pytest.mark.parametrize("generation", ["mismatch", "lookalike"])
+@pytest.mark.parametrize("ceiling", [True, False])
+def test_policy_original_generations(projection_cut, path, generation, ceiling):
+    from nui.sdk import pnl_calculator as pnl
+
+    class Alias(str):
+        pass
+
+    req = projection_cut
+    token = Alias(req.source_generation) if generation == "lookalike" else "unrelated"
+    first, *rest = req.journal_facts
+    leg, second = req.positions
+    if path in ("journal", "duplicate"):
+        rows = (first,) if path == "duplicate" else ()
+        req = replace(req, journal_facts=(*rows, replace(first, generation=token), *rest))
+    elif path == "capital":
+        req = replace(req, capital=replace(req.capital, generation=token))
+    else:
+        if path == "conversion":
+            fx = replace(leg.valuation, asset="EUR", price=Decimal("1"), generation=token)
+            leg = replace(leg, quote_currency="EUR", valuation=replace(leg.valuation, quote_currency="EUR"),
+                          conversion=fx)
+        else:
+            leg = replace(leg, valuation=replace(leg.valuation, generation=token))
+        req = replace(req, positions=(leg, second))
+    cut, checkpoint = _policy_evidence(req)
+    with pytest.raises(ValueError, match="generation"):
+        if ceiling:
+            pnl.calculate_capital_ceilings(req, **_ceiling_case(req))
+        else:
+            pnl.calculate_policy_equity(req, expected=cut, checkpoint=checkpoint)
+
+
+def _gross_args(req, rows=None, *, proposed="new", complete=True):
+    from nui.sdk import pnl_calculator as pnl
+
+    args = _ceiling_case(req)
+    if rows is None:
+        def order(client, native, size, price):
+            return pnl.PendingIncrease(
+                client, native, "BTC/USDT", Decimal(size), Decimal(price),
+                True, req.as_of_ms - 1, req.source_generation, "source-" + client,
+            )
+        rows = (order("working", "native-1", 2, 110), order("new", None, 1, 415))
+    record = pnl.GrossInventory(
+        args["expected"], req.positions, req.valuation_max_age_ms, rows, proposed, complete,
+    )
+    return dict(**args, pending=rows, proposed_client_id=proposed, inventory_complete=complete,
+                expected_exposure_sha256=_ceiling_pin("gross-exposure", record))
+
+
+@pytest.mark.parametrize("price,within", [
+    ("414.999999999999999999", True), ("415", True), ("415.000000000000000001", False)
+])
+def test_gross_exposure_boundary(projection_cut, price, within):
+    from decimal import Inexact, Rounded, localcontext
+    from nui.sdk import pnl_calculator as pnl
+
+    req = projection_cut
+    working, proposed = _gross_args(req)["pending"]
+    proposed = replace(proposed, price_usdt=Decimal(price))
+    args = _gross_args(req, (working, proposed, proposed, working))
+    with localcontext() as ctx:
+        ctx.prec = 2
+        ctx.traps[Inexact] = ctx.traps[Rounded] = True
+        ctx.clear_flags()
+        result = pnl.calculate_gross_exposure(req, **args)
+        assert not any(ctx.flags.values())
+    assert result.method == "nt-v4-gross-exposure/1"
+    assert result.inventory_sha256 == args["expected_exposure_sha256"]
+    assert result.ceilings.gross_ceiling == Decimal("1140")
+    assert result.open_gross == Decimal("505")
+    assert result.pending_gross == Decimal("220") + Decimal(price)
+    assert result.gross_after == Decimal("725") + Decimal(price)
+    assert result.within_ceiling is within
+    assert not hasattr(result, "entry_admitted")
+
+
+@pytest.mark.parametrize("field,bad", [
+    ("conservative", False), ("conservative", 1), ("generation", "old"),
+    ("observed_ms", 170000), ("observed_ms", 200001), ("observed_ms", True),
+    ("client_id", " "), ("native_id", ""), ("instrument_id", "BTC/USDT "),
+    ("source_ref", "bad\x00ref"), ("remaining", Decimal("-1")), ("remaining", Decimal(0)),
+    ("remaining", Decimal("1e-19")), ("price_usdt", Decimal("-0")), ("price_usdt", 110),
+    ("price_usdt", Decimal("1e20")), ("price_usdt", Decimal("NaN")),
+])
+def test_gross_exposure_rejects_repinned_order(projection_cut, field, bad):
+    from nui.sdk import pnl_calculator as pnl
+
+    working, new = _gross_args(projection_cut)["pending"]
+    rows = (replace(working, **{field: bad}), new)
+    with pytest.raises(ValueError):
+        pnl.calculate_gross_exposure(projection_cut, **_gross_args(projection_cut, rows))
+
+
+@pytest.mark.parametrize("case", [
+    "missing", "assigned", "client-conflict", "alias", "price-conflict", "partial",
+    "truthy", "list", "pin", "limit-pin", "collateral-pin", "moved-mark", "freshness",
+])
+def test_gross_exposure_requires_coherent_inventory(projection_cut, case):
+    from nui.sdk import pnl_calculator as pnl
+
+    req = projection_cut
+    working, new = _gross_args(req)["pending"]
+    rows = {
+        "missing": (working,),
+        "assigned": (working, replace(new, native_id="native-2")),
+        "client-conflict": (working, new, replace(working, native_id=None)),
+        "alias": (working, new, replace(working, client_id="another")),
+        "price-conflict": (working, new, replace(working, price_usdt=Decimal(111))),
+        "list": [working, new],
+    }.get(case, (working, new))
+    args = _gross_args(req, rows, complete={"partial": False, "truthy": 1}.get(case, True))
+    for name, key in (("pin", "exposure"), ("limit-pin", "limits"), ("collateral-pin", "collateral")):
+        if case == name:
+            args[f"expected_{key}_sha256"] = "1" * 64
+    if case == "moved-mark":
+        leg, other = req.positions
+        req = replace(req, positions=(replace(leg, quantity=Decimal(1)), other))
+    if case == "freshness":
+        req = replace(req, valuation_max_age_ms=req.valuation_max_age_ms + 1)
+    with pytest.raises(ValueError):
+        pnl.calculate_gross_exposure(req, **args)
+
+
+@pytest.mark.parametrize("leg", [0, 1])
+@pytest.mark.parametrize("price", ["0", "-0"])
+def test_gross_exposure_rejects_zero_entry_even_repinned(projection_cut, leg, price):
+    from nui.sdk import pnl_calculator as pnl
+
+    positions = list(projection_cut.positions)
+    positions[leg] = replace(positions[leg], entry_price=Decimal(price))
+    req = replace(projection_cut, positions=tuple(positions))
+    assert calculate(req).status == "COMPLETE"  # Reporting v1 remains unchanged.
+    with pytest.raises(ValueError):
+        pnl.calculate_gross_exposure(req, **_gross_args(req))
+
+
+@pytest.mark.parametrize("long_price,short_price", [(110, 110), (109, 109), (110, 109), (109, 110)])
+def test_gross_exposure_one_mark_per_instrument(projection_cut, long_price, short_price):
+    from nui.sdk import pnl_calculator as pnl
+
+    leg = projection_cut.positions[0]
+
+    def marked(side, entry, price):
+        mark = replace(leg.valuation, price=Decimal(price))
+        return replace(leg, identity=side, side=side, entry_price=Decimal(entry),
+                       mark_price=mark.price, valuation=mark)
+
+    req = replace(projection_cut, positions=(
+        marked("LONG", 120, long_price), marked("SHORT", 100, short_price),
+    ))
+    working, new = _gross_args(req)["pending"]
+    args = _gross_args(req, (working, replace(new, price_usdt=Decimal(395))))
+    assert calculate(req).status == "COMPLETE"
+    if long_price == short_price:
+        result = pnl.calculate_gross_exposure(req, **args)
+        assert result.open_gross == 4 * long_price
+        assert result.ceilings.gross_ceiling == 1050
+        assert not result.within_ceiling
+    else:
+        with pytest.raises(ValueError):
+            pnl.calculate_gross_exposure(req, **args)
+
+
+@pytest.mark.parametrize("asset", [" BTC", "BTC ", "BTC\x00"])
+def test_gross_exposure_bad_asset_text(projection_cut, asset):
+    from nui.sdk import pnl_calculator as pnl
+
+    leg, other = projection_cut.positions
+    leg = replace(leg, base_asset=asset, valuation=replace(leg.valuation, asset=asset))
+    req = replace(projection_cut, positions=(leg, other))
+    assert calculate(req).status == "COMPLETE"
+    with pytest.raises(ValueError):
+        pnl.calculate_gross_exposure(req, **_gross_args(req))
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("boundary", ["policy", "ceilings"])
+@pytest.mark.parametrize("conflict", ["mark", "conversion", "consistent"])
+def test_policy_coherent_hedge_valuation(projection_cut, reverse, boundary, conflict):
+    from nui.sdk import pnl_calculator as pnl
+
+    leg = projection_cut.positions[0]
+
+    def marked(side, entry, price, rate):
+        mark = replace(leg.valuation, quote_currency="EUR", price=Decimal(price))
+        fx = replace(leg.valuation, asset="EUR", source_identity="fx", price=Decimal(rate))
+        return replace(leg, identity=side, side=side, entry_price=Decimal(entry), quote_currency="EUR",
+                       mark_price=mark.price, valuation=mark, conversion=fx)
+
+    legs = (marked("LONG", 120, 120, 1),
+            marked("SHORT", 100, 100 if conflict == "mark" else 120,
+                   "0.5" if conflict == "conversion" else 1))
+    req = replace(projection_cut, positions=legs[::-1] if reverse else legs)
+    assert calculate(req).status == "COMPLETE"
+
+    def replay():
+        if boundary == "policy":
+            cut, cp = _policy_evidence(req)
+            return pnl.calculate_policy_equity(req, expected=cut, checkpoint=cp).e_policy
+        return pnl.calculate_capital_ceilings(req, **_ceiling_case(req)).gross_ceiling
+
+    if conflict == "consistent":
+        assert replay() == (350 if boundary == "policy" else 1050)
+    else:
+        with pytest.raises(ValueError, match="conflicting"):
+            replay()
+
+
+@pytest.mark.parametrize("boundary", ["policy", "ceilings"])
+@pytest.mark.parametrize("field,value", [
+    ("entry_price", Decimal("0")), ("entry_price", Decimal("-0")),
+    ("identity", " p"), ("source_identity", "source\x00"), ("payload_hash", "hash "),
+])
+def test_policy_original_mark_shape(projection_cut, boundary, field, value):
+    from nui.sdk import pnl_calculator as pnl
+
+    leg, other = projection_cut.positions
+    if field in ("source_identity", "payload_hash"):
+        leg = replace(leg, valuation=replace(leg.valuation, **{field: value}))
+    else:
+        leg = replace(leg, **{field: value})
+    req = replace(projection_cut, positions=(leg, other))
+    with pytest.raises(ValueError):
+        if boundary == "policy":
+            cut, cp = _policy_evidence(req)
+            pnl.calculate_policy_equity(req, expected=cut, checkpoint=cp)
+        else:
+            pnl.calculate_capital_ceilings(req, **_ceiling_case(req))
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+@pytest.mark.parametrize("code", ["EUR", "eur", "EuR"])
+@pytest.mark.parametrize("boundary", ["policy", "ceilings"])
+def test_policy_fx_asset_identity(projection_cut, reverse, code, boundary):
+    from nui.sdk import pnl_calculator as pnl
+
+    def marked(leg, quote, rate):
+        mark = replace(leg.valuation, quote_currency=quote)
+        fx = replace(projection_cut.positions[0].valuation, asset=quote, price=Decimal(rate),
+                     source_identity="fx", payload_hash="fx-root")
+        return replace(leg, quote_currency=quote, valuation=mark, conversion=fx)
+
+    first, second = projection_cut.positions
+    legs = (marked(replace(first, entry_price=Decimal(125)), "EUR", 1), marked(second, code, 2))
+    req = replace(projection_cut, positions=legs[::-1] if reverse else legs)
+    assert calculate(req).status == "COMPLETE"
+    with pytest.raises(ValueError, match="conflicting conversion"):
+        if boundary == "policy":
+            cut, cp = _policy_evidence(req)
+            pnl.calculate_policy_equity(req, expected=cut, checkpoint=cp)
+        else:
+            pnl.calculate_capital_ceilings(req, **_ceiling_case(req))

@@ -1,5 +1,89 @@
 # SESSION_MEMORY
 
+## 2026-12-30T05:07:07+04:00 Asia/Dubai — PF5.2 §§20.85/91/99 — implemented-candidate freeze
+Same nine paths, parent, branch and scope as below. Test-only RED:
+232 failed, 157 passed; first failure confirmed with --tb=short -x
+(missing PolicyCut). GREEN 389, related 917, Ruff passed; 1296 rational
+comparisons, 24 permutations, 480 invalid pins and 3072 freshness cases
+(2976 unavailable, 64 within, 32 above). Three-file ordered SHA-256
+91814e192b691699bd2f18f67fe1b22f6822ad3fa1b022898c75101d7c7989cd.
+Huygens previously approved these bytes after four corrections. Only
+coordinator files and pins changed after those tests. Rerun all checks
+on this freeze and independently review it. Keep the installation
+milestone, Ubuntu notes, retirement checklist and separate CI intact.
+No staged changes, commit, push, CI or release for this candidate yet.
+
+Rehearsal queue (not integrated):
+- PF4.1/PF5.3 §20.97.4 resolves nested-view contradictions; use the
+  Rawls-reviewed snapshot /tmp/ntv4-h29deep.KaqcBwdI (5880 broad).
+- PF10.1/10.2/10.3 snapshots have passed isolated review and regressions.
+  Use the latest distinct-role PF10.2 tests, not the older fixture.
+- PF3.1 relocated bridge and PF6.1 §§20.94.1–2 are independent offline
+  candidates; 5578 and 5678 broad passes respectively, both reviewed.
+- PF11.1 account coverage is held for native account, cache and test
+  sensitivity review. Do not integrate an aggregate rehearsal.
+
+Frozen commands:
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py --tb=short tests/v4/test_pf5_financial_admission.py tests/v4/test_pf5_financial_journal.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf6_reconciliation.py tests/v4/platform/test_synthetic_native_execution.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py --tb=short -k gross_exposure
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+ruff check --no-cache nui/sdk/pnl_calculator.py tests/v4/test_pf5_pnl_calculator.py
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+git diff --check
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py --tb=short -k policy_fx_asset_identity
+Repeat the synthetic comparisons above. Require exact staged-diff
+and lock review, scoped commit and explicit push to validation only.
+Accept only exact head push and PR success on all five jobs and 16
+selected steps. Next after acceptance: PF4.1/PF5.3. Roll back only
+this diagnostic, its tests, records and pins. No change to activation,
+G-CORE, external, strategy, release or cutover authority.
+
+## 2026-12-30T05:05:33+04:00 Asia/Dubai — PF2.1 correction accepted; PF5.2 §§20.85/91/99 integration start
+PF2.1 §§20.76, 20.84 and 20.94: implemented-verified at
+`8370035754d79774911f4418340e9abde956b912`. Both
+[pull_request 52642700210](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52642700210) (attempt 1)
+and [push 52642691039](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52642691039) (attempt 1)
+completed successfully at that exact head. Each passed all 16 selected
+steps across five jobs: Classify baseline v2 CI route, Lint scripts +
+compose, Migration test suite, m2b-fixture-contract and Accounting release
+contract. Offline only: both native providers share the declared
+instrument inventory. Account-wide reconciliation is not filtered.
+Independent coverage of uncached instruments is still required before
+activation. No execution or deployment authority.
+
+PF2.1: Fermat approved; 5573 broader passes. Both governance steps
+reported 4392 passed, 18 skipped. The 17 optional host tests and one
+bridge case passed locally on the clean revision. The future PF11.1
+native lane and isolated §20.31.5 address CI coverage, not runtime proof.
+The temporary PF2.1 mirror remains historical evidence only.
+
+PF5.2 approved; in progress, strictly synthetic under §§20.14/23, 7.2.1.
+Validation: /home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+Branch codex/nt-v4-m2b1-validation, remote and draft #156 match
+2133ab430e96a01a680d8facd8f66196d9b0cda5, upstream 0/0, main 0/135,
+maintenance/v3 11/135. Clean at start, no concurrent changes; 28 worktrees,
+1584 ignored entries unchanged. Preserve the intervening documentation
+commits 00fe995392800366b10ef53c52c4bc8659433eb9 and the above tip.
+Their separate push/PR CI was pending at integration start.
+Clean isolated preparation /tmp/ntv4-z30.k9Y819JH; parent 157 calculator,
+9 docs, lock and diff passed. Guide update needed: §§20.49–78 cover
+reports and comparison only, not synthetic policy/collateral ceilings.
+No CI selection, README, runtime or external data changes required.
+Task files followed by coordinator-owned paths:
+nui/sdk/pnl_calculator.py
+tests/v4/test_pf5_pnl_calculator.py
+docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md
+docs/NT_V4_V3_MODERNISATION_PLAN.md
+docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+AGENT_MEMORY.md
+SESSION_MEMORY.md
+CHANGELOG.md
+config/v4/fleet.lock.yaml
+Test-only integration command:
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py --tb=no
+
 ## 2026-12-30T03:57:48+04:00 Asia/Dubai — PF2.1 §§20.76/84/94 — implemented-candidate freeze
 Same authority, parent, branch and eight paths below. No concurrent changes.
 Parent host suite 39 passed. Test-only integration:

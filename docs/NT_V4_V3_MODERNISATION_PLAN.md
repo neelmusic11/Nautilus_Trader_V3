@@ -8,11 +8,11 @@
 **PF8.1 exact-head acceptance:** bounded static/non-live implementation commit `8f9b8604702ffa9b7fa8076f393eea1aa832ace6` and coordinator receipt `79ea79574fc91b56ecd0c6edf06831b67ab60e9a` are accepted by exact-head push run `51213123926` (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51213123926`), event `push`, terminal `success` across all five required jobs: `Classify baseline v2 CI route`, `m2b-fixture-contract`, `Lint scripts + compose`, `Migration test suite` and `Accounting release contract`. PF8.1 remains bounded static/non-live and has no runtime effect.
 
 
-**Status:** consolidated platform-first development plan; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1, PF5.2, PF5.3, PF6.1, PF6.2, PF6.3, PF6.4, PF7.1, PF7.2, PF7.3 and the original PF8.1 have prior CI receipts for bounded static/non-live evidence; the PF8.1 correction is implemented-verified within §20.22. PF9.1/PF9.2 are implemented-verified within the read-only loopback scope of §20.23. PF10.1 offline checks are implemented-verified within §§20.24–26; PF10.2 offline checks are implemented-verified within §§20.27–28.1. The PF10.1 corrections in §§20.28.2–3 are implemented-verified. PF10.3 offline synthetic monitoring is implemented-verified. PF10.2 synthetic transport is implemented-verified. PF10.1 independent review and CI evidence checks are implemented-verified. PF2.1 configuration isolation is implemented-verified. PF2.2 fixed-window evidence correction is implemented-verified. PF3.1 execution journal corrections are implemented-verified. PF3.2 lifecycle evidence correction is implemented-verified. PF3.3 native restart correction is implemented-verified. PF4.2 persistent stop correction is implemented-verified. PF4.1/PF5.3 structural admission correction is implemented-verified. PF5.1 journal arithmetic correction is implemented-verified. PF5.2 calculator correction is implemented-verified. PF4.1/PF5.3 launch and calculator evidence correction is implemented-verified. PF6.1 native reconciliation correction is implemented-verified. PF6.2 recovery readiness correction is implemented-verified. PF6.3 recovery replay correction is implemented-verified. PF6.4 restore evidence correction is implemented-verified. PF7.1 projection and receipt correction is implemented-verified. PF7.2/PF7.3 operational evidence correction is implemented-verified. PF2.2 readiness material correction is implemented-verified. PF8.1 supervisor and onboarding correction is implemented-verified. PF2.1 host identity and instrument selection is implemented-candidate. None of these qualifies a signed release or a host. `G-CONTRACT` retains the accepted static evidence and authorizes no effects; no schema adoption or production runtime is implemented; M2B.1 remains an unmerged, non-release candidate; runtime qualification, strategy compatibility, release, deployment and cutover remain incomplete or separately unauthorized.
+**Status:** consolidated platform-first development plan; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1, PF5.2, PF5.3, PF6.1, PF6.2, PF6.3, PF6.4, PF7.1, PF7.2, PF7.3 and the original PF8.1 have prior CI receipts for bounded static/non-live evidence; the PF8.1 correction is implemented-verified within §20.22. PF9.1/PF9.2 are implemented-verified within the read-only loopback scope of §20.23. PF10.1 offline checks are implemented-verified within §§20.24–26; PF10.2 offline checks are implemented-verified within §§20.27–28.1. The PF10.1 corrections in §§20.28.2–3 are implemented-verified. PF10.3 offline synthetic monitoring is implemented-verified. PF10.2 synthetic transport is implemented-verified. PF10.1 independent review and CI evidence checks are implemented-verified. PF2.1 configuration isolation is implemented-verified. PF2.2 fixed-window evidence correction is implemented-verified. PF3.1 execution journal corrections are implemented-verified. PF3.2 lifecycle evidence correction is implemented-verified. PF3.3 native restart correction is implemented-verified. PF4.2 persistent stop correction is implemented-verified. PF4.1/PF5.3 structural admission correction is implemented-verified. PF5.1 journal arithmetic correction is implemented-verified. PF5.2 calculator correction is implemented-verified. PF4.1/PF5.3 launch and calculator evidence correction is implemented-verified. PF6.1 native reconciliation correction is implemented-verified. PF6.2 recovery readiness correction is implemented-verified. PF6.3 recovery replay correction is implemented-verified. PF6.4 restore evidence correction is implemented-verified. PF7.1 projection and receipt correction is implemented-verified. PF7.2/PF7.3 operational evidence correction is implemented-verified. PF2.2 readiness material correction is implemented-verified. PF8.1 supervisor and onboarding correction is implemented-verified. PF2.1 host identity and instrument selection is implemented-verified. PF5.2 synthetic capital and gross comparisons are implemented-candidate. None of these qualifies a signed release or a host. `G-CONTRACT` retains the accepted static evidence and authorizes no effects; no schema adoption or production runtime is implemented; M2B.1 remains an unmerged, non-release candidate; runtime qualification, strategy compatibility, release, deployment and cutover remain incomplete or separately unauthorized.
 **Audit dates:** original evidence audit 2026-12-02; integrated read-only re-audit and plan reconciliation 2026-12-08; PF1.1 closeout, PF1.2 scope amendment/implementation, PF1.3 scope discovery/amendment/static implementation, PF2.1/PF2.2 offline implementation, PF3.1 discovery/implementation and PF3.2 correction 2026-12-10–2026-12-11; PF4.1/PF4.2 and PF5.1 bounded static implementation/closeout 2026-12-15–2026-12-16; PF5.2 approval and bounded implementation 2026-12-16; PF5.3 approval and bounded implementation 2026-12-17; PF6.1 approval, implementation and exact-head acceptance 2026-12-20; PF6.2/PF6.3/PF6.4 approval, implementation and static verification 2026-12-21; PF7.1/PF7.2/PF7.3 approval, implementation, coordinator closeout and exact-head acceptance 2026-12-22; PF8.1 approval, implementation, coordinator closeout and exact-head acceptance 2026-12-23 (Asia/Dubai)
 **Coordinating owner:** lead agent `/root`
 **Current platform main:** `Nautilus_Trader_V3` remote `main@31176d2b5eba2296f90227227a68d0dce847a92f`
-**Current planning/development candidate** on `codex/nt-v4-m2b1-validation` is the PF2.1 host correction in §§20.76, 20.84 and 20.94, following acceptance of the PF8.1 supervisor and onboarding correction. The PF8.1 baseline `08ca383d03e19d4b710f3f3239252a8264655343` passed [push run 51222974960](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51222974960) across all five required jobs. Independent review then identified gaps outside the original test coverage. Historical receipts cover only the named revisions.
+**Current planning/development candidate** on `codex/nt-v4-m2b1-validation` is the PF5.2 synthetic calculator in §§20.85, 20.91 and 20.99, following acceptance of PF2.1 §§20.76, 20.84 and 20.94. The PF8.1 baseline `08ca383d03e19d4b710f3f3239252a8264655343` passed [push run 51222974960](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51222974960) across all five required jobs. Independent review then identified gaps outside the original test coverage. Historical receipts cover only the named revisions.
 **Coordinator receipt state:** PF2.2 implementation exact-head push run `48695576505` and pull-request run `48695581919` completed `success` across all five required jobs. The prior coordinator receipt `7576e9a832d4fa29efdd8883ebe5dfe11c75cac0` was accepted by exact-head push run `48704330567` and pull-request run `48704336961`; final coordinator receipt `47d4571ead03467250461815145bd294c54c5822` was accepted by exact-head push run `48712164302` and pull-request run `48712169493`. All four receipt events completed `success` across all five required jobs. PF3.1 implementation/fixture correction `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` is accepted by exact-head push run `48777190720`; coordinator documentation receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is accepted by exact-head push run `48788405456`. Both PF3.1 events completed `success` across all five required jobs. PF3.2 implementation/correction `29c99d1d9ac859836c972ff9c5363fb0e1634f1d` is accepted by exact-head push run `48830169276` and pull-request run `48830182428`; coordinator receipt `2bf22f5ec817916a623aa5e34a117480790d7009` is accepted by exact-head push run `48841649386` and pull-request run `48841659877`; final coordinator documentation/lock reconciliation `2819deebb8e827c189632a35f7f150ef7d9104e1` is accepted by exact-head push run `48853996053` and pull-request run `48854007884`, all six PF3.2 events completed `success` across all five required jobs. PF4.1 coordinator receipt `49ae4bb96a569ca7edf40bd3c439432d951df9ef` is accepted by exact-head PR run `49602442264` across all five required jobs; its push run `49602423873` is retained as an external Playwright/Ubuntu 26.04 apt HTTP 403 incident. PF5.2 coordinator receipt `d4cbb4beb5034908102607e2ea6f259e07130633` is accepted by exact-head push run `49828229249` and pull-request run `49828249605`, both terminal-success across all five required jobs. The PF1.3 implementation runs `48490691371` and `48490697635`, coordinator receipt runs `48502290036` and `48502298297`, and PF1.2 receipt closeout runs `48474791999` and `48474785874` remain accepted across all five required jobs.
 **PF1.3 implementation state:** the approved `.github/workflows/ci.yml`, `config/v4/fleet.lock.yaml` and `README.md` additions select, hash-bind and document the five static tests. The six PF1.3 contract/test paths are implemented-verified at `4b38ca2f89248364b186a625144a1d297a98ddb7`; coordinator receipt `80f3d4641ba237a0af4000d1b1802fe73a90d722` is pushed and exact-head CI-green. Focused static tests pass `8/8`, the broader non-live regression passes `77`, source-lock passes `156`, independent review approved, and no runtime effect exists.
 **PF2.1/PF2.2 implementation state:** PF2.1 is implemented-verified at `d6de36952eb6fd902c56c6434bfc86abcc6369a6` with exact-head push run `48542314267` and pull-request run `48542323756` green across all five required jobs. PF2.2 is implemented-verified at pushed `1ac2d420af8baa9c06c5a16f2ff0844fbdddbf96`; exact-head push run `48695576505` and pull-request run `48695581919` completed `success` across all five required jobs. The focused readiness gate is `30 passed`, the full M2B/PF2.1/PF2.2 regression is `1123 passed`, and the source-lock/plan/PF2 gate is `204 passed`. The readiness seam is offline/static, consumes evidence from existing validation/catalog authorities, and does not enable acquisition, credentials, database, Docker, exchange, deployment, release or cutover.
@@ -1337,7 +1337,7 @@ Legacy phase mapping is explicit: `V4-0.1–0.3` and `2A.*` close through `PF0`,
 
 | Task / trace / status | Verified locations and intended minimal change | Dependencies; risk and affected components | Acceptance and verification | Rollback |
 |---|---|---|---|---|
-| `V4-PF2.1` — `ENG-01`, `EXCH-01`, `EXEC-01`; `V4-2B`, FND-017; **implemented-verified at `d6de36952eb6fd902c56c6434bfc86abcc6369a6`; exact-head push run `48542314267` and PR run `48542323756` green; §20.44 correction implemented-verified at `bb7569f418ddfe13162553c63241ce0fd6fc256d`; §§20.76, 20.84 and 20.94 implemented-candidate** | Reuse native `TradingNode`, Binance factories, `LiveExecEngineConfig`, native risk engine, cache/portfolio and state assembly; add the disabled-by-default `ntv4.runtime.native_host` identity/config seam. Keep live and backtest configs distinct and do not create a parallel order path. | `PF0.4`, `PF1`. Components: runner/native host/Binance configuration. Critical order-authority risk. | The final focused PF2.1 host tests and static/source-lock gates pass; native version/commit, account mode, source/config identity and risk ownership are bound; credential-free disabled boot and native-only assembly are proven. No live node is built and no credentials or venue I/O are contacted. `VC-PF2`. | Disable/revert the V4 host/config seam; V3 remains untouched. |
+| `V4-PF2.1` — `ENG-01`, `EXCH-01`, `EXEC-01`; `V4-2B`, FND-017; **implemented-verified at `d6de36952eb6fd902c56c6434bfc86abcc6369a6`; exact-head push run `48542314267` and PR run `48542323756` green; §20.44 correction implemented-verified at `bb7569f418ddfe13162553c63241ce0fd6fc256d`; §§20.76, 20.84 and 20.94 implemented-verified at `8370035754d79774911f4418340e9abde956b912`** | Reuse native `TradingNode`, Binance factories, `LiveExecEngineConfig`, native risk engine, cache/portfolio and state assembly; add the disabled-by-default `ntv4.runtime.native_host` identity/config seam. Keep live and backtest configs distinct and do not create a parallel order path. | `PF0.4`, `PF1`. Components: runner/native host/Binance configuration. Critical order-authority risk. | The final focused PF2.1 host tests and static/source-lock gates pass; native version/commit, account mode, source/config identity and risk ownership are bound; credential-free disabled boot and native-only assembly are proven. No live node is built and no credentials or venue I/O are contacted. `VC-PF2`. | Disable/revert the V4 host/config seam; V3 remains untouched. |
 | `V4-PF2.2` — `DATA-01`, `STR-01`, `OBS-01`, FND-015; `V4-2B.1/.2`, `5.3`; **implemented-verified at `1ac2d420af8baa9c06c5a16f2ff0844fbdddbf96` after exact-head CI acceptance; §20.40 correction implemented-verified at `237a22f24854f494d751a5135ea20451619e39ca`; §20.87 correction implemented-verified at `7f7f1d7f440d4803965b960a92c15319a7ac6b58`** | Reuse existing public-source, validation/catalog, coverage and storage authorities and native `ParquetDataCatalog`; add the pure offline `ntv4.marketdata.readiness` evaluator plus a machine-readable 23-case fixture covering dependency/subscription identity, warm-up/finality/cursors, integrity/coverage/backfill, availability/staleness, retention/storage and interruption/restart evidence. | `PF2.1`; approved storage evidence, not Task 13/pilot. Components: catalog/updater/instruments/strategy admission. High stale/incomplete-data risk. | Exact-head push and PR runs `48695576505`/`48695581919` complete successfully across all five required jobs. Focused readiness tests pass `30`, the M2B/PF2.1/PF2.2 regression passes `1123`, source-lock/plan/PF2 passes `204`, and independent review approves the frozen bytes. The seam consumes evidence and fails closed; it performs no acquisition, network, credential, database, Docker, exchange or runtime action. `VC-PF2`. | Disable/revert the readiness evaluator and fixture; existing acquisition/catalog/evidence authorities remain unchanged. |
 
 #### PF3 — durable execution events, orders/positions and lifecycle intent
@@ -1360,7 +1360,7 @@ Legacy phase mapping is explicit: `V4-0.1–0.3` and `2A.*` close through `PF0`,
 | Task / trace / status | Verified locations and intended minimal change | Dependencies; risk and affected components | Acceptance and verification | Rollback |
 |---|---|---|---|---|
 | `V4-PF5.1` — `ACCT-01`, `ACCT-02`, `ATTR-01`, `DB-01`; `V4-3.1`; **implemented-verified static/non-live at `ef3726c06398b259a9b9d16fac99d39e48c2a8ac`; exact-head push/PR runs `49763872104`/`49763882828` green; §20.72 correction implemented-verified at `e868c388dc0f279a0d5137026e2170bef2b0bea8`** | Reuse signed observer/coordinator `ops/accounting-coordinator/main.py`, exact append-only ledger `ledger.py`, attribution and protected repository boundaries; finalize event/method/version, correction/reclassification lineage, deterministic missing-ID fallback and canonical economic roots without adding runtime/database writers. | `PF1.1`, `PF3.1`. Components: coordinator/journal/schema. Critical double-counting/history risk. | Exact Decimal; known zero and empty aggregation distinct from unknown; strict event-class mapping; balanced transfer pairs; manual suspense restrictions; composite dedupe/conflict rejection; signed source evidence; fees/funding/rebates/deposits/withdrawals/transfers/manual activity and correction lineage including cycles. Focused PF5.1 `15 passed`, corrected manifest assertion `1 passed`, bounded regression `213 passed`; exact-head push/PR runs are terminal-success across all five required jobs. `VC-PF5`. | Revert only the pure ledger seam, fixture, tests, spec and coordinator bindings; retain all existing evidence/journal rows. |
-| `V4-PF5.2` — `ACCT-02`, `ATTR-01`, `API-01`; `V4-3.1/.4`, `6.1`; **implemented-verified static/non-live at `1521851c398bd886f03dd32e96db57c1ccfd32e5`; final coordinator receipt `bd2062716e2c3b9237789d49439e1bf44ec84d87`; exact-head push/PR runs `49843242883`/`49843258718` green; §§20.49, 20.49.1, 20.51, 20.56–57, 20.74, 20.74.1, 20.77, 20.78 and 20.78.1 correction implemented-verified at `990ea51615439a04aa578b80b2365df101372d9a`** | Add `nui/sdk/pnl_calculator.py` as the one exact-Decimal versioned calculator and `nui/manager/routers/reports.py` as read-only API/CSV adapters. Use immutable journal facts and valuation/capital evidence; never JS or `live_trades`. | `PF5.1`. Components: accounting/reports/API/export. High financial-misstatement risk. | Focused fixture-driven worked examples, differential/replay determinism, exact precision, stale/incomplete fail-closed states, duplicate conflict and API/export equality tests; focused `16 passed`, final bounded static gate `368 passed`, independent review green after correcting unknown capital/margin status propagation. Coordinator documentation/lock reconciliation is exact-head CI-green across all five required jobs. `VC-PF5`. | Retain previous versioned read API, stop consuming the new projection; never edit source facts. |
+| `V4-PF5.2` — `ACCT-02`, `ATTR-01`, `API-01`; `V4-3.1/.4`, `6.1`; **implemented-verified static/non-live at `1521851c398bd886f03dd32e96db57c1ccfd32e5`; final coordinator receipt `bd2062716e2c3b9237789d49439e1bf44ec84d87`; exact-head push/PR runs `49843242883`/`49843258718` green; §§20.49, 20.49.1, 20.51, 20.56–57, 20.74, 20.74.1, 20.77, 20.78 and 20.78.1 correction implemented-verified at `990ea51615439a04aa578b80b2365df101372d9a`; §§20.85, 20.91 and 20.99 implemented-candidate** | Add `nui/sdk/pnl_calculator.py` as the one exact-Decimal versioned calculator and `nui/manager/routers/reports.py` as read-only API/CSV adapters. Use immutable journal facts and valuation/capital evidence; never JS or `live_trades`. | `PF5.1`. Components: accounting/reports/API/export. High financial-misstatement risk. | Focused fixture-driven worked examples, differential/replay determinism, exact precision, stale/incomplete fail-closed states, duplicate conflict and API/export equality tests; focused `16 passed`, final bounded static gate `368 passed`, independent review green after correcting unknown capital/margin status propagation. Coordinator documentation/lock reconciliation is exact-head CI-green across all five required jobs. `VC-PF5`. | Retain previous versioned read API, stop consuming the new projection; never edit source facts. |
 | `V4-PF5.3` — `ACCT-01/02`, `RISK-01`, `EXEC-01`; `V4-3.2/.4`, FND-008; **implemented-verified static/non-live at `9155139339cac0bf4a5ba1bf6c5173b52638fa7e`; coordinator closeout `8db6edf65a594730dad930bb043d7aceb03d37c0`; exact-head push/PR runs `49938590980`/`49938599158` and closeout runs `49964311432`/`49964317056` green; structural correction implemented-verified at `d471a11a79b27c3095d862b9c33eaadf56f80deb`; §§20.58, 20.69.1 and 20.82 correction implemented-verified at `1f8f9e2643980b1c2e295a7055f8a9276fda8316`** | Wire complete accounting capital/admission evidence to `PF4.1` and prove generic signal→intent→native order→fills/fees/funding→position→journal→projection. The approved batch is a pure static proof seam and does not wire a runtime caller. | `PF4`, `PF5.1/.2`. Components: end-to-end financial/control evidence. Critical if incomplete evidence permits entry. | Focused/adjacent evidence is `79 passed`; the broader bounded governance/static gate is `419 passed`; the first independent review's two P1 context findings were corrected with RED coverage and re-audited by the coordinator. The frozen bytes, scoped commit/push and exact-SHA CI are accepted; the delegated second reviewer did not return and is not represented as an approval. `VC-PF5-E2E`. | Disable entries/new projection; preserve journal/events and remain stopped. |
 
 #### PF6 — reconciliation, recovery, ambiguity and restore
@@ -4386,7 +4386,7 @@ guide, memories and development pins. Same CI selection. Check PF2,
 onboarding, admission, authority, V4, docs, lock, review and exact CI.
 Revert just these changes with activation disabled. No lookup, source
 or file attestation, node construction, credential, DB, network, venue,
-release or deployment action. Implemented-candidate; offline only.
+release or deployment action. Implemented-verified; offline only.
 
 ### 20.84 PF2.1 exact host identity spelling
 
@@ -4408,7 +4408,7 @@ different identities or inventories across validation boundaries.
   inputs. Keep generic Spot and futures profiles, disabled boot and
   non-bypassed native risk. No roster or import resolution, path lookup,
   account inference, strategy rewrite, credential, live node, service,
-  deployment, DB or venue action. Implemented-candidate; offline only.
+  deployment, DB or venue action. Implemented-verified; offline only.
 
 ### 20.94 PF2.1 exact Binance instrument selection
 
@@ -4426,7 +4426,7 @@ universe, or restricting reconciliation to a subset, could hide exposure.
   Use §20.84 coordinator paths. Check the host, adjacent suites, docs,
   Ruff, lock, broad regression, independent review and exact-head CI.
   Revert only scoped changes and pins; keep activation disabled.
-- Implemented-candidate only. No client or live node construction,
+- Implemented-verified, offline only. No client or live node construction,
   credentials, venue, market data, deployment or release. Configuration
   does not prove instrument availability, reconciliation or authority.
 
@@ -4446,3 +4446,121 @@ instrument. Native success alone must not clear either case. Keep
 entries blocked until completeness and attribution are established.
 Do not replace the native engine or filter account evidence to the
 selected inventory. Static PF2.1 tests do not close this gate.
+
+PF2.1 §§20.76, 20.84 and 20.94: implemented-verified at
+`8370035754d79774911f4418340e9abde956b912`. Both
+[pull_request 52642700210](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52642700210) (attempt 1)
+and [push 52642691039](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52642691039) (attempt 1)
+completed successfully at that exact head. Each passed all 16 selected
+steps across five jobs: Classify baseline v2 CI route, Lint scripts +
+compose, Migration test suite, m2b-fixture-contract and Accounting release
+contract. Offline only: both native providers share the declared
+instrument inventory. Account-wide reconciliation is not filtered.
+Independent coverage of uncached instruments is still required before
+activation. No execution or deployment authority.
+
+### 20.85 PF5.2 synthetic policy-equity diagnostic
+
+Under §§6.5, 7.1, 7.2.1, 7.5, 20.23 and 20.57; ACCT-02, ATTR-01,
+RISK-01, FND-008. Report capital, margin and net PnL cannot establish
+entitlement. Treating the v1 report ratio as admission leverage could
+overstate available funds. Keep §20.48 proof comparison unchanged.
+
+- Test first in `tests/v4/test_pf5_pnl_calculator.py`; then only
+  `nui/sdk/pnl_calculator.py` and
+  `docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md`
+  plus plan, guide, both memories and exact development pins.
+- Calculate C_policy and E_policy only, at one exact synthetic cut,
+  from independently supplied complete entitlement and policy evidence
+  and PF5.2 aggregate negative unrealized PnL once. Separate version;
+  no v1 report, API, export, six-value or PF4/PF5.3 changes. Missing,
+  mixed, stale or unrepresentable inputs cannot produce a partial result.
+- Test bounds, aggregate loss and gain, source and policy mismatches,
+  precision, replay and unchanged consumers. Existing CI selection;
+  calculator, admission, broader, docs, lock, independent review and
+  exact-SHA gates. Roll back only this view, tests, records and pins.
+  No entitlement booking, collateral calculation, E_admit, gross limit,
+  admission decision, live data, credential, database, order, service,
+  release, deployment or execution authority. Implemented-candidate.
+
+### 20.91 PF5.2 synthetic capital and gross ceilings
+
+Separate follow-on to §20.85 under §§6.5, 7.2.1 and 20.23. ACCT-02,
+RISK-01, ATTR-01, FND-008. Policy equity may exceed usable collateral;
+a second loss adjustment to already inclusive collateral is also wrong.
+High false capacity risk. Do not infer collateral from wallet or margin.
+
+- First `tests/v4/test_pf5_pnl_calculator.py`, then only
+  `nui/sdk/pnl_calculator.py`,
+  `docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md`,
+  plan, guide, both memories and matching development pins. Reuse
+  §20.85 once. Independently pin the exact normalized synthetic USDT
+  collateral record and policy limits at that cut. Require explicit
+  complete coverage including pending orders, freshness and unrealized
+  PnL already included. Compute only E_admit and the gross ceiling.
+- Require exact Decimal replay, nonnegative inputs, valid zeros and
+  fail-closed missing, stale, mixed or rehashed substitutions. Run
+  focused, related, broad, docs, lock, review and exact CI at integration;
+  same existing selection and scoped rollback as §20.85. No venue
+  field mapping, leverage choice, G, headroom, order size, admission
+  decision, v1 change, runtime, database, credential or live operation.
+  Implemented-candidate.
+
+#### 20.91.1 PF5.2 precision and time guard coverage
+
+Same synthetic-only scope, owned paths, gates and rollback. Two
+out-of-profile calculations leaked Decimal exceptions instead of the
+documented ValueError. Translate arithmetic failure only at the new
+boundary. Test zero, Boolean and negative timestamps on a young cut:
+the ordinary stale cutoff must not mask a missing timestamp check.
+
+#### 20.91.2 PF5.2 direct policy precision
+
+Same paths, scope and gates. Reject inexact direct policy arithmetic as
+unavailable and retain its cause. Do not change reporting precision.
+
+#### 20.91.3 PF5.2 original generation binding
+
+Same boundaries. Require exact generation text on every journal,
+capital, valuation and FX record before deduplication. A matching
+string subclass or a hidden mismatched replay cannot establish identity.
+
+### 20.99 PF5.2 synthetic gross inventory comparison
+
+Under §§7.2.1, 20.23, 20.85 and 20.91; ACCT-02, RISK-01, ATTR-01,
+FND-008. An unsupported entry basis, missing increase, duplicated order
+or netting of opposing legs can misstate exposure. Require a third
+independent pin covering complete linear USDT positions and pending
+increases, including the unassigned proposed client identity. Use v1
+unsigned notional plus unique conservative remaining order values.
+Reject zero entry on either side, stale or ambiguous rows and conflicts.
+Compare to §20.91 without rounding. No admission, account proof, sizing,
+PF4/PF5.3, API, operational or v1 change. Implemented-candidate.
+
+Same owned files, rollback and acceptance gates as §20.85. Test first:
+`PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py`.
+Require exact equality and either side, duplicate, contradiction,
+repinned zero-entry and incompleteness controls.
+
+#### 20.99.1 PF5.2 coherent hedge marks
+
+Same scope, paths, gates and rollback. Review reproduced contradictory
+prices on opposing legs turning a failing gross comparison into a pass.
+Require one consistent valuation record per instrument and validate both
+asset codes. Retain both leg notionals. Test both directions, coherent
+controls and repinned malformed assets. No change to v1 reporting.
+
+#### 20.99.2 PF5.2 standalone policy valuation consistency
+
+Same risk, paths and gates as §20.99.1. Contradictory hedge observations
+could erase the loss in the standalone calculation. Enforce one mark per
+instrument and one conversion per quote asset before calculating policy
+equity. Cover both orderings, standalone policy and capital ceilings,
+nonpositive entry prices and malformed source references. Gross-specific
+product restrictions remain local to that view.
+
+#### 20.99.3 PF5.2 conversion identity
+
+Same gates and rollback. Group original FX records across instruments
+by ASCII uppercase quote currency and compare the records exactly.
+Case variants must not hide contradictory conversions or erase losses.

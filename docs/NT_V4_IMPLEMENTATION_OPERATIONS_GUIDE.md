@@ -1467,3 +1467,55 @@ Require separate proof over the whole account, including unexpected
 instruments, before enabling entries. Resolve missing coverage while
 stopped or reducing with protection managed. Import tokens here are
 structural references only, not Python import or executable validation.
+
+### PF5.2 policy equity (§20.85)
+
+Check entitlement and the hard maximum against independently verified
+policy and checkpoint evidence for the same execution identity, epoch,
+journal and projection time. An unavailable result means investigate
+the evidence, not substitute a wallet balance or a previous limit.
+Compare the capped entitlement and the loss-adjusted amount separately.
+Do not subtract losses again, count gains as extra funding, or use
+either amount to size or approve an order.
+
+Supply finite Decimal amounts with absolute value below 10^20 USDT and
+a stored exponent from -18 through 19. The limit includes trailing zeros:
+a 19th fractional place is rejected even if zero. Investigate the source
+representation. Never round or rewrite checkpoint evidence to fit.
+
+### PF5.2 §20.91 — replaying the two synthetic ceilings
+
+Use a trusted, fixed policy cut and independently pinned normalized
+collateral and limit records. The caller must verify their provenance
+and complete inventory. Do not substitute wallet balance, available
+margin, the reporting leverage ratio, or a locally computed pin.
+Only USDT collateral already inclusive of unrealized PnL is supported.
+Every coverage condition must hold, including pending orders. Account
+evidence is stale at 30 seconds relative to the calculation cut.
+
+The two ceilings describe the maximum bounds for that historical cut.
+They are not spendable headroom. There is no computation of existing or
+prospective orders or authorization for an increase. Missing evidence
+or arithmetic outside the exact profile means no result; a supplied
+zero is a real bound. Retain both records, their pins and the underlying
+calculator evidence for replay.
+
+### PF5.2 §20.99 — historical synthetic gross comparison
+
+Verify every original generation and the independent inventory pin.
+Include the proposal exactly once by client identity alongside all
+remaining increases. Check positive entry and mark prices and complete
+linear USDT coverage. Do not net, credit reductions, substitute a
+partial snapshot, or use an unavailable result. A comparison within
+the ceiling is neither headroom nor permission to submit an order.
+
+For opposing legs on one instrument, verify a single consistent mark
+including the observation identity. Reject conflicting or malformed
+asset evidence even if its inventory digest matches.
+
+Use the same valuation consistency checks for policy equity alone or
+when comparing ceilings. Reject mixed conversion records for the same
+quote, invalid observation references and zero entry prices.
+
+Compare conversion evidence across instruments and ASCII case variants
+of the same quote currency. Never rewrite the source evidence.

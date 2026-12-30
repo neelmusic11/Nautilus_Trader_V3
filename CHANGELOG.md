@@ -5,6 +5,20 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 native host inventory (2026-12-30)
+
+PF2.1 §§20.76, 20.84 and 20.94: implemented-verified at
+`8370035754d79774911f4418340e9abde956b912`. Both
+[pull_request 52642700210](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52642700210) (attempt 1)
+and [push 52642691039](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52642691039) (attempt 1)
+completed successfully at that exact head. Each passed all 16 selected
+steps across five jobs: Classify baseline v2 CI route, Lint scripts +
+compose, Migration test suite, m2b-fixture-contract and Accounting release
+contract. Offline only: both native providers share the declared
+instrument inventory. Account-wide reconciliation is not filtered.
+Independent coverage of uncached instruments is still required before
+activation. No execution or deployment authority.
+
 ## [Unreleased] — NT V4 supervisor and onboarding (2026-12-29)
 
 PF8.1 §§20.67, 20.71–20.71.1 and 20.90–20.90.2: implemented-verified at

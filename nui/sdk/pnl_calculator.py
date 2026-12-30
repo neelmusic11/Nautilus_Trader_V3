@@ -8,12 +8,15 @@ the canonical API/export serializers render it as text.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from decimal import (
     ROUND_HALF_EVEN, Context, Decimal, DivisionByZero, Inexact, InvalidOperation,
     Overflow, Underflow, localcontext,
 )
+import hashlib
 from itertools import accumulate, chain
+import json
+import re
 from types import MappingProxyType
 from typing import Mapping
 
@@ -436,15 +439,18 @@ def calculate(request: CalculatorInput) -> PnLProjection:
     for rows, kind in ((request.journal_facts, JournalFact), (request.positions, PositionMark)):
         if type(rows) is not tuple or any(type(row) is not kind for row in rows):
             raise TypeError(f"expected immutable {kind.__name__} evidence")
+    with localcontext(_monetary_context()):
+        return _calculate(request)
+
+
+def _monetary_context() -> Context:
     # Three NUMERIC(38,18) factors, plus carry for a full inventory
     # and signed differences. Never silently round an amount.
-    arithmetic = Context(
+    return Context(
         prec=160, rounding=ROUND_HALF_EVEN,
         Emin=-999_999, Emax=999_999, capitals=1, clamp=0, flags=[],
         traps=[Inexact, InvalidOperation, DivisionByZero, Overflow],
     )
-    with localcontext(arithmetic):
-        return _calculate(request)
 
 
 def _ratio(numerator: Decimal, denominator: Decimal, *, percent: bool = False) -> Decimal:
@@ -933,7 +939,363 @@ def segmented_performance(
         )
 
 
+@dataclass(frozen=True)
+class PolicyCut:
+    """Independent pins for one synthetic account, execution identity and policy cut."""
+
+    account_uid: str
+    accounting_epoch: str
+    strategy_id: str
+    execution_identity_sha256: str
+    journal_root_sha256: str
+    source_generation: str
+    journal_watermark: str
+    as_of_ms: int
+    policy_revision: str
+    policy_sha256: str
+    checkpoint_sha256: str
+
+
+@dataclass(frozen=True)
+class EntitlementCheckpoint:
+    """Externally verified entitlement and approved maximum, in USDT."""
+
+    cut: PolicyCut
+    raw_entitlement: Decimal
+    hard_capital_maximum: Decimal
+    complete: bool
+
+
+@dataclass(frozen=True)
+class PolicyEquity:
+    """Policy side only: neither usable collateral nor a decision to trade."""
+
+    checkpoint: EntitlementCheckpoint
+    negative_upnl: Decimal
+    c_policy: Decimal
+    e_policy: Decimal
+    method: str = "nt-v4-policy-equity/1"
+
+
+def _valid_policy_cut(cut: PolicyCut) -> bool:
+    return (
+        type(cut) is PolicyCut
+        and type(cut.as_of_ms) is int and cut.as_of_ms >= 0
+        and all(_identifier(s) and s.isprintable() for s in (
+            cut.account_uid, cut.accounting_epoch, cut.strategy_id,
+            cut.source_generation, cut.journal_watermark, cut.policy_revision,
+        ))
+        and all(
+            type(s) is str and s != "0" * 64 and re.fullmatch("[a-f0-9]{64}", s)
+            for s in (
+                cut.execution_identity_sha256, cut.journal_root_sha256,
+                cut.policy_sha256, cut.checkpoint_sha256,
+            )
+        )
+    )
+
+
+def calculate_policy_equity(
+    request: CalculatorInput, *, expected: PolicyCut, checkpoint: EntitlementCheckpoint,
+) -> PolicyEquity:
+    """Evaluate only the first two §7.2.1 bounds at the exact supplied cut.
+
+    The caller authenticates both the checkpoint and the enclosing calculator
+    evidence. Missing or inconsistent input is unavailable, never a zero limit.
+    """
+    if not (
+        _valid_policy_cut(expected)
+        and type(checkpoint) is EntitlementCheckpoint and _valid_policy_cut(checkpoint.cut)
+        and checkpoint.cut == expected
+        and type(request) is CalculatorInput
+        and type(request.source_generation) is str
+        and request.source_generation == expected.source_generation
+        and type(request.journal_watermark) is str
+        and request.journal_watermark == expected.journal_watermark
+        and request.as_of_ms == expected.as_of_ms
+    ):
+        raise ValueError("policy evidence binding mismatch")
+    if not (
+        checkpoint.complete is True and _money(checkpoint.raw_entitlement)
+        and _money(checkpoint.hard_capital_maximum) and checkpoint.hard_capital_maximum >= 0
+    ):
+        raise ValueError("invalid or incomplete entitlement checkpoint")
+
+    # Check original rows before an equal replay can be deduplicated.
+    def same_generation(row, kind):
+        return (type(row) is kind and type(row.generation) is str
+                and row.generation == expected.source_generation)
+
+    if not (
+        same_generation(request.capital, CapitalSnapshot)
+        and type(request.journal_facts) is tuple
+        and all(same_generation(f, JournalFact) for f in request.journal_facts)
+        and type(request.positions) is tuple
+        and all(
+            type(p) is PositionMark and same_generation(p.valuation, ValuationEvidence)
+            and (p.conversion is None or same_generation(p.conversion, ValuationEvidence))
+            for p in request.positions
+        )
+    ):
+        raise ValueError("policy source generation mismatch")
+    # One instrument cannot have two different marks at a single cut.
+    marks = {}
+    conversions = {}
+    for leg in request.positions:
+        if not (
+            _gross_id(leg.identity) and _gross_id(leg.instrument_id) and _gross_id(leg.base_asset)
+            and type(leg.entry_price) is Decimal and leg.entry_price > 0
+            and all(
+                _gross_id(item.asset) and _gross_id(item.quote_currency)
+                and _gross_id(item.source_identity) and _gross_id(item.payload_hash)
+                for item in (leg.valuation, leg.conversion) if item is not None
+            )
+        ):
+            raise ValueError("invalid policy position or valuation")
+        if marks.setdefault(leg.instrument_id, leg.valuation) != leg.valuation:
+            raise ValueError("conflicting instrument marks")
+        fx = leg.conversion
+        if fx is not None and conversions.setdefault(leg.quote_currency.upper(), fx) != fx:
+            raise ValueError("conflicting conversion evidence")
+
+    try:
+        view = calculate_admission_values(request, strategy_id=expected.strategy_id)
+        loss = Decimal(view.values["negative_upnl"])
+        zero = Decimal(0)
+        capital = max(zero, min(checkpoint.raw_entitlement, checkpoint.hard_capital_maximum))
+        with localcontext(_monetary_context()):
+            equity = max(zero, capital + loss)
+    except ArithmeticError as exc:
+        raise ValueError("inexact ceiling replay") from exc
+    return PolicyEquity(checkpoint, loss, capital, equity)
+
+
+@dataclass(frozen=True)
+class NormalizedCollateral:
+    """Pre-normalized inclusive USDT ceiling, not a venue field mapping."""
+
+    cut: PolicyCut
+    observed_ms: int
+    currency: str
+    ceiling: Decimal
+    includes_unrealized: bool
+    treasury_reconciled: bool
+    liabilities_covered: bool
+    margin_covered: bool
+    holds_covered: bool
+    eligibility_covered: bool
+    suspense_resolved: bool
+    conversions_complete: bool
+    pending_orders_complete: bool
+    conflict_free: bool
+    complete: bool
+
+
+@dataclass(frozen=True)
+class GrossLimits:
+    checkpoint: EntitlementCheckpoint
+    hard_gross_maximum: Decimal
+    leverage_maximum: Decimal
+
+
+@dataclass(frozen=True)
+class CapitalCeilings:
+    """Fixed-cut arithmetic only. Neither headroom nor an admission decision."""
+
+    policy: PolicyEquity
+    collateral: NormalizedCollateral
+    limits: GrossLimits
+    collateral_sha256: str
+    limits_sha256: str
+    e_admit: Decimal
+    gross_ceiling: Decimal
+    method: str = "nt-v4-capital-ceilings/1"
+
+
+@dataclass(frozen=True)
+class PendingIncrease:
+    """Remaining exposure increase at a supplied conservative USDT price."""
+
+    client_id: str
+    native_id: str | None
+    instrument_id: str
+    remaining: Decimal
+    price_usdt: Decimal
+    conservative: bool
+    observed_ms: int
+    generation: str
+    source_ref: str
+
+
+@dataclass(frozen=True)
+class GrossInventory:
+    cut: PolicyCut
+    positions: tuple[PositionMark, ...]
+    valuation_max_age_ms: int
+    pending: tuple[PendingIncrease, ...]
+    proposed_client_id: str
+    complete: bool
+
+
+@dataclass(frozen=True)
+class GrossExposure:
+    """An arithmetic comparison only, never an admission or sizing decision."""
+
+    ceilings: CapitalCeilings
+    inventory_sha256: str
+    open_gross: Decimal
+    pending_gross: Decimal
+    gross_after: Decimal
+    within_ceiling: bool
+    method: str = "nt-v4-gross-exposure/1"
+
+
+def _check_ceiling_pin(
+    kind: str, record: NormalizedCollateral | GrossLimits | GrossInventory, expected: str,
+) -> None:
+    # Only validated, exact dataclasses. Never round to a reporting scale.
+    raw = json.dumps(
+        {"schema": f"nt-v4-{kind}/1", "record": asdict(record)},
+        sort_keys=True, separators=(",", ":"), default=lambda d: format(d, "f"),
+    )
+    if (
+        type(expected) is not str or expected == "0" * 64
+        or hashlib.sha256(raw.encode("ascii")).hexdigest() != expected
+    ):
+        raise ValueError("ceiling evidence pin mismatch")
+
+
+def calculate_capital_ceilings(
+    request: CalculatorInput, *, expected: PolicyCut, collateral: NormalizedCollateral,
+    limits: GrossLimits, expected_collateral_sha256: str, expected_limits_sha256: str,
+) -> CapitalCeilings:
+    """Compare independently pinned synthetic ceilings at one observation cut."""
+    if not (
+        _valid_policy_cut(expected)
+        and type(collateral) is NormalizedCollateral
+        and _valid_policy_cut(collateral.cut) and collateral.cut == expected
+        and type(collateral.observed_ms) is int and collateral.observed_ms >= 0
+        and 0 <= expected.as_of_ms - collateral.observed_ms < _ACCOUNT_STALE_MS
+        and type(collateral.currency) is str and collateral.currency == REPORTING_CURRENCY
+        and _money(collateral.ceiling) and collateral.ceiling >= 0
+        and all(flag is True for flag in (
+            collateral.includes_unrealized, collateral.treasury_reconciled,
+            collateral.liabilities_covered, collateral.margin_covered,
+            collateral.holds_covered, collateral.eligibility_covered,
+            collateral.suspense_resolved, collateral.conversions_complete,
+            collateral.pending_orders_complete, collateral.conflict_free,
+            collateral.complete,
+        ))
+    ):
+        raise ValueError("invalid or incomplete normalized collateral")
+    if not (
+        type(limits) is GrossLimits
+        and _money(limits.hard_gross_maximum) and limits.hard_gross_maximum >= 0
+        and _money(limits.leverage_maximum) and limits.leverage_maximum >= 0
+    ):
+        raise ValueError("invalid gross limits")
+    _check_ceiling_pin("collateral", collateral, expected_collateral_sha256)
+    try:
+        policy = calculate_policy_equity(request, expected=expected, checkpoint=limits.checkpoint)
+        _check_ceiling_pin("gross-limits", limits, expected_limits_sha256)
+        # Collateral already reflects U. Never apply the policy loss to it again.
+        equity = min(policy.e_policy, collateral.ceiling)
+        with localcontext(_monetary_context()):
+            gross = min(limits.hard_gross_maximum, limits.leverage_maximum * equity)
+    except ArithmeticError as exc:
+        raise ValueError("inexact ceiling replay") from exc
+    return CapitalCeilings(
+        policy, collateral, limits, expected_collateral_sha256, expected_limits_sha256,
+        equity, gross,
+    )
+
+
+def _gross_id(value: str) -> bool:
+    return _identifier(value) and value.isprintable()
+
+
+def _pending_gross(inventory: GrossInventory) -> Decimal:
+    unique: dict[str, PendingIncrease] = {}
+    native_clients: dict[str, str] = {}
+    for row in inventory.pending:
+        if not (
+            type(row) is PendingIncrease and row.conservative is True
+            and _gross_id(row.client_id) and _gross_id(row.instrument_id)
+            and _gross_id(row.source_ref)
+            and (row.native_id is None or _gross_id(row.native_id))
+            and type(row.generation) is str and row.generation == inventory.cut.source_generation
+            and type(row.observed_ms) is int and row.observed_ms >= 0
+            and 0 <= inventory.cut.as_of_ms - row.observed_ms < _ACCOUNT_STALE_MS
+            and _money(row.remaining) and row.remaining > 0
+            and _money(row.price_usdt) and row.price_usdt > 0
+        ):
+            raise ValueError("invalid pending increase")
+        if unique.setdefault(row.client_id, row) != row:
+            raise ValueError("conflicting client order evidence")
+        if row.native_id is not None:
+            if native_clients.setdefault(row.native_id, row.client_id) != row.client_id:
+                raise ValueError("conflicting native order evidence")
+    proposal = unique.get(inventory.proposed_client_id)
+    if proposal is None or proposal.native_id is not None:
+        raise ValueError("missing or already assigned proposal")
+    return sum((row.remaining * row.price_usdt for row in unique.values()), Decimal(0))
+
+
+def calculate_gross_exposure(
+    request: CalculatorInput, *, expected: PolicyCut, collateral: NormalizedCollateral,
+    limits: GrossLimits, expected_collateral_sha256: str, expected_limits_sha256: str,
+    pending: tuple[PendingIncrease, ...], proposed_client_id: str,
+    inventory_complete: bool, expected_exposure_sha256: str,
+) -> GrossExposure:
+    """Compare a pinned linear USDT inventory including one proposed increase."""
+    if not (
+        inventory_complete is True and type(pending) is tuple and _gross_id(proposed_client_id)
+        and type(request) is CalculatorInput and type(request.positions) is tuple
+        and request.positions and all(
+            type(p) is PositionMark and p.quote_currency == REPORTING_CURRENCY and p.conversion is None
+            and all(_money(v) and v > 0 for v in (p.quantity, p.entry_price, p.mark_price))
+            and type(p.valuation) is ValuationEvidence and _money(p.valuation.price)
+            and 0 <= request.as_of_ms - p.valuation.valuation_time_ms < _ACCOUNT_STALE_MS
+            for p in request.positions
+        )
+    ):
+        raise ValueError("invalid or incomplete gross inventory")
+    ceilings = calculate_capital_ceilings(
+        request, expected=expected, collateral=collateral, limits=limits,
+        expected_collateral_sha256=expected_collateral_sha256,
+        expected_limits_sha256=expected_limits_sha256,
+    )
+    inventory = GrossInventory(
+        expected, request.positions, request.valuation_max_age_ms, pending,
+        proposed_client_id, inventory_complete,
+    )
+    # Reuse v1 unsigned notional on the same immutable input; never net opposing legs.
+    open_gross = calculate(request).metrics["notional"].value
+    if open_gross is None:
+        raise ValueError("unknown open gross")
+    with localcontext(_monetary_context()):
+        pending_gross = _pending_gross(inventory)
+        gross_after = open_gross + pending_gross
+    _check_ceiling_pin("gross-exposure", inventory, expected_exposure_sha256)
+    return GrossExposure(
+        ceilings, expected_exposure_sha256, open_gross, pending_gross,
+        gross_after, gross_after <= ceilings.gross_ceiling,
+    )
+
+
 __all__ = [
+    "PendingIncrease",
+    "GrossInventory",
+    "GrossExposure",
+    "calculate_gross_exposure",
+    "NormalizedCollateral",
+    "GrossLimits",
+    "CapitalCeilings",
+    "calculate_capital_ceilings",
+    "PolicyCut",
+    "EntitlementCheckpoint",
+    "PolicyEquity",
+    "calculate_policy_equity",
     "EquityCut",
     "MarkedPerformance",
     "PerformanceEpoch",
