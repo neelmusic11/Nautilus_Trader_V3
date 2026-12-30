@@ -5,6 +5,22 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 service-specific readiness (2026-12-30)
+
+PF10.3 §§20.117–117.1: implemented-verified offline for synthetic
+responder and probe role comparison at
+`cedcaa1124a2e2950da55c25de29bff69c8a69e7`. Both
+[pull_request 52801161487](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52801161487) (attempt 1)
+and [push 52801151278](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52801151278) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Fermat approved ten frozen paths after the transfer-count correction.
+Isolated regression passed 7323 tests. Validation reproduced 48 failures
+and 640 controls before 688 passed. Eight commands matched isolation.
+All 182 cross-role pairs denied without collecting evidence. Keep the
+responder and SDK paired. No listener, live collection or host qualification.
+
 ## [Unreleased] — NT V4 synthetic onboarding source comparison (2026-12-30)
 
 PF8.1 §§20.116–116.1: implemented-verified for comparing synthetic

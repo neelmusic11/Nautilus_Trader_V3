@@ -1,5 +1,118 @@
 # SESSION_MEMORY
 
+## 2026-12-30T22:22:38+04:00 Asia/Dubai — PF10.1 §20.118 — integration freeze
+
+PF10.3 §§20.117–117.1: implemented-verified offline for synthetic
+responder and probe role comparison at
+`cedcaa1124a2e2950da55c25de29bff69c8a69e7`. Both
+[pull_request 52801161487](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52801161487) (attempt 1)
+and [push 52801151278](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52801151278) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Fermat approved ten frozen paths after the transfer-count correction.
+Isolated regression passed 7323 tests. Validation reproduced 48 failures
+and 640 controls before 688 passed. Eight commands matched isolation.
+All 182 cross-role pairs denied without collecting evidence. Keep the
+responder and SDK paired. No listener, live collection or host qualification.
+
+PF10.3 push job 163439147317 and PR job 163439192789 each reported
+6143 passed and 17 skipped. All 6160 positions matched the local
+selection, including 688 role and monitoring cases. Hosted summaries
+do not identify each skip; the native 17 passed separately locally.
+One obsolete local integration test overlapped the session lock repin
+and failed the material comparison. Discarded all such moving-state
+results. The 20 affected CI-binding cases passed on the fresh freeze,
+as did 2373 adjacent and 7323 broad tests. Shared branch, PR, upstream
+and exact parent details below.
+
+PF10.1 §20.118: Fermat approved seven unchanged isolated paths at
+b6088e7c33677096259f726fa115aba4a31ffed85acc415d9ecf2761b9c22304.
+73 context, 21 manager, 638 adjacent, 9 docs, 7344 broad passed.
+Ruff, lock and diff checks passed. All prior cases retained; 21 added.
+6164 passed, 17 skipped in the offline subset, 17 native passed
+separately. Independent review found 127 unchanged runner outputs and
+14 rejected alternate inventories. Commands below and in prior entries.
+
+    NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys;sys.modules["nautilus_trader"]=None;sys.modules["strategies"]=None;import pytest;raise SystemExit(pytest.main())' --tb=short -rs -q -p no:cacheprovider tests/v4/test_github_governance.py tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/v4/test_schema_adoption_contract.py tests/v4/test_execution_authority.py tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/test_lifecycle_contract.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_rbac_contract.py tests/v4/test_health_contract.py tests/v4/test_alert_contract.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf5_financial_journal.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_admission.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/test_pf7_api_contract.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_cli_lifecycle.py tests/v4/platform/test_onboarding.py tests/v4/test_dashboard_projection.py tests/v4/test_dashboard_assets.py tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys;sys.modules["strategies"]=None;import nautilus_trader;import pytest;raise SystemExit(pytest.main())' -q -p no:cacheprovider tests/v4/test_pf2_native_host.py::test_enabled_live_config_uses_import_identity_and_account_mode tests/v4/test_pf2_native_host.py::test_strategy_snapshot_independent_native_config_copies tests/v4/test_pf2_native_host.py::test_native_providers_load_only_bound_instruments tests/v4/test_pf2_native_host.py::test_native_providers_reject_unbound_instruments
+
+Repin and repeat review and regression after the parent receipts.
+On validation apply the test file first and require 10 failed, 11
+passed, 52 deselected before the assembler change. Compare all 73
+context tests and 638 adjacent tests and verify staged tree equality.
+Commit, push and require both exact-head CI events. No additional
+shared edits while CI is pending. Next isolated correction: PF10.3
+role-owned listener checks before PF11.1. No runtime qualification.
+
+PF10.3 fixture logs: push job 163438684506 and PR job 163438716308
+each passed 1247 tests. Both install logs matched all 35 distinct
+build and runtime version pins, pytest 9.0.2, Ruff 0.15.4 and
+NautilusTrader 1.224.0. Both reported no broken requirements.
+Hosted fixture evidence does not qualify the new PF11.1 candidates.
+
+## 2026-12-30T21:22:29+04:00 Asia/Dubai — PF10.1 §20.118 — isolated candidate
+
+Parent and exact paths below. Implemented-candidate in isolation only.
+Same two task files as Fermat's reviewed correction, ordered digest
+bdc77a4acc85e3fdd7cb85f2a8c8576df5889e3ade42893a65ed3b9bf1254d30.
+RED 10 failed and 11 passed; GREEN 21 focused, 73 context tests.
+Two in-memory count-only substitutions (assembly and verification)
+each caused the two same-size inventory controls to fail, 19 passing.
+133 prior runner decisions unchanged; 131 manager expansions rejected.
+In a clean local source copy (/tmp/ntv4-im60source.4c5cQN3V),
+the candidate CLI and Python API returned identical in-memory bytes.
+Three cross-profile checks denied. Manager 40960 bytes, SHA-256
+e3d01a3205a4d06fc8580ada61c4bb5938cca38cb6dc97490ed9eb5a65bf9d2f.
+Runner 174080 bytes, SHA-256
+3afb0baafc581c9cb7a7959703f8305041446393724f729fd11fc1cc2faaad79,
+byte-identical to the parent assembler on the same source. The older
+163840-byte expectation applied to the PF8.1 head. PF10.3 increased
+release_monitoring.py from 32 to 33 tar blocks, moving the archive
+past the prior record boundary. No source or archive extracted to disk.
+
+Recheck release packaging, governance, docs, pins, broader regression
+and independent review. Require PF10.3 exact CI before validation.
+No manager startup or operating authority; all runtime gates open.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_context.py --tb=short tests/v4/test_release_manifest.py tests/v4/test_release_compose.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+    ruff check --no-cache scripts/v4/assemble-release-context.py tests/v4/test_release_context.py
+    python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+    git diff --check
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+
+## 2026-12-30T21:20:54+04:00 Asia/Dubai — PF10.1 §20.118 — isolated integration start
+
+Parent and validation: cedcaa1124a2e2950da55c25de29bff69c8a69e7 on
+codex/nt-v4-m2b1-validation, clean, upstream 0/0, main 0/151,
+maintenance/v3 11/151. Validation /home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+has 28 worktrees and the prior 1584 ignored entries, inventory hash
+f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+Disposable local clone /tmp/ntv4-im60.XHD3Frqc clean, 0 ignored, no concurrent edits.
+PF10.3 §§20.117–117.1 pushed; draft #156 still open. Exact CI pending:
+push 52801151278 and PR 52801161487. No validation edits until both pass.
+
+PF10.1 §20.118 approved; in progress under §§20.23–25, 20.28.2. Owned:
+- scripts/v4/assemble-release-context.py
+- tests/v4/test_release_context.py
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+- AGENT_MEMORY.md
+- SESSION_MEMORY.md
+- CHANGELOG.md
+- config/v4/fleet.lock.yaml
+Changelog only for accepted parent. CI already selects the context test.
+Keep manager projection packaging separate from runner and admission.
+Baseline: 52 passed, development lock OK, runner missing packaged import,
+new layout rejected as invalid. Replay tests first, then minimal assembler,
+offline gates and independent review. No payload execution, builds,
+signing, credentials, DB, Docker, deployment, release or venue actions.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_context.py --tb=short
+    python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_context.py --tb=short -k manager_layout
+
 ## 2026-12-30T21:04:13+04:00 Asia/Dubai — PF10.3 §§20.117–117.1 — integration freeze
 
 PF8.1 §§20.116–116.1: implemented-verified for comparing synthetic

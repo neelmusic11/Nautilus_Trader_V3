@@ -209,7 +209,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: 01d8d5cc73996692c2490a9c2d30f5ae03128013bceca71834820d6a79234447
+  candidate_plan_sha256: ce201351a2d3e4fb33b22d29783a705ee83a601ddddb32ef13b021aae62ea4c8
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -277,13 +277,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: ee1b3500946347336efbabd549226ccd51801d92e5af6bf6cba4a5e17f7544db
+        sha256: 530cc3a1f905e41c39d326d8ddffc8200d1771bbb00344d5bfd61f0209099d21
       - path: CHANGELOG.md
-        sha256: 1d00d97e962b8d8e35fe67d21f26b81613049af8cf448e565b22494dc94c39d7
+        sha256: bb6cc6790ec8f751f72bd0e21797043ef5bf8f2e9d17ba088f37a97b602661cc
       - path: README.md
         sha256: 5107556a2ce37d485a801dcbce64d93bb42e0bc35d9eb44c98aeb47edf3b177c
       - path: SESSION_MEMORY.md
-        sha256: 5d6e0dd8ee7380a6cc6ceadfae118baa86a52ada1803b50a5b5712755ce33656
+        sha256: 1f5056f8b9707a721b95e4ab0996881bcc8076d4ec28cae084b3d8d57c4db38f
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -301,9 +301,9 @@ sources:
       - path: docker-compose.yml
         sha256: 6831b96f2ed109221a0c4e5cf6f99be3f02b37fc89c55d59962b951d97cd2aef
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
-        sha256: 8964ec41002b41d2899066bc5a2a592e601debc33f53093b9ef68fadbd82ca71
+        sha256: ca50a8185a0b78783698e7d157283adb9c2a6e14eab274baefb62ebfda51206d
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: 01d8d5cc73996692c2490a9c2d30f5ae03128013bceca71834820d6a79234447
+        sha256: ce201351a2d3e4fb33b22d29783a705ee83a601ddddb32ef13b021aae62ea4c8
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -517,7 +517,7 @@ sources:
       - path: scripts/v4/assemble-online-bundle.py
         sha256: 5d8bb162bee25e3074b8186d5e0c9f9121fe65ef6f3de54c288a1f0b54a5fda2
       - path: scripts/v4/assemble-release-context.py
-        sha256: 08744e0cce029a369ae6c42f38124705eacdc6d6865dbc04615a0901f9eb35b3
+        sha256: 01d20c23a616e0f27fa8d715861ba43d0350e694882bd3dbcdb32d584e3d4592
       - path: scripts/v4/check-quiescence.sh
         sha256: e951b2146e2dc8545836bf985316cab967a4017ce4166f733de3dd175ff65a2b
       - path: scripts/v4/install.sh
@@ -753,7 +753,7 @@ sources:
       - path: tests/v4/test_release_compose.py
         sha256: d5f6a43b7f4d7c0cca224a399f0ea69d0dc51d0dc6a8f77d50b7ea1e42d9905b
       - path: tests/v4/test_release_context.py
-        sha256: 000b226c1b80b536eca770cfc3bdc38aef62d6655fd568469f8b75dd6303d494
+        sha256: 3e7266ea1eb56f703390f4ff9a164f82a7d69b62fa8d3c2c1bd0f914ab1a0062
       - path: tests/v4/test_release_manifest.py
         sha256: fa4da80d9723573069826f9f248708415b35987377812eb209fcc715bfbbce44
       - path: tests/v4/test_release_monitoring.py

@@ -46,9 +46,14 @@ def _hex(value, length):
 
 
 def _destinations(policy):
+    if not isinstance(policy, dict):
+        raise ValueError("invalid policy")
+    fields = {"remote", "commit", "tree", "files"}
+    manager = "layout" in policy
+    if manager:
+        fields.add("layout")
     if (
-        not isinstance(policy, dict)
-        or policy.keys() != {"remote", "commit", "tree", "files"}
+        policy.keys() != fields
         or policy["remote"] != REMOTE + ".git"
         or not _hex(policy["commit"], 40)
         or not _hex(policy["tree"], 40)
@@ -56,6 +61,13 @@ def _destinations(policy):
         or not policy["files"]
     ):
         raise ValueError("invalid policy")
+    # The independently pinned projection is a separate input, never
+    # an alias or a replacement for the runner's /app/sdk tree.
+    if manager and (
+        policy["layout"] != "manager-projection-v1"
+        or policy["files"].keys() != {"nui/manager/v4_dashboard.py", "nui/sdk/api_contract.py"}
+    ):
+        raise ValueError("invalid manager policy")
     paths = {}
     seen = set()
     for src, digest in policy["files"].items():
@@ -67,7 +79,7 @@ def _destinations(policy):
             or PRIVATE.search(src.split("/")[-1])
         ):
             raise ValueError("forbidden source path")
-        dest = "app/" + (src[4:] if src.startswith("nui/sdk/") else src)
+        dest = "app/" + (src[4:] if not manager and src.startswith("nui/sdk/") else src)
         if len(dest) > 100 or dest.lower() in seen:
             raise ValueError("invalid or colliding path")
         seen.add(dest.lower())

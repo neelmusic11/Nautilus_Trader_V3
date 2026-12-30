@@ -2144,3 +2144,32 @@ correction. Isolated regression passed 7294 tests. Validation reproduced
 40 failures and 262 controls before 354 onboarding tests passed. Nine
 commands matched isolation. This does not attest installed source or
 authorize registration, deployment, entry or execution.
+
+#### PF10.1 separate manager projection context
+
+For offline package checks only, add `"layout":"manager-projection-v1"`
+to a separate canonical platform source policy. Require independent
+policy SHA-256 and the same exact remote, clean commit, tree and file
+hash checks as the runner. List exactly `nui/manager/v4_dashboard.py`
+and `nui/sdk/api_contract.py`. The assembler preserves both paths under
+`app/`. Check the archive with `verify_context` and that same trusted
+policy. Never infer the profile or its pin from an archive.
+
+Keep the runner policy unchanged (no layout field, SDK at `app/sdk`).
+Do not substitute the manager pair for platform.tar. This checks only
+the static projection dependency, not the router, authentication,
+packaged runtime, running UI, manifest binding, build or installation.
+
+PF10.3 §§20.117–117.1: implemented-verified offline for synthetic
+responder and probe role comparison at
+`cedcaa1124a2e2950da55c25de29bff69c8a69e7`. Both
+[pull_request 52801161487](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52801161487) (attempt 1)
+and [push 52801151278](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52801151278) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Fermat approved ten frozen paths after the transfer-count correction.
+Isolated regression passed 7323 tests. Validation reproduced 48 failures
+and 640 controls before 688 passed. Eight commands matched isolation.
+All 182 cross-role pairs denied without collecting evidence. Keep the
+responder and SDK paired. No listener, live collection or host qualification.

@@ -411,3 +411,116 @@ def test_independent_inspector_rejects_non_utf8_encoding():
     archive = tool["_pack"]({"app/" + HOST: data}, policy)
     with pytest.raises(ValueError, match="packaged import"):
         tool["verify_context"](archive, policy)
+
+
+MANAGER = "nui/manager/v4_dashboard.py"
+
+
+def manager_policy(repo, files):
+    """Commit only local fixture inputs. Never import their contents."""
+    for name, data in files.items():
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    git(repo, "add", "--", *files)
+    git(repo, "commit", "-qm", "manager fixture")
+    return {
+        "layout": "manager-projection-v1",
+        "remote": REMOTE,
+        "commit": git(repo, "rev-parse", "HEAD"),
+        "tree": git(repo, "rev-parse", "HEAD^{tree}"),
+        "files": {name: digest(data) for name, data in files.items()},
+    }
+
+
+def test_manager_layout_preserves_actual_imports_and_runner_separation(source):
+    repo, _ = source
+    files = {name: (ROOT / name).read_bytes() for name in (MANAGER, SDK)}
+    policy = manager_policy(repo, files)
+    runner = {key: value for key, value in policy.items() if key != "layout"}
+    with pytest.raises(ValueError, match="missing packaged import"):
+        assemble(repo, runner)
+
+    encoded = canonical(policy)
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--repo", str(repo), "--policy-sha256", digest(encoded)],
+        input=encoded, capture_output=True, env=ENV,
+    )
+    assert result.returncode == 0, result.stderr
+    raw = result.stdout
+    assert raw == assemble(repo, policy)
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
+        assert archive.getnames() == sorted([".dockerignore", "SHA256SUMS", f"app/{MANAGER}", f"app/{SDK}"])
+        for name, data in files.items():
+            assert archive.extractfile(f"app/{name}").read() == data
+    api()["verify_context"](raw, policy)
+    with pytest.raises(ValueError):
+        api()["verify_context"](raw, runner)
+    with pytest.raises(ValueError, match="pin"):
+        api()["assemble_context"](repo, encoded, digest(canonical(runner)))
+
+
+@pytest.mark.parametrize("line", [
+    "import sdk.api_contract",
+    "from nui.sdk.unlisted import missing",
+    "from strategies import shared",
+    "from . import manager",
+])
+def test_manager_layout_rejects_missing_import_on_both_paths(source, line):
+    repo, _ = source
+    files = {MANAGER: (line + "\n").encode(), SDK: b"# synthetic\n"}
+    policy = manager_policy(repo, files)
+    with pytest.raises(ValueError, match="missing packaged import"):
+        assemble(repo, policy)
+    tool = api()
+    raw = tool["_pack"]({"app/" + name: data for name, data in files.items()}, policy)
+    with pytest.raises(ValueError, match="missing packaged import"):
+        tool["verify_context"](raw, policy)
+
+
+@pytest.mark.parametrize("change", [
+    {"layout": "manager"}, {"layout": None}, {"layout": False},
+    {"layout": ["manager-projection-v1"]}, {"destination": "app/sdk"},
+    {"remove": SDK}, {"remove": MANAGER}, {"add": HOST}, {"add": UI},
+    {"remove": SDK, "add": HOST}, {"remove": MANAGER, "add": UI},
+])
+def test_manager_layout_requires_exact_policy_and_inventory(source, change):
+    repo, _ = source
+    files = {MANAGER: b"raise RuntimeError()\n", SDK: b"# synthetic\n"}
+    policy = manager_policy(repo, files)
+    if "remove" in change:
+        del policy["files"][change["remove"]]
+    if "add" in change:
+        name = change["add"]
+        policy["files"][name] = digest(INPUTS[name])
+    if change.keys().isdisjoint({"add", "remove"}):
+        policy.update(change)
+    with pytest.raises(ValueError, match="policy"):
+        assemble(repo, policy)
+    with pytest.raises(ValueError, match="policy"):
+        api()["verify_context"](b"", policy)
+
+
+@pytest.mark.parametrize("fault", ["moved", "alias", "tamper", "runner_pin", "missing"])
+def test_manager_layout_inspector_rejects_repacked_context(source, fault):
+    repo, _ = source
+    files = {
+        MANAGER: b"import nui.sdk.api_contract\nraise RuntimeError()\n",
+        SDK: b"raise RuntimeError()\n",
+    }
+    policy = manager_policy(repo, files)
+    tool = api()
+    payload = {"app/" + name: data for name, data in files.items()}
+    assert assemble(repo, policy) == tool["_pack"](payload, policy)
+    pinned = dict(policy)
+    if fault in ("moved", "alias"):
+        payload["app/sdk/api_contract.py"] = files[SDK]
+    if fault in ("moved", "missing"):
+        del payload["app/" + SDK]
+    if fault == "tamper":
+        payload["app/" + SDK] += b"# changed\n"
+    if fault == "runner_pin":
+        del pinned["layout"]
+    # Reproduce all archive checksums and ignore entries for the substitution.
+    with pytest.raises(ValueError):
+        tool["verify_context"](tool["_pack"](payload, pinned), policy)

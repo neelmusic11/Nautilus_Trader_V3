@@ -32,7 +32,9 @@ PF10.2 offline platform metadata (§§20.115–115.1) is accepted at
 `34db058323bdc7b88bd45b66000c6d7e992efbc6`.
 PF8.1 synthetic source and config comparison (§§20.116–116.1) is accepted at
 `667483b2b8c540f1631f15449fb77ae380194dcf`.
-Next: obtain exact-head acceptance for PF10.3 responder and probe role comparison (§§20.117–117.1).
+PF10.3 responder and probe role comparison (§§20.117–117.1) is accepted at
+`cedcaa1124a2e2950da55c25de29bff69c8a69e7`.
+Next: obtain exact-head acceptance for PF10.1 separate manager projection layout (§20.118).
 All remain bounded and non-live.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
@@ -1347,3 +1349,22 @@ PF10.3 §20.117: role readiness belongs to the exact service, not
 its image. The local responder passes the requested service to the
 inventory-bound probe. Never adapt a mismatched or zero-argument
 callback by dropping the role. Migration remains exit-only.
+
+PF10.3 §§20.117–117.1: implemented-verified offline for synthetic
+responder and probe role comparison at
+`cedcaa1124a2e2950da55c25de29bff69c8a69e7`. Both
+[pull_request 52801161487](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52801161487) (attempt 1)
+and [push 52801151278](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52801151278) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Fermat approved ten frozen paths after the transfer-count correction.
+Isolated regression passed 7323 tests. Validation reproduced 48 failures
+and 640 controls before 688 passed. Eight commands matched isolation.
+All 182 cross-role pairs denied without collecting evidence. Keep the
+responder and SDK paired. No listener, live collection or host qualification.
+
+PF10.1 §20.118: the runner's app/sdk is not nui.sdk. Only the separately
+pinned manager-projection-v1 pair preserves the manager projection's
+package paths. Do not infer this profile or substitute it for the shared
+release context. Full manager packaging and startup remain unqualified.
