@@ -419,6 +419,90 @@ def test_rehashed_account_drift_fails_before_reconciliation(size, view, key, val
 
 
 @pytest.mark.parametrize("size", ["0.250000", "1.000000"])
+@pytest.mark.parametrize("fault", [
+    "orders", "fills", "positions", "protection", "uncached", "missing", "account",
+    "digest", "generation", "mode", "mutable_cache", "selection", "wrong_profile",
+])
+def test_spot_account_cut_blocks_receipts_despite_complete_pages(size, fault):
+    from tests.v4.platform.fixtures import synthetic_accounting as fixture
+
+    run = execute(size)
+    pages = fixture.restart_pages(run)
+    _, _, original, _ = fixture.lifecycle_observation(run, pages, pending=False)
+    assert original["state"] == "verified"
+    other = "BETAUSD.XEUR"
+    inventory = run.spot_inventory
+    if fault in {"orders", "fills", "positions", "protection"}:
+        inventory["reports"][fault].append(dict(
+            identity="unseen", instrument_id=other, report_sha256="e" * 64,
+        ))
+    elif fault == "uncached":
+        run = replace(run, cached_instruments=())
+    elif fault == "missing":
+        run = replace(run, spot_inventory=None)
+    elif fault == "account":
+        inventory["account_uid"] = "other"
+    elif fault == "digest":
+        inventory["reports"]["fills"][0]["report_sha256"] = "f" * 64
+    elif fault == "generation":
+        inventory["generation"] = "next"
+    elif fault == "mode":
+        inventory["account_mode"] = "HEDGING"
+    elif fault == "mutable_cache":
+        run = replace(run, cached_instruments=list(run.cached_instruments))
+    elif fault == "selection":
+        inventory["selected_instruments"].append(other)
+        run = replace(run, cached_instruments=(*run.cached_instruments, other))
+    else:
+        inventory.update(fixture._spot_inventory(size, True))
+
+    assert pages == fixture.restart_pages(run)
+    check, _, restart = fixture.assess_restart(run, pages)
+    assert not check["account_coverage_complete"] and not check["complete"]
+    assert check["records_by_stream"]["positions"] and not check["venue_mutation"]
+    assert not restart["entry_ready"] and restart["reason"] == "reconciliation_incomplete"
+    history, evidence, receipt, _ = fixture.lifecycle_observation(run, pages, pending=False)
+    assert history[-1]["lifecycle_state"] == receipt["state"] == "uncertain"
+    assert receipt["idempotency_key"] == original["idempotency_key"]
+    assert evidence["open_positions"] is None and not evidence["venue_mutation"]
+    recovery, _ = fixture.interrupted_recovery(run, pages)
+    assert "reconciliation_incomplete" in recovery["reasons"]
+    assert not recovery["redispatch_allowed"] and not recovery["runtime_effect"]
+
+
+@pytest.mark.parametrize("size", ["0.250000", "1.000000"])
+@pytest.mark.parametrize("quoted", [False, True])
+@pytest.mark.parametrize("change", ["trade_id", "generation"])
+def test_spot_account_cut_rejects_coherent_script_replacement(size, quoted, change):
+    from tests.v4.platform.fixtures import synthetic_accounting as fixture
+
+    run = execute(size, quoted=quoted)
+    if change == "trade_id":
+        summary = load_json_strict(run.summary_bytes)
+        summary["fills"][0]["trade_id"] = "XEUR-1-999"
+        event, = run.executions
+        event = replace(event, payload={**event.payload, "venue_trade_id": "XEUR-1-999"})
+        run = _recapture(run, summary, event)
+    else:
+        # Same records, different capture bytes and matching new generation.
+        raw = run.summary_bytes + b" "
+        run = replace(run, summary_bytes=raw, summary_sha256=sha256(raw).hexdigest())
+
+    pages = fixture.restart_pages(run)
+    run.spot_inventory["generation"] = run.summary_sha256
+    if change == "trade_id":
+        row, = run.fills
+        report, = run.spot_inventory["reports"]["fills"]
+        report.update(identity=row["trade_id"], report_sha256=sha256(canonical_json_bytes(dict(row))).hexdigest())
+    assert run.spot_inventory["reports"] == {p["stream"]: p["records"] for p in pages}
+    result, _, restart = fixture.assess_restart(run, pages)
+    assert not result["complete"] and not result["account_coverage_complete"]
+    assert restart["reason"] == "reconciliation_incomplete" and not restart["entry_ready"]
+    _, _, receipt, _ = fixture.lifecycle_observation(run, pages, pending=False)
+    assert receipt["state"] == "uncertain" and receipt["outcome"]["known"] is False
+
+
+@pytest.mark.parametrize("size", ["0.250000", "1.000000"])
 @pytest.mark.parametrize("missing", [None, "positions", "protection", "fills"])
 def test_interrupted_unprotected_fill_has_uncertain_recovery_receipt(size, missing):
     from tests.v4.platform.fixtures.synthetic_accounting import interrupted_recovery, restart_pages

@@ -153,6 +153,54 @@ def test_random_event_uuid_is_not_an_accounting_key():
 
 
 @pytest.mark.parametrize("size", ["0.250000", "1.000000"])
+@pytest.mark.parametrize("quoted", [False, True])
+def test_spot_account_cut_is_required_before_reconcile_receipt(size, quoted):
+    from tests.v4.platform.fixtures import synthetic_accounting as fixture
+
+    run = execute(size, quoted=quoted)
+    pages = fixture.restart_pages(run)
+    result, protection, decision = fixture.assess_restart(run, pages)
+    _, _, receipt, _ = fixture.lifecycle_observation(run, pages, pending=False)
+    assert result["account_coverage_complete"] is True
+    assert receipt["state"] == "verified"
+    assert not decision["entry_ready"] and not protection["all_legs_qualified"]
+    assert not result["venue_mutation"] and not result["cancel_enabled"]
+
+
+@pytest.mark.parametrize("size", ["0.250000", "1.000000"])
+@pytest.mark.parametrize("quoted", [False, True])
+def test_spot_account_cut_observes_cache_and_exact_payloads(monkeypatch, size, quoted):
+    from hashlib import sha256
+    from ntv4.validation.canonical import canonical_json_bytes
+    from tests.v4.platform.fixtures import synthetic_accounting as fixture
+
+    native = fixture.native
+    make_runner = native.DeterministicSimulationRunner
+    extra = native.synthetic_instrument("BETAUSD", "BETA")
+
+    def populated(*args, **kwargs):
+        runner = make_runner(*args, **kwargs)
+        runner.engine.cache.add_instrument(extra)
+        return runner
+
+    monkeypatch.setattr(native, "DeterministicSimulationRunner", populated)
+    run = execute(size, quoted=quoted)
+    assert run.cached_instruments == ("ALPHAUSD.XEUR", str(extra.id))
+    assert run.spot_inventory["selected_instruments"] == ["ALPHAUSD.XEUR"]
+    result, _, _ = fixture.assess_restart(run, fixture.restart_pages(run))
+    assert result["account_coverage_complete"]
+    for stream, rows in (
+        ("account", run.native_accounting), ("orders", run.orders),
+        ("fills", run.fills), ("positions", run.positions),
+    ):
+        row, = rows
+        digest = sha256(canonical_json_bytes(dict(row))).hexdigest()
+        for reports in (result["records_by_stream"], run.spot_inventory["reports"]):
+            report, = reports[stream]
+            assert report["report_sha256"] == digest
+
+
+@pytest.mark.parametrize("size", ["0.250000", "1.000000"])
 def test_complete_reconciliation_is_not_protection(size):
     from tests.v4.platform.fixtures.synthetic_accounting import assess_restart, restart_pages
 

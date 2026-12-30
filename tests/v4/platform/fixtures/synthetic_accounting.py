@@ -56,6 +56,8 @@ def _hash(value):
 class CapturedRun(native.SimulationResult):
     # Keep random native UUIDs outside the deterministic simulation summary.
     executions: tuple[ExecutionEvent, ...]
+    spot_inventory: dict
+    cached_instruments: tuple[str, ...]
 
 
 _END = 300_000_000_000
@@ -182,7 +184,51 @@ def execute(size, *, quoted=False):
     return _capture(size, instrument, _inputs(instrument, quoted))
 
 
+def _spot_inventory(size, quoted):
+    """Fixed expected account script, built before observing any native results."""
+    generations = {
+        ("0.250000", False): "2d8c2a5c58754ecf657917a8cfa0fb2101aa2fafdb45f46832afeb89b3823df1",
+        ("0.250000", True): "3dd5b027836dbd3b72510c10cb99146c073385ed347ad39d58397151d3f1ee1a",
+        ("1.000000", False): "539e2c3bfb290c8188839ec535dc7d328a36af68935c759be17134e13956d034",
+        ("1.000000", True): "02a4cf99807155920c13fda3ad15c526f1fc5bfa95d7a0b1c2d62c7e398a5258",
+    }
+    if (size, quoted) not in generations:
+        return {}  # No filled inventory for the native denial scenario.
+    full = size == "0.250000"
+    filled, fee, cash = ("0.250000", "0.03 USD", "374.97 USD") if full else ("0.500000", "0.05 USD", "349.95 USD")
+    market = "ALPHAUSD.XEUR"
+    position = market + "-" + OWNER
+    order, trade = "XEUR-1-001", "XEUR-1-002"
+    at = "300000000000"
+    base = filled + "00 ALPHA"
+    reports = {"protection": []}
+
+    def add(stream, identity, **content):
+        row = dict(identity=identity, report_sha256=_hash(content))
+        if stream != "account":
+            row["instrument_id"] = market
+        reports[stream] = [row]
+
+    add("account", "XEUR-001", account_id="XEUR-001", account_type="CASH", event_count=2 if full else 3,
+        balances=[dict(currency="ALPHA", free=base, locked="0.00000000 ALPHA", total=base),
+                  dict(currency="USD", free=cash, locked="0.00 USD", total=cash)],
+        commissions=[dict(currency="USD", money=fee)])
+    common = dict(client_order_id="O-19700101-000500-001-000-1", venue_order_id=order,
+                  position_id=position, instrument_id=market, order_side="BUY")
+    add("orders", order, **common, order_type="MARKET", time_in_force="IOC", quantity=size,
+        filled_quantity=filled, average_price=float(100).hex(), order_status="FILLED" if full else "CANCELED",
+        ts_init_ns=at, ts_last_ns=at, terminal_event_type=None if full else "OrderCanceled", terminal_reason=None)
+    add("fills", trade, **common, trade_id=trade, last_price="100.00", last_quantity=filled,
+        liquidity_side="TAKER", commission=fee, ts_event_ns=at)
+    add("positions", position, position_id=position, instrument_id=market, quantity=filled,
+        average_open_price=float(100).hex(), average_close_price=None, realized_pnl="-" + fee,
+        side="LONG", ts_opened_ns=at, ts_closed_ns=None)
+    return dict(source="independent_account", complete=True, account_uid="XEUR-001", account_mode="NETTING",
+                generation=generations[size, quoted], selected_instruments=[market], reports=reports)
+
+
 def _capture(size, instrument, inputs):
+    inventory = _spot_inventory(size, len(inputs) == 2)
     actor = native.SyntheticOrderActor(inputs[-1].data.bar_type, instrument.id, size)
     _, bypass, result = native._run(actor, (instrument,), inputs)
     if bypass or str(actor.id) != OWNER:
@@ -193,6 +239,7 @@ def _capture(size, instrument, inputs):
     )
     return CapturedRun(
         **{f.name: getattr(result, f.name) for f in fields(result)}, executions=executions,
+        spot_inventory=inventory, cached_instruments=tuple(sorted(str(key) for key in actor.cache.instrument_ids())),
     )
 
 
@@ -542,11 +589,17 @@ def restore_inventory(run, *, rebuilt, stop, uncertain_commands):
 def restart_pages(run):
     """One capture, one page per stream. The actor never issues a protective order."""
     journal = replay(run)
+    def report(row, key):
+        item = dict(identity=row[key], report_sha256=_hash(dict(row)))
+        if "instrument_id" in row:
+            item["instrument_id"] = row["instrument_id"]
+        return item
+
     records = {
-        "account": [(run.native_accounting[0]["account_id"], "SNAPSHOT")],
-        "orders": [(journal.trade.order_id, run.orders[0]["order_status"])],
-        "fills": [(journal.trade.trade_id, run.executions[0].event_type)],
-        "positions": [(journal.position["position_id"], "OPEN")],
+        "account": [report(run.native_accounting[0], "account_id")],
+        "orders": [report(run.orders[0], "venue_order_id")],
+        "fills": [report(run.fills[0], "trade_id")],
+        "positions": [report(run.positions[0], "position_id")],
         "protection": [],
     }
     return [
@@ -555,7 +608,7 @@ def restart_pages(run):
             "generation": run.summary_sha256, "watermark": stream + ":" + journal.watermark,
             "account_uid": run.executions[0].account_id, "account_mode": "NETTING",
             "authority": "nautilus_trader",
-            "records": [{"identity": identity, "status": status} for identity, status in rows],
+            "records": rows,
         }
         for stream, rows in records.items()
     ]
@@ -568,7 +621,14 @@ def assess_restart(run, pages, *, pending=False):
     uncertain = ["pending-command"] if pending else []
     if canonical_json_bytes(pages) != canonical_json_bytes(expected):
         uncertain.append("capture-mismatch")
+    # Rebuild the fixed script, not its reports from the observed capture.
+    # Even an internally consistent replacement must match this IOC profile.
+    script = _spot_inventory(run.orders[0]["quantity"], len(run.input_order_keys) == 2)
+    inventory = {}  # Missing evidence must never select PF6.1 page-only mode.
+    if script and _same_cut(run.spot_inventory, script) and type(run.cached_instruments) is tuple:
+        inventory = {**script, "cached_instruments": list(run.cached_instruments)}
     check = reconciler.evaluate_reconciliation_completeness(
+        account_inventory=inventory,
         account_uid=run.executions[0].account_id, account_mode="NETTING",
         generation=run.summary_sha256, pages=pages, uncertain_items=uncertain,
         retry_counts={page["stream"]: 0 for page in expected},
@@ -627,9 +687,8 @@ def lifecycle_observation(run, pages, *, pending: bool):
         "reconcile", observed_state="stopped", reconciliation_complete=check["complete"],
         generation=check["generation"] if rows is not None else None,
         expected_generation=run.summary_sha256, uncertain_commands=int(pending),
-        open_orders=None if rows is None else [
-            r["identity"] for r in rows["orders"] if r["status"] not in {"FILLED", "CANCELED"}
-        ],
+        # replay() requires the only IOC to be terminal (filled or canceled).
+        open_orders=None if rows is None else [],
         open_positions=None if rows is None else [r["identity"] for r in rows["positions"]],
         protection=None if rows is None else [r["identity"] for r in rows["protection"]],
     )

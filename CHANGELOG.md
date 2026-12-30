@@ -5,6 +5,22 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 synthetic native harness (2026-12-30)
+
+PF11.1 §20.30 and related synthetic harness through §20.106.2:
+implemented-verified offline for the fixed native test profiles at
+`73e3b40e8f428352b76ffbeb580239fb491f2849`. Both
+[pull_request 52835894267](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52835894267) (attempt 1)
+and [push 52835887773](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52835887773) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Fermat approved twelve frozen paths. Isolated regression passed 8033
+tests. Each hosted fixture job passed separate 1247 and 761 test
+selections. Spot reconciliation here is page-only and minute data
+uses a placeholder. These checks do not establish account coverage,
+installed strategy identity, G-CORE, release or deployment.
+
 ## [Unreleased] — NT V4 synthetic role listener (2026-12-30)
 
 PF10.3 §§20.120–120.1: implemented-verified offline for the role-owned

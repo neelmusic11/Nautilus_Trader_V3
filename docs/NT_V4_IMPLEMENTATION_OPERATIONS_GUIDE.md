@@ -2291,3 +2291,26 @@ adjacent cases passed. All six validation checks matched isolation.
 Isolated regression passed 7383 tests. Anonymous socket pairs and
 simulated process identities do not qualify a real listener, service
 startup, clean host, release or deployment.
+
+### PF11.1 §20.114 — synthetic Spot account receipt
+
+For the fixed ALPHAUSD.XEUR NETTING cases, page success alone cannot
+verify reconciliation. Compare the pre-run account script with the
+observed reports and cache. If they disagree, retain the uncertainty
+and investigate before retrying any operation. The simulated terminal
+IOC leaves an open, unprotected position. Even a verified reconciliation
+receipt is not permission to restart, enter or redispatch.
+
+PF11.1 §20.30 and related synthetic harness through §20.106.2:
+implemented-verified offline for the fixed native test profiles at
+`73e3b40e8f428352b76ffbeb580239fb491f2849`. Both
+[pull_request 52835894267](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52835894267) (attempt 1)
+and [push 52835887773](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52835887773) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Fermat approved twelve frozen paths. Isolated regression passed 8033
+tests. Each hosted fixture job passed separate 1247 and 761 test
+selections. Spot reconciliation here is page-only and minute data
+uses a placeholder. These checks do not establish account coverage,
+installed strategy identity, G-CORE, release or deployment.

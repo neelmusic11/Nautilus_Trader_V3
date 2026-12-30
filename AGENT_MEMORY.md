@@ -38,8 +38,10 @@ PF10.1 separate manager projection layout (§20.118) is accepted at
 `28c1e1181a7385687feae593e755c3346a20b792`.
 PF10.3 simulated listener (§§20.120–120.1) is accepted at
 `5498e2e92c03ef6040dade8a4a9bd2bd7426ceb8`.
-Next: exact-head acceptance for the PF11.1 synthetic native harness.
-Keep Spot account coverage and minute actor binding separate.
+PF11.1 synthetic native harness (through §20.106.2) accepted at
+`73e3b40e8f428352b76ffbeb580239fb491f2849` within the page-only Spot scope.
+Next: exact-head acceptance for PF11.1 fixed Spot account coverage.
+Keep minute actor binding separate.
 All remain bounded and non-live.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
@@ -1449,3 +1451,22 @@ Require a lossless round trip, plain options and unchanged event data.
 PF11.1 §20.106.2: require exact native number and identifier types
 in the unsubmitted order probe. Compare order and initialization IDs
 directly; displayed event values alone can hide a substitution.
+
+PF11.1 §20.30 and related synthetic harness through §20.106.2:
+implemented-verified offline for the fixed native test profiles at
+`73e3b40e8f428352b76ffbeb580239fb491f2849`. Both
+[pull_request 52835894267](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52835894267) (attempt 1)
+and [push 52835887773](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52835887773) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Fermat approved twelve frozen paths. Isolated regression passed 8033
+tests. Each hosted fixture job passed separate 1247 and 761 test
+selections. Spot reconciliation here is page-only and minute data
+uses a placeholder. These checks do not establish account coverage,
+installed strategy identity, G-CORE, release or deployment.
+
+PF11.1 §20.114: the synthetic Spot account comparison requires separate
+fixed account expectations, actual cache selection and all five PF6.1
+streams. Verified reconciliation neither covers protection nor authorizes
+a restart. No venue, durable writer or live coverage claim.
