@@ -1657,3 +1657,109 @@ do not coerce a watermark or a generation to match.
 A matching report and pin are insufficient when the position and
 valuation disagree or the observation precedes valuation (§20.104.5).
 Reject the comparison, retain the evidence and request a coherent cut.
+
+PF4.1/PF5.3 §§20.97, 20.100 and 20.104–104.5: implemented-verified
+for the bounded synthetic host and proposal comparison at
+`aa911ba2f0fc947943ce9ddf3e30f41cd7d42e57`. Both
+[pull_request 52676371043](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52676371043) (attempt 1)
+and [push 52676366749](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52676366749) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps across
+five jobs: Classify baseline v2 CI route, Lint scripts + compose,
+Migration test suite, m2b-fixture-contract and Accounting release
+contract. Rawls approved all nine unchanged paths. The isolated suite
+passed 6046 tests. Host, proposal and gross comparisons rely on the
+caller for provenance and completeness. No runtime equivalence,
+account qualification, order submission or release is established.
+
+Intervening documentation only, preserved without operational effect:
+
+- Host bootstrap and pre-upload wheel validation: `afebb6796b732665be4b3c4fb4ee90d98a9ae5e0`, [pull_request 52682188458](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52682188458) (attempt 1) and [push 52682183120](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52682183120) (attempt 1). Both passed all five jobs and 16 required steps at this exact head.
+
+- Upgrade, verified backup and rollback: `0d63db9ff60ae0ebd2f3f791f0d33533190f16b1`, [pull_request 52682427457](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52682427457) (attempt 1) and [push 52682421099](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52682421099) (attempt 1). Both passed all five jobs and 16 required steps at this exact head.
+
+### PF10.1 §20.83 — synthetic material identifiers
+
+In the synthetic core manifest, an all-zero Git ID, file SHA-256 or OCI
+digest denotes unavailable evidence. Reject it even when dependent files,
+provenance and checksums agree. Leading zeroes alone are valid. Recollect
+the exact identities from trusted inputs; do not substitute invented values.
+Passing this check proves neither availability nor authenticity. Standalone
+context and installer checks do not replace full manifest verification.
+
+#### Synthetic candidate copy (§20.83.1)
+
+Recheck the destination bytes with the original independently trusted
+RC digest and manifest. A replacement manifest with matching checksums
+can describe a different payload. Never accept its own checksum as the
+original pin. This synthetic comparison does not validate new metadata
+or stable promotion.
+
+### PF10.1 §20.89 — compare synthetic platform metadata
+
+Ordinary integrity verifies the image index. It cannot inspect the child
+manifest or config from a digest alone. For the supplementary offline
+comparison, call `check_image_binding` in the trusted copy of
+`scripts/v4/verify-release-manifest.py` with the same manifest bytes,
+stationary payload and independent `expected_sha256`. Provide `metadata`
+separately as a dictionary keyed by (image role, Linux platform) with
+(child manifest bytes, config bytes) tuples. Require all 11 roles on
+both linux/amd64 and linux/arm64. Keep each document within 1 MiB.
+
+The fixed canonical synthetic profile has no layers. Every index child
+must match its descriptor. Each config must match the child and declare
+the expected OS, architecture, user 10001, role, source revision, tree
+and platform.tar digest. The returned config digests identify only the
+compared bytes. Missing evidence or any mismatch means this comparison
+failed; do not fall back to ordinary integrity. This is not a reader for
+real image layouts, layer validation, authentication, proof of a running
+container or permission to install. The CLI makes no supplemental claim.
+
+### PF10.1 §20.95 — synthetic wheel minimum contents
+
+A matching RECORD does not establish that the host modules were included.
+Check exact nonempty paths for all target wheels. Reject an incomplete
+candidate rather than editing the archive. These header-only synthetic
+checks do not prove the complete import graph, ABI, executable behavior,
+source equivalence, signing or qualification.
+
+### PF10.1 §20.109 — compare the registered Python changes
+
+For the synthetic three-wheel set, ordinary integrity requires nonempty
+entries at all 15 modified Python paths from the pinned patch register.
+It checks the scanned member digests against RECORD and against each
+other across Linux x86_64, Linux aarch64 and Windows AMD64. Three
+matching upstream copies would still agree.
+
+For the additional Python comparison, first independently verify the
+trusted source checkout, patch register and fleet lock. Keep that source
+and the candidate stationary. Call `check_fork_python(raw, expected_sha256,
+payload)` from the trusted verifier with the independent manifest pin.
+Require `fork_python_checked` to be true. A mismatch or unavailable file
+blocks this comparison; never substitute a successful structural check.
+The synthetic fixture deliberately uses non-executable comments and
+does not match actual source. The CLI does not perform this comparison.
+
+This leaves compiled patch parity, full dependency coverage, binary
+compatibility, image content, trust and the pre-upload gate outstanding.
+Do not upload, install or trade on the strength of either result.
+
+### PF10.1 §20.110 — offline runtime dependencies
+
+Use `check_runtime_wheels(root, lock, expected_sha256, python_version=...)`
+in the trusted manifest verifier on a separate, stationary dependency
+directory. Supply exact runner lock bytes and the independently approved
+lock digest from the verified materials, never the candidate's own hash.
+Supply the exact 3.12 patch version from the pinned build target. Require
+both `amd64/` and `arm64/`, each with exactly one wheel per locked package.
+No core wheel, source archive, symlinks or unrelated files belong here.
+This is the Bookworm runner profile only. One hash means a shared wheel,
+two mean architecture-specific wheels. Unsupported lock formats, pins
+or tags require separate review, not downloading a substitute.
+
+Compare returned filenames, tags and SHA-256 values to the signed
+inventory, runtime images and offline payload before promotion. Any
+error or absent evidence blocks that step. This check reads pinned
+archive identity headers, not package code. It does not resolve
+transitive requirements, qualify native binaries, inspect installations,
+authenticate the manifest, run an upload gate or authorize publishing.
+The ordinary integrity CLI makes no dependency inventory claim.

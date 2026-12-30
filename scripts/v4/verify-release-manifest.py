@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import base64
 import csv
+from email.parser import BytesHeaderParser
 import hashlib
 import io
 from pathlib import Path
@@ -25,6 +26,8 @@ import zlib
 
 from jsonschema import Draft202012Validator
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
+from packaging.tags import compatible_tags, cpython_tags, parse_tag
+from packaging.utils import canonicalize_name, parse_wheel_filename
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -58,6 +61,50 @@ REQUIRED_FILES = {
     "compose.pinned.yml",
 }
 WHEEL_TAGS = ("manylinux_2_36_x86_64", "manylinux_2_36_aarch64", "win_amd64")
+# PF2.1 entry points, parent packages and selected defining modules.
+# This is a minimum inventory, not proof of transitive imports or loadability.
+HOST_PYTHON = (
+    "__init__.py",
+    "adapters/__init__.py",
+    "adapters/binance/__init__.py",
+    "adapters/binance/common/__init__.py",
+    "adapters/binance/common/constants.py",
+    "adapters/binance/common/enums.py",
+    "adapters/binance/config.py",
+    "adapters/binance/factories.py",
+    "backtest/__init__.py",
+    "common/__init__.py",
+    "common/config.py",
+    "config/__init__.py",
+    "core/__init__.py",
+    "live/__init__.py",
+    "live/config.py",
+    "live/node.py",
+    "model/__init__.py",
+    "risk/__init__.py",
+    "trading/__init__.py",
+    "trading/config.py",
+)
+HOST_EXTENSIONS = ("backtest/engine", "model/identifiers", "risk/engine")
+# All modified Python modules in the pinned v1.224.0 patch register.
+FORK_SOURCE = ROOT / "nautilus_core/nautilus_trader"
+FORK_PYTHON = (
+    "adapters/binance/common/schemas/account.py",
+    "adapters/binance/common/symbol.py",
+    "adapters/binance/config.py",
+    "adapters/binance/execution.py",
+    "adapters/binance/futures/enums.py",
+    "adapters/binance/futures/execution.py",
+    "adapters/binance/futures/schemas/account.py",
+    "adapters/binance/futures/schemas/user.py",
+    "adapters/binance/spot/execution.py",
+    "execution/reports.py",
+    "live/execution_client.py",
+    "live/execution_engine.py",
+    "live/reconciliation.py",
+    "risk/config.py",
+    "trading/trader.py",
+)
 WHEEL_LIMIT = 256 << 20
 MEMBER_LIMIT = 512 << 20
 TOTAL_LIMIT = 1536 << 20
@@ -249,7 +296,7 @@ def _wheel_inventory(raw: bytes, info: str, arch: str, suffix: str):
     return documents[meta], documents[wheel], documents[record], expected
 
 
-def _verify_wheel(raw: bytes, version: str, platform: str) -> None:
+def _verify_wheel(raw: bytes, version: str, platform: str) -> dict[str, str]:
     arch = platform.removeprefix("manylinux_2_36_")
     suffix = (
         "cp312-win_amd64.pyd"
@@ -261,6 +308,17 @@ def _verify_wheel(raw: bytes, version: str, platform: str) -> None:
     metadata, tags, rows, expected = _wheel_inventory(raw, info, arch, suffix)
     if module not in expected:
         raise ValueError("missing wheel native module")
+    required = (*HOST_PYTHON, *(f"{name}.{suffix}" for name in HOST_EXTENSIONS))
+    for path in required:
+        row = expected.get("nautilus_trader/" + path)
+        if row is None or row[1] == "0":
+            raise ValueError(f"missing or empty wheel host module: {path}")
+    fork_rows = {}
+    for path in FORK_PYTHON:
+        row = expected.get("nautilus_trader/" + path)
+        if row is None or row[1] == "0":
+            raise ValueError(f"missing or empty wheel fork module: {path}")
+        fork_rows[path] = row[0]
     identity = _headers(
         metadata, {"metadata-version", "name", "version", "requires-python"}
     )
@@ -291,6 +349,7 @@ def _verify_wheel(raw: bytes, version: str, platform: str) -> None:
         raise ValueError("invalid wheel RECORD") from exc
     if expected:
         raise ValueError("incomplete wheel RECORD")
+    return fork_rows
 
 
 def _file_hash(path: Path) -> str:
@@ -463,7 +522,9 @@ def _verify_topology(files: dict, images: dict) -> None:
         raise ValueError("inconsistent pinned topology")
 
 
-def verify_integrity(raw: bytes, expected_sha256: str, payload: Path) -> dict:
+def _verify_integrity(
+    raw: bytes, expected_sha256: str, payload: Path
+) -> tuple[dict, dict[str, str]]:
     if hashlib.sha256(raw).hexdigest() != require_sha256(expected_sha256):
         raise ValueError("unexpected manifest digest")
     data = load_json_strict(raw)
@@ -537,6 +598,7 @@ def verify_integrity(raw: bytes, expected_sha256: str, payload: Path) -> dict:
         _verify_image(name, image, data["builder"], payload, files)
     if any(image["base_digest"] in image_digests for image in data["images"].values()):
         raise ValueError("runtime image cannot serve as its own base or a peer base")
+    fork_rows = None
     for name, tag in wheels.items():
         path = payload / name
         if path.is_symlink() or not path.is_file():
@@ -547,14 +609,279 @@ def verify_integrity(raw: bytes, expected_sha256: str, payload: Path) -> dict:
             raise ValueError("invalid wheel size")
         if hashlib.sha256(body).hexdigest() != files[name]:
             raise ValueError("artifact hash mismatch")
-        _verify_wheel(body, version, tag)
+        rows = _verify_wheel(body, version, tag)
+        if fork_rows is not None and fork_rows != rows:
+            raise ValueError("inconsistent wheel fork modules across platforms")
+        fork_rows = rows
         del body
     return {
         "integrity_checked": True,
         "manifest_sha256": expected_sha256,
         "signature_verified": False,
         "release_eligible": False,
+    }, fork_rows
+
+
+def verify_integrity(raw: bytes, expected_sha256: str, payload: Path) -> dict:
+    receipt, _ = _verify_integrity(raw, expected_sha256, payload)
+    return receipt
+
+
+def check_fork_python(raw: bytes, expected_sha256: str, payload: Path) -> dict:
+    """Supplemental comparison against the independently verified checkout.
+
+    Shared bytes across targets alone cannot distinguish upstream from fork.
+    No claim about compiled extensions, installed behavior or release trust.
+    """
+    receipt, rows = _verify_integrity(raw, expected_sha256, payload)
+    for path in FORK_PYTHON:
+        digest = bytes.fromhex(_file_hash(FORK_SOURCE / path))
+        encoded = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+        if rows[path] != "sha256=" + encoded:
+            raise ValueError(f"wheel fork source mismatch: {path}")
+    return {**receipt, "fork_python_checked": True}
+
+
+def _runtime_pins(lock: bytes, expected_sha256: str) -> dict[str, tuple[str, set[str]]]:
+    """Parse only the reviewed runner lock format, never pip instructions."""
+    if (
+        type(lock) is not bytes or not 0 < len(lock) <= DOCUMENT_LIMIT
+        or hashlib.sha256(lock).hexdigest() != require_sha256(expected_sha256)
+    ):
+        raise ValueError("untrusted runtime lock")
+    pins = {}
+    for line in lock.decode("ascii").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        match = re.fullmatch(
+            r"([a-zA-Z0-9]+(?:[-_.][a-zA-Z0-9]+)*)==([0-9]+(?:\.[0-9]+)*)"
+            r"((?: --hash=sha256:[a-f0-9]{64}){1,2})", line
+        )
+        if not match:
+            raise ValueError("invalid runtime pin")
+        name = canonicalize_name(match[1])
+        hashes = match[3].split(" --hash=sha256:")[1:]
+        if name in pins or len(set(hashes)) != len(hashes) or "0" * 64 in hashes:
+            raise ValueError("ambiguous runtime pin")
+        pins[name] = (match[2], set(hashes))
+    if not pins:
+        raise ValueError("empty runtime lock")
+    return pins
+
+
+def _runtime_tags(arch: str):
+    # Match the pinned CPython 3.12 Bookworm targets, not the verifier host.
+    minimum = 5 if arch == "x86_64" else 17
+    platforms = [f"manylinux_2_{v}_{arch}" for v in range(minimum, 37)]
+    platforms.append(f"manylinux2014_{arch}")
+    if arch == "x86_64":
+        platforms.extend(("manylinux1_x86_64", "manylinux2010_x86_64"))
+    tags = set(cpython_tags((3, 12), abis=["cp312"], platforms=platforms))
+    tags.update(compatible_tags((3, 12), interpreter="cp312", platforms=platforms))
+    return tags, set(platforms)
+
+
+def _runtime_tag(value: str):
+    # packaging expands dot-separated tags into a set. Check each original
+    # component before expansion can hide empty or repeated alternatives.
+    if type(value) is not str or len(value) > 255 or value.count("-") != 2:
+        raise ValueError("invalid compatibility tag")
+    patterns = (r"(?:py|cp)[0-9]+", r"none|abi3|cp[0-9]+", r"[a-z0-9_]+")
+    for field, pattern in zip(value.split("-"), patterns, strict=True):
+        atoms = field.split(".")
+        if len(atoms) != len(set(atoms)) or any(not re.fullmatch(pattern, a) for a in atoms):
+            raise ValueError("invalid compatibility atom")
+    return parse_tag(value)
+
+
+def _runtime_metadata(
+    raw: bytes, stem: str, name: str, version: str, tags: set, python_version: str
+) -> None:
+    """Inspect identity headers only after the entire file matches a trusted pin."""
+    info = stem + ".dist-info"
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            names = archive.namelist()
+            roots = {n.split("/")[0] for n in names if n.split("/")[0].endswith(".dist-info")}
+            if roots != {info} or len(names) != len(set(names)):
+                raise ValueError("ambiguous dependency metadata")
+
+            def headers(file):
+                entry = archive.getinfo(f"{info}/{file}")
+                if not 0 < entry.file_size <= DOCUMENT_LIMIT:
+                    raise ValueError("invalid dependency header size")
+                message = BytesHeaderParser().parsebytes(archive.read(entry))
+                identity = (
+                    ("Name", "Version", "Metadata-Version", "Requires-Python")
+                    if file == "METADATA" else ("Wheel-Version", "Tag")
+                )
+                if message.defects or any(
+                    type(value) is not str or not value.isascii()
+                    for field in identity for value in message.get_all(field, [])
+                ):
+                    raise ValueError("malformed dependency headers")
+                return message
+
+            metadata = headers("METADATA")
+            wheel = headers("WHEEL")
+    except (KeyError, OSError, EOFError, RuntimeError, zipfile.BadZipFile, zlib.error) as exc:
+        raise ValueError("invalid runtime wheel") from exc
+    constraints = metadata.get_all("Requires-Python", [])
+    if constraints:
+        if len(constraints) != 1:
+            raise ValueError("ambiguous dependency Python constraint")
+        supported = SpecifierSet(constraints[0])
+        if not supported or python_version not in supported:
+            raise ValueError("incompatible dependency Python constraint")
+    declared = wheel.get_all("Tag", [])
+    if (
+        len(metadata.get_all("Metadata-Version", [])) != 1
+        or metadata["Metadata-Version"] not in {
+            "1.0", "1.1", "1.2", "2.1", "2.2", "2.3", "2.4", "2.5",
+        }
+        or len(metadata.get_all("Name", [])) != 1
+        or canonicalize_name(metadata["Name"], validate=True) != name
+        or metadata.get_all("Version") != [version]
+        or wheel.get_all("Wheel-Version") != ["1.0"]
+        or not declared or len(declared) != len(set(declared))
+        or {tag for value in declared for tag in _runtime_tag(value)} != tags
+    ):
+        raise ValueError("inconsistent runtime wheel metadata")
+
+
+def check_runtime_wheels(
+    root: Path, lock: bytes, expected_sha256: str, *, python_version: str
+) -> dict:
+    """Compare a stationary dependency-only wheelhouse, without extracting files."""
+    if type(python_version) is not str or not re.fullmatch(r"3\.12\.(?:0|[1-9][0-9]?)", python_version):
+        raise ValueError("invalid target interpreter")
+    pins = _runtime_pins(lock, expected_sha256)
+    targets = {}
+    observed = {name: set() for name in pins}
+    arches = {"amd64": "x86_64", "arm64": "aarch64"}
+    if root.is_symlink() or not root.is_dir() or {x.name for x in root.iterdir()} != arches.keys():
+        raise ValueError("unexpected runtime wheel targets")
+    for target, arch in arches.items():
+        folder = root / target
+        if folder.is_symlink() or not folder.is_dir():
+            raise ValueError("invalid runtime wheel directory")
+        inventory = {}
+        supported, platforms = _runtime_tags(arch)
+        for path in sorted(folder.iterdir()):
+            if path.is_symlink() or not path.is_file() or not path.name.isascii():
+                raise ValueError("invalid runtime wheel path")
+            name, version, build, tags = parse_wheel_filename(path.name)
+            fields = path.name[:-4].split("-", 2)
+            if name not in pins or name in inventory or build:
+                raise ValueError("unexpected runtime wheel")
+            required, hashes = pins[name]
+            shared = len(hashes) == 1
+            if (
+                fields[1] != required or str(version) != required
+                or _runtime_tag(fields[2]) != tags
+                or not tags.intersection(supported)
+                or any(t.platform not in ({"any"} if shared else platforms) for t in tags)
+            ):
+                raise ValueError("incompatible runtime wheel")
+            with path.open("rb") as stream:
+                raw = stream.read(WHEEL_LIMIT + 1)
+            digest = hashlib.sha256(raw).hexdigest()
+            if not 0 < len(raw) <= WHEEL_LIMIT or digest not in hashes:
+                raise ValueError("unverified runtime wheel")
+            _runtime_metadata(raw, "-".join(fields[:2]), name, required, tags, python_version)
+            observed[name].add(digest)
+            inventory[name] = {"filename": path.name, "sha256": digest, "tag": fields[2]}
+        if inventory.keys() != pins.keys():
+            raise ValueError("incomplete runtime wheel set")
+        targets[target] = inventory
+    if any(observed[name] != hashes for name, (_, hashes) in pins.items()):
+        raise ValueError("incomplete runtime hash coverage")
+    return {
+        "lock_sha256": expected_sha256, "python_version": python_version,
+        "targets": targets, "release_eligible": False,
     }
+
+
+def check_image_binding(
+    raw: bytes,
+    payload: Path,
+    *,
+    expected_sha256: str,
+    metadata: dict[tuple[str, str], tuple[bytes, bytes]],
+) -> dict:
+    """Check detached synthetic child/config pairs, not layers or a runtime.
+
+    The verified index pins the child, which pins the config. Compare the
+    exact canonical documents for this fixed, layerless fixture profile;
+    do not read paths, URLs or instructions from supplemental evidence.
+    """
+    if type(raw) is not bytes or type(metadata) is not dict:
+        raise ValueError("invalid platform metadata inputs")
+    result = verify_integrity(raw, expected_sha256, payload)
+    data = load_json_strict(raw)
+    targets = {
+        (role, platform)
+        for role, image in data["images"].items()
+        for platform in image["platforms"]
+    }
+    if metadata.keys() != targets:
+        raise ValueError("incomplete platform metadata")
+    digests = {}
+    for role, image in data["images"].items():
+        name = role + ".index.json"
+        index = _evidence(payload / name, data["files"][name])
+        if index.keys() != {"schemaVersion", "mediaType", "manifests"}:
+            raise ValueError("unexpected platform metadata index")
+        digests[role] = {}
+        for entry in index["manifests"]:
+            platform = entry["platform"]
+            if (
+                entry.keys() != {"mediaType", "size", "digest", "platform"}
+                or platform.keys() != {"os", "architecture"}
+            ):
+                raise ValueError("unexpected platform metadata descriptor")
+            arch = platform["architecture"]
+            target = "linux/" + arch
+            pair = metadata[role, target]
+            if (
+                type(pair) is not tuple or len(pair) != 2
+                or any(type(b) is not bytes or not 0 < len(b) <= 1 << 20 for b in pair)
+            ):
+                raise ValueError("invalid platform metadata pair")
+            child, config = pair
+            config_digest = "sha256:" + hashlib.sha256(config).hexdigest()
+            expected_config = {
+                "architecture": arch,
+                "os": "linux",
+                "config": {
+                    "User": str(image["runtime_uid"]),
+                    "Labels": {
+                        "org.opencontainers.image.revision": data["source"]["commit"],
+                        "nt.v4.tree": data["source"]["tree"],
+                        "nt.v4.context.sha256": data["files"]["platform.tar"],
+                        "nt.v4.role": role,
+                    },
+                },
+            }
+            expected_child = {
+                "schemaVersion": 2,
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "config": {
+                    "mediaType": "application/vnd.oci.image.config.v1+json",
+                    "digest": config_digest,
+                    "size": len(config),
+                },
+                "layers": [],
+            }
+            if (
+                config != canonical_json_bytes(expected_config)
+                or child != canonical_json_bytes(expected_child)
+                or entry["size"] != len(child)
+                or entry["digest"] != "sha256:" + hashlib.sha256(child).hexdigest()
+            ):
+                raise ValueError("inconsistent platform metadata")
+            digests[role][target] = config_digest
+    return {**result, "config_digests": digests, "runtime_verified": False}
 
 
 # Ordinary development CI only. No inference from a successful job name:

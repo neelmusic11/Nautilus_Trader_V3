@@ -10,9 +10,11 @@ integrity and review evidence subsets are accepted, not the full release
 task. PF2.1 host inventory (§§20.76/84/94) was accepted at
 `8370035754d79774911f4418340e9abde956b912`. The PF5.2 record-shape
 correction (§§20.105–105.1) is accepted at
-`49166ed100be8096faf153c0d0de2135639b9559`. Next: obtain exact-head
-acceptance for the PF4.1/PF5.3 synthetic host and proposal checks
-(§§20.97, 20.100 and 20.104–104.5). All remain bounded and non-live.
+`49166ed100be8096faf153c0d0de2135639b9559`. PF4.1/PF5.3 synthetic
+host and proposal checks are accepted at
+`aa911ba2f0fc947943ce9ddf3e30f41cd7d42e57`. Next: obtain exact-head
+acceptance for the PF10.1 synthetic manifest corrections (§§20.83,
+20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2). All remain bounded and non-live.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -1042,3 +1044,45 @@ duplicate journal IDs before the reporting layer deduplicates events.
 
 PF5.3 §20.104.5: revalidate the complete calculator records against
 their existing constructor invariants even when independently pinned.
+
+PF4.1/PF5.3 §§20.97, 20.100 and 20.104–104.5: implemented-verified
+for the bounded synthetic host and proposal comparison at
+`aa911ba2f0fc947943ce9ddf3e30f41cd7d42e57`. Both
+[pull_request 52676371043](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52676371043) (attempt 1)
+and [push 52676366749](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52676366749) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps across
+five jobs: Classify baseline v2 CI route, Lint scripts + compose,
+Migration test suite, m2b-fixture-contract and Accounting release
+contract. Rawls approved all nine unchanged paths. The isolated suite
+passed 6046 tests. Host, proposal and gross comparisons rely on the
+caller for provenance and completeness. No runtime equivalence,
+account qualification, order submission or release is established.
+
+Intervening documentation only, preserved without operational effect:
+
+- Host bootstrap and pre-upload wheel validation: `afebb6796b732665be4b3c4fb4ee90d98a9ae5e0`, [pull_request 52682188458](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52682188458) (attempt 1) and [push 52682183120](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52682183120) (attempt 1). Both passed all five jobs and 16 required steps at this exact head.
+
+- Upgrade, verified backup and rollback: `0d63db9ff60ae0ebd2f3f791f0d33533190f16b1`, [pull_request 52682427457](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52682427457) (attempt 1) and [push 52682421099](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52682421099) (attempt 1). Both passed all five jobs and 16 required steps at this exact head.
+
+PF10.1 §20.83: reject unavailable all-zero Git, SHA-256 and OCI
+identities at the synthetic manifest boundary even with consistent
+dependent evidence. This is not source verification or release authority.
+
+PF10.1 §20.89: supplemental synthetic metadata binds the verified
+index through each child to a fixed layerless config across 22 targets.
+Index-only integrity does not check those documents. No actual image,
+authentication, release eligibility or runtime equivalence follows.
+
+PF10.1 §20.95: require the synthetic host module inventory in addition
+to intact wheel records. Neither check establishes loadability or trust.
+
+PF10.1 §20.109: a shared version and identical Python files on three
+targets do not establish fork parity. Compare all 15 registered Python
+changes against the independently checked source. The local upstream
+distribution cannot certify the fork. Compiled changes and complete
+runtime package verification require separate evidence.
+
+PF10.1 §20.110: the runner's Linux CPython 3.12 runtime lock is a
+separate input from the patched core wheels. Compare both dependency
+sets against an independently trusted lock pin before upload. Header
+and file consistency alone cannot qualify installation or release.

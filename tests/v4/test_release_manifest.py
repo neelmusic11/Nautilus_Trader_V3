@@ -5,15 +5,18 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 from pathlib import Path
 import random
 import runpy
+import shutil
 import struct
 import subprocess
 import sys
 import tarfile
 import zipfile
 
+from jsonschema import Draft202012Validator
 import pytest
 
 from ntv4.validation.canonical import canonical_json_bytes
@@ -68,6 +71,44 @@ def source_context():
     return result.getvalue(), policy["files"]
 
 
+# Derive coverage independently from the checked fork register.
+FORK_PYTHON = tuple(
+    row.split("`")[1].removeprefix("nautilus_trader/")
+    for row in (ROOT / "nautilus_core/PATCH_REGISTER.md").read_text().splitlines()
+    if row.startswith("| `nautilus_trader/") and "| modified |" in row
+    and row.split("`")[1].endswith(".py")
+)
+
+
+def fork_sample(path):
+    return f"# synthetic fork fixture for {path}\n".encode()
+
+
+HOST_PYTHON = (
+    "__init__.py",
+    "adapters/__init__.py",
+    "adapters/binance/__init__.py",
+    "adapters/binance/common/__init__.py",
+    "adapters/binance/common/constants.py",
+    "adapters/binance/common/enums.py",
+    "adapters/binance/config.py",
+    "adapters/binance/factories.py",
+    "backtest/__init__.py",
+    "common/__init__.py",
+    "common/config.py",
+    "config/__init__.py",
+    "core/__init__.py",
+    "live/__init__.py",
+    "live/config.py",
+    "live/node.py",
+    "model/__init__.py",
+    "risk/__init__.py",
+    "trading/__init__.py",
+    "trading/config.py",
+)
+HOST_EXTENSIONS = ("backtest/engine", "model/identifiers", "risk/engine")
+
+
 def wheel(version, platform, case=None):
     """Header-only target markers; no code, sections, entry points or imports."""
     info = f"nautilus_trader-{version}.dist-info"
@@ -117,6 +158,20 @@ def wheel(version, platform, case=None):
             f"Wheel-Version: 1.0\nRoot-Is-Purelib: {pure}\nTag: {tag}\n"
         ).encode(),
     }
+    suffix = module.split("nautilus_pyo3.")[1]
+    for path in (*HOST_PYTHON, *HOST_EXTENSIONS):
+        if case == ("omit", path):
+            continue
+        if path in HOST_EXTENSIONS:
+            members[f"nautilus_trader/{path}.{suffix}"] = bytes(native)
+        else:
+            members["nautilus_trader/" + path] = b"" if case == ("empty", path) else b"# fixture\n"
+    for path in FORK_PYTHON:
+        if case != ("omit", path):
+            body = fork_sample(path)
+            if case == ("drift", path):
+                body += b"# other source\n"
+            members["nautilus_trader/" + path] = b"" if case == ("empty", path) else body
     if case == "python-excluded":
         members[f"{info}/METADATA"] += b"Requires-Python: <3.0\n"
     elif case != "no-python":
@@ -213,7 +268,7 @@ def wheel(version, platform, case=None):
     return buf.getvalue()
 
 
-def sample(directory, wheel_case=None):
+def sample(directory, wheel_case=None, *, make_pair=None, target_platform=None):
     files = {}
 
     def add(name, raw=None):
@@ -268,7 +323,8 @@ def sample(directory, wheel_case=None):
     wheel_version = "1.224.0+ntv4.p" + delta[:12]
     for platform in PLATFORMS:
         target = (
-            PLATFORMS[2] if wheel_case in {"win-arm", "win-32bit"} else PLATFORMS[0]
+            PLATFORMS[2] if wheel_case in {"win-arm", "win-32bit"}
+            else target_platform or PLATFORMS[0]
         )
         case = wheel_case if platform == target or wheel_case == "compressed" else None
         add(
@@ -278,10 +334,15 @@ def sample(directory, wheel_case=None):
     images = {}
     for name in IMAGES:
         ref = "ghcr.io/neelmusic11/nt-v4-" + name
-        platforms = {
-            arch: "sha256:" + digest((ref + arch).encode())
-            for arch in ("linux/amd64", "linux/arm64")
-        }
+        platforms, sizes = {}, {}
+        for arch in ("linux/amd64", "linux/arm64"):
+            if make_pair is None:
+                platforms[arch] = "sha256:" + digest((ref + arch).encode())
+                sizes[arch] = 100
+            else:
+                platforms[arch], sizes[arch] = make_pair(
+                    name, arch.split("/")[1], files["platform.tar"]
+                )
         sha = add(
             name + ".index.json",
             canonical_json_bytes(
@@ -295,7 +356,7 @@ def sample(directory, wheel_case=None):
                                 "architecture": arch.split("/")[1],
                             },
                             "digest": hash_value,
-                            "size": 100,
+                            "size": sizes[arch],
                             "mediaType": "application/vnd.oci.image.manifest.v1+json",
                         }
                         for arch, hash_value in platforms.items()
@@ -779,6 +840,117 @@ def test_review_binding_requires_separate_pins_and_exact_bytes(review_case):
         check(trusted_key_sha256=receipt["trusted_key_sha256"])
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        ("source", "commit"),
+        ("source", "tree"),
+        ("ci", "workflow_commit"),
+        ("source", "fleet_lock_sha256"),
+        ("source", "context_files", "ntv4/runtime/native_host.py"),
+        ("core", "patch_delta_sha256"),
+        ("files", "installer"),
+        ("images", "manager", "digest"),
+        ("images", "manager", "base_digest"),
+        ("images", "manager", "platforms", "linux/amd64"),
+        ("images", "manager", "platforms", "linux/arm64"),
+    ],
+)
+def test_material_identity_rejects_zero_not_leading_zero(check, tmp_path, path):
+    data = sample(tmp_path)
+    target = data
+    for key in path[:-1]:
+        target = target[key]
+    field = path[-1]
+    prefix = "sha256:" if target[field].startswith("sha256:") else ""
+    zero = prefix + "0" * (len(target[field]) - len(prefix))
+
+    # Schema validity alone does not imply matching material bytes.
+    schema = json.loads((ROOT / "schemas/v4/release-manifest.schema.json").read_bytes())
+    target[field] = zero[:-1] + "1"
+    Draft202012Validator(schema).validate(data)
+
+    target[field] = zero
+    if field == "base_digest":
+        proof = tmp_path / "manager.intoto.json"
+        proof.write_bytes(proof.read_bytes().replace(b"1" * 64, b"0" * 64))
+        data["files"][proof.name] = digest(proof.read_bytes())
+    raw = canonical_json_bytes(data)
+    with pytest.raises(ValueError, match="unexpected manifest shape"):
+        check(raw, digest(raw), tmp_path)
+
+
+@pytest.fixture
+def rc_copy(check, tmp_path):
+    source = tmp_path / "candidate"
+    source.mkdir()
+    data = sample(source)
+    raw = canonical_json_bytes(data)
+    pin = digest(raw)
+    original = check(raw, pin, source)
+    copied = shutil.copytree(source, tmp_path / "copy")
+    assert check(raw, pin, copied) == original == {
+        "integrity_checked": True,
+        "manifest_sha256": pin,
+        "signature_verified": False,
+        "release_eligible": False,
+    }
+    return copied, data, raw, pin
+
+
+@pytest.mark.parametrize(
+    "name,reason",
+    [
+        ("wheel", "artifact hash mismatch"),
+        ("platform-payload.tar", "artifact hash mismatch"),
+        ("installer", "artifact hash mismatch"),
+        ("compose.pinned.yml", "artifact hash mismatch"),
+        ("runner.index.json", "invalid evidence bytes"),
+        ("missing", "payload inventory mismatch"),
+        ("extra", "payload inventory mismatch"),
+    ],
+)
+def test_rc_copy_rechecks_destination(check, rc_copy, name, reason):
+    copied, data, raw, pin = rc_copy
+    if name == "missing":
+        (copied / "platform-payload.tar").rename(copied.parent / "omitted")
+    elif name == "extra":
+        (copied / "extra").write_bytes(b"unlisted")
+    else:
+        if name == "wheel":
+            name = next(key for key in data["files"] if key.endswith(".whl"))
+        path = copied / name
+        path.write_bytes(path.read_bytes() + b"changed")
+    with pytest.raises(ValueError, match=reason):
+        check(raw, pin, copied)
+
+
+def test_rc_copy_rejects_rehashed_replacement(check, rc_copy):
+    copied, data, raw, pin = rc_copy
+    payload = copied / "platform-payload.tar"
+    proof = copied / "payload.intoto.json"
+    payload.write_bytes(b"internally consistent replacement")
+    old = data["files"][payload.name]
+    new = digest(payload.read_bytes())
+    proof.write_bytes(proof.read_bytes().replace(old.encode(), new.encode()))
+    data["files"][payload.name] = new
+    data["files"][proof.name] = digest(proof.read_bytes())
+    replacement = canonical_json_bytes(data)
+
+    # Internally consistent evidence is insufficient without the original pin.
+    replacement_pin = digest(replacement)
+    assert check(replacement, replacement_pin, copied) == {
+        "integrity_checked": True,
+        "manifest_sha256": replacement_pin,
+        "signature_verified": False,
+        "release_eligible": False,
+    }
+    with pytest.raises(ValueError, match="unexpected manifest digest"):
+        check(replacement, pin, copied)
+    with pytest.raises(ValueError, match="artifact hash mismatch"):
+        check(raw, pin, copied)
+
+
 def test_core_integrity_does_not_authorize_release(check, tmp_path):
     data = sample(tmp_path)
     raw = canonical_json_bytes(data)
@@ -1246,4 +1418,441 @@ def test_cli_never_accepts_unverified_release(check, tmp_path):
     assert (
         invalid.stdout
         == "INVALID_EVIDENCE signature_verified=false release_eligible=false\n"
+    )
+
+
+def metadata_sample(root, case=None):
+    """Rebuild the fixture index, config references and all enclosing subjects."""
+    documents = {}
+
+    def make_pair(role, arch, context):
+        target = case if (role, arch) == ("runner", "arm64") else None
+        labels = {
+            "org.opencontainers.image.revision": "a" * 40,
+            "nt.v4.tree": "b" * 40,
+            "nt.v4.context.sha256": context,
+            "nt.v4.role": role,
+        }
+        config = {
+            "architecture": arch, "os": "linux",
+            "config": {"User": "10001", "Labels": labels},
+        }
+        if target == "role":
+            labels["nt.v4.role"] = "other"
+        elif target == "revision":
+            labels["org.opencontainers.image.revision"] = "b" * 40
+        elif target == "tree":
+            labels["nt.v4.tree"] = "d" * 40
+        elif target == "context":
+            labels["nt.v4.context.sha256"] = "c" * 64
+        elif target == "arch":
+            config["architecture"] = "386"
+        elif target == "os":
+            config["os"] = "windows"
+        elif target == "root":
+            config["config"]["User"] = "0"
+        elif target == "uid-number":
+            config["config"]["User"] = 10001
+        elif target == "extra":
+            config["config"]["Env"] = ["UNDECLARED=yes"]
+        body = canonical_json_bytes(config)
+        if target == "duplicate":
+            body = b'{"architecture":"amd64",' + body[1:]
+        elif target == "trailing":
+            body += b" "
+        descriptor = {
+            "mediaType": "application/vnd.oci.image.config.v1+json",
+            "digest": "sha256:" + digest(body),
+            "size": len(body),
+        }
+        if target == "config-size":
+            descriptor["size"] += 1
+        elif target == "config-digest":
+            descriptor["digest"] = "sha256:" + "3" * 64
+        elif target == "config-kind":
+            descriptor["mediaType"] = "text/plain"
+        child = canonical_json_bytes({
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "config": descriptor,
+            "layers": ["unexpected"] if target == "layers" else [],
+        })
+        documents[role, "linux/" + arch] = (child, body)
+        pin = digest(b"x" * len(child) if target == "child-digest" else child)
+        return "sha256:" + pin, len(child) + int(target == "child-size")
+
+    return canonical_json_bytes(sample(root, make_pair=make_pair)), documents
+
+
+def test_platform_metadata_exact_inventory(check, tmp_path):
+    raw, docs = metadata_sample(tmp_path)
+    ordinary = check(raw, digest(raw), tmp_path)
+    assert "config_digests" not in ordinary
+    assert len(docs) == 22
+    expected = {role: {} for role in IMAGES}
+    for (role, platform), (_, body) in docs.items():
+        expected[role][platform] = "sha256:" + digest(body)
+    assert check.__globals__["check_image_binding"](
+        raw, tmp_path, expected_sha256=digest(raw), metadata=docs,
+    ) == {**ordinary, "config_digests": expected, "runtime_verified": False}
+
+
+@pytest.mark.parametrize("case", [
+    "role", "revision", "tree", "context", "arch", "os", "root", "uid-number",
+    "extra", "duplicate", "trailing", "config-size", "config-digest",
+    "config-kind", "layers", "child-size", "child-digest",
+])
+def test_platform_metadata_rehashed_contradiction(check, tmp_path, case):
+    raw, docs = metadata_sample(tmp_path, case)
+    assert check(raw, digest(raw), tmp_path)["integrity_checked"]
+    bind = check.__globals__["check_image_binding"]
+    with pytest.raises(ValueError, match="platform metadata"):
+        bind(raw, tmp_path, expected_sha256=digest(raw), metadata=docs)
+
+
+@pytest.mark.parametrize("case", [
+    "missing", "extra", "swapped-role", "swapped-arch", "mutable-child",
+    "mutable-config", "other-config", "list", "child", "manifest", "pin",
+    "payload", "non-mapping", "oversize", "oversize-child",
+])
+def test_platform_metadata_detached_evidence(check, tmp_path, case):
+    raw, docs = metadata_sample(tmp_path)
+    pin = digest(raw)
+    key = ("manager", "linux/amd64")
+    child, config = docs[key]
+    if case == "missing":
+        del docs["telegram-relay", "linux/arm64"]
+    elif case == "extra":
+        docs["unknown", "linux/amd64"] = docs[key]
+    elif case == "swapped-role":
+        docs[key] = docs["runner", key[1]]
+    elif case == "swapped-arch":
+        docs[key] = docs[key[0], "linux/arm64"]
+    elif case == "mutable-child":
+        docs[key] = (bytearray(child), config)
+    elif case == "mutable-config":
+        docs[key] = (child, bytearray(config))
+    elif case == "other-config":
+        docs[key] = (child, docs["runner", key[1]][1])
+    elif case == "list":
+        docs[key] = [child, config]
+    elif case == "child":
+        docs[key] = (child + b" ", config)
+    elif case == "manifest":
+        raw = bytearray(raw)
+    elif case == "pin":
+        pin = "a" * 64
+    elif case == "payload":
+        (tmp_path / "release-notes.md").write_bytes(b"replacement")
+    elif case == "non-mapping":
+        docs = list(docs.items())
+    elif case in ("oversize", "oversize-child"):
+        excess = b"x" * ((1 << 20) + 1)
+        docs[key] = (child, excess) if case == "oversize" else (excess, config)
+    bind = check.__globals__["check_image_binding"]
+    reason = "invalid platform metadata pair" if case.startswith("oversize") else None
+    with pytest.raises(ValueError, match=reason):
+        bind(raw, tmp_path, expected_sha256=pin, metadata=docs)
+
+
+@pytest.mark.parametrize("case", ["variant", "inline-data", "other-subject"])
+def test_platform_metadata_index_conflicts(check, tmp_path, monkeypatch, case):
+    encode = canonical_json_bytes
+
+    def alter_index(document):
+        if isinstance(document, dict) and "manifests" in document:
+            entry = document["manifests"][0]
+            if case == "variant":
+                entry["platform"]["variant"] = "undeclared"
+            elif case == "inline-data":
+                entry["data"] = "e30="
+            elif case == "other-subject":
+                document["subject"] = {"digest": "sha256:" + "b" * 64}
+        return encode(document)
+
+    with monkeypatch.context() as patch:
+        patch.setitem(sample.__globals__, "canonical_json_bytes", alter_index)
+        raw, docs = metadata_sample(tmp_path)
+    assert check(raw, digest(raw), tmp_path)["integrity_checked"]
+    bind = check.__globals__["check_image_binding"]
+    with pytest.raises(ValueError, match="platform metadata"):
+        bind(raw, tmp_path, expected_sha256=digest(raw), metadata=docs)
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+@pytest.mark.parametrize("case", [
+    *(("omit", path) for path in (*HOST_PYTHON, *HOST_EXTENSIONS)),
+    *(("empty", path) for path in HOST_PYTHON),
+])
+def test_missing_host_module_with_coherent_record(check, platform, case):
+    verify = check.__globals__["_verify_wheel"]
+    version = "1.224.0+ntv4.p123456789abc"
+    with pytest.raises(ValueError, match="wheel host module"):
+        verify(wheel(version, platform, case), version, platform)
+
+
+def test_rehashed_missing_host_module(check, tmp_path):
+    raw = canonical_json_bytes(sample(tmp_path, ("omit", "live/node.py")))
+    with pytest.raises(ValueError, match="wheel host module"):
+        check(raw, digest(raw), tmp_path)
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+@pytest.mark.parametrize("path", FORK_PYTHON)
+@pytest.mark.parametrize("action", ["omit", "empty"])
+def test_fork_python_each_member(check, platform, path, action):
+    version = "1.224.0+ntv4.p123456789abc"
+    with pytest.raises(ValueError, match="wheel (host|fork) module"):
+        check.__globals__["_verify_wheel"](
+            wheel(version, platform, (action, path)), version, platform
+        )
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_fork_python_cross_platform(check, tmp_path, platform):
+    data = sample(tmp_path, ("drift", "live/reconciliation.py"), target_platform=platform)
+    raw = canonical_json_bytes(data)
+    with pytest.raises(ValueError, match="inconsistent wheel fork"):
+        check(raw, digest(raw), tmp_path)
+
+
+def test_fork_python_matching_wheels_not_proof(check, tmp_path):
+    raw = canonical_json_bytes(sample(tmp_path))
+    assert check(raw, digest(raw), tmp_path)["integrity_checked"]
+    with pytest.raises(ValueError, match="fork source mismatch"):
+        check.__globals__["check_fork_python"](raw, digest(raw), tmp_path)
+
+
+def test_fork_python_exact_comparison(check, tmp_path, monkeypatch):
+    assert len(set(FORK_PYTHON)) == len(FORK_PYTHON) == 15
+    trusted = tmp_path / "trusted"
+    payload = tmp_path / "payload"
+    payload.mkdir()
+    for path in FORK_PYTHON:
+        source = trusted / path
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(fork_sample(path))
+    monkeypatch.setitem(check.__globals__, "FORK_SOURCE", trusted)
+    raw = canonical_json_bytes(sample(payload, "compressed"))
+    compare = check.__globals__["check_fork_python"]
+    with pytest.raises(ValueError, match="unexpected manifest digest"):
+        compare(raw, "a" * 64, payload)
+    result = compare(raw, digest(raw), payload)
+    assert result == {
+        "integrity_checked": True,
+        "manifest_sha256": digest(raw),
+        "fork_python_checked": True,
+        "signature_verified": False,
+        "release_eligible": False,
+    }
+    for path in FORK_PYTHON:
+        source = trusted / path
+        source.write_bytes(b"# wrong source\n")
+        with pytest.raises(ValueError, match="fork source mismatch"):
+            compare(raw, digest(raw), payload)
+        source.write_bytes(fork_sample(path))
+
+
+def _dependency_archive(name, tag, case):
+    info = f"{name}-1.0.dist-info"
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        archive.writestr(f"{name}/__init__.py", b"# non-executable fixture\n")
+        if case != "missing-metadata":
+            package = "other" if case == "wrong-name" else name
+            version = "2.0" if case == "wrong-version" else "1.0"
+            extra = "Version: 2.0\n" if case == "two-versions" else ""
+            extra += {
+                "python-excluded": "Requires-Python: >=3.13\n",
+                "patch-excluded": "Requires-Python: !=3.12.8\n",
+                "bad-python": "Requires-Python: nope\n",
+                "comma-python": "Requires-Python: ,\n",
+                "commas-python": "Requires-Python: , ,\n",
+                "no-constraint": "",
+                "nonascii-python": "Requires-Python: ≥3.9\n",
+                "two-python": "Requires-Python: >=3\nRequires-Python: <4\n",
+            }.get(case, "Requires-Python: >=3.9\n")
+            header = {
+                "no-metadata-version": "",
+                "metadata-draft": "Metadata-Version: 2.0\n",
+                "two-metadata-versions": "Metadata-Version: 2.1\nMetadata-Version: 2.2\n",
+                "invalid-metadata-version": "Metadata-Version: invalid\n",
+            }.get(case, "Metadata-Version: 2.1\n")
+            if case == "nonascii-name":
+                package = "binäry"
+            archive.writestr(
+                f"{info}/METADATA", f"{header}Name: {package}\nVersion: {version}\n{extra}",
+            )
+        if case != "missing-wheel":
+            value = "cp312-cp312-win_amd64" if case == "wrong-tag" else tag
+            if case == "nonascii-tag":
+                value = "py3-none-äny"
+            archive.writestr(f"{info}/WHEEL", f"Wheel-Version: 1.0\nTag: {value}\n")
+        if case == "extra-info":
+            archive.writestr("other-1.0.dist-info/METADATA", "Name: other\n")
+    return data.getvalue()
+
+
+def _runtime_set(root, case=None, override=None, *, shared_tag="py3-none-any"):
+    plain = _dependency_archive("my_lib", shared_tag, None)
+    files = {}
+    hashes = []
+    for target, arch in (("amd64", "x86_64"), ("arm64", "aarch64")):
+        folder = root / target
+        folder.mkdir()
+        shared = folder / f"my_lib-1.0-{shared_tag}.whl"
+        shared.write_bytes(plain)
+        tag = f"cp39-abi3-manylinux_2_17_{arch}.manylinux2014_{arch}"
+        if target == "arm64" and override:
+            tag = override
+        raw = _dependency_archive("binary", tag, case if target == "arm64" else None)
+        binary = folder / f"binary-1.0-{tag}.whl"
+        binary.write_bytes(raw)
+        files[target] = (shared, binary)
+        hashes.append(digest(raw))
+    lock = (
+        f"# CPython 3.12\nMy-Lib==1.0 --hash=sha256:{digest(plain)}\n"
+        f"binary==1.0 --hash=sha256:{hashes[0]} --hash=sha256:{hashes[1]}\n"
+    ).encode()
+    return lock, files
+
+
+def test_runtime_wheel_exact_receipt(check, tmp_path):
+    lock, files = _runtime_set(tmp_path)
+    result = check.__globals__["check_runtime_wheels"](tmp_path, lock, digest(lock), python_version="3.12.8")
+    expected = {}
+    for target, paths in files.items():
+        expected[target] = {
+            name: {"filename": path.name, "sha256": digest(path.read_bytes()),
+                   "tag": path.name.split("-", 2)[2][:-4]}
+            for name, path in zip(("my-lib", "binary"), paths, strict=True)
+        }
+    assert result == {
+        "lock_sha256": digest(lock), "python_version": "3.12.8",
+        "targets": expected, "release_eligible": False,
+    }
+
+
+def test_runtime_wheel_project_lock(check):
+    raw = (ROOT / "runner/requirements-runtime.lock").read_bytes()
+    pins = check.__globals__["_runtime_pins"](raw, digest(raw))
+    assert len(pins) == 29 and sum(len(hashes) for _, hashes in pins.values()) == 41
+    assert pins["pyyaml"][0] == "6.0.3"
+    assert pins["typing-extensions"][0] == "4.16.0"
+
+
+@pytest.mark.parametrize("case", [
+    "missing-metadata", "wrong-name", "wrong-version", "two-versions",
+    "missing-wheel", "wrong-tag", "extra-info", "pin", "tamper", "source",
+    "missing", "extra", "other-version", "alias", "symlink", "linked-root",
+    "linked-folder", "extra-folder", "missing-folder", "non-wheel",
+    "duplicate-pin", "unpinned", "empty-lock", "wrong-lock-version",
+    "python-excluded", "patch-excluded", "bad-python", "two-python",
+    "no-metadata-version", "two-metadata-versions", "invalid-metadata-version",
+    "nonascii-python", "nonascii-name", "nonascii-tag",
+    "metadata-draft", "comma-python", "commas-python",
+    "unused-hash", "duplicate-hash", "extra-requirement", "missing-requirement",
+])
+def test_runtime_wheel_rejects_incomplete_set(check, tmp_path, case):
+    root = tmp_path / "set"
+    root.mkdir()
+    lock, files = _runtime_set(root, case)
+    shared, binary = files["arm64"]
+    if case == "missing":
+        binary.rename(tmp_path / "outside")
+    elif case == "extra":
+        (root / "amd64" / "other-1.0-py3-none-any.whl").write_bytes(shared.read_bytes())
+    elif case == "missing-folder":
+        binary.parent.rename(tmp_path / "elsewhere")
+    elif case == "extra-folder":
+        (root / "windows").mkdir()
+    elif case == "linked-root":
+        alias = tmp_path / "alias"
+        alias.symlink_to(root, target_is_directory=True)
+        root = alias
+    elif case == "linked-folder":
+        moved = binary.parent.rename(tmp_path / "elsewhere")
+        binary.parent.symlink_to(moved, target_is_directory=True)
+    elif case == "alias":
+        shared.with_name("My_Lib-1.0-py3-none-any.whl").write_bytes(shared.read_bytes())
+    elif case == "symlink":
+        moved = shared.rename(tmp_path / "elsewhere")
+        shared.symlink_to(moved)
+    elif case == "tamper":
+        binary.write_bytes(binary.read_bytes() + b"x")
+    elif case == "source":
+        shared.rename(shared.with_suffix(".tar.gz"))
+    elif case == "other-version":
+        shared.rename(shared.with_name("my_lib-2.0-py3-none-any.whl"))
+    elif case == "non-wheel":
+        for path, _ in files.values():
+            lock = lock.replace(digest(path.read_bytes()).encode(), digest(b"not zip").encode())
+            path.write_bytes(b"not zip")
+    elif case == "empty-lock":
+        lock = b"# empty\n"
+    elif case == "duplicate-pin":
+        lock += lock.splitlines()[1].replace(b"My-Lib", b"my_lib") + b"\n"
+    elif case == "unpinned":
+        lock += b"other==1.0\n"
+    elif case == "wrong-lock-version":
+        lock = lock.replace(b"My-Lib==1.0", b"My-Lib==2.0")
+    elif case in {"unused-hash", "duplicate-hash"}:
+        extra = digest(shared.read_bytes()) if case == "duplicate-hash" else "e" * 64
+        lock = lock.replace(b"\nbinary", f" --hash=sha256:{extra}\nbinary".encode())
+    elif case == "extra-requirement":
+        lock += b"other==1.0 --hash=sha256:" + b"e" * 64 + b"\n"
+    elif case == "missing-requirement":
+        lock = lock.splitlines()[2] + b"\n"
+    pin = "c" * 64 if case == "pin" else digest(lock)
+    with pytest.raises(ValueError):
+        check.__globals__["check_runtime_wheels"](root, lock, pin, python_version="3.12.8")
+
+
+@pytest.mark.parametrize("tag", [
+    "cp312-cp312-win_amd64", "cp311-cp311-manylinux_2_17_aarch64",
+    "cp313-abi3-manylinux_2_17_aarch64", "cp312-cp312-manylinux_2_37_aarch64",
+    "cp312-cp312-manylinux2014_x86_64", "cp312-cp312-musllinux_1_2_aarch64",
+    "cp312-cp312-manylinux_2_36_aarch64.manylinux_2_36_x86_64", "py3-none-any",
+])
+def test_runtime_wheel_target_mismatch(check, tmp_path, tag):
+    lock, _ = _runtime_set(tmp_path, override=tag)
+    with pytest.raises(ValueError):
+        check.__globals__["check_runtime_wheels"](tmp_path, lock, digest(lock), python_version="3.12.8")
+
+
+@pytest.mark.parametrize("version", [None, "3.12", "3.12.0rc1", "3.11.9", "3.13.0", "3.12.08"])
+def test_runtime_wheel_requires_exact_interpreter(check, tmp_path, version):
+    lock, _ = _runtime_set(tmp_path)
+    with pytest.raises(ValueError, match="interpreter"):
+        check.__globals__["check_runtime_wheels"](
+            tmp_path, lock, digest(lock), python_version=version
+        )
+
+
+@pytest.mark.parametrize("tag", [
+    "py3.-none-any", "py3.!!!-none-any", "py3.py3-none-any",
+    "py3-none.-any", "py3-none-any.any", "py3.none-none-any",
+    "cp312-cp312.-manylinux_2_17_aarch64", "cp312-cp312.!!!-manylinux_2_17_aarch64",
+    "cp312-cp312.abi!!!-manylinux_2_17_aarch64",
+])
+def test_runtime_wheel_malformed_atoms(check, tmp_path, tag):
+    kwargs = {"shared_tag": tag} if tag.startswith("py") else {"override": tag}
+    lock, _ = _runtime_set(tmp_path, **kwargs)
+    with pytest.raises(ValueError):
+        check.__globals__["check_runtime_wheels"](
+            tmp_path, lock, digest(lock), python_version="3.12.8"
+        )
+
+
+def test_runtime_wheel_multiple_interpreters(check, tmp_path):
+    lock, _ = _runtime_set(tmp_path, shared_tag="py2.py3-none-any")
+    check.__globals__["check_runtime_wheels"](
+        tmp_path, lock, digest(lock), python_version="3.12.8"
+    )
+
+
+def test_runtime_wheel_optional_constraint(check, tmp_path):
+    lock, _ = _runtime_set(tmp_path, "no-constraint")
+    check.__globals__["check_runtime_wheels"](
+        tmp_path, lock, digest(lock), python_version="3.12.8"
     )

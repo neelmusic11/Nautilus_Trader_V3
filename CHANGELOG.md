@@ -5,6 +5,27 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 synthetic host and proposal comparison (2026-12-30)
+
+PF4.1/PF5.3 §§20.97, 20.100 and 20.104–104.5: implemented-verified
+for the bounded synthetic host and proposal comparison at
+`aa911ba2f0fc947943ce9ddf3e30f41cd7d42e57`. Both
+[pull_request 52676371043](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52676371043) (attempt 1)
+and [push 52676366749](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52676366749) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps across
+five jobs: Classify baseline v2 CI route, Lint scripts + compose,
+Migration test suite, m2b-fixture-contract and Accounting release
+contract. Rawls approved all nine unchanged paths. The isolated suite
+passed 6046 tests. Host, proposal and gross comparisons rely on the
+caller for provenance and completeness. No runtime equivalence,
+account qualification, order submission or release is established.
+
+Intervening documentation only, preserved without operational effect:
+
+- Host bootstrap and pre-upload wheel validation: `afebb6796b732665be4b3c4fb4ee90d98a9ae5e0`, [pull_request 52682188458](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52682188458) (attempt 1) and [push 52682183120](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52682183120) (attempt 1). Both passed all five jobs and 16 required steps at this exact head.
+
+- Upgrade, verified backup and rollback: `0d63db9ff60ae0ebd2f3f791f0d33533190f16b1`, [pull_request 52682427457](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52682427457) (attempt 1) and [push 52682421099](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52682421099) (attempt 1). Both passed all five jobs and 16 required steps at this exact head.
+
 ## [Unreleased] — NT V4 synthetic record completeness (2026-12-30)
 
 PF5.2 §§20.105–105.1: implemented-verified for bounded synthetic

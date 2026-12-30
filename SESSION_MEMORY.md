@@ -1,5 +1,132 @@
 # SESSION_MEMORY
 
+## 2026-12-30T09:52:30+04:00 Asia/Dubai — PF10.1 §§20.83/83.1/89/95/109/110–110.2 — integration freeze
+
+PF4.1/PF5.3 §§20.97, 20.100 and 20.104–104.5: implemented-verified
+for the bounded synthetic host and proposal comparison at
+`aa911ba2f0fc947943ce9ddf3e30f41cd7d42e57`. Both
+[pull_request 52676371043](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52676371043) (attempt 1)
+and [push 52676366749](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52676366749) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps across
+five jobs: Classify baseline v2 CI route, Lint scripts + compose,
+Migration test suite, m2b-fixture-contract and Accounting release
+contract. Rawls approved all nine unchanged paths. The isolated suite
+passed 6046 tests. Host, proposal and gross comparisons rely on the
+caller for provenance and completeness. No runtime equivalence,
+account qualification, order submission or release is established.
+
+Intervening documentation only, preserved without operational effect:
+
+- Host bootstrap and pre-upload wheel validation: `afebb6796b732665be4b3c4fb4ee90d98a9ae5e0`, [pull_request 52682188458](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52682188458) (attempt 1) and [push 52682183120](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52682183120) (attempt 1). Both passed all five jobs and 16 required steps at this exact head.
+
+- Upgrade, verified backup and rollback: `0d63db9ff60ae0ebd2f3f791f0d33533190f16b1`, [pull_request 52682427457](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52682427457) (attempt 1) and [push 52682421099](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52682421099) (attempt 1). Both passed all five jobs and 16 required steps at this exact head.
+
+Preliminary correction evidence (before parent receipts and this
+record): test-only replay against the clean parent produced 340 expected
+failures, 8 passes and 212 deselections. All 348 selected tests passed
+with the verifier. The corrected candidate passed 560 manifest tests,
+656 related checks, 9 docs tests and 6,394 broad tests. Nietzsche
+confirmed both tag and metadata review findings closed on unchanged
+files. These results do not replace final integration or exact CI.
+
+Same nine paths, branch, clean shared parent and isolated candidate
+as below. Documentation reconciled for parent acceptance. Development
+pins and candidate plan digest recomputed at freeze. No other task
+files in this batch. Review the unchanged nine paths, rerun manifest,
+related and synthetic denial matrices, docs, lock and regression.
+Repeat test-only RED and focused checks on the validation branch.
+Compare exact staged bytes and scope before commit and push. Require
+exact push and PR CI before accepting this candidate. Carry the commit
+and CI receipt into the next scoped handover; this snapshot predates
+its own commit. G-SOURCE and G-CONTRACT remain bounded. G-CORE,
+G-EXTERNAL, G-STRATEGY, G-RELEASE and G-CUTOVER are not satisfied.
+No merge, release, settings, image, Docker, DB, exchange, credential,
+service, deployment, production action, cutover or unrelated cleanup.
+
+Commands:
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=no -k 'material_identity_rejects_zero or rc_copy or platform_metadata or missing_host_module or fork_python or runtime_wheel'
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider --tb=short 'tests/v4/test_release_manifest.py::test_material_identity_rejects_zero_not_leading_zero[path0]' 'tests/v4/test_release_manifest.py::test_platform_metadata_exact_inventory' 'tests/v4/test_release_manifest.py::test_missing_host_module_with_coherent_record[case0-manylinux_2_36_x86_64]' tests/v4/test_release_manifest.py::test_fork_python_matching_wheels_not_proof tests/v4/test_release_manifest.py::test_runtime_wheel_exact_receipt
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_context.py tests/v4/test_release_compose.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_release_monitoring.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=short -k missing_host_module
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+    ruff check --no-cache scripts/v4/verify-release-manifest.py tests/v4/test_release_manifest.py
+    python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+    git diff --check
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=short -k fork_python
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=short -k runtime_wheel
+
+## 2026-12-30T09:17:38+04:00 Asia/Dubai — PF10.1 §§20.83/83.1/89/95/109/110–110.2 — isolated correction freeze
+
+Same nine-path authority. In this preliminary trial all except CHANGELOG
+are changed. Against the prior dependency candidate,
+three new denials failed and 65 passed. After checking the explicit
+metadata version list and parsed constraint count, 68 runtime wheel
+cases passed. Ruff and diff checks passed. Documentation and development
+pins changed afterwards. Recheck all checks, review and compare hashes.
+The earlier dependency snapshots are excluded from acceptance.
+Exact push and PR CI for the bounded admission revision passed; the
+intervening documentation checks are still pending. Preserve the bootstrap
+and upgrade instructions. No transfer, acceptance or operations here.
+Ordered three task paths: d22935cae3f3a11b144e09ed72808e8e5cc70319a170e955ab26404b348bd75d.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_context.py tests/v4/test_release_compose.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_release_monitoring.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=short -k missing_host_module
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+    ruff check --no-cache scripts/v4/verify-release-manifest.py tests/v4/test_release_manifest.py
+    python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+    git diff --check
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=short -k fork_python
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=short -k runtime_wheel
+
+## 2026-12-30T09:17:05+04:00 Asia/Dubai — PF10.1 §20.110.2 — second independent review finding
+
+Earlier isolated dependency review confirmed F1 corrected and F2 partially
+corrected. Local packaging rejects Metadata-Version 2.0, and comma-only
+Requires-Python parses to zero specifiers. Neither may provide a receipt.
+Before integrating add regression cases against the earlier candidate,
+preserve absent optional constraints and recheck the revised snapshot.
+No scope change or shared transfer. Prior aggregate counts are historical.
+
+## 2026-12-30T09:16:35+04:00 Asia/Dubai — PF10.1 — integrated test-only RED
+
+Same nine paths and clean parent. 336 failures, 8 passes, 212 deselected
+in the isolated pre-implementation run. The five targeted failures were
+the zero-ID schema stage, absent image binding, missing host module,
+absent fork comparison and absent runtime wheel checker. No shared edits.
+
+## 2026-12-30T09:15:32+04:00 Asia/Dubai — PF10.1 §§20.83/83.1/89/95/109/110–110.1 — integration start
+
+§§20.23–25 standing offline development including the pre-upload checks
+in installer checklist B. Shared validation /home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+and local /tmp/ntv4-int32.Nt7O2eoH on
+codex/nt-v4-m2b1-validation clean 0/0 at 0d63db9ff60ae0ebd2f3f791f0d33533190f16b1.
+1,584 ignored paths in validation, none in clone. Preserve the intervening
+bootstrap and upgrade records. No other dirt. Prior PF4.1/PF5.3 exact CI
+passed. Both documentation CI pairs still pending; PR #156 draft.
+Repeat test-only RED. No acceptance before freeze, review, full regression,
+scoped integration and exact CI. Do not build, fetch, install or publish
+anything. No signing, Docker, credentials, database, exchange or production.
+Rollback only the task and corresponding coordinator records and pins.
+
+Task files first, then coordinator paths:
+schemas/v4/release-manifest.schema.json
+scripts/v4/verify-release-manifest.py
+tests/v4/test_release_manifest.py
+docs/NT_V4_V3_MODERNISATION_PLAN.md
+docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+AGENT_MEMORY.md
+SESSION_MEMORY.md
+CHANGELOG.md
+config/v4/fleet.lock.yaml
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=no -k 'material_identity_rejects_zero or rc_copy or platform_metadata or missing_host_module or fork_python or runtime_wheel'
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider --tb=short 'tests/v4/test_release_manifest.py::test_material_identity_rejects_zero_not_leading_zero[path0]' 'tests/v4/test_release_manifest.py::test_platform_metadata_exact_inventory' 'tests/v4/test_release_manifest.py::test_missing_host_module_with_coherent_record[case0-manylinux_2_36_x86_64]' tests/v4/test_release_manifest.py::test_fork_python_matching_wheels_not_proof tests/v4/test_release_manifest.py::test_runtime_wheel_exact_receipt
+
 ## 2026-12-30T07:59:52+04:00 Asia/Dubai — PF4.1/PF5.3 §§20.97/100/104–104.5 — integration freeze
 
 PF5.2 §§20.105–105.1: implemented-verified for bounded synthetic
