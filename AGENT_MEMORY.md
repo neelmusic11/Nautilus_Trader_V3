@@ -14,9 +14,12 @@ correction (§§20.105–105.1) is accepted at
 host and proposal checks are accepted at
 `aa911ba2f0fc947943ce9ddf3e30f41cd7d42e57`. PF10.1 synthetic manifest
 corrections (§§20.83, 20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2)
-are accepted at `8a6e654b73cc964a188c5e2e923440a2eed3a7f2`. Next: obtain exact-head
-acceptance for the PF10.2 offline comparison (§§20.86–86.1, 20.93–93.3,
-20.102–102.1, 20.107–107.1 and 20.111–111.1). All remain bounded and non-live.
+are accepted at `8a6e654b73cc964a188c5e2e923440a2eed3a7f2`. The PF10.2
+offline comparison (§§20.86–86.1, 20.93–93.3,
+20.102–102.1, 20.107–107.1 and 20.111–111.1) is accepted at
+`357d479c4583c753b51c0510fb416a76b104fc72`. Next: obtain exact-head
+acceptance for the PF10.3 synthetic monitoring correction
+(§§20.92, 20.98, 20.108–108.1 and 20.112). All remain bounded and non-live.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -1138,3 +1141,40 @@ PF10.2 §20.111.1: independent per-account matches do not prove one
 fleet recovery cut. Require the complete distinct account set, shared
 backup, stop and inventory evidence and independently pinned source
 and target records per account. No restore or upgrade authority.
+
+PF10.2 §§20.86–86.1, 20.93–93.3, 20.102–102.1, 20.107–107.1 and 20.111–111.1:
+implemented-verified
+for the bounded offline archive, stop, client and preservation checks at
+`357d479c4583c753b51c0510fb416a76b104fc72`. Both
+[pull_request 52701634725](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52701634725) (attempt 1)
+and [push 52701629199](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52701629199) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps across
+five jobs: Classify baseline v2 CI route, Lint scripts + compose,
+Migration test suite, m2b-fixture-contract and Accounting release
+contract. Huygens approved all 14 unchanged paths. The isolated regression
+passed 6677 tests. The shared worktree reproduced all 268 expected
+failures and 16 controls before implementation, then passed all 284
+selected checks. No installation, host, real backup, upgrade, rollback,
+restore or runtime qualification is established.
+
+PF10.3 §20.92: service readiness relative to a supplied inventory
+cannot prove platform consistency. Require an independently selected
+Linux target and the same-manifest §20.89 output for that comparison.
+Whole-project agreement can still be for the wrong platform. This
+synthetic check is not runtime attestation or a release decision.
+
+PF10.3 §20.98: the one-shot synthetic relay has at most one delivery
+per recipient and opens strictly before its acknowledgement deadline.
+PF7.3 permits broader histories. Reject impossible relay evidence at
+the monitoring boundary without changing general alert policy.
+
+PF10.3 §20.108: role-local readiness requires the pinned role's own
+current observation and its exact outgoing dependency set. Migration
+requires successful exit, not a positive readiness probe. The local
+500 ms receive limit is distinct from aggregate evidence freshness.
+No trading permission, running service or real collector is implied.
+
+PF10.3 §20.112: synthetic image configs bind the role. Monitoring must
+reject a local image ID reused across distinct roles, even when the
+observations agree with the baseline. Preserve legitimate aliases.
+This does not authenticate the baseline or establish runtime identity.

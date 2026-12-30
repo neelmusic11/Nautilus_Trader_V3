@@ -1,5 +1,123 @@
 # SESSION_MEMORY
 
+## 2026-12-30T12:17:16+04:00 Asia/Dubai — PF10.3 §§20.92, 20.98, 20.108–108.1 and 20.112 — integration freeze
+
+PF10.2 §§20.86–86.1, 20.93–93.3, 20.102–102.1, 20.107–107.1 and 20.111–111.1:
+implemented-verified
+for the bounded offline archive, stop, client and preservation checks at
+`357d479c4583c753b51c0510fb416a76b104fc72`. Both
+[pull_request 52701634725](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52701634725) (attempt 1)
+and [push 52701629199](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52701629199) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps across
+five jobs: Classify baseline v2 CI route, Lint scripts + compose,
+Migration test suite, m2b-fixture-contract and Accounting release
+contract. Huygens approved all 14 unchanged paths. The isolated regression
+passed 6677 tests. The shared worktree reproduced all 268 expected
+failures and 16 controls before implementation, then passed all 284
+selected checks. No installation, host, real backup, upgrade, rollback,
+restore or runtime qualification is established.
+
+Same validation parent, branch and scope as below, now including
+CHANGELOG.md. PF10.2 governance: job 163102652806: 5496 passed, 18 skipped.
+job 163102488689: 5496 passed, 18 skipped.
+A separate synthetic replay without the native package reproduced
+18 local omissions (339 passed). With queued corrections, governance
+passed 345 including the PF3 bridge. All 17 omitted native test IDs
+passed in the isolated native selection (761 passed). These are not
+GitHub results or changes to the PF10.3 payload.
+
+Before the receipt, monitoring passed 610; adjacent controls passed 970;
+documentation passed nine. All 1002 adjacent PF10 tests passed.
+In an additional run with native and strategy imports disabled all 970
+checks passed, including all 258 previously failing IDs. All 16
+synthetic dependency interruptions
+and recoveries matched. A synthetic PF10.2 archive fixture with a
+stubbed signature check supplied the image binding to PF10.3. Across
+two targets and 16 links, 32 relay exercises matched each expected
+state from missing delivery through acknowledgement and escalation.
+All 480 other-link and 512 other-platform receipts were rejected,
+as were all 32 receipts after recovery. No incident acknowledgement
+changed readiness, entry or release authority. This was in-process
+only; there was no real transport or signed evidence. Recheck all frozen paths, lint, lock, probes,
+regressions and independent review before transferring tests alone to
+repeat RED. Then transfer the rest, compare the exact cached diff with
+this snapshot, commit, push and require both exact-head workflows.
+Record those receipts on the next scoped handover. G-SOURCE and
+G-CONTRACT remain bounded. G-CORE, G-EXTERNAL, G-STRATEGY, G-RELEASE
+and G-CUTOVER remain open. No merge, tag, settings, installation,
+backup, DB, Docker, credential, venue, image publication, deployment,
+production, cutover or cleanup.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_monitoring.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_monitoring.py --tb=short tests/v4/test_synthetic_alerts.py tests/v4/test_alert_contract.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/test_role_health.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_monitoring.py --tb=short -k relay_profile
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+    ruff check --no-cache nui/sdk/release_monitoring.py tests/v4/test_release_monitoring.py
+    python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+    git diff --check
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_context.py tests/v4/test_release_compose.py tests/v4/test_installer.py tests/v4/test_offline_bundle.py tests/v4/test_release_manifest.py tests/v4/test_online_bundle.py tests/v4/test_upgrade_rollback.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_monitoring.py --tb=short -k role_probe
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_monitoring.py --tb=short -k 'distinct_role_images or platform_inventory_coherent_substitutions'
+
+## 2026-12-30T11:18:27+04:00 Asia/Dubai — PF10.3 — isolated replay against PF10.2 candidate
+
+Unchanged baseline 352 passed. With only the monitoring test change,
+258 failures matched the reviewed run by test ID; all 352 controls
+still passed. With the previously reviewed SDK change, 610 passed,
+Ruff and diff clean. All 55 re-pinned role conflicts denied by both
+readiness paths. No task file moved. Added the scoped coordinator
+notes and repinned the isolated development lock after that run.
+PF10.2 push and PR CI remain pending. No shared transfer, commit
+or integration. Require final review and regression after receipt.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_monitoring.py --tb=line
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_monitoring.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_monitoring.py --tb=short tests/v4/test_synthetic_alerts.py tests/v4/test_alert_contract.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/test_role_health.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_monitoring.py --tb=short -k relay_profile
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+    ruff check --no-cache nui/sdk/release_monitoring.py tests/v4/test_release_monitoring.py
+    python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+    git diff --check
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_context.py tests/v4/test_release_compose.py tests/v4/test_installer.py tests/v4/test_offline_bundle.py tests/v4/test_release_manifest.py tests/v4/test_online_bundle.py tests/v4/test_upgrade_rollback.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_monitoring.py --tb=short -k role_probe
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_monitoring.py --tb=short -k 'distinct_role_images or platform_inventory_coherent_substitutions'
+
+## 2026-12-30T11:17:47+04:00 Asia/Dubai — PF10.2 push and PF10.3 §§20.92, 20.98, 20.108–108.1 and 20.112 — isolated preparation
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation clean 0/0 at 357d479c4583c753b51c0510fb416a76b104fc72.
+Shared main divergence 0/142, maintenance/v3 11/142; 28 worktrees.
+1,584 ignored paths unchanged. PF10.2 implemented-candidate. Scoped
+push to the validation branch only, draft PR #156 against main. Both
+exact-head runs pending at handover:
+[pull_request 52701634725](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52701634725)
+and [push 52701629199](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52701629199).
+Huygens approved the final 14 files. Final isolated regression 6677
+passed. Validation replay matched 268 expected failures and 16 controls,
+then all 284 selected cases passed. All 13 shared checks matched isolation,
+including 175 online/stop, 1179 adjacent, 764 restore-related and 9 docs
+tests. Clean diff and cached checks; staged tree matched reviewed tree
+368d28abf99afcf64c2085a385040956a8258493. No activation or release authority.
+
+§§20.23/29: isolated preparation only in /tmp/ntv4-int103.N5Ajp3Zy.
+Use the frozen independent review input. Compare the parent, then transfer
+the test only before the implementation. Exact scope:
+- nui/sdk/release_monitoring.py
+- tests/v4/test_release_monitoring.py
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+- AGENT_MEMORY.md
+- SESSION_MEMORY.md
+- CHANGELOG.md
+- config/v4/fleet.lock.yaml
+No integration before exact PF10.2 acceptance. No merge, tag, settings,
+installation, image, DB, restore, secret, Docker, strategy, service,
+notification, exchange, release, deployment, cutover or cleanup.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_monitoring.py --tb=short
+
 ## 2026-12-30T11:05:34+04:00 Asia/Dubai — PF10.2 §§20.86–86.1, 20.93–93.3, 20.102–102.1, 20.107–107.1 and 20.111–111.1 — integration freeze
 
 PF10.1 §§20.83, 20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2:

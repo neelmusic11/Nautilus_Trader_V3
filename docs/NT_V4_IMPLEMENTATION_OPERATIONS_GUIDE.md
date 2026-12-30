@@ -1895,3 +1895,67 @@ Never derive the expected reference from the candidate being checked.
 A match neither authenticates the supplied pins nor proves the original
 account or venue inventory was exhaustive. Preserve the independent
 writer, reconciliation, custody and recovery gates. Keep entries denied.
+
+PF10.2 §§20.86–86.1, 20.93–93.3, 20.102–102.1, 20.107–107.1 and 20.111–111.1:
+implemented-verified
+for the bounded offline archive, stop, client and preservation checks at
+`357d479c4583c753b51c0510fb416a76b104fc72`. Both
+[pull_request 52701634725](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52701634725) (attempt 1)
+and [push 52701629199](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52701629199) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps across
+five jobs: Classify baseline v2 CI route, Lint scripts + compose,
+Migration test suite, m2b-fixture-contract and Accounting release
+contract. Huygens approved all 14 unchanged paths. The isolated regression
+passed 6677 tests. The shared worktree reproduced all 268 expected
+failures and 16 controls before implementation, then passed all 284
+selected checks. No installation, host, real backup, upgrade, rollback,
+restore or runtime qualification is established.
+
+### PF10.3 synthetic platform comparison (§20.92)
+
+For platform-specific checks supply an independent Linux target and
+the trusted in-memory result of §20.89 for the same pinned manifest.
+Use assess_platform_monitoring with the pinned project inventory,
+observations and decision clock. Check every service against its role's
+config digest, including shared roles. Never infer the target from the
+first container or use an index or child digest as the config ID.
+
+An inconsistent inventory is invalid. Do not substitute ordinary
+monitoring. Drift in a subsequent observation remains a monitoring
+fault even with a delivery receipt. Neither check authenticates inputs
+or inspects a host. Actual runtime equivalence is still unresolved.
+
+The synthetic relay accepts one primary receipt and one escalation,
+with acknowledgement due strictly after opening (§20.98). Repeated
+deliveries or an impossible window are invalid evidence. Missing
+deliveries and pending acknowledgement retain their distinct outcomes.
+VERIFIED concerns only the supplied exercise. It neither resolves
+findings nor demonstrates delivery outside the exercise.
+
+### PF10.3 §20.108 — providing the local readiness callback
+
+For the isolated synthetic profile, construct `make_role_probe` with
+the role, independently verified manifest, baseline and baseline pin.
+Supply a trusted millisecond clock and a bounded local observer. Use
+the resulting callback only with the same role in the one-request
+responder. Rebuild it on inventory change. Do not use the aggregate
+health result or a static success as the role's own observation.
+
+For each request the observer supplies exactly `role`, `source_id`,
+`baseline_sha256`, `at_ms`, `ready` and `dependencies`. Include only
+outgoing links from this role, in the consumer observation format above;
+use an explicit empty map for roles without links. Require literal true
+local readiness and reachability. Link times must be between request
+observation start and capture, and capture no later than evaluation.
+The callback rejects elapsed collection time of 500 ms or more. This
+is a rejection limit, not a scheduler: the provider must bound its own
+I/O and leave time for the reply. No host listener, process integration
+or authenticated observation provider is supplied or qualified here.
+
+### PF10.3 §20.112 — check the role mapping first
+
+Reject the entire synthetic baseline if two distinct roles claim the
+same local image ID. Apply this to aggregate monitoring and role-local
+probes. Services that share a role must still agree on their image.
+This catches an internal contradiction, not a unique but incorrect
+image ID. Keep the independent platform comparison in §20.92.

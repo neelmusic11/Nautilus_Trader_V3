@@ -11,6 +11,9 @@ import re
 from .operational_controls_contract import build_alert_receipt, build_health_snapshot
 
 MAX_JSON_COUNT = (1 << 53) - 1
+# Match the role-local client's receive timeout. A late observation cannot
+# be used even if its contents satisfy the aggregate ten-second window.
+_ROLE_REPLY_MS = 500
 
 _WRITERS = {
     "manager", "supervisor", "strategy", "recovery-worker", "ingestion",
@@ -86,11 +89,71 @@ def _inventory(manifest, baseline, pin):
         ):
             raise ValueError("invalid synthetic service identity")
         containers.add(row["id"])
+    # Each synthetic config includes its role label. Only aliases can share it.
+    if len(set(identities.values())) != len(identities):
+        raise ValueError("conflicting role images")
     return rows
 
 
 def _recent(value, at, now):
     return type(value) is int and 0 < value <= at and 0 <= now - value < 10_000
+
+
+def _reachable(probe, source_id, target_id, at, now, *, since=0):
+    return (
+        probe.keys() == {"source_id", "target_id", "observed_ms", "reachable"}
+        and type(probe["source_id"]) is str and probe["source_id"] == source_id
+        and type(probe["target_id"]) is str and probe["target_id"] == target_id
+        and _recent(probe["observed_ms"], at, now) and since <= probe["observed_ms"]
+        and probe["reachable"] is True
+    )
+
+
+def make_role_probe(*, role, manifest, baseline, baseline_sha256, observe, clock_ms):
+    """Build the Boolean callback for this role's synthetic readiness responder.
+
+    The caller owns the bounded observation and trusted millisecond clock.
+    Read local status and only this consumer's paths, never global readiness.
+    Recreate the callback on inventory change. No host or trading authority.
+    """
+    if type(role) is not str or role not in _SERVICES or role == "migrate":
+        raise ValueError("expected long-running synthetic role")
+    rows = _inventory(_object(manifest), _object(baseline), baseline_sha256)
+    source_id = rows[role]["id"]
+    targets = {
+        link: rows[link.split(":")[1]]["id"]
+        for link in _DEPENDENCIES if link.startswith(role + ":")
+    }
+
+    def ready() -> bool:
+        try:
+            start = clock_ms()
+            if type(start) is not int or not 0 < start <= MAX_JSON_COUNT:
+                return False
+            result = _object(observe())
+            now = clock_ms()
+            at = result.get("at_ms")
+            links = result.get("dependencies")
+            return (
+                type(now) is int and now <= MAX_JSON_COUNT and 0 <= now - start < _ROLE_REPLY_MS
+                and type(at) is int and start <= at <= now
+                and result.keys() == {
+                    "role", "source_id", "baseline_sha256", "at_ms", "ready", "dependencies",
+                }
+                and type(result["role"]) is str and result["role"] == role
+                and type(result["source_id"]) is str and result["source_id"] == source_id
+                and type(result["baseline_sha256"]) is str and result["baseline_sha256"] == baseline_sha256
+                and result["ready"] is True
+                and type(links) is dict and links.keys() == targets.keys()
+                and all(
+                    _reachable(_object(links[key]), source_id, target_id, at, now, since=start)
+                    for key, target_id in targets.items()
+                )
+            )
+        except Exception:  # Clock and collector errors cannot reuse an earlier answer.
+            return False
+
+    return ready
 
 
 def _percent(value, minimum):
@@ -148,10 +211,18 @@ def _alert(alert, alert_id, at, now):
         receipt = build_alert_receipt(alert)
     except (TypeError, ValueError):
         return "DENY_INVALID_ALERT"
+    # The local relay has one mailbox per recipient and opens before
+    # its deadline. Leave incomplete histories to the PF7.3 outcome.
+    if (
+        len(receipt["delivery_attempts"]) > 1
+        or len(receipt["escalation"]) > 1
+        or receipt["acknowledgement"]["deadline_ms"] <= receipt["raised_at_ms"]
+    ):
+        return "DENY_INVALID_ALERT"
     if not (
         alert_id and receipt["alert_id"] == alert_id and receipt["severity"] == "critical"
         and 0 < at <= receipt["raised_at_ms"] <= receipt["as_of_ms"] == now
-        and receipt["raised_at_ms"] <= receipt["acknowledgement"]["deadline_ms"] <= MAX_JSON_COUNT
+        and receipt["acknowledgement"]["deadline_ms"] <= MAX_JSON_COUNT
         and all(item["channel"] == "synthetic" for item in receipt["delivery_attempts"])
         and all(item["recipient"] == "synthetic-escalation"
                 and item["result"] == "delivered" for item in receipt["escalation"])
@@ -197,13 +268,7 @@ def assess_monitoring(*, manifest, baseline, baseline_sha256, capture, now_ms, a
     for link in sorted(_DEPENDENCIES):
         source, target = link.split(":")
         probe = _object(dependencies.get(link))
-        if not (
-            probe.keys() == {"source_id", "target_id", "observed_ms", "reachable"}
-            and probe["source_id"] == rows[source]["id"]
-            and probe["target_id"] == rows[target]["id"]
-            and _recent(probe["observed_ms"], at, now_ms)
-            and probe["reachable"] is True
-        ):
+        if not _reachable(probe, rows[source]["id"], rows[target]["id"], at, now_ms):
             findings.append("dependency:" + link)
 
     freshness = _object(capture.get("freshness_ms"))
@@ -249,3 +314,54 @@ def assess_monitoring(*, manifest, baseline, baseline_sha256, capture, now_ms, a
                           else _alert(alert, alert_id, at, now_ms)),
         "host_verified": False, "release_eligible": False,
     }
+
+
+def assess_platform_monitoring(
+    *, target_platform, image_binding, manifest, baseline, baseline_sha256,
+    capture, now_ms, alert=None,
+):
+    """Require the independently verified §20.89 result for this synthetic cut.
+
+    Supply the target separately and pass check_image_binding's trusted
+    in-memory output, never claims from the monitored services. This checks
+    consistency, not evidence authenticity or the running host.
+    """
+    rows = _inventory(_object(manifest), _object(baseline), baseline_sha256)
+    platforms = {"linux/amd64", "linux/arm64"}
+    images = manifest["images"]
+    binding = _object(image_binding)
+    configs = _object(binding.get("config_digests"))
+    if not (
+        type(target_platform) is str and target_platform in platforms
+        and binding.keys() == {
+            "integrity_checked", "manifest_sha256", "signature_verified",
+            "runtime_verified", "release_eligible", "config_digests",
+        }
+        and binding["manifest_sha256"] == baseline["manifest_sha256"]
+        and binding["integrity_checked"] is True
+        and binding["signature_verified"] is False
+        and binding["runtime_verified"] is False
+        and binding["release_eligible"] is False
+        and configs.keys() == images.keys()
+    ):
+        raise ValueError("invalid synthetic platform binding")
+
+    # An index, child manifest and config have different identities.
+    seen = set()
+    for role, image in images.items():
+        children = _object(image.get("platforms"))
+        pair = _object(configs[role])
+        if children.keys() != platforms or pair.keys() != platforms:
+            raise ValueError("incomplete platform inventory")
+        for digest in (image["digest"], *children.values(), *pair.values()):
+            if not _digest(digest, "sha256:") or digest in seen:
+                raise ValueError("invalid platform digest")
+            seen.add(digest)
+    for name, row in rows.items():
+        if row["image_id"] != configs[_ALIASES.get(name, name)][target_platform]:
+            raise ValueError("service platform mismatch")
+
+    return assess_monitoring(
+        manifest=manifest, baseline=baseline, baseline_sha256=baseline_sha256,
+        capture=capture, now_ms=now_ms, alert=alert,
+    )

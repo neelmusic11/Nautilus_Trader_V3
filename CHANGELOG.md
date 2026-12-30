@@ -5,6 +5,23 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 offline archive, stop, client and preservation checks (2026-12-30)
+
+PF10.2 §§20.86–86.1, 20.93–93.3, 20.102–102.1, 20.107–107.1 and 20.111–111.1:
+implemented-verified
+for the bounded offline archive, stop, client and preservation checks at
+`357d479c4583c753b51c0510fb416a76b104fc72`. Both
+[pull_request 52701634725](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52701634725) (attempt 1)
+and [push 52701629199](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52701629199) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps across
+five jobs: Classify baseline v2 CI route, Lint scripts + compose,
+Migration test suite, m2b-fixture-contract and Accounting release
+contract. Huygens approved all 14 unchanged paths. The isolated regression
+passed 6677 tests. The shared worktree reproduced all 268 expected
+failures and 16 controls before implementation, then passed all 284
+selected checks. No installation, host, real backup, upgrade, rollback,
+restore or runtime qualification is established.
+
 ## [Unreleased] — NT V4 synthetic manifest and dependency comparison (2026-12-30)
 
 PF10.1 §§20.83, 20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2:
