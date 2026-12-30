@@ -1,5 +1,131 @@
 # SESSION_MEMORY
 
+## 2026-12-30T23:31:33+04:00 Asia/Dubai — PF10.3 §§20.120–120.1 — integration freeze
+
+PF10.1 §20.118: implemented-verified offline for separate manager
+projection packaging at
+`28c1e1181a7385687feae593e755c3346a20b792`. Both
+[pull_request 52814022338](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52814022338) (attempt 1)
+and [push 52814012587](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52814012587) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Fermat approved eight frozen paths. Isolated regression passed 7344
+tests. Validation reproduced 10 failures and 11 controls before 21
+focused, 73 context and 638 adjacent tests passed. All six commands
+matched isolation. The separately pinned projection preserves nui.sdk;
+it does not replace the runner archive or qualify manager startup,
+release material binding or deployment.
+
+PF10.1 governance: pull_request job 163483139374 and push job 163483128928
+each reported 6164 passed, 17 skipped. All 6181 positions matched the
+local offline selection including 73 passing release-context cases.
+Hosted summaries do not name each skip. All 17 native cases passed
+separately locally. The worktree, branch and parent details are below.
+
+PF10.3 §§20.120–120.1: Curie approved seven unchanged isolated files
+at 6b92d2815ebbeecd089ab69085c962e9969c3da0b67d22a932f48d756b08b434.
+Both prior findings remain closed. Curie reproduced the 14, 1 and 1
+mutation results and checked 196 listener combinations and seven fault,
+peer and closure cases. Coordinator: 39 focused, 727 combined, 2433
+adjacent, 7383 broad and nine documentation tests passed. Ruff, lock
+and diff checks passed. Offline selection retained all prior tests and
+added 39. 6203 passed and 17 skipped, 17 native passed separately.
+
+    NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys;sys.modules["nautilus_trader"]=None;sys.modules["strategies"]=None;import pytest;raise SystemExit(pytest.main())' --tb=short -rs -q -p no:cacheprovider tests/v4/test_github_governance.py tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/v4/test_schema_adoption_contract.py tests/v4/test_execution_authority.py tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/test_lifecycle_contract.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_rbac_contract.py tests/v4/test_health_contract.py tests/v4/test_alert_contract.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf5_financial_journal.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_admission.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/test_pf7_api_contract.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_cli_lifecycle.py tests/v4/platform/test_onboarding.py tests/v4/test_dashboard_projection.py tests/v4/test_dashboard_assets.py tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys;sys.modules["strategies"]=None;import nautilus_trader;import pytest;raise SystemExit(pytest.main())' -q -p no:cacheprovider tests/v4/test_pf2_native_host.py::test_enabled_live_config_uses_import_identity_and_account_mode tests/v4/test_pf2_native_host.py::test_strategy_snapshot_independent_native_config_copies tests/v4/test_pf2_native_host.py::test_native_providers_load_only_bound_instruments tests/v4/test_pf2_native_host.py::test_native_providers_reject_unbound_instruments
+
+Repeat review and regression after the parent receipt and repin.
+On validation apply the test file first and require 39 failed,
+688 deselected before the listener change. Compare all six validation
+commands, require exact staged tree equality and both CI events on
+the pushed revision. Next: bounded PF11.1 synthetic harness only.
+No real binding, PID namespace, service or host qualification.
+
+PF10.1 fixture jobs: PR 163482743608 (443.65s) and push 163482710361
+(225.81s) each passed 1247 tests, matching all 35 version pins, pytest
+9.0.2, Ruff 0.15.4 and NautilusTrader 1.224.0. Both logs reported no
+broken requirements and ended with external_p1y_qualified=false and
+release_eligible=false. These checks do not qualify PF11.1.
+Accounting jobs 163483139332 (PR) and 163483128923 (push) each
+passed the seven isolated tests excluded by the Phase 1 selection.
+This does not imply all optional accounting tests ran or that
+the hosted V3 manager check produced a V4 release.
+
+## 2026-12-30T22:34:59+04:00 Asia/Dubai — PF10.3 §§20.120–120.1 — isolated candidate
+
+Parent and exact scope below. Implemented-candidate only in isolation.
+Verified the accepted §20.117 responder and SDK preimages before replay.
+Corrected test file alone: 39 failed (missing listener), 688 deselected.
+With the listener: 39 passed, then 727 combined passed. Two-file digest
+a2ebb2277a6f7dd3b5ee31cb92e10f30cbdd1f90401cc1fccfce75373549890d.
+Prior review by Curie found two coverage gaps. After strengthening
+the tests, in-memory variants without accepted read timeout or with
+permissive owner or peer PID comparisons failed 14, 1 and 1 cases.
+Reproduced those counts here. No variants written to disk.
+210 valid replies, 378 rejected, all 588 accepted connections closed.
+Also reproduced the following on the current parent in isolation:
+
+PF10.3 §20.120 isolated cross-check only. Before transfer, replayed
+the reviewed listener and test against the four §20.117 files at
+cedcaa1124a2e2950da55c25de29bff69c8a69e7. Ordered two-path digest:
+a2ebb2277a6f7dd3b5ee31cb92e10f30cbdd1f90401cc1fccfce75373549890d.
+The Compose arguments, SDK, monitoring tests and relay matched the
+pushed source. Passed the Compose health arguments through main, the
+simulated listener loop and actual synthetic SDK callback in one
+process. Anonymous sequenced-packet pairs only, process identity and
+listener simulated. 2830 exchanges, 14 successful. Rejected 2548 wrong
+client roles and 182 mismatched probes without observing. Rejected
+16 missing dependency paths and 14 each for wrong identity, 500 ms
+collection, local unavailability, stale capture and mid-observation
+stop. Both ends closed in each case. No real bind, image, OS identity
+or deployment proof.
+
+Commands for the focused, adjacent and broad suites, documentation,
+Ruff, source lock and diff checks (same directory as below):
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_role_health.py tests/v4/test_release_monitoring.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_role_health.py tests/v4/test_release_monitoring.py --tb=short tests/v4/test_synthetic_alerts.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_github_governance.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_role_health.py tests/v4/test_release_monitoring.py --tb=short -k pid1
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+    ruff check --no-cache ntv4/runtime/health.py nui/sdk/release_monitoring.py tests/v4/test_role_health.py tests/v4/test_release_monitoring.py
+    python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+    git diff --check
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+
+Require independent review, PF10.1 acceptance before validation
+transfer and fresh checks after recording receipts and repinning.
+No operational actions or change to release eligibility.
+
+## 2026-12-30T22:34:14+04:00 Asia/Dubai — PF10.3 §§20.120–120.1 — isolated integration start
+
+PF10.1 §20.118 pushed, implemented-candidate. Parent 28c1e1181a7385687feae593e755c3346a20b792
+on codex/nt-v4-m2b1-validation, upstream 0/0, main 0/152,
+maintenance/v3 11/152. Draft PR #156 unchanged. Push 52814012587
+and PR 52814022338 pending. Require both exact runs before shared edits.
+Validation /home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+clean, 28 worktrees, ignored 1584, inventory hash
+f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c.
+Disposable local clone /tmp/ntv4-il64.930MENZ2 clean, zero ignored.
+No concurrent changes identified.
+
+Under §20.23, PF10.3 approved; in progress. Exact paths:
+- ntv4/runtime/health.py
+- tests/v4/test_role_health.py
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+- AGENT_MEMORY.md
+- SESSION_MEMORY.md
+- CHANGELOG.md
+- config/v4/fleet.lock.yaml
+Changelog only for accepted parent. Existing CI selects role health.
+Only take the corrected listener test and implementation from the
+prior isolated candidate, retaining the accepted responder and SDK.
+Baseline 688 passed. Development lock and git diff --check passed.
+Replay corrected tests first, then verify exact payload, monitoring,
+adjacent release tests, governance, broad regression and review.
+No real bind, service startup, credentials, Docker, DB, venue, signing,
+image build, release, deployment or cutover. All runtime gates open.
+
 ## 2026-12-30T22:22:38+04:00 Asia/Dubai — PF10.1 §20.118 — integration freeze
 
 PF10.3 §§20.117–117.1: implemented-verified offline for synthetic

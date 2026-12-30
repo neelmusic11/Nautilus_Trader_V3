@@ -34,7 +34,9 @@ PF8.1 synthetic source and config comparison (§§20.116–116.1) is accepted at
 `667483b2b8c540f1631f15449fb77ae380194dcf`.
 PF10.3 responder and probe role comparison (§§20.117–117.1) is accepted at
 `cedcaa1124a2e2950da55c25de29bff69c8a69e7`.
-Next: obtain exact-head acceptance for PF10.1 separate manager projection layout (§20.118).
+PF10.1 separate manager projection layout (§20.118) is accepted at
+`28c1e1181a7385687feae593e755c3346a20b792`.
+Next: obtain exact-head acceptance for PF10.3 role-owned readiness listener (§§20.120–120.1).
 All remain bounded and non-live.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
@@ -1368,3 +1370,23 @@ PF10.1 §20.118: the runner's app/sdk is not nui.sdk. Only the separately
 pinned manager-projection-v1 pair preserves the manager projection's
 package paths. Do not infer this profile or substitute it for the shared
 release context. Full manager packaging and startup remain unqualified.
+
+PF10.1 §20.118: implemented-verified offline for separate manager
+projection packaging at
+`28c1e1181a7385687feae593e755c3346a20b792`. Both
+[pull_request 52814022338](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52814022338) (attempt 1)
+and [push 52814012587](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52814012587) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Fermat approved eight frozen paths. Isolated regression passed 7344
+tests. Validation reproduced 10 failures and 11 controls before 21
+focused, 73 context and 638 adjacent tests passed. All six commands
+matched isolation. The separately pinned projection preserves nui.sdk;
+it does not replace the runner archive or qualify manager startup,
+release material binding or deployment.
+
+PF10.3 §20.120: the PID 1 role owns its fixed readiness endpoint for
+the private tmpfs lifetime. Do not replace an existing path or reuse a
+previous reply. The observer must be role-bound, fresh and bounded.
+Socket-pair tests do not qualify the service or authorize a real bind.

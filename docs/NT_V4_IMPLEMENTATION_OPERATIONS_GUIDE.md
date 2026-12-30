@@ -2173,3 +2173,37 @@ Isolated regression passed 7323 tests. Validation reproduced 48 failures
 and 640 controls before 688 passed. Eight commands matched isolation.
 All 182 cross-role pairs denied without collecting evidence. Keep the
 responder and SDK paired. No listener, live collection or host qualification.
+
+### PF10.3 §20.120 — readiness socket ownership
+
+The synthetic Linux role host can call `serve_readiness(role, observe, stop)`
+once in PID 1, UID/GID 10001. Supply the matching §20.117 role probe and
+a threading.Event. The observer must be bounded and must check current
+dependencies. The loop runs synchronously; the host owns scheduling, status
+and shutdown. It does not run a role or install a command.
+
+Only use the container's fresh, private /tmp. Never share the endpoint.
+Binding errors propagate. Closing does not unlink a path: dispose of the
+private tmpfs with the container, not by deleting an existing socket.
+The Linux client must be a separate process with matching UID/GID.
+A stop observed before or during collection denies readiness. Set the
+event before teardown; allow for bounded in-flight IO and collection.
+This cannot revoke a reply already issued. Migration remains exit-only.
+
+Simulated listener tests exercise the loop over anonymous socket pairs.
+They do not establish OS ownership, image installation or host readiness.
+
+PF10.1 §20.118: implemented-verified offline for separate manager
+projection packaging at
+`28c1e1181a7385687feae593e755c3346a20b792`. Both
+[pull_request 52814022338](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52814022338) (attempt 1)
+and [push 52814012587](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52814012587) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Fermat approved eight frozen paths. Isolated regression passed 7344
+tests. Validation reproduced 10 failures and 11 controls before 21
+focused, 73 context and 638 adjacent tests passed. All six commands
+matched isolation. The separately pinned projection preserves nui.sdk;
+it does not replace the runner archive or qualify manager startup,
+release material binding or deployment.
