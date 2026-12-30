@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import json
+import os
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -243,11 +245,59 @@ def test_execution_event_rejects_cross_aggregate_event_type() -> None:
         )
 
 
+def test_strategy_bridge_uses_relocated_root(tmp_path, monkeypatch):
+    root = tmp_path / "fleet-strategies"
+    source = root / "strategies/shared/nui_bridge_actor.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("relocated bridge", encoding="utf-8")
+    monkeypatch.setenv("NTV4_FLEET_STRATEGY_REPO", str(root))
+    assert _strategy_bridge_source() == "relocated bridge"
+
+
+@pytest.mark.parametrize("location", ["", "relative", "missing"])
+def test_strategy_bridge_invalid_explicit_root_never_falls_back(tmp_path, monkeypatch, location):
+    fallback = tmp_path / "_v4_provenance/Nautilus_Strategies/strategies/shared/nui_bridge_actor.py"
+    fallback.parent.mkdir(parents=True)
+    fallback.write_text("wrong bridge", encoding="utf-8")
+    monkeypatch.setitem(globals(), "REPO", tmp_path)
+    root = str(tmp_path / "missing") if location == "missing" else location
+    monkeypatch.setenv("NTV4_FLEET_STRATEGY_REPO", root)
+    with pytest.raises(ValueError, match="NTV4_FLEET_STRATEGY_REPO"):
+        _strategy_bridge_source()
+
+
+def test_strategy_bridge_cannot_redirect_to_a_different_checkout(tmp_path, monkeypatch):
+    root = tmp_path / "fleet-strategies"
+    local = tmp_path / "_v4_provenance/Nautilus_Strategies/strategies"
+    source = local / "shared/nui_bridge_actor.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("local bridge", encoding="utf-8")
+    monkeypatch.setitem(globals(), "REPO", tmp_path)
+    monkeypatch.delenv("NTV4_FLEET_STRATEGY_REPO", raising=False)
+    assert _strategy_bridge_source() == "local bridge"
+
+    root.mkdir()
+    (root / "strategies").symlink_to(local, target_is_directory=True)
+    monkeypatch.setenv("NTV4_FLEET_STRATEGY_REPO", str(root))
+    with pytest.raises(ValueError, match="NTV4_FLEET_STRATEGY_REPO"):
+        _strategy_bridge_source()
+
+
 def _strategy_bridge_source() -> str:
+    bridge = Path("strategies/shared/nui_bridge_actor.py")
+    configured = os.environ.get("NTV4_FLEET_STRATEGY_REPO")
+    if configured is not None:
+        # CI relocates the pinned checkout before running governance tests.
+        # A missing bridge there must not select a different checkout.
+        root = Path(configured)
+        source = root / bridge
+        if not root.is_absolute() or not source.is_file() or source.resolve() != root.resolve() / bridge:
+            raise ValueError("invalid NTV4_FLEET_STRATEGY_REPO bridge path")
+        return source.read_text(encoding="utf-8")
+
     candidates = (
-        REPO
-        / "_v4_provenance/Nautilus_Strategies/strategies/shared/nui_bridge_actor.py",
-        Path.home() / "Nautilus_Strategies/strategies/shared/nui_bridge_actor.py",
+        REPO / "_v4_provenance/Nautilus_Strategies" / bridge,
+        Path.home() / "Nautilus_Strategies" / bridge,
     )
     for path in candidates:
         if path.is_file():
@@ -268,22 +318,85 @@ def test_strategy_bridge_journals_foreign_events_before_projection_suppression()
         "PF3.1 bridge must validate the canonical SDK marker",
     )
 
-    order_block = source.split("def _on_order_event", 1)[1].split(
-        "def _on_position_event", 1
-    )[0]
-    order_guard = order_block.index("_skip_foreign_tagged_event(")
-    _require(
-        order_block.rfind("_persist_execution_event(", 0, order_guard) > -1,
-        "foreign-tagged order events must be journaled before suppression",
-    )
+    _assert_foreign_journaling(source)
 
-    position_block = source.split("def _on_position_event", 1)[1]
-    position_guard = position_block.index("_skip_foreign_tagged_event(")
-    before_guard = position_block[:position_guard]
-    _require(
-        before_guard.rfind("_persist_execution_event(") > before_guard.rfind("return"),
-        "foreign-tagged position events must be journaled before suppression",
-    )
+
+@pytest.mark.parametrize("handler", ["order", "position"])
+@pytest.mark.parametrize("flag", ["False", "1"])
+def test_strategy_bridge_rejects_non_external_foreign_write(handler, flag):
+    source = _strategy_bridge_source()
+    tree, write, _ = _foreign_path_for_mutation(source, handler)
+    call = write.body[0].value
+    keyword, = (kw for kw in call.keywords if kw.arg == "external")
+    keyword.value = ast.Constant(False if flag == "False" else 1)
+    with pytest.raises(AssertionError, match=f"foreign-tagged {handler}"):
+        _assert_foreign_journaling(ast.unparse(tree))
+
+
+@pytest.mark.parametrize("handler", ["order", "position"])
+@pytest.mark.parametrize("fault", [
+    "wrong_journal_id", "wrong_suppression_id", "disable_journal", "disable_suppression", "no_return",
+])
+def test_strategy_bridge_requires_matching_foreign_guards(handler, fault):
+    tree, write, branch = _foreign_path_for_mutation(_strategy_bridge_source(), handler)
+    if fault == "no_return":
+        branch.body[-1] = ast.Pass()
+    elif fault.startswith("disable"):
+        stmt = write if fault == "disable_journal" else branch
+        terms = stmt.test.values if isinstance(stmt.test, ast.BoolOp) else [stmt.test]
+        stmt.test = ast.BoolOp(op=ast.And(), values=[ast.Constant(False), *terms])
+    else:
+        if fault == "wrong_journal_id":
+            guard = write.test if handler == "order" else write.test.values[-1]
+            guard.args[1] = ast.Constant(None)
+        else:
+            guard = branch.test if handler == "order" else branch.test.values[-1]
+            guard.keywords[0].value = ast.Constant(None)
+    with pytest.raises(AssertionError, match=f"foreign-tagged {handler}"):
+        _assert_foreign_journaling(ast.unparse(tree))
+
+
+def _foreign_path_for_mutation(source, handler):
+    tree = ast.parse(source)
+    method, = (n for n in ast.walk(tree)
+               if isinstance(n, ast.FunctionDef) and n.name == f"_on_{handler}_event")
+    branch, = (s for s in method.body if isinstance(s, ast.If)
+               and "_skip_foreign_tagged_event(" in ast.unparse(s.test))
+    return tree, method.body[method.body.index(branch) - 1], branch
+
+
+def _assert_foreign_journaling(source: str) -> None:
+    # Inspect the pinned actor without importing it. The earlier external
+    # position echo is a different branch and cannot satisfy this check.
+    actor, = (node for node in ast.parse(source).body
+              if isinstance(node, ast.ClassDef) and node.name == "NUIBridgeActor")
+
+    for kind in ("order", "position"):
+        handler, = (node for node in actor.body
+                    if isinstance(node, ast.FunctionDef) and node.name == f"_on_{kind}_event")
+        message = f"foreign-tagged {kind} events must be journaled as external before suppression"
+        prefix = "" if kind == "order" else "opening_order_id is not None and "
+        client = "getattr(event, 'client_order_id', None)" if kind == "order" else "opening_order_id"
+        foreign = f"{prefix}NUIBridgeActor._is_foreign_tagged_client_order(self, {client})"
+        skip = (f"{prefix}NUIBridgeActor._skip_foreign_tagged_event("
+                f"self, client_order_id={client}, source=type(event).__name__)")
+        stops = [i for i, stmt in enumerate(handler.body)
+                 if isinstance(stmt, ast.If) and "_skip_foreign_tagged_event(" in ast.unparse(stmt.test)]
+        assert len(stops) == 1 and stops[0] > 0, message
+        stop = stops[0]
+        branch, suppression = handler.body[stop - 1:stop + 1]
+        assert isinstance(branch, ast.If) and ast.unparse(branch.test) == foreign, message
+        assert ast.unparse(suppression.test) == skip, message
+        assert isinstance(suppression.body[-1], ast.Return) and suppression.body[-1].value is None, message
+        write = branch.body[0]
+        assert isinstance(write, ast.Expr) and isinstance(write.value, ast.Call), message
+        call = write.value
+        assert ast.unparse(call.func) == "NUIBridgeActor._persist_execution_event", message
+        assert [ast.unparse(arg) for arg in call.args] == ["self", "event"], message
+        assert any(
+            kw.arg == "external" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+            for kw in call.keywords
+        ), message
 
 
 @requires_execution_events

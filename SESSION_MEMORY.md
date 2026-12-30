@@ -1,5 +1,175 @@
 # SESSION_MEMORY
 
+## 2026-12-30T13:16:39+04:00 Asia/Dubai — PF3.1 §§20.31.5–6 — integration freeze
+
+PF10.3 §§20.92, 20.98, 20.108–108.1 and 20.112: implemented-verified
+for offline synthetic monitoring only at
+`d84b75430c705d7f20f96ee07266e6e51e8a27a9`. Both
+[pull_request 52711932664](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52711932664) (attempt 1)
+and [push 52711925185](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52711925185) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps across
+five jobs: Classify baseline v2 CI route, Lint scripts + compose,
+Migration test suite, m2b-fixture-contract and Accounting release
+contract. Curie approved the eight frozen files. The isolated
+regression passed 6935 tests. On the validation branch 258 expected
+failures and 352 controls preceded 610 passing monitoring cases. All
+nine comparison commands matched isolation. No host verification,
+external alert delivery, entry, deployment or release is implied.
+
+Same validation parent, branch and scope as below. Add CHANGELOG.md
+and the operations guide for the PF10.3 acceptance receipt. Governance
+jobs 163136399780 and 163136562478 each reported 5754 passes and
+18 skips. The 42-file local comparison collected 5772 cases on the
+parent and 5791 on the test correction. Only the 19 RED cases were
+added. With the native import unavailable and no home checkout, 5774
+passed including the bridge, and 17 native cases skipped. Those exact
+17 passed locally with the native dependency. Not remote CI coverage.
+
+Fermat approved the unchanged five-file snapshot after verifying both
+review findings closed. The isolated module passed 254, including 20 bridge tests. Combined
+governance, lock and module tests passed 430; documentation passed nine.
+Recheck the frozen files, review independently, reproduce all three RED stages
+before transferring the respective helpers, compare exact cached bytes,
+commit and push only this correction. Require both exact-head CI runs.
+Record the results on the next scoped handover. No integration yet.
+G-SOURCE and G-CONTRACT remain bounded. G-CORE, G-EXTERNAL, G-STRATEGY,
+G-RELEASE and G-CUTOVER remain open; no operational authority.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf3_execution_events.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf3_execution_events.py --tb=short -k strategy_bridge
+    NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -c 'import pytest;from pathlib import Path;from unittest.mock import patch
+    with patch.object(Path,"home",return_value=Path("/nonexistent-ntv4-test-home")):
+     raise SystemExit(pytest.main())' -q -rs -p no:cacheprovider tests/v4/test_pf3_execution_events.py -k strategy_bridge_journals
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+    ruff check --no-cache tests/v4/test_pf3_execution_events.py
+    python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+    git diff --check
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+    NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf3_execution_events.py --tb=short tests/v4/test_github_governance.py tests/v4/test_source_lock.py
+
+## 2026-12-30T12:45:57+04:00 Asia/Dubai — PF3.1 §§20.31.5–6 — review correction freeze
+
+Same five files, parent and offline boundary. With flattened disabled
+conditions matching the review, ten failures and 244 controls. With
+the exact guard and suppression checks, 254 passed, including all 20
+bridge cases. Relocated no-home control passed. In-memory disabled
+guards on both callbacks now failed the check. Mutations survived
+spacing changes and still detected both incorrect external values.
+Ruff and diff clean. Only coordinator records and pins changed after.
+Rerun combined tests and the 42-file comparison. Request independent
+review again. Reproduce all three failing stages on integration.
+No change to shared branch; PF10.3 CI pending. No operational effects.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf3_execution_events.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf3_execution_events.py --tb=short -k strategy_bridge
+
+## 2026-12-30T12:45:05+04:00 Asia/Dubai — PF3.1 §20.31.6 review findings
+
+Fermat blocked the unchanged five-file snapshot
+9220c6fd5a7c4989fd993c3631d419b6504a950d42191e23f9a1cae1435897ad.
+P2: the previous source check ignored client operands, disabling
+conjuncts and the suppression return. P3: the negative test depended
+on the spacing of a keyword argument. Independently reproduced both
+on both callbacks in memory. All 420 combined tests and the 5764 + 17
+local governance replay apply only to that earlier version. Add RED
+controls before fixing; same §20.31.6 paths, no strategy changes.
+Obtain a fresh review. PF10.3 CI pending; shared worktree unchanged.
+
+## 2026-12-30T12:40:06+04:00 Asia/Dubai — PF3.1 §§20.31.5–6 — isolated candidate
+
+Same five paths and parent as below. On the §20.31.5 test snapshot
+the two foreign-event attribution mutations passed undetected; adding
+the four order/position × False/1 controls gave four failures and 240
+passes. After the static call check, 244 passed; bridge subset 10 passed;
+the relocated check passed without home discovery. Removing the call
+or changing external to false on each path was detected in memory.
+Ruff and diff clean. Only the plan, session record and development
+pins changed subsequently. Rerun seven focused commands, combined
+governance and full local selection; require fresh independent review.
+The prior 5760/17 local result concerns §20.31.5 only. Record both
+RED stages on the validation branch before transfer of each change.
+No strategy source changes, imports or execution. No shared changes
+or PF10.3 transition. CI still pending.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf3_execution_events.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf3_execution_events.py --tb=short -k strategy_bridge
+    NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -c 'import pytest;from pathlib import Path;from unittest.mock import patch
+    with patch.object(Path,"home",return_value=Path("/nonexistent-ntv4-test-home")):
+     raise SystemExit(pytest.main())' -q -rs -p no:cacheprovider tests/v4/test_pf3_execution_events.py -k strategy_bridge_journals
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+    ruff check --no-cache tests/v4/test_pf3_execution_events.py
+    python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+    git diff --check
+    NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf3_execution_events.py --tb=short tests/v4/test_github_governance.py tests/v4/test_source_lock.py
+
+## 2026-12-30T12:38:53+04:00 Asia/Dubai — PF3.1 §20.31.6 — foreign attribution test gap
+
+Same §20.8/23 scope and five paths as below. The pinned source passes.
+In-memory removal of either foreign persistence call was detected;
+changing external=True to external=False on either call was not.
+Preserve the relocation fix. Add failing attribution cases first in
+tests/v4/test_pf3_execution_events.py, then correct only that source
+check. Do not import, execute or change strategy code. Rerun frozen
+checks, review and integration gates; the prior review covers only
+§20.31.5. The previous snapshot's local no-native selection passed
+5760 with 17 skipped; those exact 17 passed with native imports.
+Both remote PF10.3 workflows pending. No shared changes.
+
+## 2026-12-30T12:29:41+04:00 Asia/Dubai — PF3.1 §20.31.5 isolated replay on PF10.3
+
+Same isolated checkout and five paths below. With home discovery
+disabled and the pinned fleet root set, the original bridge test
+skipped despite the file being available. Locally 235 tests passed.
+All five new tests failed on the old helper, with 235 passing controls.
+After the helper change 240 passed, six bridge tests passed, the
+relocated check passed without home discovery, Ruff and diff clean.
+Test bytes match Fermat's prior review. Only coordinator records and
+pins changed after this run. PF10.3 CI pending; no shared edits.
+Require frozen checks and independent review on the integrated bytes.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf3_execution_events.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf3_execution_events.py --tb=short -k strategy_bridge
+    NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -c 'import pytest;from pathlib import Path;from unittest.mock import patch
+    with patch.object(Path,"home",return_value=Path("/nonexistent-ntv4-test-home")):
+     raise SystemExit(pytest.main())' -q -rs -p no:cacheprovider tests/v4/test_pf3_execution_events.py -k strategy_bridge_journals
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+    ruff check --no-cache tests/v4/test_pf3_execution_events.py
+    python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+    git diff --check
+    NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf3_execution_events.py --tb=short tests/v4/test_github_governance.py tests/v4/test_source_lock.py
+
+## 2026-12-30T12:29:09+04:00 Asia/Dubai — PF10.3 push; PF3.1 §20.31.5 isolated replay
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation clean 0/0 at d84b75430c705d7f20f96ee07266e6e51e8a27a9.
+Main divergence 0/143; maintenance/v3 11/143; 28 worktrees, 1584 ignored
+paths unchanged. Draft PR #156 open against main. PF10.3 implemented-candidate.
+Curie approved the frozen eight files. Isolated regression 6935 passed;
+shared replay 258 expected failures and 352 controls, then 610 passed.
+All nine shared commands matched isolation including 970 related tests,
+1002 adjacent and nine docs. No drift. All 120 paired interruptions and
+recoveries matched; 420 cross-inventory replays denied. Cached diff
+matched reviewed tree 51a37a5bb7dfafe7a209ada01bdb0d02a59310c6. Scoped push
+to the validation branch only. Exact-head workflows pending:
+[pull_request 52711932664](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52711932664)
+and [push 52711925185](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52711925185).
+
+Under §§20.8/23, isolated preparation in /tmp/ntv4-ib35.XUzhSDBt only.
+The workflow exports a relocated checkout but the test searches the
+workspace and home only. Confirm omission with home discovery disabled;
+repeat RED before changing the test helper. Retain fleet verification.
+Fermat reviewed the earlier isolated test; require fresh integration
+review and regression. No transfer before PF10.3 acceptance. Scope:
+- tests/v4/test_pf3_execution_events.py
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- AGENT_MEMORY.md
+- SESSION_MEMORY.md
+- config/v4/fleet.lock.yaml
+
+No workflow, strategy or runtime edits, external acquisition, DB,
+Docker, venue, credential, service, merge, tag, settings, image,
+release, deployment, production, cutover or cleanup actions.
+
 ## 2026-12-30T12:17:16+04:00 Asia/Dubai — PF10.3 §§20.92, 20.98, 20.108–108.1 and 20.112 — integration freeze
 
 PF10.2 §§20.86–86.1, 20.93–93.3, 20.102–102.1, 20.107–107.1 and 20.111–111.1:

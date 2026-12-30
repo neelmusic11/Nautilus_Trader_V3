@@ -17,9 +17,11 @@ corrections (§§20.83, 20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2)
 are accepted at `8a6e654b73cc964a188c5e2e923440a2eed3a7f2`. The PF10.2
 offline comparison (§§20.86–86.1, 20.93–93.3,
 20.102–102.1, 20.107–107.1 and 20.111–111.1) is accepted at
-`357d479c4583c753b51c0510fb416a76b104fc72`. Next: obtain exact-head
-acceptance for the PF10.3 synthetic monitoring correction
-(§§20.92, 20.98, 20.108–108.1 and 20.112). All remain bounded and non-live.
+`357d479c4583c753b51c0510fb416a76b104fc72`. The PF10.3 synthetic monitoring correction
+(§§20.92, 20.98, 20.108–108.1 and 20.112) is accepted at
+`d84b75430c705d7f20f96ee07266e6e51e8a27a9`. Next: obtain exact-head
+acceptance for the PF3.1 relocated bridge check (§§20.31.5–6).
+All remain bounded and non-live.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -1178,3 +1180,22 @@ PF10.3 §20.112: synthetic image configs bind the role. Monitoring must
 reject a local image ID reused across distinct roles, even when the
 observations agree with the baseline. Preserve legitimate aliases.
 This does not authenticate the baseline or establish runtime identity.
+
+PF10.3 §§20.92, 20.98, 20.108–108.1 and 20.112: implemented-verified
+for offline synthetic monitoring only at
+`d84b75430c705d7f20f96ee07266e6e51e8a27a9`. Both
+[pull_request 52711932664](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52711932664) (attempt 1)
+and [push 52711925185](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52711925185) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps across
+five jobs: Classify baseline v2 CI route, Lint scripts + compose,
+Migration test suite, m2b-fixture-contract and Accounting release
+contract. Curie approved the eight frozen files. The isolated
+regression passed 6935 tests. On the validation branch 258 expected
+failures and 352 controls preceded 610 passing monitoring cases. All
+nine comparison commands matched isolation. No host verification,
+external alert delivery, entry, deployment or release is implied.
+
+PF3.1 (§20.31.5): the governance lane relocates the pinned strategy checkout.
+An explicit `NTV4_FLEET_STRATEGY_REPO` must select the bridge under that
+root or fail. Only an unset variable permits local discovery. Bridge checks
+do not replace the independent fleet source verification.

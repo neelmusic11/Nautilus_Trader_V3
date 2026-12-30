@@ -1959,3 +1959,17 @@ same local image ID. Apply this to aggregate monitoring and role-local
 probes. Services that share a role must still agree on their image.
 This catches an internal contradiction, not a unique but incorrect
 image ID. Keep the independent platform comparison in §20.92.
+
+PF10.3 §§20.92, 20.98, 20.108–108.1 and 20.112: implemented-verified
+for offline synthetic monitoring only at
+`d84b75430c705d7f20f96ee07266e6e51e8a27a9`. Both
+[pull_request 52711932664](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52711932664) (attempt 1)
+and [push 52711925185](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52711925185) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps across
+five jobs: Classify baseline v2 CI route, Lint scripts + compose,
+Migration test suite, m2b-fixture-contract and Accounting release
+contract. Curie approved the eight frozen files. The isolated
+regression passed 6935 tests. On the validation branch 258 expected
+failures and 352 controls preceded 610 passing monitoring cases. All
+nine comparison commands matched isolation. No host verification,
+external alert delivery, entry, deployment or release is implied.
