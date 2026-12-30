@@ -1973,3 +1973,27 @@ regression passed 6935 tests. On the validation branch 258 expected
 failures and 352 controls preceded 610 passing monitoring cases. All
 nine comparison commands matched isolation. No host verification,
 external alert delivery, entry, deployment or release is implied.
+
+### PF6.1 §20.94.1 — synthetic account coverage
+
+Check `account_coverage_complete` separately from pagination and
+native success. Missing, partial or conflicting coverage means stop
+and investigate. Do not filter an independent cut down to selected or
+cached instruments. Verify the configured inventory, actual cache,
+source independence, normalized record digests, freshness and attribution
+separately. Preserve mismatches, manual and external activity. Remain
+stopped or REDUCING under existing controls. A successful comparison
+cannot activate trading or authorize cancellation.
+
+PF3.1 §§20.31.5–6: implemented-verified for the static bridge check at
+`47bab248e2be3d22ef2922c70567084418fdd9a7`. Both
+[pull_request 52721059847](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52721059847) (attempt 1)
+and [push 52721052089](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52721052089) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Fermat approved the seven frozen paths. The isolated regression passed
+6954 tests. On the validation branch the three stages reproduced 5, 4
+and 10 failures, then 254 module tests passed, including 20 bridge
+cases. All seven comparison commands matched isolation. No strategy
+source change, execution, persistence or runtime attribution claim.

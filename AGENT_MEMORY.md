@@ -19,8 +19,9 @@ offline comparison (§§20.86–86.1, 20.93–93.3,
 20.102–102.1, 20.107–107.1 and 20.111–111.1) is accepted at
 `357d479c4583c753b51c0510fb416a76b104fc72`. The PF10.3 synthetic monitoring correction
 (§§20.92, 20.98, 20.108–108.1 and 20.112) is accepted at
-`d84b75430c705d7f20f96ee07266e6e51e8a27a9`. Next: obtain exact-head
-acceptance for the PF3.1 relocated bridge check (§§20.31.5–6).
+`d84b75430c705d7f20f96ee07266e6e51e8a27a9`. PF3.1 §§20.31.5–6 relocated bridge check
+is accepted at `47bab248e2be3d22ef2922c70567084418fdd9a7`. Next: obtain
+exact-head acceptance for PF6.1 account coverage (§§20.94.1–2).
 All remain bounded and non-live.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
@@ -1199,3 +1200,22 @@ PF3.1 (§20.31.5): the governance lane relocates the pinned strategy checkout.
 An explicit `NTV4_FLEET_STRATEGY_REPO` must select the bridge under that
 root or fail. Only an unset variable permits local discovery. Bridge checks
 do not replace the independent fleet source verification.
+
+PF3.1 §§20.31.5–6: implemented-verified for the static bridge check at
+`47bab248e2be3d22ef2922c70567084418fdd9a7`. Both
+[pull_request 52721059847](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52721059847) (attempt 1)
+and [push 52721052089](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52721052089) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Fermat approved the seven frozen paths. The isolated regression passed
+6954 tests. On the validation branch the three stages reproduced 5, 4
+and 10 failures, then 254 module tests passed, including 20 bridge
+cases. All seven comparison commands matched isolation. No strategy
+source change, execution, persistence or runtime attribution claim.
+
+PF6.1 §20.94.1: native success and page completeness are not account
+coverage. Compare a separate complete account inventory across all five
+streams against the same generation, selected instruments and cache.
+Source integrity, capture and attribution still need independent evidence.
+Never infer entry authority from this synthetic comparison.

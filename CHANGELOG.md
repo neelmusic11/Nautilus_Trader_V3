@@ -5,6 +5,21 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 relocated bridge and attribution checks (2026-12-30)
+
+PF3.1 §§20.31.5–6: implemented-verified for the static bridge check at
+`47bab248e2be3d22ef2922c70567084418fdd9a7`. Both
+[pull_request 52721059847](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52721059847) (attempt 1)
+and [push 52721052089](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52721052089) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Fermat approved the seven frozen paths. The isolated regression passed
+6954 tests. On the validation branch the three stages reproduced 5, 4
+and 10 failures, then 254 module tests passed, including 20 bridge
+cases. All seven comparison commands matched isolation. No strategy
+source change, execution, persistence or runtime attribution claim.
+
 ## [Unreleased] — NT V4 synthetic monitoring and role readiness (2026-12-30)
 
 PF10.3 §§20.92, 20.98, 20.108–108.1 and 20.112: implemented-verified

@@ -298,6 +298,7 @@ def evaluate_reconciliation_completeness(
     uncertain_items: Iterable[str] = (),
     stale_streams: Iterable[str] = (),
     observe_only: bool = True,
+    account_inventory: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Evaluate immutable paginated reconciliation evidence fail-closed.
 
@@ -341,6 +342,13 @@ def evaluate_reconciliation_completeness(
         if type(value) is float and float("-inf") < value < float("inf"):
             return value
         raise ValueError("invalid reconciliation observation")
+
+    # Freeze the independent cut before any native cursor can advance.
+    try:
+        inventory = snapshot(account_inventory)
+    except (ValueError, RecursionError):
+        inventory = None
+        add_reason("account_inventory_invalid")
 
     normalized_account_uid = token(account_uid)
     normalized_account_mode = token(account_mode)
@@ -463,6 +471,20 @@ def evaluate_reconciliation_completeness(
             add_reason("page_evidence_invalid")
             continue
         page = dict(raw_page)
+        if account_inventory is not None:
+            # Reject unknown transport qualifiers when comparing a full
+            # account. A skipped empty page is not an observed empty page.
+            if (
+                set(page) - {
+                    "account_uid", "account_mode", "authority", "generation",
+                    "stream", "page_index", "page_count", "watermark", "records",
+                    "stale", "complete", "partial", "skipped",
+                }
+                or page.get("complete", True) is not True
+                or page.get("partial", False) is not False
+                or page.get("skipped", False) is not False
+            ):
+                add_reason("native_page_unproven")
         stream = token(page.get("stream"))
         if stream not in normalized_required_streams:
             add_reason("unexpected_stream")
@@ -528,8 +550,12 @@ def evaluate_reconciliation_completeness(
             check_optional_context(record)
             try:
                 record = snapshot(record)
+                # ASCII escapes collapse a supplementary character and
+                # a literal surrogate pair. Keep distinct native reports
+                # distinct before comparing the independent inventory.
                 fingerprint = json.dumps(
                     record,
+                    ensure_ascii=account_inventory is None,
                     sort_keys=True,
                     separators=(",", ":"),
                     allow_nan=False,
@@ -607,6 +633,71 @@ def evaluate_reconciliation_completeness(
     if all_dedupe_conflicts:
         add_reason("dedupe_conflict")
 
+    def account_reports_match() -> bool:
+        # Native reconciliation can skip an uncached instrument and still
+        # report success. Compare the entire independent inventory, not a
+        # subset filtered to what the native node happens to have loaded.
+        streams = set(PF61_RECONCILIATION_STREAMS)
+        context = {
+            "account_uid": normalized_account_uid,
+            "account_mode": normalized_account_mode,
+            "generation": normalized_generation,
+            "source": "independent_account",
+        }
+        if type(inventory) is not dict or set(inventory) != {
+            *context, "complete", "selected_instruments", "cached_instruments", "reports",
+        }:
+            return False
+        if inventory["complete"] is not True or any(inventory[k] != v for k, v in context.items()):
+            return False
+        selected = inventory["selected_instruments"]
+        cached = inventory["cached_instruments"]
+        for names in (selected, cached):
+            if type(names) is not list or not names or not all(map(token, names)):
+                return False
+            if len(names) != len(set(names)):
+                return False
+        allowed = set(selected)
+        if not allowed.issubset(cached):
+            return False
+
+        reports = inventory["reports"]
+        if type(reports) is not dict or set(reports) != streams or set(records_by_stream) != streams:
+            return False
+        for stream, rows in reports.items():
+            native = records_by_stream[stream]
+            if type(rows) is not list or len(rows) != len(native):
+                return False
+            account = stream == "account"
+            if account and len(rows) != 1:
+                return False
+            by_id = {}
+            for row in rows:
+                if type(row) is not dict:
+                    return False
+                keys = {"identity", "report_sha256"}
+                if not account:
+                    keys.add("instrument_id")
+                if set(row) != keys or not all(map(token, row.values())):
+                    return False
+                digest = row["report_sha256"]
+                if len(digest) != 64 or set(digest) - set("0123456789abcdef"):
+                    return False
+                identity = row["identity"]
+                if account and identity != normalized_account_uid:
+                    return False
+                if not account and row["instrument_id"] not in allowed:
+                    return False
+                if identity in by_id:
+                    return False
+                by_id[identity] = row
+            if any(by_id.get(record["identity"]) != record for record in native):
+                return False
+        return True
+
+    if account_inventory is not None and not account_reports_match():
+        add_reason("account_coverage_unproven")
+
     # Contiguous pages alone cannot attest a stale, conflicting or crossed cut.
     for summary in stream_evidence.values():
         summary["complete"] = not reasons
@@ -620,6 +711,7 @@ def evaluate_reconciliation_completeness(
         "reasons": reasons,
         "complete": not reasons,
         "reconciliation_complete": not reasons,
+        "account_coverage_complete": account_inventory is not None and not reasons,
         "authority": PF61_RECONCILIATION_AUTHORITY,
         "accounting_authority": PF61_ACCOUNTING_AUTHORITY,
         "account_uid": normalized_account_uid,

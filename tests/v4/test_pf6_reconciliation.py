@@ -119,6 +119,11 @@ def test_pf61_contract_spec_is_machine_readable_and_static():
     assert contract["runtime_effect"] is False
     assert contract["venue_mutation"] is False
     assert contract["unknown_on"]
+    coverage = contract["account_coverage"]
+    assert coverage["result"] == "account_coverage_complete"
+    assert coverage["when_absent"] is False
+    assert coverage["streams"] == contract["input"]["required_streams"]
+    assert coverage["activation_authority"] is False
 
 
 def test_pf61_evaluator_has_no_io_or_dispatch_calls():
@@ -453,3 +458,203 @@ def test_activity_context_is_optional_and_only_top_level(source):
     result = evaluate_reconciliation_completeness(**data, **{source: observations})
     assert result["complete"] is True and result["outcome"] == "attested"
     assert result[source] == observations
+
+
+def _account_coverage_cut():
+    uid = "BINANCE-FUTURES-S3"
+    market = "BTCUSDT-PERP.BINANCE"
+    context = dict(account_uid=uid, account_mode="HEDGING", generation="cut-01")
+    reports = {
+        "account": [{"identity": uid, "report_sha256": "a" * 64}],
+        "orders": [{"identity": "o1", "instrument_id": market, "report_sha256": "b" * 64}],
+        "fills": [{"identity": "f1", "instrument_id": market, "report_sha256": "c" * 64}],
+        "positions": [{"identity": "p1", "instrument_id": market, "report_sha256": "d" * 64}],
+        "protection": [],
+    }
+    pages = [
+        dict(**context, authority="nautilus_trader", stream=stream, page_index=0,
+             page_count=1, watermark=stream + ":1", records=[dict(r) for r in rows])
+        for stream, rows in reports.items()
+    ]
+    return dict(
+        **context, pages=pages, retry_counts=dict.fromkeys(reports, 0),
+        account_inventory=dict(
+            **context, source="independent_account", complete=True,
+            selected_instruments=[market], cached_instruments=[market], reports=reports,
+        ),
+    )
+
+
+def test_account_coverage_is_stronger_than_attested_pages():
+    cut = _account_coverage_cut()
+    inventory = cut.pop("account_inventory")
+    pages = evaluate_reconciliation_completeness(**cut)
+    assert pages["complete"] is True
+    assert pages["account_coverage_complete"] is False
+    result = evaluate_reconciliation_completeness(**cut, account_inventory=inventory)
+    assert result["account_coverage_complete"] is True
+    assert result["complete"] is True and result["observe_only"] is True
+    assert result["venue_mutation"] is False and result["cancel_enabled"] is False
+
+
+@pytest.mark.parametrize("stream", ["orders", "fills", "positions", "protection"])
+@pytest.mark.parametrize("native_saw_report", [False, True])
+def test_account_coverage_outside_selection_is_never_cleared(stream, native_saw_report):
+    cut = _account_coverage_cut()
+    inventory = cut["account_inventory"]
+    other = "ETHUSDT-PERP.BINANCE"
+    inventory["cached_instruments"].append(other)
+    row = dict(identity="unselected", instrument_id=other, report_sha256="e" * 64)
+    inventory["reports"][stream].append(row)
+    page = next(item for item in cut["pages"] if item["stream"] == stream)
+    if native_saw_report:
+        page["records"].append(dict(row))
+    result = _unknown(cut)
+    assert result["account_coverage_complete"] is False
+    assert result["records_by_stream"][stream] == page["records"]
+    assert result["streams"][stream]["pagination_complete"] is True
+
+
+@pytest.mark.parametrize("missing", ["orders", "fills", "positions", "cache"])
+def test_account_coverage_missing_despite_complete_native_pagination(missing):
+    cut = _account_coverage_cut()
+    if missing == "cache":
+        cut["account_inventory"]["cached_instruments"].clear()
+    else:
+        next(p for p in cut["pages"] if p["stream"] == missing)["records"].clear()
+    assert _unknown(cut)["account_coverage_complete"] is False
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("source", "nautilus_trader"), ("generation", "cut-02"),
+    ("account_uid", "other"), ("account_mode", "NETTING"),
+    ("complete", False), ("complete", 1), ("complete", None), ("stale", True),
+    ("selected_instruments", []), ("selected_instruments", "BTCUSDT-PERP.BINANCE"),
+    ("selected_instruments", ["BTCUSDT-PERP.BINANCE", "ETHUSDT-PERP.BINANCE"]),
+    ("cached_instruments", ["BTCUSDT-PERP.BINANCE"] * 2),
+    ("cached_instruments", ["BTCUSDT-PERP.BINANCE", 1]),
+    ("reports", {}), ("reports", None), ("reports", [False]),
+])
+def test_account_coverage_missing_or_crossed_proof(field, value):
+    cut = _account_coverage_cut()
+    cut["account_inventory"][field] = value
+    assert "account_coverage_unproven" in _unknown(cut)["reasons"]
+
+
+@pytest.mark.parametrize("stream", ["orders", "positions", "fills"])
+@pytest.mark.parametrize("side", ["native", "independent"])
+@pytest.mark.parametrize("field", ["identity", "report_sha256", "instrument_id"])
+def test_account_coverage_requires_exact_report_match(stream, side, field):
+    cut = _account_coverage_cut()
+    inventory = cut["account_inventory"]
+    other = "ETHUSDT-PERP.BINANCE"
+    inventory["selected_instruments"].append(other)
+    inventory["cached_instruments"].append(other)
+    records = inventory["reports"][stream]
+    if side == "native":
+        records = next(page["records"] for page in cut["pages"] if page["stream"] == stream)
+    records[0][field] = dict(identity="other", report_sha256="f" * 64, instrument_id=other)[field]
+    assert _unknown(cut)["account_coverage_complete"] is False
+
+
+@pytest.mark.parametrize(("stream", "field", "value"), [
+    ("account", "identity", "other"), ("account", "report_sha256", "g" * 64),
+    ("orders", "report_sha256", "a" * 63), ("positions", "report_sha256", None),
+    ("fills", "report_sha256", "A" * 64), ("fills", "instrument_id", ""),
+    ("orders", "extra", "unexpected"),
+])
+def test_account_coverage_matching_malformed_reports_are_not_proof(stream, field, value):
+    cut = _account_coverage_cut()
+    row = cut["account_inventory"]["reports"][stream][0]
+    row[field] = value
+    next(p for p in cut["pages"] if p["stream"] == stream)["records"] = [dict(row)]
+    assert _unknown(cut)["account_coverage_complete"] is False
+
+
+def test_account_coverage_is_unordered_with_only_exact_native_replays():
+    cut = _account_coverage_cut()
+    reports = cut["account_inventory"]["reports"]["orders"]
+    reports.append(dict(reports[0], identity="o2"))
+    native = next(p["records"] for p in cut["pages"] if p["stream"] == "orders")
+    native[:] = [dict(reports[1]), dict(reports[0]), dict(reports[0])]
+    result = evaluate_reconciliation_completeness(**cut)
+    assert result["account_coverage_complete"] is True
+    assert result["deduplicated_identities"] == ["o1"]
+    reports[1] = dict(reports[0])
+    assert _unknown(cut)["account_coverage_complete"] is False
+
+
+@pytest.mark.parametrize("fault", ["empty_account", "subset", "stale", "pending", "page_gap"])
+def test_account_coverage_requires_a_complete_cut(fault):
+    cut = _account_coverage_cut()
+    if fault == "empty_account":
+        cut["account_inventory"]["reports"]["account"].clear()
+        cut["pages"][0]["records"].clear()
+    elif fault == "subset":
+        cut["pages"].pop()
+        cut["retry_counts"].pop("protection")
+        cut["required_streams"] = list(cut["retry_counts"])
+    elif fault == "stale":
+        cut["stale_streams"] = ["account"]
+    elif fault == "pending":
+        cut["uncertain_items"] = ["pending"]
+    else:
+        cut["pages"][0]["page_count"] = 2
+    assert _unknown(cut)["account_coverage_complete"] is False
+
+
+def test_account_coverage_freezes_independent_cut_before_advancing_native_cursor():
+    cut = _account_coverage_cut()
+    pages = cut["pages"]
+    inventory = cut["account_inventory"]
+    inventory["reports"]["fills"].clear()
+
+    def cursor():
+        inventory["reports"]["fills"] = pages[2]["records"]
+        yield from pages
+
+    cut["pages"] = cursor()
+    assert _unknown(cut)["account_coverage_complete"] is False
+
+
+@pytest.mark.parametrize("index", range(5))
+@pytest.mark.parametrize(("field", "value"), [
+    ("partial", True), ("complete", False), ("skipped", True),
+    ("partial", 0), ("complete", 1), ("skipped", None), ("truncated", True),
+])
+def test_account_coverage_requires_whole_pages(index, field, value):
+    cut = _account_coverage_cut()
+    page = cut["pages"][index]
+    if page["stream"] != "account":
+        page["records"].clear()
+        cut["account_inventory"]["reports"][page["stream"]].clear()
+    page[field] = value
+    legacy = evaluate_reconciliation_completeness(**{**cut, "account_inventory": None})
+    assert legacy["complete"] and not legacy["account_coverage_complete"]
+    assert not _unknown(cut)["account_coverage_complete"]
+
+
+def test_account_coverage_accepts_explicit_complete_pages():
+    cut = _account_coverage_cut()
+    for page in cut["pages"]:
+        page.update(partial=False, complete=True, skipped=False, stale=False)
+    assert evaluate_reconciliation_completeness(**cut)["account_coverage_complete"] is True
+
+
+@pytest.mark.parametrize("stream", ["orders", "fills", "positions", "protection"])
+@pytest.mark.parametrize("replay_first", [False, True])
+def test_account_coverage_checks_each_unicode_replay(stream, replay_first):
+    cut = _account_coverage_cut()
+    authority = cut["account_inventory"]
+    instrument = "\U00020000.BINANCE"
+    invalid = "\ud840\udc00.BINANCE"
+    assert invalid != instrument and json.dumps(invalid) == json.dumps(instrument)
+    authority["selected_instruments"].append(instrument)
+    authority["cached_instruments"].append(instrument)
+    row = dict(identity="extra", instrument_id=instrument, report_sha256="f" * 64)
+    authority["reports"][stream].append(row)
+    native = next(p["records"] for p in cut["pages"] if p["stream"] == stream)
+    native.extend([dict(row), dict(row)])
+    assert evaluate_reconciliation_completeness(**cut)["account_coverage_complete"] is True
+    native[-2 if replay_first else -1]["instrument_id"] = invalid
+    assert _unknown(cut)["account_coverage_complete"] is False

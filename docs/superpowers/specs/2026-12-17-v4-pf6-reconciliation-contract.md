@@ -48,6 +48,15 @@ retained as visible evidence and is never silently attributed to the strategy.
     "external_activity": "preserved list of explicit observations",
     "uncertain_items": "explicit command/order identities that block attestation"
   },
+  "account_coverage": {
+    "input": "account_inventory",
+    "source": "independent_account",
+    "result": "account_coverage_complete",
+    "when_absent": false,
+    "streams": ["account", "orders", "fills", "positions", "protection"],
+    "mismatch_outcome": "unknown",
+    "activation_authority": false
+  },
   "page_contract": {
     "required_fields": [
       "stream",
@@ -163,3 +172,40 @@ watermarks. Still examine context and staleness, and retain valid record
 observations and conflicts. An interrupted observation iterator invalidates
 the cut without discarding the prefix already consumed. Neither case is
 authority to act.
+
+## §20.94.1 — synthetic account inventory
+
+Without an independent inventory (omitted or null), the existing
+complete flags describe only the requested pages. The additional
+account_coverage_complete flag is false. A supplied mismatch gives
+unknown for the whole cut without discarding native observations.
+
+Supply a plain account_inventory object with exact account_uid,
+account_mode, generation, source independent_account, complete true,
+selected_instruments, cached_instruments and reports. Use nonempty
+lists of distinct exact instrument IDs and cache every selected ID.
+Extra cached IDs do not expand selection. Reports maps every one of
+the five stream names to a list, even if empty. Include exactly one
+account row identified by account UID. Each normalized record on both
+sides contains identity and report_sha256 (64 lowercase hex characters
+for the same normalized report content), plus instrument_id on all
+non-account rows. Require exact selected IDs. No extra fields.
+
+Compare every stream by unique identity after native replay deduplication.
+Reject duplicates in the independent inventory, missing or additional
+reports, different hashes or instruments, or any incomplete page cut.
+Freeze the independent observations before advancing the native cursor.
+The caller supplies trusted normalized observations for this synthetic
+check. The evaluator does not derive or authenticate digests, prove
+freshness of a generation or establish source independence, selection,
+cache provenance, attribution or permission to trade.
+
+## §20.94.2 — native pages used with an independent inventory
+
+Require only the page_contract required fields plus optional exact
+Boolean flags: complete must be true, partial, skipped and stale must
+be false. Reject other page fields in this comparison. In particular,
+a skipped page cannot prove an empty report set. Keep all distinct
+native report strings distinct before deduplication, including malformed
+surrogate pairs that share the ASCII escape of a valid scalar. Do not
+expand this stricter input profile to callers without an inventory.

@@ -1,5 +1,132 @@
 # SESSION_MEMORY
 
+## 2026-12-30T14:26:35+04:00 Asia/Dubai — PF6.1 §§20.94.1–2 — integration freeze
+
+PF3.1 §§20.31.5–6: implemented-verified for the static bridge check at
+`47bab248e2be3d22ef2922c70567084418fdd9a7`. Both
+[pull_request 52721059847](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52721059847) (attempt 1)
+and [push 52721052089](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52721052089) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Fermat approved the seven frozen paths. The isolated regression passed
+6954 tests. On the validation branch the three stages reproduced 5, 4
+and 10 failures, then 254 module tests passed, including 20 bridge
+cases. All seven comparison commands matched isolation. No strategy
+source change, execution, persistence or runtime attribution claim.
+
+Same parent and paths as below. Add the prior acceptance receipt
+to the changelog, plan, guide and memories. Rawls approved the unchanged
+eight paths, including 3458 synthetic comparisons. The module passed
+220 cases, related tests 1120 and documentation checks nine. Seven
+source pins and plan digest matched before recording PF3.1.
+PF3.1 governance jobs 163167070013 and 163167236801 reported 5774
+passes and 17 skips each. Compared their progress markers with a local
+42-file --collect-only run on the pushed revision (5791 cases). The
+bridge position was a pass on both runs. Both skip patterns matched
+the 17 local native cases; all 17 passed separately with native imports.
+The relocated bridge passed separately without home discovery. This
+comparison relies on collection order; remote logs did not name skips.
+
+PF6.1 preliminary snapshot 2a7f8e9e76a4958488f6716707a65662b5cdb7ed561c22986876d59e0ef2a2eb
+collected 5896 unique cases across the same 42 files. All 105 new
+cases were account coverage checks; no parent cases disappeared.
+With native and strategy imports disabled: 5879 passed and 17 skipped.
+All 17 native cases passed separately with native imports. This is
+local selection evidence only, before this documentation and repin.
+
+    NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest --collect-only -q -p no:cacheprovider tests/v4/test_github_governance.py tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/v4/test_schema_adoption_contract.py tests/v4/test_execution_authority.py tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/test_lifecycle_contract.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_rbac_contract.py tests/v4/test_health_contract.py tests/v4/test_alert_contract.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf5_financial_journal.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_admission.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/test_pf7_api_contract.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_cli_lifecycle.py tests/v4/platform/test_onboarding.py tests/v4/test_dashboard_projection.py tests/v4/test_dashboard_assets.py tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py
+    NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys;sys.modules["nautilus_trader"]=None;sys.modules["strategies"]=None;import pytest;raise SystemExit(pytest.main())' --tb=short -rs -q -p no:cacheprovider tests/v4/test_github_governance.py tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/v4/test_schema_adoption_contract.py tests/v4/test_execution_authority.py tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/test_lifecycle_contract.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_rbac_contract.py tests/v4/test_health_contract.py tests/v4/test_alert_contract.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf5_financial_journal.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_admission.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/test_pf7_api_contract.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_cli_lifecycle.py tests/v4/platform/test_onboarding.py tests/v4/test_dashboard_projection.py tests/v4/test_dashboard_assets.py tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider --tb=short 'tests/v4/test_pf2_native_host.py::test_enabled_live_config_uses_import_identity_and_account_mode' 'tests/v4/test_pf2_native_host.py::test_strategy_snapshot_independent_native_config_copies' 'tests/v4/test_pf2_native_host.py::test_native_providers_load_only_bound_instruments[SPOT-NETTING-instruments0]' 'tests/v4/test_pf2_native_host.py::test_native_providers_load_only_bound_instruments[USDT_FUTURES-HEDGING-instruments1]' 'tests/v4/test_pf2_native_host.py::test_native_providers_reject_unbound_instruments[SPOT-instruments0]' 'tests/v4/test_pf2_native_host.py::test_native_providers_reject_unbound_instruments[USDT_FUTURES-instruments1]' 'tests/v4/test_pf2_native_host.py::test_native_providers_reject_unbound_instruments[SPOT-instruments2]' 'tests/v4/test_pf2_native_host.py::test_native_providers_reject_unbound_instruments[SPOT-instruments3]' 'tests/v4/test_pf2_native_host.py::test_native_providers_reject_unbound_instruments[SPOT-instruments4]' 'tests/v4/test_pf2_native_host.py::test_native_providers_reject_unbound_instruments[SPOT-instruments5]' 'tests/v4/test_pf2_native_host.py::test_native_providers_reject_unbound_instruments[SPOT-instruments6]' 'tests/v4/test_pf2_native_host.py::test_native_providers_reject_unbound_instruments[USDT_FUTURES-instruments7]' 'tests/v4/test_pf2_native_host.py::test_native_providers_reject_unbound_instruments[USDT_FUTURES-instruments8]' 'tests/v4/test_pf2_native_host.py::test_native_providers_reject_unbound_instruments[USDT_FUTURES-instruments9]' 'tests/v4/test_pf2_native_host.py::test_native_providers_reject_unbound_instruments[USDT_FUTURES-instruments10]' 'tests/v4/test_pf2_native_host.py::test_native_providers_reject_unbound_instruments[USDT_FUTURES-instruments11]' 'tests/v4/test_pf2_native_host.py::test_native_providers_reject_unbound_instruments[USDT_FUTURES-instruments12]'
+
+Run the commands below against frozen files, re-review and replay
+the 106 failing tests with 114 controls before transferring the exact
+reviewed evaluator and specification. Compare cached bytes, commit
+and push only the scoped validation branch change. Require exact-head
+CI; record outcome at the next closeout. Still implemented-candidate.
+G-SOURCE and G-CONTRACT remain bounded. G-CORE, G-EXTERNAL, G-STRATEGY,
+G-RELEASE and G-CUTOVER remain open. No operational authority.
+
+## 2026-12-30T13:28:40+04:00 Asia/Dubai — PF6.1 §§20.94.1–2 — isolated candidate freeze
+
+Same parent and scope below; prior PF3.1 CI still pending. No shared
+changes. Baseline 115 passed. Tests alone: 106 failures, 114 controls.
+With evaluator: 219 passed, only machine contract failed. With spec:
+220 passed, including 105 coverage cases. Related suite 1120 passed.
+All 4096 synthetic comparisons matched: 4060 denials and 36 complete
+cuts. Ruff and diff checks clean. Task bytes agree with the original
+corrected three-file review. Only coordinator notes and pins changed
+afterward. Rerun, review and require both prior workflows before
+integration. No live coverage claim. G-CORE and later gates remain open.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_reconciliation.py --tb=short --tb=no
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_reconciliation.py --tb=short -k 'machine_readable or stronger_than_attested or explicit_complete_pages'
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_reconciliation.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_reconciliation.py --tb=short tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/platform/test_restart_state.py tests/v4/platform/test_synthetic_native_execution.py tests/v4/test_pf2_native_host.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_reconciliation.py --tb=short -k account_coverage
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+    ruff check --no-cache nui/manager/order_reconciler.py tests/v4/test_pf6_reconciliation.py
+    python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+    git diff --check
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+    python3 -B -c 'from tests.v4.test_pf6_reconciliation import _account_coverage_cut as cut
+    from nui.manager.order_reconciler import evaluate_reconciliation_completeness as check
+    from itertools import product
+    from collections import Counter
+    counts=Counter()
+    for mode,sel,cache,expected,seen,stale in product(["HEDGING","NETTING"],[0,1],[0,1],range(16),range(16),[0,1]):
+     d=cut()
+     a=d["account_inventory"]
+     a["account_mode"]=d["account_mode"]=mode
+     if stale:d["stale_streams"]=["orders"]
+     market="B.BINANCE"
+     if sel:a["selected_instruments"].append(market)
+     if cache:a["cached_instruments"].append(market)
+     for i,p in enumerate(d["pages"]):
+      p["account_mode"]=mode
+      if not i:continue
+      row=dict(identity="second",instrument_id=market,report_sha256="a"*64)
+      if expected & 1<<(i-1):a["reports"][p["stream"]].append(dict(row))
+      if seen & 1<<(i-1):p["records"].append(row)
+     r=check(**d)
+     ok=not stale and expected==seen and (not sel or cache==1) and (not seen or sel==1)
+     assert r["account_coverage_complete"] is ok and r["complete"] is ok and r["observe_only"] and not r["cancel_enabled"] and not r["venue_mutation"]
+     counts[ok]+=1
+    print(sum(counts.values()), counts)'
+
+## 2026-12-30T13:27:55+04:00 Asia/Dubai — PF3.1 push and PF6.1 §§20.94.1–2 isolated replay
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation clean, upstream 0/0 at
+47bab248e2be3d22ef2922c70567084418fdd9a7. Main 0/144, maintenance/v3 11/144.
+28 worktrees, 1584 ignored paths with unchanged inventory. Draft #156
+matches after propagation. PF3.1 implemented-candidate. Fermat approved
+the seven frozen paths. Isolated regression: 6954 passed. On validation
+the three RED stages reproduced 5, 4 and 10 failures respectively before
+254 passed. All seven comparison commands matched, including 430 combined.
+No movement. Cached tree e4305556f60619cc2562fbcea3fba699302429c0 matched.
+Scoped push only. Exact-head push 52721052089 and PR 52721059847 pending.
+
+Under §§20.16/23/61/88/94, isolate /tmp/ntv4-iv37.CQDkV2ZY only.
+Replay the reviewed PF6.1 account coverage candidate on the new parent,
+tests first. Original task paths unchanged on the parent. No transfer
+before both PF3.1 workflows pass. Refresh review, docs, pins and exact
+CI on integration. Roll back only the bounded change and its pins.
+- nui/manager/order_reconciler.py
+- tests/v4/test_pf6_reconciliation.py
+- docs/superpowers/specs/2026-12-17-v4-pf6-reconciliation-contract.md
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+- AGENT_MEMORY.md
+- SESSION_MEMORY.md
+- CHANGELOG.md
+- config/v4/fleet.lock.yaml
+CHANGELOG.md reserved for the prior acceptance receipt.
+No services, acquisition, strategy execution, credentials, venue, Docker,
+DB, merge, settings, release, deployment or production actions.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_reconciliation.py --tb=short
+
 ## 2026-12-30T13:16:39+04:00 Asia/Dubai — PF3.1 §§20.31.5–6 — integration freeze
 
 PF10.3 §§20.92, 20.98, 20.108–108.1 and 20.112: implemented-verified
