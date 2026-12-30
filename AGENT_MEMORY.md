@@ -22,8 +22,9 @@ offline comparison (§§20.86–86.1, 20.93–93.3,
 `d84b75430c705d7f20f96ee07266e6e51e8a27a9`. PF3.1 §§20.31.5–6 relocated bridge check
 is accepted at `47bab248e2be3d22ef2922c70567084418fdd9a7`. PF6.1
 account coverage (§§20.94.1–2) is accepted at
-`b107bad47ef7c4abad1dc4f5b5372f0dd7224596`. Next: obtain exact-head acceptance
-for PF3.2/PF8.1 supervisor-owned Resume (§20.103).
+`b107bad47ef7c4abad1dc4f5b5372f0dd7224596`. PF3.2/PF8.1 supervisor-owned Resume
+(§20.103) is accepted at `d545697a638f1692755097661648974bd52bf7c7`.
+Next: obtain exact-head acceptance for PF3.3 pending protection (§20.32.2).
 All remain bounded and non-live.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
@@ -1238,3 +1239,20 @@ No claim of live capture, source authentication or activation authority.
 PF3.2/PF8.1 §20.103: require explicit supervisor ownership for
 Resume intent as for PF3.3 native checks. Resume never dispatches
 a process restart or grants entry authority.
+
+PF3.2/PF8.1 §20.103: implemented-verified for supervisor-owned Resume at
+`d545697a638f1692755097661648974bd52bf7c7`. Both
+[pull_request 52742938182](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52742938182) (attempt 1)
+and [push 52742931898](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52742931898) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Fermat approved the twelve frozen paths, including 75264 independent
+comparisons. The isolated regression passed 7084 tests. The validation
+branch reproduced seven expected failures and 249 controls before 256
+module tests passed. Eight comparison commands matched isolation.
+A queued Resume does not dispatch, establish persistence or grant entry.
+
+PF3.3 §20.32.2: a pending native protection row blocks preservation
+even when flat or covered by a replacement. This differs from an order
+phase label. Retain terminal history and preserve all earlier denials.

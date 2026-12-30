@@ -5,6 +5,21 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 supervisor-owned Resume (2026-12-30)
+
+PF3.2/PF8.1 §20.103: implemented-verified for supervisor-owned Resume at
+`d545697a638f1692755097661648974bd52bf7c7`. Both
+[pull_request 52742938182](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52742938182) (attempt 1)
+and [push 52742931898](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52742931898) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Fermat approved the twelve frozen paths, including 75264 independent
+comparisons. The isolated regression passed 7084 tests. The validation
+branch reproduced seven expected failures and 249 controls before 256
+module tests passed. Eight comparison commands matched isolation.
+A queued Resume does not dispatch, establish persistence or grant entry.
+
 ## [Unreleased] — NT V4 synthetic account coverage (2026-12-30)
 
 PF6.1 §§20.94.1–2: implemented-verified for synthetic account coverage at

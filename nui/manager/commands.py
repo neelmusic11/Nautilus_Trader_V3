@@ -622,7 +622,13 @@ def evaluate_native_restart_control(
         for row in protection or ()
         if row["status"] in PF33_ACTIVE_PROTECTION_STATUSES
     }
-    if protection is None or set(position_ids) != protected_position_ids:
+    # A pending stop can still become active, even after the leg goes flat
+    # or a replacement covers it. Reconcile its outcome before queuing.
+    if (
+        protection is None
+        or any(row["status"] == "PENDING" for row in protection)
+        or set(position_ids) != protected_position_ids
+    ):
         return {
             "outcome": "blocked",
             "reason": "protection_not_attested",

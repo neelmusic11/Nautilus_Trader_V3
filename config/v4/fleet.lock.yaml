@@ -209,7 +209,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: 8224babbf96070955d2d6891c2d3d8f04563be2ccbf3066117b7e2a0fbd67eb9
+  candidate_plan_sha256: 6f801ec916573064c64f269a4861f5b79b9423ddc0f1ebcf339bd9779cba80ac
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -277,13 +277,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: 2f0d22a6f65ef66258946b858f5205adef0a735ff028f19bf7e6ee4d922baafa
+        sha256: 056d65fbb57badc538b5343b2af1b894284cf3b99f17f31ae863a0799cc49716
       - path: CHANGELOG.md
-        sha256: e14a50cd39ce66c9b6bf5e0286bb794a06fb6840689bf491accfecb100f4d743
+        sha256: f992740b7c188798aae06641ed36a1c0330c444d1201af727cd06930f3ce18c8
       - path: README.md
         sha256: 5107556a2ce37d485a801dcbce64d93bb42e0bc35d9eb44c98aeb47edf3b177c
       - path: SESSION_MEMORY.md
-        sha256: 14c7267e387080e06d0ee803851bc6c929db5f3b1f667b7ad971c11229d68af3
+        sha256: 953b30e40bf344b2af44a093a5462690641f4503364e10dfd1da2d7918637128
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -301,9 +301,9 @@ sources:
       - path: docker-compose.yml
         sha256: 6831b96f2ed109221a0c4e5cf6f99be3f02b37fc89c55d59962b951d97cd2aef
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
-        sha256: d2a190a475a9f0b8196e2feaffb1ade3483caf70a2a8b2bc42c71a766e629405
+        sha256: 2b67498d4fa1cb3981d43df81e83f622542fa83445b557d352b6016528452271
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: 8224babbf96070955d2d6891c2d3d8f04563be2ccbf3066117b7e2a0fbd67eb9
+        sha256: 6f801ec916573064c64f269a4861f5b79b9423ddc0f1ebcf339bd9779cba80ac
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -331,7 +331,7 @@ sources:
       - path: docs/superpowers/specs/2026-12-11-v4-pf3-lifecycle-command-contract.md
         sha256: caec3a7efcf0e8f172cb26447d40b0e4d131496153457415b45d8c072aae5ba6
       - path: docs/superpowers/specs/2026-12-12-v4-pf3-native-state-restart-contract.md
-        sha256: 023f236524b1c451307bbaef30f97a95596fae9cd6b0c3c6532b2c3712a83d04
+        sha256: 850603b68bec4a3d7603cfa4f92b1098155a28134d24eb39fca412fa9ed3bf97
       - path: docs/superpowers/specs/2026-12-15-v4-pf4-account-admission-contract.md
         sha256: 1f27a93950cbcf7ab35030102c2e716ccc0b632eb27a930ffc7842c0e1b9f8d6
       - path: docs/superpowers/specs/2026-12-15-v4-pf4-risk-stop-protection-contract.md
@@ -449,7 +449,7 @@ sources:
       - path: ntv4/validation/window.py
         sha256: 79fae1308a364c5a848e3cd1399ddb801f7884857fe26ca1eb839da6d8d2b4a8
       - path: nui/manager/commands.py
-        sha256: 6037ea0c5226c993195beb990051ff5738ba461e2a334f36661722d04351a5d6
+        sha256: 30be5bd97c64073ba01b0b15dad15e2d7d3f3fb020a5886a7067b1f886fba3e5
       - path: nui/manager/order_reconciler.py
         sha256: 9a7c0ef70112ab12400a49982773bf7f4b2b37aa6754c6fb2129ba1e8995f0fb
       - path: nui/manager/recovery_ops.py
@@ -689,7 +689,7 @@ sources:
       - path: tests/v4/platform/test_onboarding.py
         sha256: 2957cd386afb1e700e39f81e6261e24a8cc9db256aa62e5123b48f02071bab47
       - path: tests/v4/platform/test_restart_state.py
-        sha256: 0a2b660657e6c01cbc507fd3e5264e1c9df820649ee52b41af6f66f1594ce44b
+        sha256: 195d62517804db514a77914fbd9c638e470383d74d74d48f405b017c3f118997
       - path: tests/v4/platform/test_supervisor_lifecycle.py
         sha256: c48ae8925433dee0d4b6089138f5fa05d2b068746863dc046b1cea7faceb1046
       - path: tests/v4/platform/test_synthetic_native_execution.py

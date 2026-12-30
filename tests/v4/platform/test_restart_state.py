@@ -567,6 +567,50 @@ def test_unprotected_leg_remains_reducing(decide, evidence, defect):
     assert result["reason"] == "protection_not_attested"
 
 
+@pytest.mark.parametrize("layout", ["flat", "same_leg", "other_leg"])
+@pytest.mark.parametrize("pending_first", [True, False])
+def test_pending_protection_prevents_preservation(decide, evidence, layout, pending_first):
+    if layout == "flat":
+        evidence.update(orders=[], positions=[], protection=[])
+    stops = evidence["protection"]
+    stops.insert(0 if pending_first else len(stops), {
+        "native_id": "stop-pending",
+        "position_native_id": "leg-2" if layout == "other_leg" else "position-1",
+        "status": "pending" if pending_first else "PENDING",
+    })
+    result = decide(evidence)
+    _assert_denied(result)
+    assert result["outcome"] == "blocked"
+    assert result["reason"] == "protection_not_attested"
+    assert result["desired_state"] == "REDUCING"
+    assert result["venue_mutation"] is False
+
+
+@pytest.mark.parametrize("status", ["ACCEPTED", "CANCELED"])
+def test_resolved_pending_protection_preserves_active_replacement(decide, evidence, status):
+    evidence["protection"].append({
+        "native_id": "stop-2", "position_native_id": "position-1", "status": status,
+    })
+    result = decide(evidence)
+    assert result["outcome"] == "queued" and result["entry_ready"] is False
+    assert result["preserved_native_ids"]["protection"] == ["stop-1", "stop-2"]
+
+
+@pytest.mark.parametrize(("count", "reason"), [
+    (1, "uncertain_native_command"),
+    (0, "invalid_uncertain_command_evidence"),
+    (True, "invalid_uncertain_command_evidence"),
+])
+def test_pending_protection_does_not_mask_unsettled_commands(decide, evidence, count, reason):
+    evidence["protection"][0]["status"] = "PENDING"
+    evidence["pending_commands"] = [{"native_id": "cmd-1", "status": "UNCERTAIN"}]
+    evidence["uncertain_commands"] = count
+    result = decide(evidence)
+    _assert_denied(result)
+    assert result["outcome"] == "failed" and result["reason"] == reason
+    assert result["desired_state"] == "STOPPED_OR_REDUCING"
+
+
 def test_native_state_builder_rejects_unknown_phase_and_missing_generation() -> None:
     build = _build_native_state()
     base = _fixture()["preservation_case"]["native_input"]

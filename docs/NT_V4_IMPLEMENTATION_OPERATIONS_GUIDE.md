@@ -2018,3 +2018,24 @@ comparisons. The isolated regression passed 7059 tests. The validation
 branch reproduced 106 expected failures and 114 controls before 220
 module tests passed. Seven comparison commands matched isolation.
 No claim of live capture, source authentication or activation authority.
+
+### PF3.3 §20.32.2 — pending protection
+
+Do not queue Restart or Resume while a native protective order is still
+PENDING. Another active stop or an empty position report does not resolve
+it. Keep existing fences and protection management. Reconcile the native
+outcome before reassessing the full cut. A REDUCING result here is not an
+instruction to cancel, flatten or dispatch a process.
+
+PF3.2/PF8.1 §20.103: implemented-verified for supervisor-owned Resume at
+`d545697a638f1692755097661648974bd52bf7c7`. Both
+[pull_request 52742938182](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52742938182) (attempt 1)
+and [push 52742931898](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52742931898) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Fermat approved the twelve frozen paths, including 75264 independent
+comparisons. The isolated regression passed 7084 tests. The validation
+branch reproduced seven expected failures and 249 controls before 256
+module tests passed. Eight comparison commands matched isolation.
+A queued Resume does not dispatch, establish persistence or grant entry.

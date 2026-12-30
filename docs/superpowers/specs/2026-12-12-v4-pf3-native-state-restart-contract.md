@@ -143,3 +143,19 @@ both actions even if flags disagree, evidence is absent, or RUNNING was
 requested. Keep protection managed and retain an explicit operator stop
 fence alongside the observed latch. This pure decision does not attest
 that a stop was persisted, a restart occurred or exposure is safe.
+
+## §20.32.2 — unresolved protection during preservation
+
+A protection row with status `PENDING` has no settled outcome. Block both
+Restart and Resume even when another active stop covers the same leg,
+the pending link refers to a different leg, or the position list is empty.
+A zero pending-command count does not settle a pending native stop.
+Keep earlier stop, ownership, reconciliation and uncertainty denials.
+At the protection check return `protection_not_attested`, `REDUCING`,
+no dispatch, no entry readiness and no venue mutation.
+
+This is a row-status check, not a ban on the `protection_pending` order
+phase. Retain terminal history without counting it as active coverage.
+An explicitly flat, empty cut remains valid. A settled replacement still
+requires active coverage of exactly the observed open legs. Queuing a
+preservation intent does not attest operational protection.
