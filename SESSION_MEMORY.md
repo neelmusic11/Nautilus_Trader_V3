@@ -1,5 +1,112 @@
 # SESSION_MEMORY
 
+## 2026-12-30T06:52:18+04:00 Asia/Dubai — PF5.2 §§20.105–105.1 — review reconciliation and final freeze
+
+Huygens approved the first integration snapshot in /tmp/ntv4-fin52.alMpbJzw:
+299 physical removals, 299 masked fields, 12 internal checks, 942 related
+tests and 1536 encoding comparisons passed. Coordinator also confirmed
+172 malformed duplicate-order and FX cases denied. No byte movement.
+One low finding confirmed: summary and task table lagged the receipt.
+Correct both labels in /tmp/ntv4-fin52doc.Bv94x91S on the same parent,
+separating intact-record acceptance from the pending correction.
+Same nine paths. Test-only RED repeated: 25 failed, 389 passed. First
+integration reproduced byte-for-byte before editing the two labels,
+this entry and their development pins. Re-run all checks below and
+independent review on the new freeze. The earlier broad run covers
+only the earlier snapshot. No shared writes, commit or push yet.
+No change to scope, gate states, operational prohibitions or next task.
+
+## 2026-12-30T06:49:20+04:00 Asia/Dubai — PF5.2 §§20.105–105.1 — parent accepted; correction candidate freeze
+
+PF5.2 §§20.85, 20.91 and 20.99: implemented-verified for the bounded
+synthetic arithmetic on intact records at
+`d80c386767bea2285e15d9081a0692a5b1979848`. Both
+[pull_request 52657686571](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52657686571) (attempt 1)
+and [push 52657679355](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52657679355) (attempt 1)
+completed successfully at that exact head. Each passed all 16 selected
+steps across five jobs: Classify baseline v2 CI route, Lint scripts +
+compose, Migration test suite, m2b-fixture-contract and Accounting release
+contract. Later review reproduced malformed records that could omit
+economic fields from serialization. The original tests did not cover
+that case. Require the separate §§20.105–105.1 correction before use.
+No trading, deployment or release authority.
+
+Same nine files, base and branch as below. Final independent review
+and isolated verification required on the repinned integration. Huygens
+approved the three task files before integration; previous tests below
+predate the parent receipts. No shared edits, commit or push yet for
+the correction. Retain immutable bytes through review, staging and CI;
+record results with the next scoped change. After both exact runs pass,
+retest PF4.1/PF5.3 §§20.97/100/104/104.1 against this correction.
+G-SOURCE and G-CONTRACT remain bounded; G-CORE, G-EXTERNAL, G-STRATEGY,
+G-RELEASE and G-CUTOVER open. No operational actions.
+
+Frozen checks include independent arithmetic, order permutations, pin
+substitutions, freshness boundaries and v1 byte comparison. Commands:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py --tb=short tests/v4/test_pf5_financial_admission.py tests/v4/test_pf5_financial_journal.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf6_reconciliation.py tests/v4/platform/test_synthetic_native_execution.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py --tb=short -k gross_exposure
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+ruff check --no-cache nui/sdk/pnl_calculator.py tests/v4/test_pf5_pnl_calculator.py
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+git diff --check
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py --tb=short -k pin_record
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py --tb=short -k pin_record_missing
+```
+
+## 2026-12-30T06:40:36+04:00 Asia/Dubai — PF5.2 §§20.105–105.1 — implementation candidate, accounting CI pending
+Same nine paths and parent below. The calculator integration test
+without the fix failed 25 cases (12 did not raise, 13 AttributeError);
+389 existing cases passed. After applying the reviewed correction:
+414 calculator, 942 related, 25 targeted, Ruff, 9 documentation
+and git diff --check passed. Ordered digest of the three task files:
+51aa586ef8b71c2d6109b5b6636cea04f0b874debe4e17be8a1550513052a4fa.
+Huygens approved these exact task files in /tmp/ntv4-pmd30fix.vDbS5jOw
+after the metadata and missing-field corrections. 5830 passed in
+404.03s on that isolated eight-file snapshot. Its coordinator records
+are not this integration's final bytes. Separate PF5.3 snapshot passed
+5956 in isolation and Rawls approved. Neither result replaces the
+required final tests and review after the parent CI receipts and pins.
+No shared edits. Parent accounting jobs 162958309091 and 162958303503
+are running on attempt 1. No further Git or operational authority inferred.
+
+## 2026-12-30T06:37:58+04:00 Asia/Dubai — PF5.2 §§20.105–105.1 — approved; integration preparation
+Parent PF5.2 §§20.85/91/99: validation branch codex/nt-v4-m2b1-validation
+in /home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation, origin and draft PR #156 matched
+d80c386767bea2285e15d9081a0692a5b1979848, upstream 0/0, main 0/136,
+maintenance/v3 11/136. Clean at start. No concurrent edits. 28 worktrees
+and 1584 ignored entries preserved. Prior push:
+git push origin d80c386767bea2285e15d9081a0692a5b1979848:refs/heads/codex/nt-v4-m2b1-validation
+Push 52657679355, PR 52657686571 pending at start, each 4/5 jobs
+(accounting running). Wait for both before shared integration.
+Prior 389 calculator, 917 related, 9 docs and 5805 broader tests passed;
+Huygens approved the original frozen scope. That did not cover malformed
+dataclass shapes. A PF5.3 review found fields omitted from in-memory
+records by instance metadata. Clean parent reproduced the same incomplete
+digest for pending price 416 (1141, above) and 415 (1140, within). This
+is not a collision or a bypass of a valid independently checked full pin.
+
+Isolate /tmp/ntv4-fin52.alMpbJzw, clean at parent. Calculator 389, docs 9,
+development lock and git diff --check passed. Only these three task
+paths, coordinator records and matching pins under §§20.23/85/91/99.
+CHANGELOG is for the parent milestone only, subject to exact CI.
+Existing workflow selection and README references suffice. No shared
+changes yet. No activation, authentication, release or operational work.
+nui/sdk/pnl_calculator.py
+tests/v4/test_pf5_pnl_calculator.py
+docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md
+docs/NT_V4_V3_MODERNISATION_PLAN.md
+docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+AGENT_MEMORY.md
+SESSION_MEMORY.md
+CHANGELOG.md
+config/v4/fleet.lock.yaml
+Test-only integration:
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_pnl_calculator.py --tb=short
+
 ## 2026-12-30T05:07:07+04:00 Asia/Dubai — PF5.2 §§20.85/91/99 — implemented-candidate freeze
 Same nine paths, parent, branch and scope as below. Test-only RED:
 232 failed, 157 passed; first failure confirmed with --tb=short -x

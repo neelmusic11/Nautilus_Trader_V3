@@ -403,3 +403,20 @@ valuation identities and nonpositive entry prices at this boundary.
 
 Group conversions by the ASCII uppercase quote code. Retain exact
 original FX records when comparing evidence, including asset spelling.
+
+### §20.105 — complete gross pin records
+
+The v1 collateral, gross-limits and gross-exposure digests retain their
+canonical JSON and exact fixed-point Decimal text. Use the fields declared
+by each supported record class. For every nested record require an exact
+set of plain string field names. Reject hidden, extra or missing fields
+and per-instance metadata before accepting a pin, even when the supplied
+digest was recomputed from the malformed view. A malformed row cannot
+choose which economic fields enter serialization. This protects the
+offline comparison; it does not authenticate the input source, determine
+the intended order, dispatch orders or authorize admission.
+
+At the public policy equity, capital ceiling and gross comparison
+boundaries, check the complete shape before reading the affected
+record. A missing field, including one with a class default, raises
+ValueError (unavailable), not AttributeError. No change to v1 reports.

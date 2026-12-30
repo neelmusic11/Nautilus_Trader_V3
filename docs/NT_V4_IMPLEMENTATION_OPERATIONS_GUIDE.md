@@ -1519,3 +1519,28 @@ quote, invalid observation references and zero entry prices.
 
 Compare conversion evidence across instruments and ASCII case variants
 of the same quote currency. Never rewrite the source evidence.
+
+### PF5.2 synthetic arithmetic — scope of evidence
+
+PF5.2 §§20.85, 20.91 and 20.99: implemented-verified for the bounded
+synthetic arithmetic on intact records at
+`d80c386767bea2285e15d9081a0692a5b1979848`. Both
+[pull_request 52657686571](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52657686571) (attempt 1)
+and [push 52657679355](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52657679355) (attempt 1)
+completed successfully at that exact head. Each passed all 16 selected
+steps across five jobs: Classify baseline v2 CI route, Lint scripts +
+compose, Migration test suite, m2b-fixture-contract and Accounting release
+contract. Later review reproduced malformed records that could omit
+economic fields from serialization. The original tests did not cover
+that case. Require the separate §§20.105–105.1 correction before use.
+No trading, deployment or release authority.
+
+### PF5.2 §20.105 — malformed gross evidence
+
+Reject any incomplete or extra record fields, even if the supplied pin
+matches a serialized subset. Obtain the complete independently checked
+input again. Do not strip attributes or regenerate a digest to make it
+pass. The v1 byte format and ceilings are unchanged for valid records.
+
+Treat a missing field in policy, capital or gross evidence as
+unavailable (ValueError). Do not substitute a default or zero.

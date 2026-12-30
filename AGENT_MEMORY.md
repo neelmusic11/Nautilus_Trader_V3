@@ -7,8 +7,10 @@ reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
 integrity and review evidence subsets are accepted, not the full release
-task. Next: PF2.1 host integration (§§20.76/84/94), then PF5.2 arithmetic
-and PF4.1/PF5.3 host comparison. All are bounded non-live development.
+task. PF2.1 host inventory (§§20.76/84/94) was accepted at
+`8370035754d79774911f4418340e9abde956b912`. Next: accept the PF5.2
+record-shape correction (§§20.105–105.1) before integrating PF4.1/PF5.3
+host and proposal checks. All are bounded non-live development.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -959,3 +961,25 @@ PF5.2 §20.99.2: policy diagnostics require consistent original marks
 and FX, and positive entry basis, even without a gross comparison.
 
 PF5.2 §20.99.3: currency case variants cannot split FX coverage.
+
+## PF5.2 synthetic arithmetic acceptance
+
+PF5.2 §§20.85, 20.91 and 20.99: implemented-verified for the bounded
+synthetic arithmetic on intact records at
+`d80c386767bea2285e15d9081a0692a5b1979848`. Both
+[pull_request 52657686571](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52657686571) (attempt 1)
+and [push 52657679355](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52657679355) (attempt 1)
+completed successfully at that exact head. Each passed all 16 selected
+steps across five jobs: Classify baseline v2 CI route, Lint scripts +
+compose, Migration test suite, m2b-fixture-contract and Accounting release
+contract. Later review reproduced malformed records that could omit
+economic fields from serialization. The original tests did not cover
+that case. Require the separate §§20.105–105.1 correction before use.
+No trading, deployment or release authority.
+
+PF5.2 §20.105: pin v1 gross evidence using complete class-declared
+records at every level, never per-instance field metadata. This checks
+serialization integrity, not authenticity or authority.
+
+PF5.2 §20.105.1: reject records missing physical fields before reading
+their values at the policy, capital and gross diagnostic boundaries.

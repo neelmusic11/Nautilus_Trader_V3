@@ -8,7 +8,7 @@ the canonical API/export serializers render it as text.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass, fields
 from decimal import (
     ROUND_HALF_EVEN, Context, Decimal, DivisionByZero, Inexact, InvalidOperation,
     Overflow, Underflow, localcontext,
@@ -977,9 +977,22 @@ class PolicyEquity:
     method: str = "nt-v4-policy-equity/1"
 
 
+def _pin_record(value: object, schema: type) -> bool:
+    """Check an exact diagnostic record before reading any of its fields."""
+    if type(value) is not schema:
+        return False
+    data = vars(value)
+    if (
+        type(data) is not dict or any(type(key) is not str for key in data)
+        or data.keys() != {field.name for field in fields(schema)}
+    ):
+        raise ValueError("invalid pin record fields")
+    return True
+
+
 def _valid_policy_cut(cut: PolicyCut) -> bool:
     return (
-        type(cut) is PolicyCut
+        _pin_record(cut, PolicyCut)
         and type(cut.as_of_ms) is int and cut.as_of_ms >= 0
         and all(_identifier(s) and s.isprintable() for s in (
             cut.account_uid, cut.accounting_epoch, cut.strategy_id,
@@ -1005,9 +1018,9 @@ def calculate_policy_equity(
     """
     if not (
         _valid_policy_cut(expected)
-        and type(checkpoint) is EntitlementCheckpoint and _valid_policy_cut(checkpoint.cut)
+        and _pin_record(checkpoint, EntitlementCheckpoint) and _valid_policy_cut(checkpoint.cut)
         and checkpoint.cut == expected
-        and type(request) is CalculatorInput
+        and _pin_record(request, CalculatorInput)
         and type(request.source_generation) is str
         and request.source_generation == expected.source_generation
         and type(request.journal_watermark) is str
@@ -1023,7 +1036,7 @@ def calculate_policy_equity(
 
     # Check original rows before an equal replay can be deduplicated.
     def same_generation(row, kind):
-        return (type(row) is kind and type(row.generation) is str
+        return (_pin_record(row, kind) and type(row.generation) is str
                 and row.generation == expected.source_generation)
 
     if not (
@@ -1032,7 +1045,7 @@ def calculate_policy_equity(
         and all(same_generation(f, JournalFact) for f in request.journal_facts)
         and type(request.positions) is tuple
         and all(
-            type(p) is PositionMark and same_generation(p.valuation, ValuationEvidence)
+            _pin_record(p, PositionMark) and same_generation(p.valuation, ValuationEvidence)
             and (p.conversion is None or same_generation(p.conversion, ValuationEvidence))
             for p in request.positions
         )
@@ -1150,13 +1163,28 @@ class GrossExposure:
     method: str = "nt-v4-gross-exposure/1"
 
 
+def _pin_value(value: object) -> str | dict:
+    """Encode exact Decimal text and complete, class-declared pin records."""
+    if type(value) is Decimal:
+        return format(value, "f")
+    schema = type(value)
+    if schema not in (
+        PolicyCut, EntitlementCheckpoint, NormalizedCollateral, GrossLimits,
+        GrossInventory, PositionMark, ValuationEvidence, PendingIncrease,
+    ):
+        raise ValueError("unexpected pin record")
+    # Never let instance metadata select which fields enter the digest.
+    _pin_record(value, schema)
+    return vars(value).copy()
+
+
 def _check_ceiling_pin(
     kind: str, record: NormalizedCollateral | GrossLimits | GrossInventory, expected: str,
 ) -> None:
     # Only validated, exact dataclasses. Never round to a reporting scale.
     raw = json.dumps(
-        {"schema": f"nt-v4-{kind}/1", "record": asdict(record)},
-        sort_keys=True, separators=(",", ":"), default=lambda d: format(d, "f"),
+        {"schema": f"nt-v4-{kind}/1", "record": record},
+        sort_keys=True, separators=(",", ":"), default=_pin_value,
     )
     if (
         type(expected) is not str or expected == "0" * 64
@@ -1172,7 +1200,7 @@ def calculate_capital_ceilings(
     """Compare independently pinned synthetic ceilings at one observation cut."""
     if not (
         _valid_policy_cut(expected)
-        and type(collateral) is NormalizedCollateral
+        and _pin_record(collateral, NormalizedCollateral)
         and _valid_policy_cut(collateral.cut) and collateral.cut == expected
         and type(collateral.observed_ms) is int and collateral.observed_ms >= 0
         and 0 <= expected.as_of_ms - collateral.observed_ms < _ACCOUNT_STALE_MS
@@ -1189,7 +1217,7 @@ def calculate_capital_ceilings(
     ):
         raise ValueError("invalid or incomplete normalized collateral")
     if not (
-        type(limits) is GrossLimits
+        _pin_record(limits, GrossLimits)
         and _money(limits.hard_gross_maximum) and limits.hard_gross_maximum >= 0
         and _money(limits.leverage_maximum) and limits.leverage_maximum >= 0
     ):
@@ -1219,7 +1247,7 @@ def _pending_gross(inventory: GrossInventory) -> Decimal:
     native_clients: dict[str, str] = {}
     for row in inventory.pending:
         if not (
-            type(row) is PendingIncrease and row.conservative is True
+            _pin_record(row, PendingIncrease) and row.conservative is True
             and _gross_id(row.client_id) and _gross_id(row.instrument_id)
             and _gross_id(row.source_ref)
             and (row.native_id is None or _gross_id(row.native_id))
@@ -1250,11 +1278,11 @@ def calculate_gross_exposure(
     """Compare a pinned linear USDT inventory including one proposed increase."""
     if not (
         inventory_complete is True and type(pending) is tuple and _gross_id(proposed_client_id)
-        and type(request) is CalculatorInput and type(request.positions) is tuple
+        and _pin_record(request, CalculatorInput) and type(request.positions) is tuple
         and request.positions and all(
-            type(p) is PositionMark and p.quote_currency == REPORTING_CURRENCY and p.conversion is None
+            _pin_record(p, PositionMark) and p.quote_currency == REPORTING_CURRENCY and p.conversion is None
             and all(_money(v) and v > 0 for v in (p.quantity, p.entry_price, p.mark_price))
-            and type(p.valuation) is ValuationEvidence and _money(p.valuation.price)
+            and _pin_record(p.valuation, ValuationEvidence) and _money(p.valuation.price)
             and 0 <= request.as_of_ms - p.valuation.valuation_time_ms < _ACCOUNT_STALE_MS
             for p in request.positions
         )

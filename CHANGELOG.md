@@ -5,6 +5,21 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 synthetic capital and gross comparison (2026-12-30)
+
+PF5.2 §§20.85, 20.91 and 20.99: implemented-verified for the bounded
+synthetic arithmetic on intact records at
+`d80c386767bea2285e15d9081a0692a5b1979848`. Both
+[pull_request 52657686571](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52657686571) (attempt 1)
+and [push 52657679355](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52657679355) (attempt 1)
+completed successfully at that exact head. Each passed all 16 selected
+steps across five jobs: Classify baseline v2 CI route, Lint scripts +
+compose, Migration test suite, m2b-fixture-contract and Accounting release
+contract. Later review reproduced malformed records that could omit
+economic fields from serialization. The original tests did not cover
+that case. Require the separate §§20.105–105.1 correction before use.
+No trading, deployment or release authority.
+
 ## [Unreleased] — NT V4 native host inventory (2026-12-30)
 
 PF2.1 §§20.76, 20.84 and 20.94: implemented-verified at

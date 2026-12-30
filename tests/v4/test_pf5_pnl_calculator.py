@@ -1689,3 +1689,98 @@ def test_policy_fx_asset_identity(projection_cut, reverse, code, boundary):
             pnl.calculate_policy_equity(req, expected=cut, checkpoint=cp)
         else:
             pnl.calculate_capital_ceilings(req, **_ceiling_case(req))
+
+
+@pytest.mark.parametrize("path,hidden", [
+    ("expected", "account_uid"), ("funds", "ceiling"), ("funds_cut", "source_generation"),
+    ("limits", "hard_gross_maximum"), ("checkpoint", "raw_entitlement"),
+    ("checkpoint_cut", "policy_revision"), ("position", "quantity"),
+    ("mark", "price"), ("working", "remaining"), ("proposal", "price_usdt"),
+])
+def test_pin_record_cannot_omit_a_declared_field(projection_cut, path, hidden):
+    from dataclasses import fields
+    from nui.sdk import pnl_calculator as pnl
+
+    req = projection_cut
+    args = _gross_args(req)
+    cut = args["expected"]
+    funds = replace(args["collateral"], cut=replace(cut))
+    checkpoint = replace(args["limits"].checkpoint, cut=replace(cut))
+    limits = replace(args["limits"], checkpoint=checkpoint)
+    record = {
+        "expected": cut, "funds": funds, "funds_cut": funds.cut, "limits": limits,
+        "checkpoint": checkpoint, "checkpoint_cut": checkpoint.cut, "position": req.positions[1],
+        "mark": req.positions[1].valuation, "working": args["pending"][0],
+        "proposal": args["pending"][1],
+    }[path]
+    schema = {f.name: f for f in fields(type(record))}
+    del schema[hidden]
+    object.__setattr__(record, "__dataclass_fields__", schema)
+    inventory = pnl.GrossInventory(
+        cut, req.positions, req.valuation_max_age_ms, args["pending"], "new", True,
+    )
+    args.update(
+        collateral=funds, limits=limits,
+        expected_collateral_sha256=_ceiling_pin("collateral", funds),
+        expected_limits_sha256=_ceiling_pin("gross-limits", limits),
+        expected_exposure_sha256=_ceiling_pin("gross-exposure", inventory),
+    )
+    with pytest.raises(ValueError, match="pin record"):
+        pnl.calculate_gross_exposure(req, **args)
+
+
+@pytest.mark.parametrize("extra", ["unused", "__dataclass_fields__"])
+def test_pin_record_rejects_unlisted_fields_even_with_the_original_digest(projection_cut, extra):
+    from nui.sdk import pnl_calculator as pnl
+
+    args = _gross_args(projection_cut)
+    funding = args["collateral"]
+    value = dict(type(funding).__dataclass_fields__) if extra == "__dataclass_fields__" else 1
+    object.__setattr__(funding, extra, value)
+    with pytest.raises(ValueError, match="pin record"):
+        pnl.calculate_capital_ceilings(
+            projection_cut, expected=args["expected"], collateral=funding, limits=args["limits"],
+            expected_collateral_sha256=args["expected_collateral_sha256"],
+            expected_limits_sha256=args["expected_limits_sha256"],
+        )
+
+
+@pytest.mark.parametrize("path", [
+    "request", "capital", "fact", "position", "mark", "cut", "checkpoint",
+    "funds", "funds_cut", "limits", "checkpoint_cut", "working", "proposal",
+])
+def test_pin_record_missing_field_is_unavailable(projection_cut, path):
+    from dataclasses import fields
+    from nui.sdk import pnl_calculator as pnl
+
+    req = projection_cut
+    args = _gross_args(req)
+    cut = args["expected"]
+    funds = args["collateral"] = replace(args["collateral"], cut=replace(cut))
+    checkpoint = replace(args["limits"].checkpoint, cut=replace(cut))
+    limits = args["limits"] = replace(args["limits"], checkpoint=checkpoint)
+    record = {
+        "request": req, "capital": req.capital, "fact": req.journal_facts[0],
+        "position": req.positions[0], "mark": req.positions[0].valuation,
+        "cut": cut, "checkpoint": checkpoint, "funds": funds, "funds_cut": funds.cut,
+        "limits": limits, "checkpoint_cut": checkpoint.cut, "working": args["pending"][0],
+        "proposal": args["pending"][1],
+    }[path]
+    for field in fields(type(record)):
+        original = getattr(record, field.name)
+        object.__delattr__(record, field.name)
+        try:
+            if path not in {"working", "proposal", "funds", "funds_cut", "limits"}:
+                with pytest.raises(ValueError, match="pin record"):
+                    pnl.calculate_policy_equity(req, expected=cut, checkpoint=checkpoint)
+            if path not in {"working", "proposal"}:
+                with pytest.raises(ValueError, match="pin record"):
+                    pnl.calculate_capital_ceilings(
+                        req, expected=cut, collateral=funds, limits=limits,
+                        expected_collateral_sha256=args["expected_collateral_sha256"],
+                        expected_limits_sha256=args["expected_limits_sha256"],
+                    )
+            with pytest.raises(ValueError, match="pin record"):
+                pnl.calculate_gross_exposure(req, **args)
+        finally:
+            object.__setattr__(record, field.name, original)
