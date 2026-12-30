@@ -26,7 +26,9 @@ account coverage (§§20.94.1–2) is accepted at
 (§20.103) is accepted at `d545697a638f1692755097661648974bd52bf7c7`.
 PF3.3 pending protection (§20.32.2) is accepted at
 `ddf32bc8fc7514e10c6e44270521cbf6bcfbc367`.
-Next: obtain exact-head acceptance for PF4.1/PF5.3 account coverage and source identity (§§20.113–113.1).
+PF4.1/PF5.3 account coverage and source identity (§§20.113–113.1) is accepted at
+`7901ef576c73a0c11c02365354db6552b08d9ff6`.
+Next: obtain exact-head acceptance for PF10.2 offline platform metadata (§§20.115–115.1).
 All remain bounded and non-live.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
@@ -1282,3 +1284,23 @@ PF4.1/PF5.3 §20.113.1: compare all eleven PF2.1 source fields to an
 independent pin in addition to the 15-field identity and account cut.
 The executable digest and import paths are not in the lease identity.
 This comparison cannot authenticate deployed bytes.
+
+PF4.1/PF5.3 §§20.113–113.1: implemented-verified for the synthetic
+account coverage and source identity comparison at
+`7901ef576c73a0c11c02365354db6552b08d9ff6`. Both
+[pull_request 52765309079](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52765309079) (attempt 1)
+and [push 52765300722](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52765300722) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Rawls approved the nine frozen paths after test correction M1.
+The isolated regression passed 7155 tests. The validation branch
+reproduced seven failures and 380 controls before all 429 module
+tests passed. Nine commands matched isolation. No evidence of real
+account coverage, loaded source identity or operational authority.
+
+PF10.2 §20.115: the synthetic offline receipt requires the same detached
+platform comparison as the online receipt after transport checks. The
+transport targets linux/amd64; metadata covers both manifest targets.
+Neither the receipt nor the opaque part digests establish image contents,
+trusted delivery, release eligibility or permission to install.

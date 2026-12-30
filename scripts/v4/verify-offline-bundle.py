@@ -81,8 +81,13 @@ def _inventory(document, candidate, pin):
 
 
 def verify_parts(*, manifest: bytes, manifest_pin: str, payload: Path,
-                 index: bytes, index_pin: str, directory: Path) -> dict:
-    """Require independent manifest and transport pins; confer no authority."""
+                 index: bytes, index_pin: str, directory: Path,
+                 metadata: dict[tuple[str, str], tuple[bytes, bytes]] | None = None) -> dict:
+    """Check transport first, then detached metadata for the same synthetic RC.
+
+    The parts remain opaque. The metadata comparison covers the full manifest,
+    not just the amd64 target, and does not attest the contents of the parts.
+    """
     _require(type(index) is bytes and 0 < len(index) <= 1 << 20)
     _require(type(manifest) is bytes and 0 < len(manifest) <= 1 << 20)
     _require(sha256(index).hexdigest() == require_sha256(index_pin))
@@ -110,7 +115,11 @@ def verify_parts(*, manifest: bytes, manifest_pin: str, payload: Path,
             _require(component.hexdigest() == item["sha256"])
     except (KeyError, OSError, RecursionError, TypeError, ValueError):
         raise ValueError("invalid offline bundle evidence") from None
+    binding = _verifier["check_image_binding"](
+        manifest, payload, expected_sha256=manifest_pin, metadata=metadata,
+    )
     return {
+        "image_binding": binding,
         "manifest_sha256": manifest_pin,
         "index_sha256": index_pin,
         "parts_checked": count,

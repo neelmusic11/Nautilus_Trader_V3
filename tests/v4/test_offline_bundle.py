@@ -1,6 +1,7 @@
 """PF10.2 offline transport: opaque synthetic bytes, no OCI operations."""
 
 from hashlib import sha256
+import json
 from pathlib import Path
 import runpy
 
@@ -11,18 +12,18 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/v4/verify-offline-bundle.py"
 FIXTURE = runpy.run_path(str(ROOT / "tests/v4/test_release_manifest.py"))
 canonical = FIXTURE["canonical_json_bytes"]
+VERIFY_PARTS = runpy.run_path(str(SCRIPT))["verify_parts"]
 
 
 def digest(data):
     return sha256(data).hexdigest()
 
 
-@pytest.fixture
-def bundle(tmp_path):
+def _bundle(tmp_path, fault=None):
     payload = tmp_path / "material"
     payload.mkdir()
-    candidate = FIXTURE["sample"](payload)
-    manifest = canonical(candidate)
+    manifest, pairs = FIXTURE["metadata_sample"](payload, fault)
+    candidate = json.loads(manifest)
     folder = tmp_path / "parts"
     folder.mkdir()
     index = {
@@ -47,15 +48,54 @@ def bundle(tmp_path):
             "parts": parts,
         }
 
-    def verify(**overrides):
-        assert SCRIPT.is_file(), "missing offline transport verifier"
+    def verify(*, with_metadata=True, **overrides):
+        if with_metadata:
+            overrides.setdefault("metadata", pairs)
         raw = canonical(index)
-        return runpy.run_path(str(SCRIPT))["verify_parts"](**{
+        return VERIFY_PARTS(**{
             "manifest": manifest, "manifest_pin": digest(manifest), "payload": payload,
             "index": raw, "index_pin": digest(raw), "directory": folder, **overrides,
         })
 
-    return verify, index, folder, candidate
+    return verify, index, folder, candidate, pairs
+
+
+@pytest.fixture
+def bundle(tmp_path):
+    return _bundle(tmp_path)[:4]
+
+
+def test_offline_inventory_requires_platform_evidence(bundle):
+    verify, *_ = bundle
+    with pytest.raises(ValueError, match="platform metadata"):
+        verify(with_metadata=False)
+
+
+@pytest.mark.parametrize("fault", [
+    "root", "role", "revision", "arch", "context", "child-size", "layers",
+])
+def test_offline_inventory_rejects_platform_drift(tmp_path, fault):
+    # The manifest, payload, index and parts agree. The runner's arm64
+    # metadata still has to match the same RC, even for an amd64 bundle.
+    verify, *_ = _bundle(tmp_path, fault)
+    with pytest.raises(ValueError, match="platform metadata"):
+        verify()
+
+
+@pytest.mark.parametrize("fault", ["missing", "extra", "role", "target"])
+def test_offline_inventory_requires_exact_platform_set(tmp_path, fault):
+    verify, _, _, _, pairs = _bundle(tmp_path)
+    key = ("manager", "linux/amd64")
+    if fault == "missing":
+        del pairs[key]
+    elif fault == "extra":
+        pairs["extra", "linux/amd64"] = pairs[key]
+    elif fault == "role":
+        pairs[key] = pairs["runner", "linux/amd64"]
+    else:
+        pairs[key] = pairs["manager", "linux/arm64"]
+    with pytest.raises(ValueError, match="platform metadata"):
+        verify()
 
 
 @pytest.mark.parametrize("count,size,ok", [
@@ -112,9 +152,18 @@ def test_offline_inventory_metadata_rejects_different_case(bundle):
         inventory(index, candidate, index["manifest_sha256"])
 
 
-def test_offline_inventory_is_not_installation_authority(bundle):
-    verify, index, _, _ = bundle
+def test_offline_inventory_is_not_installation_authority(tmp_path):
+    verify, index, _, _, pairs = _bundle(tmp_path)
+    configs = {role: {} for role in FIXTURE["IMAGES"]}
+    for (role, target), (_, config) in pairs.items():
+        configs[role][target] = "sha256:" + digest(config)
+    assert len(pairs) == 22
     assert verify() == {
+        "image_binding": {
+            "manifest_sha256": index["manifest_sha256"], "integrity_checked": True,
+            "config_digests": configs, "runtime_verified": False,
+            "signature_verified": False, "release_eligible": False,
+        },
         "manifest_sha256": index["manifest_sha256"],
         "index_sha256": digest(canonical(index)),
         "parts_checked": 22,
@@ -131,7 +180,14 @@ def test_offline_inventory_is_not_installation_authority(bundle):
     "agreed_wrong_manifest_pin",
     "extra_file", "missing_file", "tamper", "symlink", "hardlink", "directory",
 ])
-def test_offline_inventory_rejects_drift(bundle, case):
+@pytest.mark.parametrize("with_metadata", [True, False])
+def test_offline_inventory_rejects_drift(bundle, case, with_metadata, monkeypatch):
+    def unexpected_platform_check(*args, **kwargs):
+        pytest.fail("platform check before transport verification")
+
+    monkeypatch.setitem(
+        VERIFY_PARTS.__globals__["_verifier"], "check_image_binding", unexpected_platform_check,
+    )
     verify, index, folder, _ = bundle
     components = index["components"]
     runner = components["runner"]
@@ -204,5 +260,6 @@ def test_offline_inventory_rejects_drift(bundle, case):
             path.mkdir()
         else:
             assert case == "missing_file"
-    with pytest.raises(ValueError):
-        verify(**args)
+    # Transport errors must win even when the metadata is absent.
+    with pytest.raises(ValueError, match="offline (bundle evidence|transport inventory)"):
+        verify(with_metadata=with_metadata, **args)

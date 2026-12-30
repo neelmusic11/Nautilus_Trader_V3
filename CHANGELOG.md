@@ -5,6 +5,22 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 account coverage and source identity (2026-12-30)
+
+PF4.1/PF5.3 §§20.113–113.1: implemented-verified for the synthetic
+account coverage and source identity comparison at
+`7901ef576c73a0c11c02365354db6552b08d9ff6`. Both
+[pull_request 52765309079](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52765309079) (attempt 1)
+and [push 52765300722](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52765300722) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Rawls approved the nine frozen paths after test correction M1.
+The isolated regression passed 7155 tests. The validation branch
+reproduced seven failures and 380 controls before all 429 module
+tests passed. Nine commands matched isolation. No evidence of real
+account coverage, loaded source identity or operational authority.
+
 ## [Unreleased] — NT V4 pending native protection (2026-12-30)
 
 PF3.3 §20.32.2: implemented-verified for pending native protection at

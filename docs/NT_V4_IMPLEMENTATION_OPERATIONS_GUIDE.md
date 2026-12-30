@@ -765,6 +765,14 @@ OCI equivalence, load images or authorize installation. The online bundle
 comes first. Actual offline packaging and host tests remain required
 before the final cutover rehearsal.
 
+§20.115 changes the offline verifier input and receipt. Pass
+`metadata` keyed by (role, platform) with the exact detached child
+and config bytes for all eleven roles on linux/amd64 and linux/arm64.
+Old calls without this evidence now fail. After checking all transport
+bytes, `verify_parts` compares the metadata to the same manifest and
+returns the PF10.1 result under `image_binding`. No partial receipt.
+This does not identify the compressed contents or authorize installation.
+
 #### Planned single-command upgrade
 
 The proposed production command is `sudo ntctl upgrade`. It is unavailable
@@ -2071,3 +2079,17 @@ Curie approved the nine frozen paths. The isolated regression passed
 decisions now block. The validation branch reproduced 12 failures and
 266 controls before 278 module tests passed. Eight commands matched
 isolation. No venue state, actual restart or protection was verified.
+
+PF4.1/PF5.3 §§20.113–113.1: implemented-verified for the synthetic
+account coverage and source identity comparison at
+`7901ef576c73a0c11c02365354db6552b08d9ff6`. Both
+[pull_request 52765309079](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52765309079) (attempt 1)
+and [push 52765300722](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52765300722) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Rawls approved the nine frozen paths after test correction M1.
+The isolated regression passed 7155 tests. The validation branch
+reproduced seven failures and 380 controls before all 429 module
+tests passed. Nine commands matched isolation. No evidence of real
+account coverage, loaded source identity or operational authority.

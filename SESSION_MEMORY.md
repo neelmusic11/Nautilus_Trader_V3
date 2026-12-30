@@ -1,5 +1,201 @@
 # SESSION_MEMORY
 
+## 2026-12-30T18:44:54+04:00 Asia/Dubai — PF10.2 §§20.115–115.1 — integration freeze
+
+PF4.1/PF5.3 §§20.113–113.1: implemented-verified for the synthetic
+account coverage and source identity comparison at
+`7901ef576c73a0c11c02365354db6552b08d9ff6`. Both
+[pull_request 52765309079](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52765309079) (attempt 1)
+and [push 52765300722](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52765300722) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Rawls approved the nine frozen paths after test correction M1.
+The isolated regression passed 7155 tests. The validation branch
+reproduced seven failures and 380 controls before all 429 module
+tests passed. Nine commands matched isolation. No evidence of real
+account coverage, loaded source identity or operational authority.
+
+Both PF4.1/PF5.3 governance jobs (163316562894 on push,
+163316500613 on PR) reported 5975 passed, 17 skipped. The 5992
+result positions matched the local selection. All 429 admission
+positions including the 49 new tests showed passes. The logs do
+not identify individual skipped tests. The corresponding 17 native
+cases passed locally.
+
+PF10.2 preliminary review: Curie approved seven unchanged paths at
+6369ea3c82b25ddbc95bce149f256dfd3347dc83a189fef89e26857b8c4df6da.
+Independent verification included the 14 expected sentinel failures
+with 56 controls and 70 passing unmodified transport cases. The local
+clone initially reported remote_mismatch: its origin was the local
+source path. Confirmed upstream and full SHA, then configured only
+the temporary clone with the canonical origin. The unmodified verifier
+passed; no source, shared configuration or hosted setting changed.
+Treat the preliminary 1381 adjacent tests spanning that clone metadata
+change as moving-state evidence. The 93 module tests, 15 focused tests,
+66 mismatch probes with two matching controls, nine docs tests, Ruff
+and diff passed. The preliminary broad suite passed 7202. The offline
+selection passed 6022 and skipped 17. All 17 passed separately with
+native imports enabled. The 35 transport drift names were each split
+into checks with and without metadata; all 93 module positions passed.
+Repeat against final bytes. Commands for selection:
+
+    NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest --collect-only -q -p no:cacheprovider tests/v4/test_github_governance.py tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/v4/test_schema_adoption_contract.py tests/v4/test_execution_authority.py tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/test_lifecycle_contract.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_rbac_contract.py tests/v4/test_health_contract.py tests/v4/test_alert_contract.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf5_financial_journal.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_admission.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/test_pf7_api_contract.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_cli_lifecycle.py tests/v4/platform/test_onboarding.py tests/v4/test_dashboard_projection.py tests/v4/test_dashboard_assets.py tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py
+    NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys;sys.modules["nautilus_trader"]=None;sys.modules["strategies"]=None;import pytest;raise SystemExit(pytest.main())' --tb=short -rs -q -p no:cacheprovider tests/v4/test_github_governance.py tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/v4/test_schema_adoption_contract.py tests/v4/test_execution_authority.py tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/test_lifecycle_contract.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_rbac_contract.py tests/v4/test_health_contract.py tests/v4/test_alert_contract.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf5_financial_journal.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_admission.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/test_pf7_api_contract.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_cli_lifecycle.py tests/v4/platform/test_onboarding.py tests/v4/test_dashboard_projection.py tests/v4/test_dashboard_assets.py tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys;sys.modules["strategies"]=None;import nautilus_trader;import pytest;raise SystemExit(pytest.main())' -q -p no:cacheprovider tests/v4/test_pf2_native_host.py::test_enabled_live_config_uses_import_identity_and_account_mode tests/v4/test_pf2_native_host.py::test_strategy_snapshot_independent_native_config_copies tests/v4/test_pf2_native_host.py::test_native_providers_load_only_bound_instruments tests/v4/test_pf2_native_host.py::test_native_providers_reject_unbound_instruments
+
+Same parent and ownership as below. Record prior acceptance in the
+plan, guide, memories and changelog and repin. Require final review,
+regression, then six expected missing-evidence failures on the
+validation branch before transferring the remaining reviewed paths.
+Check staged tree, scoped commit, push and both exact-head CI events.
+Still implemented-candidate. No operational or gate change beyond
+prior synthetic acceptance; no image inspection or installation.
+
+## 2026-12-30T18:03:26+04:00 Asia/Dubai — PF10.2 §§20.115–115.1 — isolated implemented-candidate
+
+Same SHA, branch and ownership as below. Seven preliminary paths; no
+changelog yet. Baseline 46 passed. Missing platform evidence: six
+failures then six passes. Presence alone: 12 failures and three controls;
+after the full comparison, all 15 passed. A reordered comparison that
+delayed throwing still passed six transport controls with six early calls.
+The revised tests detected all six, then 14 of 70 with 56 controls.
+Only tests changed for that correction. Two task paths match the earlier
+reviewed payload. Repeat the checks and independent review on this parent.
+No shared changes. After exact PF4.1/PF5.3 acceptance record the receipt,
+freeze, repin, repeat reviews and regression, then integrate and check CI.
+G-SOURCE and G-CONTRACT bounded; G-CORE, G-EXTERNAL, G-STRATEGY,
+G-RELEASE and G-CUTOVER open. No operational action.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_offline_bundle.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_offline_bundle.py --tb=short -k requires_platform_evidence
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_offline_bundle.py --tb=short -k "platform or installation_authority"
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -c 'import pytest, runpy, inspect
+from pathlib import Path
+orig=runpy.run_path
+premature=[]
+def change(path,*args,**kwargs):
+    result=orig(path,*args,**kwargs)
+    if Path(path).name!="verify-offline-bundle.py":
+        return result
+    fn=result["verify_parts"]
+    ns=fn.__globals__
+    src=inspect.getsource(fn)
+    start=src.index("    binding = ")
+    end=src.index("    return {",start)
+    early="""        premature.append(True)
+        try:
+            binding = _verifier["check_image_binding"](
+                manifest, payload, expected_sha256=manifest_pin, metadata=metadata,
+            )
+        except ValueError as exc:
+            binding = exc
+"""
+    src=src[:start]+"    if isinstance(binding, ValueError):\n        raise binding\n"+src[end:]
+    src=src.replace("        count = 0",early+"        count = 0")
+    ns["premature"]=premature
+    exec(src,ns)
+    result["verify_parts"]=ns["verify_parts"]
+    return result
+runpy.run_path=change
+code=pytest.main()
+print("early calls:",len(premature))
+raise SystemExit(code)' -q -p no:cacheprovider tests/v4/test_offline_bundle.py -k "inventory_rejects_drift and (tamper or component or digest)" --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -c 'import pytest, runpy, inspect
+from pathlib import Path
+orig=runpy.run_path
+premature=[]
+def change(path,*args,**kwargs):
+    result=orig(path,*args,**kwargs)
+    if Path(path).name!="verify-offline-bundle.py":
+        return result
+    fn=result["verify_parts"]
+    ns=fn.__globals__
+    src=inspect.getsource(fn)
+    start=src.index("    binding = ")
+    end=src.index("    return {",start)
+    early="""        premature.append(True)
+        try:
+            binding = _verifier["check_image_binding"](
+                manifest, payload, expected_sha256=manifest_pin, metadata=metadata,
+            )
+        except ValueError as exc:
+            binding = exc
+"""
+    src=src[:start]+"    if isinstance(binding, ValueError):\n        raise binding\n"+src[end:]
+    src=src.replace("        count = 0",early+"        count = 0")
+    ns["premature"]=premature
+    exec(src,ns)
+    result["verify_parts"]=ns["verify_parts"]
+    return result
+runpy.run_path=change
+code=pytest.main()
+print("early calls:",len(premature))
+raise SystemExit(code)' -q -p no:cacheprovider tests/v4/test_offline_bundle.py -k inventory_rejects_drift --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -c 'from tests.v4.test_offline_bundle import _bundle
+from pathlib import Path
+from tempfile import TemporaryDirectory
+with TemporaryDirectory() as folder:
+    verify, _, _, _, pairs = _bundle(Path(folder))
+    count=0
+    good=verify()
+    assert len(pairs)==22 and good["parts_checked"]==22
+    for key,(child,config) in pairs.items():
+        for mode in ("missing","child","config"):
+            altered=pairs.copy()
+            if mode=="missing":
+                del altered[key]
+            elif mode=="child":
+                altered[key]=(child+b" ",config)
+            else:
+                altered[key]=(child,config+b" ")
+            try:
+                verify(metadata=altered)
+            except ValueError as err:
+                assert "platform metadata" in str(err),err
+                count+=1
+            else:
+                raise AssertionError((key,mode))
+    assert count==66 and good==verify()
+    print("66 detached mismatches rejected; two identical controls")'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_online_bundle.py tests/v4/test_release_manifest.py tests/v4/test_release_monitoring.py tests/v4/test_installer.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+ruff check --no-cache scripts/v4/verify-offline-bundle.py tests/v4/test_offline_bundle.py
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+git diff --check
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+```
+
+## 2026-12-30T18:01:47+04:00 Asia/Dubai — PF10.2 §§20.115–115.1 — offline transport and platform evidence
+
+§20.23. Isolated /tmp/ntv4-if52.Aacy1D2p, codex/nt-v4-m2b1-validation,
+7901ef576c73a0c11c02365354db6552b08d9ff6. Clean at start. Shared
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+on the same branch and SHA, upstream 0/0, main 0/148, maintenance 11/148.
+No task, coordinator or concurrent changes. 1584 ignored paths unchanged.
+PF4.1/PF5.3 pushed; draft PR #156 still open. Exact push 52765300722
+and PR 52765309079 pending. No shared edits before both are accepted.
+
+Owned paths (last two include the prior-task receipt and final pins):
+- scripts/v4/verify-offline-bundle.py
+- tests/v4/test_offline_bundle.py
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+- AGENT_MEMORY.md
+- SESSION_MEMORY.md
+- CHANGELOG.md
+- config/v4/fleet.lock.yaml
+
+Replay the reviewed synthetic verifier correction test first. Verify
+the detached metadata against the same pinned manifest only after all
+part and component checks. Recheck invocation order with a reordered
+in-memory comparison. Run adjacent and broader suites, docs, lock,
+independent review, scoped commit, push and exact-head CI. Revert only
+the scoped correction, records and pins. No extraction, image, signing,
+installation, Docker, DB, strategy, venue or operational action. Bounded
+G-SOURCE/G-CONTRACT only. Later gates remain open.
+
 ## 2026-12-30T17:52:12+04:00 Asia/Dubai — PF4.1/PF5.3 §§20.113–113.1 — integration freeze
 
 PF3.3 §20.32.2: implemented-verified for pending native protection at
