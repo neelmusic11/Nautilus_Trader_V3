@@ -207,3 +207,39 @@ Like the PF3.3 native check, a Resume intent requires explicit
 queue a transition to RUNNING. Check the previous denials first, including
 failed persistence. A valid queued Resume does not start or restart a
 process, verify reconciliation or grant permission to trade.
+
+### PF8.1 §20.116 — compare the supplied source pair
+
+Use `evaluate_source_bound_onboarding_command` when the executable and
+config are available as synthetic bytes. Pass the §20.90 arguments plus:
+
+- `identity`: the PF2.1 NativeSourceIdentity, not a mapping. In this
+  profile source_sha256 covers the single executable, not a directory.
+- `expected_identity_sha256`: an independently supplied lowercase
+  SHA-256 of all eleven named fields as compact, sorted-key ASCII JSON
+  (including the tree and both import paths). A digest computed from the
+  same untrusted submission is not independent.
+- `materials`: a plain dictionary containing exactly the two distinct
+  relative path strings from the manifest, each mapped to nonempty
+  immutable bytes. Compare literally without decoding or normalization.
+
+Keep earlier structural and readiness denials. Revalidate the identity
+and compare strategy ID and version, config ID, both paths, config hash
+and source commit to that same manifest observation. Match both raw
+hashes to the pinned identity. Missing or inconsistent source evidence
+returns DENY / SOURCE_BINDING_MISMATCH, never a weaker success.
+Only a match adds identity_sha256, source_sha256 and config_sha256 to
+the prior receipt. Never return the material. Registration and deployment
+stay disabled. Only synthetic validation can allow, never entry.
+
+The two earlier evaluators do not check bytes. This comparison cannot
+establish Git membership, authentic origin, dependency installation,
+config semantics, actual file presence, registration or runtime identity.
+It neither imports submitted code nor reads any file named by the caller.
+
+#### §20.116.1 — indexed observation invalidation
+
+If an outer mapping loses an indexed item during capture, reject the
+observation with MANIFEST_OR_EVIDENCE_INVALID just as for dictionary
+iterator invalidation. This applies to all onboarding evaluators, even
+before checking source evidence. Do not retry a changed observation.

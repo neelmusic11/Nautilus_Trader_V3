@@ -1,5 +1,157 @@
 # SESSION_MEMORY
 
+## 2026-12-30T19:56:10+04:00 Asia/Dubai — PF8.1 §§20.116–116.1 — integration freeze
+
+PF10.2 §§20.115–115.1: implemented-verified for the synthetic offline
+transport and detached platform comparison at
+`34db058323bdc7b88bd45b66000c6d7e992efbc6`. Both
+[pull_request 52774848274](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52774848274) (attempt 1)
+and [push 52774839436](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52774839436) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Curie approved the eight frozen paths. The isolated regression passed
+7202 tests. The validation branch reproduced six missing-evidence
+failures before all 93 module tests passed. Six commands matched
+isolation. No image contents, installation, runtime or release authority
+were established.
+
+PF10.2 governance: push job 163349217295 and PR job 163349040724
+each reported 6022 passed, 17 skipped. All 6039 result positions matched
+local selection, including the 93 offline-bundle passes. Remote logs do
+not identify individual skips. The 17 native cases passed locally.
+
+Rawls approved preliminary PF8.1 integration on eight unchanged paths at
+87bfb2731804c129bc6207faf70eaebdc4855ef8cd5817ea87dcfd4f864d9c62.
+Independent checks reproduced the earlier interrupted indexed reads
+and verified the correction, including 26 stable controls. Local results:
+354 module, 800 adjacent, 44 source, 52 indexed, nine docs, Ruff, lock,
+diff and 7294 broad passed. The same 1536 one-bit changes and 30
+interrupted reads were denied. Offline selection retained the 6039 prior
+tests and added 92 onboarding cases: 6114 passed, 17 skipped. All 17
+passed separately with native imports enabled. Selection commands:
+
+    NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest --collect-only -q -p no:cacheprovider tests/v4/test_github_governance.py tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/v4/test_schema_adoption_contract.py tests/v4/test_execution_authority.py tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/test_lifecycle_contract.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_rbac_contract.py tests/v4/test_health_contract.py tests/v4/test_alert_contract.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf5_financial_journal.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_admission.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/test_pf7_api_contract.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_cli_lifecycle.py tests/v4/platform/test_onboarding.py tests/v4/test_dashboard_projection.py tests/v4/test_dashboard_assets.py tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py
+    NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys;sys.modules["nautilus_trader"]=None;sys.modules["strategies"]=None;import pytest;raise SystemExit(pytest.main())' --tb=short -rs -q -p no:cacheprovider tests/v4/test_github_governance.py tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/v4/test_schema_adoption_contract.py tests/v4/test_execution_authority.py tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/test_lifecycle_contract.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_rbac_contract.py tests/v4/test_health_contract.py tests/v4/test_alert_contract.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf5_financial_journal.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_admission.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/test_pf7_api_contract.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_cli_lifecycle.py tests/v4/platform/test_onboarding.py tests/v4/test_dashboard_projection.py tests/v4/test_dashboard_assets.py tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys;sys.modules["strategies"]=None;import nautilus_trader;import pytest;raise SystemExit(pytest.main())' -q -p no:cacheprovider tests/v4/test_pf2_native_host.py::test_enabled_live_config_uses_import_identity_and_account_mode tests/v4/test_pf2_native_host.py::test_strategy_snapshot_independent_native_config_copies tests/v4/test_pf2_native_host.py::test_native_providers_load_only_bound_instruments tests/v4/test_pf2_native_host.py::test_native_providers_reject_unbound_instruments
+
+Parent, branch, authority and ownership as below. Record PF10.2 acceptance
+in the plan, guide, both memories and changelog. Repin and repeat review
+and regression on the final paths. Require 40 failures and 262 controls
+before transferring remaining bytes on the validation branch. Compare
+the staged tree to the isolate; scoped commit, explicit push and both
+exact-head events required. Still implemented-candidate; no change in
+operational authority or runtime gates.
+
+Separate compatibility rehearsal on the same parent, not branch
+acceptance: /tmp/ntv4-iv57.WpY6kbdn with unmerged PF8.1, PF10.1/3
+and PF11.1 candidates. Ordered 17-path SHA-256
+7c0bb70ae303c6772d1984660bdb3e36612e5b10cd2d918d3987075673f83473.
+Huygens approved the unchanged rehearsal. The broad command below
+passed 8091 tests there, including the synthetic native cases. A
+no-process audit hook blocked the intentionally isolated Python
+interpreter in test_source_free_sdk_import. The guarded rerun passed
+1788 with zero disallowed calls, that one test passed separately, and
+all 1789 passed together. Collected test IDs matched exactly. The real
+client, listener and role probe passed 238 simulated checks with no
+host bind or connection. No clean-host, installation, trading or
+production evidence. Do not transfer this overlay or its pins.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+
+
+## 2026-12-30T18:57:03+04:00 Asia/Dubai — PF8.1 §§20.116–116.1 — isolated implemented-candidate
+
+Same parent and paths below; no shared edits, no changelog yet. Source
+comparison missing: 40 failures and 262 controls. After comparison 302
+passed. Earlier M1 reproduced: 30 indexed reads raised IndexError;
+26 failures and 26 controls in the new selection. After the capture-only
+correction 52 passed and 30 probes returned typed denial. Module 354
+passed; 1536 single-bit changes denied. Three task paths match the
+reviewed correction at 188089472619987fafe18568e5e663f7eaf1e17c288d1be5e43ff9b9827e512b.
+Require isolated review, regression, both PF10.2 events, then receipts,
+final freeze and review, exact-path integration, commit, push and CI.
+No runtime or gate transition. Commands for this replay:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_onboarding.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_onboarding.py --tb=short -k indexed_capture
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_onboarding.py --tb=short tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_cli_lifecycle.py tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/test_release_context.py tests/v4/test_github_governance.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_onboarding.py --tb=short -k source_bound
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+ruff check --no-cache nui/sdk/supervisor_onboarding_contract.py tests/v4/platform/test_onboarding.py
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+git diff --check
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+python3 -B -c 'from tests.v4.platform import test_onboarding as t
+from itertools import product
+a,p=t._source_pair()
+check=t._contract_module().evaluate_source_bound_onboarding_command
+n=0
+for action,(name,raw) in product(("validate","register","deploy"),p["materials"].items()):
+ for i in range(len(raw)):
+  for bit in range(8):
+   changed=raw[:i]+bytes([raw[i]^(1<<bit)])+raw[i+1:]
+   pair=dict(p, materials={**p["materials"],name:changed})
+   r=check(action,**a,**pair)
+   assert (r["outcome"],r["reason"],r["entry_admission"],r["runtime_effect"],r["venue_mutation"])==("DENY","SOURCE_BINDING_MISMATCH","DENY",False,False)
+   n+=1
+print(n, "one-bit changes denied")'
+python3 -B -c 'from tests.v4.platform import test_onboarding as t
+from collections import UserDict,Counter
+from itertools import product
+class Indexed(UserDict):
+ def items(self):
+  rows=list(self.data.items())
+  yield rows[0]
+  rows.pop()
+  for i in range(1,len(rows)+1): yield rows[i]
+api=t._contract_module()
+seen=Counter()
+for action,record,method in product(["validate","register","deploy"],["manifest","evidence"],["structural","command","data","bound","absent"]):
+ a,p=t._source_pair()
+ a[record]=Indexed(a[record])
+ try:
+  if method=="structural":r=api.evaluate_onboarding(a["manifest"],a["evidence"])
+  elif method=="command":r=api.evaluate_onboarding_command(action,a["manifest"],a["evidence"],command_id="1")
+  elif method=="data":r=api.evaluate_data_bound_onboarding_command(action,**a)
+  else:r=api.evaluate_source_bound_onboarding_command(action,**a,**(p if method=="bound" else {}))
+  assert r["reason"]=="MANIFEST_OR_EVIDENCE_INVALID" and r["outcome"]=="DENY"
+  seen["typed denial"]+=1
+ except IndexError:seen["IndexError"]+=1
+print(seen)'
+```
+
+## 2026-12-30T18:56:09+04:00 Asia/Dubai — PF8.1 §§20.116–116.1 — isolated integration start
+
+§20.23 synthetic development only. /tmp/ntv4-ib55.pIXfI94r is a clean single-branch
+local clone of /home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation, branch
+codex/nt-v4-m2b1-validation, HEAD 34db058323bdc7b88bd45b66000c6d7e992efbc6.
+Validation upstream 0/0; origin/main 0/149 and maintenance/v3 11/149
+measured on the shared tree (other refs absent in the single-branch clone).
+28 worktrees, 1584 ignored names with SHA-256
+f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c;
+no ignored files in the isolate. No concurrent dirt or staged paths.
+PF10.2 push 52774839436 and PR 52774848274 pending. Do not integrate
+without both successful. No shared edits. Baseline onboarding 262 passed.
+Task and coordinator paths (changelog only on prior acceptance):
+
+- `nui/sdk/supervisor_onboarding_contract.py`
+- `tests/v4/platform/test_onboarding.py`
+- `docs/superpowers/specs/2026-12-22-v4-pf8-supervisor-onboarding-cli-contract.md`
+- `docs/NT_V4_V3_MODERNISATION_PLAN.md`
+- `docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md`
+- `AGENT_MEMORY.md`
+- `SESSION_MEMORY.md`
+- `CHANGELOG.md`
+- `config/v4/fleet.lock.yaml`
+
+Replay the source comparison test first, then M1 indexed capture RED
+and correction. Recheck pins, regression and independent review on this
+parent. Existing README and CI cover the spec and test. No strategy load,
+credential, image, signing, DB, Docker, venue, installation or runtime
+action. G-SOURCE and G-CONTRACT bounded only; other gates open.
+
 ## 2026-12-30T18:44:54+04:00 Asia/Dubai — PF10.2 §§20.115–115.1 — integration freeze
 
 PF4.1/PF5.3 §§20.113–113.1: implemented-verified for the synthetic

@@ -5,6 +5,22 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 offline platform metadata (2026-12-30)
+
+PF10.2 §§20.115–115.1: implemented-verified for the synthetic offline
+transport and detached platform comparison at
+`34db058323bdc7b88bd45b66000c6d7e992efbc6`. Both
+[pull_request 52774848274](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52774848274) (attempt 1)
+and [push 52774839436](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52774839436) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Curie approved the eight frozen paths. The isolated regression passed
+7202 tests. The validation branch reproduced six missing-evidence
+failures before all 93 module tests passed. Six commands matched
+isolation. No image contents, installation, runtime or release authority
+were established.
+
 ## [Unreleased] — NT V4 account coverage and source identity (2026-12-30)
 
 PF4.1/PF5.3 §§20.113–113.1: implemented-verified for the synthetic

@@ -2093,3 +2093,27 @@ The isolated regression passed 7155 tests. The validation branch
 reproduced seven failures and 380 controls before all 429 module
 tests passed. Nine commands matched isolation. No evidence of real
 account coverage, loaded source identity or operational authority.
+
+### PF8.1 §20.116 — check executable and config together
+
+For synthetic onboarding with supplied bytes use the source-bound
+command comparison in the PF8.1 spec. Provide independent pins for
+the native identity, request and observation. Reject any source mismatch;
+do not retry with only flags or a data receipt. A match reports the
+three additional hashes, not approval to register, deploy or trade.
+Verify provenance, installation and runtime identity separately. If an indexed observation
+is interrupted, discard it. Do not combine it with a subsequent read.
+
+PF10.2 §§20.115–115.1: implemented-verified for the synthetic offline
+transport and detached platform comparison at
+`34db058323bdc7b88bd45b66000c6d7e992efbc6`. Both
+[pull_request 52774848274](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52774848274) (attempt 1)
+and [push 52774839436](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52774839436) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Curie approved the eight frozen paths. The isolated regression passed
+7202 tests. The validation branch reproduced six missing-evidence
+failures before all 93 module tests passed. Six commands matched
+isolation. No image contents, installation, runtime or release authority
+were established.

@@ -6,6 +6,7 @@ import importlib.util
 import json
 import re
 from copy import deepcopy
+from dataclasses import asdict, replace
 from hashlib import sha256
 from pathlib import Path
 
@@ -764,3 +765,222 @@ def test_data_bound_onboarding_matching_material_pins(action, resumed, field, la
     assert result["outcome"] == ("DENY" if last_digit == "0" else expected)
     assert result["entry_admission"] == "DENY"
     assert result["runtime_effect"] is result["venue_mutation"] is False
+
+
+def _source_pair():
+    from ntv4.runtime.native_host import NativeSourceIdentity
+
+    args = _minute_data()
+    manifest = args["manifest"]
+    source = b"raise RuntimeError('never import this fixture')\n"
+    config = b"synthetic: true\n"
+    manifest["config_sha256"] = sha256(config).hexdigest()
+    pin = args["evidence"]["manifest_sha256"] = _pf8_pin(manifest)
+    for name in ("request", "observation"):
+        args[name]["data_requirements_id"] = "pf8:" + pin
+    args["expected_request_sha256"] = _pf8_pin(args["request"])
+    args["expected_evidence_sha256"] = _pf8_pin(args["observation"])
+    identity = NativeSourceIdentity(
+        strategy_id=manifest["strategy_id"], strategy_version=manifest["strategy_version"],
+        strategy_path=manifest["executable_path"], strategy_import_path="synthetic:Strategy",
+        config_id=manifest["config_id"], config_path=manifest["config_path"],
+        config_import_path="synthetic:Config", config_sha256=manifest["config_sha256"],
+        source_commit=manifest["source_commit"], source_tree="4" * 40,
+        source_sha256=sha256(source).hexdigest(),
+    )
+    pair = {identity.strategy_path: source, identity.config_path: config}
+    return args, dict(identity=identity, expected_identity_sha256=_pf8_pin(asdict(identity)),
+                      materials=pair)
+
+
+@pytest.mark.parametrize("action", ["validate", "register", "deploy"])
+@pytest.mark.parametrize("field", ["executable_path", "config_path"])
+def test_source_bound_rejects_byte_drift_despite_green_flags(action, field):
+    args, pair = _source_pair()
+    api = _contract_module()
+    assert api.evaluate_data_bound_onboarding_command(action, **args)["outcome"] != "DENY"
+    pair["materials"][args["manifest"][field]] += b" "
+    check = getattr(api, "evaluate_source_bound_onboarding_command", None)
+    assert callable(check), "missing PF8 source and configuration byte comparison"
+    result = check(action, **args, **pair)
+    assert result["outcome"] == "DENY" and result["reason"] == "SOURCE_BINDING_MISMATCH"
+    assert result["entry_admission"] == "DENY"
+    assert result["runtime_effect"] is result["venue_mutation"] is False
+
+
+@pytest.mark.parametrize("action", ["validate", "register", "deploy"])
+def test_source_bound_preserves_data_receipt_without_returning_materials(action):
+    args, pair = _source_pair()
+    before = deepcopy((args, pair))
+    api = _contract_module()
+    previous = api.evaluate_data_bound_onboarding_command(action, **args)
+    result = api.evaluate_source_bound_onboarding_command(action, **args, **pair)
+    assert result == dict(
+        previous, identity_sha256=pair["expected_identity_sha256"],
+        source_sha256=pair["identity"].source_sha256,
+        config_sha256=pair["identity"].config_sha256,
+    )
+    assert result["outcome"] == ("ALLOW" if action == "validate" else "DISABLED")
+    assert (args, pair) == before
+
+
+@pytest.mark.parametrize("field,value", [
+    ("strategy_id", "other"), ("strategy_version", "0.2.0"), ("config_id", "other"),
+    ("source_commit", "3" * 40), ("strategy_path", "other.py"),
+    ("config_path", "other.yaml"), ("config_sha256", "4" * 64),
+])
+def test_source_bound_manifest_must_match_independently_pinned_identity(field, value):
+    args, pair = _source_pair()
+    identity = pair["identity"]
+    if field.endswith("_path"):
+        pair["materials"][value] = pair["materials"].pop(getattr(identity, field))
+    if field == "config_sha256":
+        pair["materials"][identity.config_path] = b"new"
+        value = sha256(b"new").hexdigest()
+    pair["identity"] = replace(identity, **{field: value})
+    pair["expected_identity_sha256"] = _pf8_pin(asdict(pair["identity"]))
+    result = _contract_module().evaluate_source_bound_onboarding_command("validate", **args, **pair)
+    assert result["outcome"] == "DENY" and result["reason"] == "SOURCE_BINDING_MISMATCH"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("strategy_import_path", "other:Strategy"), ("config_import_path", "other:Config"),
+    ("source_tree", "5" * 40), ("source_sha256", sha256(b"other").hexdigest()),
+])
+def test_source_bound_requires_independent_pin_for_whole_identity(field, value):
+    args, pair = _source_pair()
+    if field == "source_sha256":
+        pair["materials"][pair["identity"].strategy_path] = b"other"
+    pair["identity"] = replace(pair["identity"], **{field: value})
+    result = _contract_module().evaluate_source_bound_onboarding_command("validate", **args, **pair)
+    assert result["outcome"] == "DENY" and result["reason"] == "SOURCE_BINDING_MISMATCH"
+
+
+@pytest.mark.parametrize("field", ["identity", "materials", "expected_identity_sha256"])
+def test_source_bound_missing_input_is_not_a_downgrade(field):
+    args, pair = _source_pair()
+    del pair[field]
+    result = _contract_module().evaluate_source_bound_onboarding_command("validate", **args, **pair)
+    assert result["outcome"] == "DENY" and result["reason"] == "SOURCE_BINDING_MISMATCH"
+
+
+@pytest.mark.parametrize("failure", ["action", "command", "source_bound", "config_bound", "stale"])
+def test_source_bound_keeps_earlier_denials(failure):
+    args, _ = _source_pair()
+    api = _contract_module()
+    action = "start" if failure == "action" else "validate"
+    if failure == "command":
+        args["command_id"] = None
+    elif failure == "stale":
+        args["observation"]["streams"][0]["age_ns"] += 1
+        args["expected_evidence_sha256"] = _pf8_pin(args["observation"])
+    elif failure != "action":
+        args["evidence"][failure] = False
+    expected = api.evaluate_data_bound_onboarding_command(action, **args)
+    assert expected["outcome"] == "DENY"
+    assert api.evaluate_source_bound_onboarding_command(action, **args) == expected
+
+
+@pytest.mark.parametrize("case", [
+    "missing", "extra", "swapped", "mutable", "empty", "dict_subclass",
+    "key_subclass", "byte_subclass", "pin_subclass", "record", "invalid_identity",
+])
+def test_source_bound_rejects_ambiguous_pairs(case):
+    args, pair = _source_pair()
+    identity = pair["identity"]
+    src, cfg = identity.strategy_path, identity.config_path
+    files = pair["materials"]
+    if case == "missing":
+        del files[src]
+    elif case == "extra":
+        files["third"] = files[src]
+    elif case == "swapped":
+        files[src], files[cfg] = files[cfg], files[src]
+    elif case == "mutable":
+        files[src] = bytearray(files[src])
+    elif case == "empty":
+        files[src] = b""
+        pair["identity"] = replace(identity, source_sha256=sha256(b"").hexdigest())
+        pair["expected_identity_sha256"] = _pf8_pin(asdict(pair["identity"]))
+    elif case == "dict_subclass":
+        pair["materials"] = type("Pair", (dict,), {})(files)
+    elif case == "key_subclass":
+        files[type("Key", (str,), {})(src)] = files.pop(src)
+    elif case == "byte_subclass":
+        files[src] = type("Material", (bytes,), {})(files[src])
+    elif case == "pin_subclass":
+        pair["expected_identity_sha256"] = type("Pin", (str,), {})(pair["expected_identity_sha256"])
+    elif case == "record":
+        pair["identity"] = asdict(identity)
+    else:
+        object.__setattr__(identity, "source_tree", "0" * 40)
+        pair["expected_identity_sha256"] = _pf8_pin(asdict(identity))
+    result = _contract_module().evaluate_source_bound_onboarding_command("validate", **args, **pair)
+    assert result["outcome"] == "DENY" and result["reason"] == "SOURCE_BINDING_MISMATCH"
+    assert result["command_id"] == args["command_id"]
+    assert "identity_sha256" not in result and "materials" not in result
+
+
+def test_source_bound_uses_one_manifest_observation():
+    from collections import UserDict
+
+    class Once(UserDict):
+        reads = 0
+
+        def __getitem__(self, key):
+            if key == "executable_path":
+                self.reads += 1
+                assert self.reads == 1
+            return super().__getitem__(key)
+
+    args, pair = _source_pair()
+    manifest = args["manifest"] = Once(args["manifest"])
+    result = _contract_module().evaluate_source_bound_onboarding_command("validate", **args, **pair)
+    assert result["outcome"] == "ALLOW" and manifest.reads == 1
+
+
+@pytest.mark.parametrize("record", ["manifest", "evidence"])
+@pytest.mark.parametrize("interrupted", [True, False])
+@pytest.mark.parametrize("entry,action", [
+    ("structural", None),
+    *((entry, action) for entry in ("command", "data", "source", "missing")
+      for action in ("validate", "register", "deploy")),
+])
+def test_onboarding_indexed_capture(record, interrupted, entry, action):
+    from collections import UserDict
+
+    class Indexed(UserDict):
+        reads = 0
+
+        def items(self):
+            self.reads += 1
+            rows = list(self.data.items())
+            for index in range(len(rows)):
+                yield rows[index]
+                if interrupted and index == 0:
+                    rows.clear()
+
+    args, pair = _source_pair()
+    observed = args[record] = Indexed(args[record])
+    api = _contract_module()
+    if entry == "structural":
+        result = api.evaluate_onboarding(args["manifest"], args["evidence"])
+    elif entry == "command":
+        result = api.evaluate_onboarding_command(
+            action, args["manifest"], args["evidence"], command_id=args["command_id"]
+        )
+    elif entry == "data":
+        result = api.evaluate_data_bound_onboarding_command(action, **args)
+    else:
+        result = api.evaluate_source_bound_onboarding_command(
+            action, **args, **(pair if entry == "source" else {})
+        )
+    assert observed.reads == 1
+    assert result["entry_admission"] == "DENY" and result["venue_mutation"] is False
+    if interrupted:
+        assert result["outcome"] == "DENY"
+        assert result["reason"] == "MANIFEST_OR_EVIDENCE_INVALID"
+    elif entry == "missing":
+        assert result["outcome"] == "DENY" and result["reason"] == "SOURCE_BINDING_MISMATCH"
+    else:
+        assert result["outcome"] == ("ALLOW" if action in (None, "validate") else "DISABLED")

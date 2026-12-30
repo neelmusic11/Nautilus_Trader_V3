@@ -28,7 +28,9 @@ PF3.3 pending protection (§20.32.2) is accepted at
 `ddf32bc8fc7514e10c6e44270521cbf6bcfbc367`.
 PF4.1/PF5.3 account coverage and source identity (§§20.113–113.1) is accepted at
 `7901ef576c73a0c11c02365354db6552b08d9ff6`.
-Next: obtain exact-head acceptance for PF10.2 offline platform metadata (§§20.115–115.1).
+PF10.2 offline platform metadata (§§20.115–115.1) is accepted at
+`34db058323bdc7b88bd45b66000c6d7e992efbc6`.
+Next: obtain exact-head acceptance for PF8.1 synthetic source and config comparison (§§20.116–116.1).
 All remain bounded and non-live.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
@@ -1304,3 +1306,23 @@ platform comparison as the online receipt after transport checks. The
 transport targets linux/amd64; metadata covers both manifest targets.
 Neither the receipt nor the opaque part digests establish image contents,
 trusted delivery, release eligibility or permission to install.
+
+PF10.2 §§20.115–115.1: implemented-verified for the synthetic offline
+transport and detached platform comparison at
+`34db058323bdc7b88bd45b66000c6d7e992efbc6`. Both
+[pull_request 52774848274](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52774848274) (attempt 1)
+and [push 52774839436](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52774839436) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Curie approved the eight frozen paths. The isolated regression passed
+7202 tests. The validation branch reproduced six missing-evidence
+failures before all 93 module tests passed. Six commands matched
+isolation. No image contents, installation, runtime or release authority
+were established.
+
+PF8.1 §20.116: a data-ready receipt alone does not bind executable
+bytes. The synthetic source comparison requires an independently pinned
+PF2.1 identity and the exact two supplied files, without importing them.
+This does not attest installation, Git membership or activation authority. An interrupted
+indexed observation is invalid, not an invitation to retry the producer.

@@ -280,7 +280,7 @@ def _onboarding_records(manifest, evidence):
             capture(_mapping("manifest", manifest), 2, root=True),
             capture(_mapping("evidence", evidence), 1, root=True),
         )
-    except RuntimeError as exc:
+    except (IndexError, RuntimeError) as exc:
         raise ValueError("unstable onboarding observation") from exc
 
 
@@ -484,6 +484,82 @@ def evaluate_data_bound_onboarding_command(
         request_sha256=request_pin, evidence_sha256=receipt.evidence_sha256,
         checkpoint_generation=receipt.checkpoint_generation,
     )
+
+
+def evaluate_source_bound_onboarding_command(
+    action: str,
+    manifest: Mapping[str, Any],
+    evidence: Mapping[str, Any],
+    *,
+    command_id: str | None = None,
+    request: dict[str, Any],
+    observation: dict[str, Any],
+    expected_request_sha256: str,
+    expected_evidence_sha256: str,
+    identity: object = None,
+    expected_identity_sha256: str | None = None,
+    materials: dict[str, bytes] | None = None,
+) -> dict[str, Any]:
+    """Check supplied synthetic bytes without reading files or importing a strategy."""
+    try:
+        manifest, evidence = _onboarding_records(manifest, evidence)
+    except (KeyError, TypeError, ValueError):
+        return _static_result(
+            outcome="DENY", reason="MANIFEST_OR_EVIDENCE_INVALID",
+            deployment="DISABLED_SYNTHETIC_ONLY", runtime_effect=False,
+        )
+    result = evaluate_data_bound_onboarding_command(
+        action, manifest, evidence, command_id=command_id,
+        request=request, observation=observation,
+        expected_request_sha256=expected_request_sha256,
+        expected_evidence_sha256=expected_evidence_sha256,
+    )
+    if result["outcome"] == "DENY":
+        return result
+
+    denied = _static_result(
+        outcome="DENY", reason="SOURCE_BINDING_MISMATCH", command_id=command_id,
+        deployment="DISABLED_SYNTHETIC_ONLY", runtime_effect=False,
+    )
+    try:
+        from dataclasses import asdict, replace
+
+        from ntv4.runtime.native_host import NativeSourceIdentity
+
+        if (
+            type(identity) is not NativeSourceIdentity
+            or type(expected_identity_sha256) is not str
+            or type(materials) is not dict
+        ):
+            return denied
+        # Snapshot and revalidate even a previously constructed record.
+        bound = replace(identity)
+        files = materials.copy()
+        encoded = json.dumps(asdict(bound), sort_keys=True, separators=(",", ":"))
+        pin = hashlib.sha256(encoded.encode("ascii")).hexdigest()
+    except (ImportError, AttributeError, TypeError, ValueError):
+        return denied
+
+    if (
+        pin != expected_identity_sha256
+        or bound.strategy_id != manifest["strategy_id"]
+        or bound.strategy_version != manifest["strategy_version"]
+        or bound.config_id != manifest["config_id"]
+        or bound.source_commit != manifest["source_commit"]
+        or bound.strategy_path != manifest["executable_path"]
+        or bound.config_path != manifest["config_path"]
+        or bound.config_sha256 != manifest["config_sha256"]
+        or bound.strategy_path == bound.config_path
+        or len(files) != 2
+        or any(type(k) is not str or type(v) is not bytes or not v for k, v in files.items())
+        or set(files) != {bound.strategy_path, bound.config_path}
+    ):
+        return denied
+    source_pin = hashlib.sha256(files[bound.strategy_path]).hexdigest()
+    config_pin = hashlib.sha256(files[bound.config_path]).hexdigest()
+    if source_pin != bound.source_sha256 or config_pin != bound.config_sha256:
+        return denied
+    return dict(result, identity_sha256=pin, source_sha256=source_pin, config_sha256=config_pin)
 
 
 def _state(value: Any) -> str:

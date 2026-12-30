@@ -209,7 +209,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: b15f13313c0186ac6bf6b6428652a4634af0a8067d91c40e79fa9c6833ebf3fe
+  candidate_plan_sha256: e3d813a567570060f7e4064619f101dc435c7a60970cff2dd27664a651d6285a
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -277,13 +277,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: 2a0981a7258db37e6c6e3309167f5b670c6b6c8c363a2bff94c07446baa7d8c0
+        sha256: 02da641cd2c6ba70968cdd1ccc4982603e3dd53371a8c4c94af8f101ad4f75cf
       - path: CHANGELOG.md
-        sha256: 75be2080078e114cd3621f948458136b038e71a5cdc8d3d370dd77f8fa0ed115
+        sha256: c93b6c3009c729bca821c94f07428532205d1093342154748c20c5ce2eacc268
       - path: README.md
         sha256: 5107556a2ce37d485a801dcbce64d93bb42e0bc35d9eb44c98aeb47edf3b177c
       - path: SESSION_MEMORY.md
-        sha256: 692cff1fe7e0914d0a1836adb417b4b301cf952c6187d22c988ca79544127843
+        sha256: 910f4a760c17381ecc6d9d31a988ede279a49d756e9ac08d8b196c4128bd8265
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -301,9 +301,9 @@ sources:
       - path: docker-compose.yml
         sha256: 6831b96f2ed109221a0c4e5cf6f99be3f02b37fc89c55d59962b951d97cd2aef
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
-        sha256: 038b0b6167bbe1732f4456b0aafb2b2122c6d51bde71fd0f41f97e6492959bf7
+        sha256: c10ad432fe8f7d21adce4ab54b6f7f39758d51a15404e9de33776580b1b95261
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: b15f13313c0186ac6bf6b6428652a4634af0a8067d91c40e79fa9c6833ebf3fe
+        sha256: e3d813a567570060f7e4064619f101dc435c7a60970cff2dd27664a651d6285a
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -355,7 +355,7 @@ sources:
       - path: docs/superpowers/specs/2026-12-22-v4-pf7-security-observability-contract.md
         sha256: 06e59aae9032d916d8f64d5675c60c2f325c62751b601ae9f5ed39fee369200a
       - path: docs/superpowers/specs/2026-12-22-v4-pf8-supervisor-onboarding-cli-contract.md
-        sha256: df3d1f36273d771e19c4c9f8860bf2aa7dcf12a9bc216b037e46f05497d05bdc
+        sha256: ae3105ff6d486f962fa1ae761e89c9188660613d79348824a7edb0eed5f5dbef
       - path: docs/superpowers/startup/v4-m2b/INITIAL_EXECUTION_CHECKLIST.md
         sha256: cd440934f0cd20190152043ea0eae40158c65197cd21cb725d7170bb5a143562
       - path: docs/superpowers/startup/v4-m2b/PROJECT_STARTUP_RECORD.md
@@ -493,7 +493,7 @@ sources:
       - path: nui/sdk/restore_delta.py
         sha256: 218b3c57bab10ea4ee36ccd2e0612505e67999aac6157491a3023345e5c0856e
       - path: nui/sdk/supervisor_onboarding_contract.py
-        sha256: ab6ae9af225ceed3a0142e6a0aebb3795f3470a2358719be1171eee386022675
+        sha256: 47dd14615ea79eea61c727bbc30c81aa405a2f445561063a9af2a9b1eb3e683d
       - path: nui/sdk/synthetic_alerts.py
         sha256: ef5dbb1b6524f176ab1f2e3795b74aa224094743c003228a0c5d9de0350807ef
       - path: ops/accounting-coordinator/ledger.py
@@ -687,7 +687,7 @@ sources:
       - path: tests/v4/platform/test_lifecycle_commands.py
         sha256: 4b177c88bbf0c69ab08b4af9a9505c6fccdcbb9967517e46813d5effeb1aa452
       - path: tests/v4/platform/test_onboarding.py
-        sha256: 2957cd386afb1e700e39f81e6261e24a8cc9db256aa62e5123b48f02071bab47
+        sha256: 0a862be3c299f9666bc433eb7b39feffafa2071016937debe2af4b1498ff1d90
       - path: tests/v4/platform/test_restart_state.py
         sha256: 195d62517804db514a77914fbd9c638e470383d74d74d48f405b017c3f118997
       - path: tests/v4/platform/test_supervisor_lifecycle.py
