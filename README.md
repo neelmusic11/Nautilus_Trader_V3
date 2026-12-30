@@ -6,6 +6,61 @@
 
 ---
 
+## Start here for NT V4
+
+**Development source.** Git clones and GitHub's **Code → Download ZIP** contain
+the selected branch. Open this README in the extracted folder. The V4 installer
+is still in testing. The root Compose files and `installer/` belong to V3.
+
+For a new server or computer, use the signed V4 installer from
+[GitHub Releases](https://github.com/neelmusic11/Nautilus_Trader_V3/releases)
+once a qualified V4 release is published. Check the version and supported
+systems before downloading. GitHub's automatic source archives omit the
+prebuilt runtime packages.
+
+### Source directory guide
+
+| Task | Start here |
+| --- | --- |
+| Understand the roadmap and release criteria | [Development plan](docs/NT_V4_V3_MODERNISATION_PLAN.md) and [operations guide](docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md) |
+| Work on the V4 Python package | [ntv4/](ntv4/) for runtime, market data, risk and validation |
+| Inspect the patched trading engine | [nautilus_core/](nautilus_core/) |
+| Check pinned dependencies and data contracts | [config/v4/](config/v4/), [schemas/v4/](schemas/v4/) and [pyproject.toml](pyproject.toml) |
+| Inspect deployment templates and packaging tools | [deploy/v4/](deploy/v4/) and [scripts/v4/](scripts/v4/) |
+| Review tests and automation | [tests/v4/](tests/v4/) and [.github/workflows/](.github/workflows/) |
+| Maintain the existing V3 platform | [ntv3/](ntv3/), [nui/](nui/), [runner/](runner/) and [installer/](installer/) |
+
+### Planned V4 installation download
+
+Extract each verified archive into its own empty versioned directory.
+The planned online package keeps the installer and its supporting files
+together. The installer selects the matching prebuilt runtime automatically.
+
+```text
+NT-V4-<version>/
+├── README.md                   Quick start, prerequisites and support
+├── LICENSE                     Distribution terms
+├── release-manifest.json       Approved versions and artifact hashes
+├── release-manifest.sig        Detached signature
+├── release-verification.pub    Public copy, verify against an external key
+├── SHA256SUMS                  Archive contents
+└── payload/
+    ├── installer               Single installation entry point
+    ├── compose.pinned.yml      Services pinned by image digest
+    ├── compose.release.yml     Release template
+    ├── config.schema.json      Configuration contract
+    ├── migration-compatibility.json
+    ├── release-notes.md
+    └── *.spdx.json             Software bills of materials
+```
+
+The release publishes prebuilt wheels separately for each supported target.
+The online installer uses images built with those wheels. Offline staging
+uses the same signed versions. Keep machine settings, credentials, databases,
+logs and backups outside the extracted folder. See the
+[installation and rollback guide](docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md#13-deployment-cutover-and-rollback)
+for host paths and verification requirements.
+
 ## NT V4 migration status
 
 NT V4 is an approved incremental migration design. The current M2A work is a

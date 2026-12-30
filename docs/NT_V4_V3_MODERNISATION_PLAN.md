@@ -1427,6 +1427,137 @@ Legacy phase mapping is explicit: `V4-0.1–0.3` and `2A.*` close through `PF0`,
 | `V4-CO1.3` — `EXEC-01`, `REC-01`, `SEC-01`; `V4-7.3`; **proposed/unapproved** | Rehearse exclusive authority transfer and delta-preserving rollback with open orders/positions/protection/inflight events, credential rotation/revocation and restart-policy fencing. | `CO1.2`, backup/restore/financial tie-out. Components: account credentials/processes/schema/recovery. Critical duplicate-trading risk. | Exactly one owner throughout; V4 authority revoked first on rollback; fresh venue evidence and post-cutover delta reconciled before conditional V3 authorization. `VC-CO`. | Remain stopped/REDUCING if any proof fails; never restore old DB or auto-restart V3 as rollback. |
 | `V4-CO1.4` — all requirements; `V4-7.4`; **not authorized** | Execute the versioned operator checklist in `docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md` against the exact signed fleet manifest, sequentially, only after a separate production authorization. | `G-CUTOVER` plus explicit live approval. Components: production/accounts/exchange. Maximum risk. | All gates current at action time; per-account activation/observation; financial/authority checks after each step. `VC-CO`. | Execute the rehearsed delta-preserving authority rollback; preserve V3 as operational fallback. |
 
+#### Final milestone — one protected platform branch and one installation package
+
+**Planned, unchecked.** The release owner collects package evidence during PF10,
+PF11 and CO1, before cutover. The repository owner closes this milestone only
+after separately authorized CO1.4, acceptance of the observation window and
+formal V3 retirement. All §20.4 gates remain mandatory. This checklist grants
+no authority to publish, deploy, enable trading, change protections or delete
+branches. Keep every branch intact pending separate cleanup approval.
+
+##### A. Account for every branch before freezing the candidate
+
+- [ ] Refresh the GitHub inventory and record the timestamp, repository, default
+  branch, full tip SHAs, protections, upstreams, open PR heads and bases,
+  deployment references and local worktrees. Compare with the 2026-12-30
+  snapshot of 88 branches (55 in main without open PR dependencies, 23 for
+  review, six PR dependencies, three protected and one in V3 maintenance).
+  Treat these counts as history. Include new and moved refs in the review.
+- [ ] Assign an owner and disposition to each tip. Verify ancestry against the
+  candidate, compare squash/rebase patches and inspect final file differences
+  for reverts or missing behavior. Record the accepting commit, tests or
+  documented reason for archiving each unique change. Hold unresolved tips.
+- [ ] Resolve PRs #116, #142, #147, #148 and #156 and any successors. Check
+  both sides of #148 before retiring its base. Compare both December 24 V4
+  checkpoints with the accepted V4 tree. Preserve the immutable recovery
+  checkpoint and review governance changes on `maintenance/v3` for V4.
+- [ ] Inspect dirty, detached and local-only work, especially both Binance
+  accounting worktrees. Preserve uncommitted files separately in restricted
+  storage and verify restoration. A Git bundle excludes uncommitted work.
+- [ ] Archive all branch tips and tags in a checksummed Git bundle. Retain
+  release assets and any external objects separately. Restore into an empty
+  repository and compare every ref and object ID. Preserve the exact
+  `release/v3.1.16` tip, 16 commits beyond the matching tag at audit time.
+- [ ] Merge required changes through reviewed PRs to protected `main`. Require
+  passing checks on the exact commit. Verify repository visibility and rights
+  to distribute the locked strategy payload before packaging.
+
+##### B. Build one versioned installer for the approved fleet
+
+- [ ] Implement a dedicated V4 release workflow isolated from V3. Follow the
+  [operations guide, §13](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md) for signed
+  tags, candidate qualification and immutable promotion. Replace synthetic-only
+  deployment definitions with qualified production services for this release.
+- [ ] Produce one operator download, `NT-V4-<version>.tar.gz`, with a documented
+  installer entry point. Detect Ubuntu 24.04 AMD64 or ARM64 and fetch only
+  the matching pinned payload. For disconnected servers, support preloading
+  the same verified payload with the same installer before final rehearsal.
+- [ ] Maintain the [source directory guide and package layout](../README.md#start-here-for-nt-v4)
+  in the root README. Keep source, configuration, deployment templates, tests
+  and documentation in their named directories. Publish compiled artifacts
+  through Releases and the image registry. Keep generated files out of Git.
+  Use standard wheel filenames with Python, ABI and platform tags.
+- [ ] Version the production archive layout and update the assembler, manifest,
+  verifier and installer together. Use one versioned extraction directory,
+  root quick start, license and integrity files, and one `payload/installer`
+  entry point. Bind every payload and document to verified release evidence.
+  Keep the synthetic trial's fixed inventory unchanged until separately
+  qualified. Follow the host directory boundaries in the operations guide.
+- [ ] Prebuild the patched Nautilus Core wheel and supply pinned wheels for
+  every Python runtime dependency for each supported OS, CPU and Python ABI.
+  Record filenames, compatibility tags and SHA-256 hashes in the signed
+  manifest. Use these exact wheels in the runtime images and offline payload.
+  Never compile or fall back to source distributions on the target machine.
+- [ ] Make first installation on any supported new server, desktop or laptop
+  a single documented command after download and verification. Detect the
+  environment, select compatible assets automatically and guide the user
+  through prerequisites and local settings. Require no Git checkout, host
+  Python setup, manual wheel selection or development tools. End with a
+  readiness report and the next step. Publish supported environments and
+  actionable instructions for unsupported hosts. Keep the native Windows
+  wheel for compatibility testing only pending separate qualification.
+- [ ] Bind platform and strategy revisions, fleet lock, compiled core wheels,
+  image digests, Compose files, migrations, defaults, installer, SBOMs, build
+  evidence and rollback predecessor in a signed manifest. Verify the archive
+  against an independently provisioned trust root before running its code.
+  Reject tampering, missing assets and unsupported platforms before mutation.
+- [ ] Check disk, memory, ports, runtime versions and permissions. Configure
+  storage, database, migrations, application services, monitoring and health
+  checks. Keep credentials, account bindings, logs and mutable data outside
+  the archive. Default to trading disabled, including after restart.
+- [ ] Document install, status, diagnostics, safe stop/start, backup, restore,
+  upgrade and rollback with expected results and failure recovery. Require
+  separate operator authorization for trading and exclusive execution.
+
+##### C. Prove the package works before cutover
+
+- [ ] Have a first-time user follow only the published quick start on a
+  fresh server and a fresh personal computer for each supported environment.
+  Start with empty caches and no compiler or build tools. Verify the single
+  command selects the correct prebuilt wheels or images containing them,
+  reaches non-trading readiness without manual dependency fixes and reports
+  how to open the application. Record host details, steps and wheel hashes.
+- [ ] Repeat with the offline payload and no network. Test missing, corrupted
+  and incompatible wheels and unsupported machines. Require a clear remedy
+  before any system changes, with no source build or unverified download.
+- [ ] Download the tagged source ZIP and signed installer independently.
+  Extract each into an empty directory. Check README links and source paths,
+  compare the installer tree with the approved file list, and reject missing,
+  duplicate, unexpected or unsafe paths. Verify that no private configuration,
+  development caches or runtime state shipped. Test from outside the source
+  checkout and retain the archive listings and verification results.
+- [ ] On clean hosts of both architectures, install the same candidate without
+  a checkout or compiler. Repeat installation, interrupt and resume it, reboot
+  and verify readiness, persistence, alert delivery and absence of trading.
+  Repeat offline with network access disabled and staged assets.
+- [ ] Exercise supported upgrade and failed migration paths. Restore a backup
+  on a fresh host, replay post-backup events, reconcile balances, positions,
+  orders and protection, then prove compatible rollback and measured RPO/RTO.
+  Retain the qualified V3 fallback through the observation window.
+- [ ] Attach required CI, strategy parity, demo/paper, load, recovery and
+  authority-transfer receipts to the exact manifest. After release approval,
+  promote the tested payload without rebuilding. Verify stable download,
+  signatures and installation on both architectures. Record version, hashes,
+  test logs, approvers and the release URL. Stop on any unexplained difference.
+
+##### D. Retire branches only after V3 retirement and explicit approval
+
+- [ ] Record CO1.4 and observation acceptance, V3 retirement approval and
+  continued access to rollback assets. Confirm no automation or deployment
+  depends on a retiring branch. Refresh and restore-test the final archive.
+- [ ] Submit the exact branch names and expected SHAs for separate deletion
+  approval. Recheck each tip, PR dependency and worktree immediately before
+  action. Stop on drift. Process reviewed batches, retaining `main` protection
+  throughout. Handle protected V3 refs last under approved governance changes.
+- [ ] Verify GitHub lists only protected `main` at closeout. Confirm release
+  tags and assets still resolve, every retired tip is recoverable and a clean
+  server can install from the published package independently of task branches.
+  Keep future PR branches temporary and check automatic cleanup after merge.
+- [ ] Attach the before/after inventory, disposition ledger, restore report,
+  stable package qualification matrix and owner sign-offs to the release
+  record. Leave the milestone open while any item lacks evidence.
+
 ### 20.4 Completion gates
 
 The gates are conjunctive; a later gate cannot waive an earlier one.
