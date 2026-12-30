@@ -209,7 +209,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: bc93eb9c1b878f635854bc6eef8b60c324afadda14ea3489701c691b68d6d5a5
+  candidate_plan_sha256: b22c82fecccf644f3262a1807fa2061277c9b282e0974fffdebdae776ae12563
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -277,13 +277,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: 731464e06201a188da0241628ef2718456102ae14b236dbeff5d7d9cfe74882b
+        sha256: 7ce5c5bcff4e940eda1a9b3a30967377b63cad9e30289ab8a7004557ba45dc45
       - path: CHANGELOG.md
-        sha256: 8715557f6e787b5d06ecd3d3d1eb2604e756853110079c1a9a000bc0c1d5a483
+        sha256: 80b349b2a300335dc081fe36e6245c4d1ae30b88dc2b2bde2e9a72fdddfdb369
       - path: README.md
         sha256: cce21f2fce33dd70989968cc26f8b11314870754d41501f164f5df9d74fc3b5d
       - path: SESSION_MEMORY.md
-        sha256: f248d20e33578cd8d874b12d731e902ba52a73c8b63b34f5f1b997f41efe8749
+        sha256: b7395f8a3e63d032221e238f33433824ac4e3e7bf5f6ea531ff0dbbbe8c32c28
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -301,9 +301,9 @@ sources:
       - path: docker-compose.yml
         sha256: 6831b96f2ed109221a0c4e5cf6f99be3f02b37fc89c55d59962b951d97cd2aef
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
-        sha256: abfda4154fda447fc732b22c113d6aa280d666beab1bbb4bedb20d9a9adbe08c
+        sha256: 6340625e4a2ebe621e319dada2413701f8739a7ccb96adea4bb5e5a11cc7ceb1
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: bc93eb9c1b878f635854bc6eef8b60c324afadda14ea3489701c691b68d6d5a5
+        sha256: b22c82fecccf644f3262a1807fa2061277c9b282e0974fffdebdae776ae12563
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -337,7 +337,7 @@ sources:
       - path: docs/superpowers/specs/2026-12-15-v4-pf4-risk-stop-protection-contract.md
         sha256: 3bc98d105410aa20a722e5426c47955ff2336461394405a2d6fcd8043456daee
       - path: docs/superpowers/specs/2026-12-16-v4-pf5-financial-admission-contract.md
-        sha256: 30be3e9b32d64d85b4eff6b03775c629af51a14eadbc6426f8af946b6c5c3a47
+        sha256: 5f8d9d47e249a06150c0aaeea8b6e31134cc08232fe16aa78f8c0763e2a45a44
       - path: docs/superpowers/specs/2026-12-16-v4-pf5-financial-journal-contract.md
         sha256: b188062580dc5666f9c2745ae89aadbbc10194f8ad8b6af6019e71d1194f16db
       - path: docs/superpowers/specs/2026-12-16-v4-pf5-pnl-calculator-contract.md
@@ -393,7 +393,7 @@ sources:
       - path: ntv4/marketdata/readiness.py
         sha256: 71359354ec554881799df2cc20df351a21204c158e7db0be040d4a8e714006a1
       - path: ntv4/risk_admission.py
-        sha256: f050aacd3333f05db0f6e904799900ae5f8191bb3faa632688dbdf12de2f19e9
+        sha256: 6ae88318155293e152f7a777d117f62dc8863f2f965e2b2f1ec37a763c2d7aa3
       - path: ntv4/runtime/__init__.py
         sha256: 735739633fb6d0c731197aa0317fbbdf6da16048a29c65262f23c2b5ec9f2b0c
       - path: ntv4/runtime/health.py
@@ -729,7 +729,7 @@ sources:
       - path: tests/v4/test_pf4_risk_stops.py
         sha256: faebca92727c63b98ae4a7998c6ebb61c2e8b7c2d5ac348c3d3e9564167e4b7a
       - path: tests/v4/test_pf5_financial_admission.py
-        sha256: 6ad483015af7dd997e6d4e9a9761e28405a8e802ffa2925f9d0e7ab8c341c5fe
+        sha256: d4f2136b23c236ad77728cbea15ec97f845f2f2bac73cdc97a1d1929c8d5002b
       - path: tests/v4/test_pf5_financial_journal.py
         sha256: 43d28ebf82b876504a3d98ac7530a00a6c2413e2a4aedee97caba476836e70bd
       - path: tests/v4/test_pf5_pnl_calculator.py

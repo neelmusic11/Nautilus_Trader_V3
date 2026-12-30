@@ -8,9 +8,11 @@ development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
 integrity and review evidence subsets are accepted, not the full release
 task. PF2.1 host inventory (§§20.76/84/94) was accepted at
-`8370035754d79774911f4418340e9abde956b912`. Next: accept the PF5.2
-record-shape correction (§§20.105–105.1) before integrating PF4.1/PF5.3
-host and proposal checks. All are bounded non-live development.
+`8370035754d79774911f4418340e9abde956b912`. The PF5.2 record-shape
+correction (§§20.105–105.1) is accepted at
+`49166ed100be8096faf153c0d0de2135639b9559`. Next: obtain exact-head
+acceptance for the PF4.1/PF5.3 synthetic host and proposal checks
+(§§20.97, 20.100 and 20.104–104.5). All remain bounded and non-live.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -983,3 +985,60 @@ serialization integrity, not authenticity or authority.
 
 PF5.2 §20.105.1: reject records missing physical fields before reading
 their values at the policy, capital and gross diagnostic boundaries.
+
+PF5.2 §§20.105–105.1: implemented-verified for bounded synthetic
+record completeness at
+`49166ed100be8096faf153c0d0de2135639b9559`. Both
+[pull_request 52667377666](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52667377666) (attempt 1)
+and [push 52667372358](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52667372358) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps across
+five jobs: Classify baseline v2 CI route, Lint scripts + compose,
+Migration test suite, m2b-fixture-contract and Accounting release
+contract. Huygens approved the unchanged nine-file snapshot; all
+5830 isolated regression tests passed. The correction checks the
+fields serialized in the three gross evidence pins. It does not
+authenticate the underlying records or authorize admission, deployment
+or release. The caller must separately verify consistent values.
+
+PF4.1/PF5.3 §20.97: calculator-backed synthetic comparison requires an
+independent disabled host configuration matching the full shared identity,
+product and instrument. Not deployment attestation, order permission,
+credential validation or account-wide evidence.
+
+PF4.1/PF5.3 §20.97.1: recheck typed input and frozen host settings at
+the calculator-bound seam; structural evaluators are not authority.
+
+PF4.1/PF5.3 §20.97.2: snapshot request fields before validation and
+reject inconsistent mapping views at the calculator-bound comparison.
+
+PF4.1/PF5.3 §20.97.3: verify direct lookup and compare defensive
+copies by typed value at the calculator boundary.
+
+PF4.1/PF5.3 §20.97.4: validate nested defensive copies across mapping
+views before accepting matching risk or fencing evidence.
+
+PF4.1/PF5.3 §20.100: structural coverage flags cannot prove gross
+capacity. Require a same-identity PF5.2 replay at the comparator and
+fresh underlying observations at decision. Empty position or journal
+inventories are unsupported; proving flatness needs separate independent
+evidence. No authorization follows from a synthetic match.
+
+PF5.3 §20.104: the proposed PendingIncrease must independently match
+the selected client and every replay, including Decimal precision.
+A gross pin alone does not bind the caller's intended increase. This
+synthetic comparison is not a live order or a verification of provenance.
+
+PF5.3 §20.104.1 requires complete record fields throughout all three
+gross pins, including separately supplied equivalent cut objects.
+
+PF5.3 §20.104.2: a complete six-value projection cannot substitute
+for the position instrument, base asset or journal economic roots.
+
+PF5.3 §20.104.3: require plain link text, including the report keys.
+Preserve earlier independent report denials on malformed records.
+
+PF5.3 §20.104.4: validate report operands before replay and deny
+duplicate journal IDs before the reporting layer deduplicates events.
+
+PF5.3 §20.104.5: revalidate the complete calculator records against
+their existing constructor invariants even when independently pinned.

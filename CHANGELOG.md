@@ -5,6 +5,22 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 synthetic record completeness (2026-12-30)
+
+PF5.2 §§20.105–105.1: implemented-verified for bounded synthetic
+record completeness at
+`49166ed100be8096faf153c0d0de2135639b9559`. Both
+[pull_request 52667377666](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52667377666) (attempt 1)
+and [push 52667372358](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52667372358) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps across
+five jobs: Classify baseline v2 CI route, Lint scripts + compose,
+Migration test suite, m2b-fixture-contract and Accounting release
+contract. Huygens approved the unchanged nine-file snapshot; all
+5830 isolated regression tests passed. The correction checks the
+fields serialized in the three gross evidence pins. It does not
+authenticate the underlying records or authorize admission, deployment
+or release. The caller must separately verify consistent values.
+
 ## [Unreleased] — NT V4 synthetic capital and gross comparison (2026-12-30)
 
 PF5.2 §§20.85, 20.91 and 20.99: implemented-verified for the bounded

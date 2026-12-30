@@ -1544,3 +1544,78 @@ pass. The v1 byte format and ceilings are unchanged for valid records.
 
 Treat a missing field in policy, capital or gross evidence as
 unavailable (ValueError). Do not substitute a default or zero.
+
+PF5.2 §§20.105–105.1: implemented-verified for bounded synthetic
+record completeness at
+`49166ed100be8096faf153c0d0de2135639b9559`. Both
+[pull_request 52667377666](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52667377666) (attempt 1)
+and [push 52667372358](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52667372358) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps across
+five jobs: Classify baseline v2 CI route, Lint scripts + compose,
+Migration test suite, m2b-fixture-contract and Accounting release
+contract. Huygens approved the unchanged nine-file snapshot; all
+5830 isolated regression tests passed. The correction checks the
+fields serialized in the three gross evidence pins. It does not
+authenticate the underlying records or authorize admission, deployment
+or release. The caller must separately verify consistent values.
+
+### PF4.1/PF5.3 §20.97 — intended host comparison
+
+Supply the independently validated PF2.1 configuration for the intended
+deployment, disabled and without a credential reference. Never derive it
+from the claimed financial proof. Resolve identity and inventory failures
+before repeating the comparison. Do not fall back to a structural check
+on denial. Neither success nor a matching digest proves what is running.
+
+Reject malformed or unreadable host settings, including nested mutable
+containers. Treat a malformed typed request like invalid raw evidence.
+
+Reject inconsistent views of one request record. Rebuild evidence from
+the authenticated source, not from a failing comparison.
+
+Direct lookups must agree with the request snapshot. Supplying a
+defensive copy does not change an otherwise valid request outcome.
+
+Include separately returned nested copies in the comparison. Agreement
+of the outer record alone does not establish risk or fence consistency.
+
+### PF5.3 §20.100 — checking a proposed increase
+
+The structural flag and displayed leverage cannot establish capacity.
+Independently authenticate the policy and all three pins, check the
+proposal against the actual intent and replay the exact PF5.2 cut.
+Inspect both gross_inventory and gross_exposure on a valid comparison.
+Do not round at the boundary. Treat absent or stale evidence as a
+denial. Empty inputs cannot prove flatness. No synthetic result is a
+runtime permission or a substitute for native risk.
+
+### PF5.3 §20.104 — proposed increase identity
+
+Supply expected_proposal from the intended increase, not by selecting
+a row from the inventory being checked. Preserve the declared precision
+of both quantity and price. In the pinned native fixture, as_decimal()
+alone drops trailing zeroes. Cross-check Decimal of the native text
+against both its numeric value and its declared precision. Never infer a
+conservative venue price, trading side or authorization from that check.
+No dispatch follows from a comparison.
+
+Reject malformed evidence even when a pin matches. The position and
+valuation, collateral, limits, entitlement, each policy cut and every
+pending record must retain their full declared fields. These checks
+apply to the PF5.3 comparison, not a standalone authentication service.
+
+Treat missing position or journal links as incomplete evidence even
+if all six projected metrics are available. Obtain intact evidence;
+do not infer a missing economic root from a matching amount.
+
+For §20.104.3 require plain text links and keys. A stale mark,
+stale capital or a projection mismatch still requires investigation
+when record shape is also incomplete. Never coerce or case-fold links.
+
+At the §20.104.4 admission boundary reject duplicate journal IDs even
+if the standalone report can deduplicate them. Resolve the evidence;
+do not coerce a watermark or a generation to match.
+
+A matching report and pin are insufficient when the position and
+valuation disagree or the observation precedes valuation (§20.104.5).
+Reject the comparison, retain the evidence and request a coherent cut.

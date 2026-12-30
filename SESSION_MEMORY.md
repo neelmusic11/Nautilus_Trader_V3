@@ -1,5 +1,112 @@
 # SESSION_MEMORY
 
+## 2026-12-30T07:59:52+04:00 Asia/Dubai — PF4.1/PF5.3 §§20.97/100/104–104.5 — integration freeze
+
+PF5.2 §§20.105–105.1: implemented-verified for bounded synthetic
+record completeness at
+`49166ed100be8096faf153c0d0de2135639b9559`. Both
+[pull_request 52667377666](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52667377666) (attempt 1)
+and [push 52667372358](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52667372358) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps across
+five jobs: Classify baseline v2 CI route, Lint scripts + compose,
+Migration test suite, m2b-fixture-contract and Accounting release
+contract. Huygens approved the unchanged nine-file snapshot; all
+5830 isolated regression tests passed. The correction checks the
+fields serialized in the three gross evidence pins. It does not
+authenticate the underlying records or authorize admission, deployment
+or release. The caller must separately verify consistent values.
+
+Same nine paths, branch, clean shared parent and isolated candidate
+as below. Documentation reconciled for parent acceptance. Development
+pins and candidate plan digest recomputed at freeze. No other task
+files in this batch. Review the unchanged nine paths, rerun admission,
+related and synthetic denial matrices, docs, lock and regression.
+Repeat test-only RED and focused checks on the validation branch.
+Compare exact staged bytes and scope before commit and push. Require
+exact push and PR CI before accepting this candidate. Carry the commit
+and CI receipt into the next scoped handover; this snapshot predates
+its own commit. G-SOURCE and G-CONTRACT remain bounded. G-CORE,
+G-EXTERNAL, G-STRATEGY, G-RELEASE and G-CUTOVER are not satisfied.
+No merge, release, settings, image, Docker, DB, exchange, credential,
+service, deployment, production action, cutover or unrelated cleanup.
+
+Commands (in addition to the in-memory synthetic probes):
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short -x
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short --tb=no
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short tests/v4/test_pf4_risk_admission.py tests/v4/test_pf2_native_host.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_execution_authority.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short -k gross
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+    ruff check --no-cache ntv4/risk_admission.py tests/v4/test_pf5_financial_admission.py
+    python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+    git diff --check
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short -k gross_expiry_at_or_after_cut
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys;sys.modules["nautilus_trader"]=None;sys.modules["strategies"]=None;import pytest;raise SystemExit(pytest.main())' -q -p no:cacheprovider --tb=short tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_admission.py tests/v4/test_pf4_risk_admission.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short -k expected_proposal
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short -k gross_pin_requires
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short -k missing_tie_field
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short -k "tie_requires_plain_text or tie_preserves_report_denial"
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short -k tie_rejects_non_plain
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short -k report_identity_
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short -k report_invariants_
+
+## 2026-12-30T07:41:30+04:00 Asia/Dubai — PF4.1/PF5.3 isolated integration — implemented-candidate
+
+Parent 49166ed100be8096faf153c0d0de2135639b9559 unchanged. Push
+52667372358 is green, PR 52667377666 pending. No shared changes.
+Transferred tests first to the integration copy: -x reproduced the
+unexpected host_config argument (1 failed, 97 passed); full RED
+272 failed, 108 passed. After transferring the reviewed comparator
+and contract, 380 focused, 971 related, 28 text/precedence, 3 key,
+12 identity, 17 constructor and 9 documentation checks passed;
+Ruff and git diff --check passed. Coordinator notes changed afterward;
+rerun on frozen bytes with parent receipt and new development pins.
+
+Rawls approved the earlier isolated three-file payload
+046a0ad4d4ff08fb2852325c1ef5edee1ca1ba1c5b7ded4c69db800b8dfd5d2e:
+no open findings after closing contradictory mark/valuation and
+invalid timestamp admissions. 314 malformed graphs denied; 180
+earlier-gate cases preserved. The isolated broad suite passed
+6046 in 395.84s. Separate 1080-case probe: 1056 inconsistent inputs
+denied, 12 coherent within ceiling and 12 coherent over ceiling;
+no venue dispatch. Independent final integration review still required.
+No shared commit, push or candidate CI yet. Same gate limits as below.
+
+## 2026-12-30T07:36:44+04:00 Asia/Dubai — PF4.1/PF5.3 §§20.97/100/104–104.5 — isolated integration preparation
+
+Validation worktree /home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+branch codex/nt-v4-m2b1-validation matched origin and draft PR #156 at
+49166ed100be8096faf153c0d0de2135639b9559, clean. Upstream 0/0,
+main 0/137, maintenance/v3 11/137. 28 worktrees, 1584 ignored paths
+preserved; no concurrent changes. Parent PF5.2 §§20.105–105.1:
+Huygens approved; 414 focused, 942 related, 9 docs, 5830 isolated
+regressions and matching pins on tree fb3942575d079c88bcae3594de111f9c69c94b24.
+git push origin 49166ed100be8096faf153c0d0de2135639b9559:refs/heads/codex/nt-v4-m2b1-validation
+At start push 52667372358 and PR 52667377666 were at 4/5 jobs,
+accounting in progress. No shared writes until both exact runs pass.
+
+/tmp/ntv4-final53.6lNSP1zM started clean at the same parent. Baseline:
+164 financial admission tests, 9 docs, development lock and diff passed.
+Under §20.23 extend only the offline disabled-host, calculator and
+proposal comparison. Existing README and CI selection suffice. Exact
+paths including the coordinator closeout, parent receipt and pins:
+ntv4/risk_admission.py
+tests/v4/test_pf5_financial_admission.py
+docs/superpowers/specs/2026-12-16-v4-pf5-financial-admission-contract.md
+docs/NT_V4_V3_MODERNISATION_PLAN.md
+docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+AGENT_MEMORY.md
+SESSION_MEMORY.md
+CHANGELOG.md
+config/v4/fleet.lock.yaml
+
+Test-only transfer first:
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short -x
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py --tb=short --tb=no
+No service, credentials, DB, exchange, dispatch or operational effect.
+
 ## 2026-12-30T06:52:18+04:00 Asia/Dubai — PF5.2 §§20.105–105.1 — review reconciliation and final freeze
 
 Huygens approved the first integration snapshot in /tmp/ntv4-fin52.alMpbJzw:

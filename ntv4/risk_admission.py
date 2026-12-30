@@ -9,12 +9,15 @@ remains the only execution and native-risk authority.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, replace
 from enum import Enum
 from decimal import Decimal, InvalidOperation
 import re
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from nui.sdk.pnl_calculator import GrossExposure, GrossInventory, PendingIncrease
 
 
 SCHEMA_VERSION = "nt-v4-pf4-account-admission/v3"
@@ -220,6 +223,7 @@ class AdmissionReason(str, Enum):
     PF5_EVENT_CHAIN_INVALID = "PF5_EVENT_CHAIN_INVALID"
     PF5_PROJECTION_NOT_TIED = "PF5_PROJECTION_NOT_TIED"
     PF5_CAPITAL_EVIDENCE_INCOMPLETE = "PF5_CAPITAL_EVIDENCE_INCOMPLETE"
+    PF5_GROSS_LIMIT_EXCEEDED = "PF5_GROSS_LIMIT_EXCEEDED"
     RECONCILIATION_INCOMPLETE = "RECONCILIATION_INCOMPLETE"
     STALE_LEASE = "STALE_LEASE"
     UNCERTAIN_COMMANDS = "UNCERTAIN_COMMANDS"
@@ -514,6 +518,8 @@ class AdmissionBinding:
     identity: Mapping[str, Any]
     lease: Mapping[str, Any]
     financial_evidence: Mapping[str, Any]
+    gross_exposure: GrossExposure | None = None
+    gross_inventory: GrossInventory | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.identity, Mapping):
@@ -1035,6 +1041,189 @@ def _snapshot_proof(value: Any, depth: int = 0) -> Any:
     raise TypeError("expected plain proof data")
 
 
+def _same_request_value(left, right, depth=0) -> bool:
+    if type(left) is not type(right):
+        return False
+    if left is right:
+        return True
+    if type(left) in (bool, int, str):
+        return left == right
+    if depth >= 2 or not isinstance(left, Mapping):
+        return False
+    # Defensive copies are valid. Never equate True, 1 and 1.0.
+    # A separate copy can have coherent storage but contradictory lookups.
+    # Validate both views, carrying the two-level financial-identity bound.
+    a = _checked_fields(left, depth=depth + 1)
+    b = _checked_fields(right, depth=depth + 1)
+    return a.keys() == b.keys() and all(
+        _same_request_value(value, b[key], depth + 1) for key, value in a.items()
+    )
+
+
+def _checked_fields(value: Mapping, *, frozen=False, depth=0) -> dict:
+    """Require a consistent snapshot before checking field sets or comparing values."""
+    snapshot = dict(value)
+    if (
+        len(value) != len(snapshot) or tuple(value) != tuple(snapshot)
+        or tuple(value.keys()) != tuple(snapshot)
+        or any(type(key) is not str for key in snapshot)
+    ):
+        raise ValueError("inconsistent evidence keys")
+    for key, (name, item), other in zip(snapshot, value.items(), value.values(), strict=True):
+        if type(name) is not str or name != key:
+            raise ValueError("inconsistent evidence field")
+        for observed in (item, other, value[key]):
+            if observed is not snapshot[key] and (
+                frozen or not _same_request_value(snapshot[key], observed, depth)
+            ):
+                raise ValueError("inconsistent evidence values")
+    return snapshot
+
+
+def _frozen_host_values(value: object, checked: object) -> bool:
+    # Compare against the bounded PF2.1 copy. It preserves scalar objects.
+    if type(checked) is MappingProxyType:
+        if type(value) is not MappingProxyType:
+            return False
+        fields = _checked_fields(value, frozen=True)
+        return fields.keys() == checked.keys() and all(
+            _frozen_host_values(fields[k], child) for k, child in checked.items()
+        )
+    if type(checked) is tuple:
+        return type(value) is tuple and len(value) == len(checked) and all(
+            _frozen_host_values(a, b) for a, b in zip(value, checked, strict=True)
+        )
+    return value is checked
+
+
+def _calculator_request(request: object) -> AdmissionRequest:
+    typed = type(request) is AdmissionRequest
+    if typed:
+        raw = {key: getattr(request, key) for key in _REQUEST_FIELDS}
+    elif isinstance(request, Mapping):
+        raw = _checked_fields(request)
+    else:
+        raise TypeError("expected admission evidence")
+
+    def record(value):
+        if typed and type(value) is not MappingProxyType:
+            raise TypeError("expected frozen request evidence")
+        if not isinstance(value, Mapping):
+            raise TypeError("expected request fields")
+        return _checked_fields(value)
+
+    for name in ("durable_identity", "presented_identity", "durable_lease", "presented_lease",
+                 "native_risk", "financial_evidence"):
+        raw[name] = record(raw[name])
+    evidence = raw["financial_evidence"]
+    evidence["identity"] = record(evidence["identity"])
+    return AdmissionRequest.from_dict(raw)
+
+
+def _matches_disabled_host(host: object, request: AdmissionRequest) -> bool:
+    """Compare declared PF2.1 configuration, not an attestation of a running host."""
+    from ntv4.runtime.native_host import AccountMode, HostMode, NativeHostConfig, NativeSourceIdentity
+
+    try:
+        if not (
+            type(host) is NativeHostConfig and type(host.identity) is NativeSourceIdentity
+            and host.mode is HostMode.LIVE and host.enable_live is False
+            and host.credential_ref is None and host.native_risk_bypass is False
+            and type(host.account_type) is str and type(host.account_mode) is AccountMode
+            and type(host.instrument_ids) is tuple
+        ):
+            return False
+        # Re-run the immutable configuration's validation without client construction.
+        checked = replace(host, identity=replace(host.identity))
+        if not _frozen_host_values(host.strategy_config, checked.strategy_config):
+            return False
+        evidence = request.financial_evidence
+        if (
+            checked.account_type != evidence["account_type"]
+            or evidence["instrument_id"] not in checked.instrument_ids
+            or not all(
+                _launch_product_matches(checked.account_mode.value, {**evidence, "instrument_id": symbol})
+                for symbol in checked.instrument_ids
+            )
+        ):
+            return False
+        source = checked.identity
+        identity = {
+            "account_uid": checked.account_uid, "account_mode": checked.account_mode.value,
+            "credential_version": checked.credential_version,
+            "strategy_id": source.strategy_id, "strategy_version": source.strategy_version,
+            "config_id": source.config_id, "config_sha256": source.config_sha256,
+            "source_commit": source.source_commit, "source_tree": source.source_tree,
+            "livenode_id": checked.livenode_id, "deployment_id": checked.deployment_id,
+            "deployment_digest": checked.deployment_digest, "accounting_epoch": checked.accounting_epoch,
+            "desired_state_owner": checked.desired_state_owner,
+            "fencing_generation": checked.fencing_generation,
+        }
+        return identity == request.durable_identity
+    except Exception:  # Unreadable external evidence must never reach comparison.
+        return False
+
+
+def _complete_pin_record(value: object, schema: type) -> bool:
+    """Require the declared fields, not per-instance dataclass metadata."""
+    if type(value) is not schema:
+        return False
+    data = vars(value)
+    return (
+        type(data) is dict and all(type(key) is str for key in data)
+        and data.keys() == {field.name for field in fields(schema)}
+    )
+
+
+def _matches_proposal(row: PendingIncrease, expected: PendingIncrease) -> bool:
+    """PF5.2 validated the row. Compare the independent record without coercion."""
+    for field in fields(type(row)):
+        actual = getattr(row, field.name)
+        intended = getattr(expected, field.name)
+        if type(actual) is not type(intended):
+            return False
+        if type(actual) is Decimal:
+            if actual.as_tuple() != intended.as_tuple():
+                return False
+        elif actual != intended:
+            return False
+    return True
+
+
+def _plain_report_inputs(cut: object) -> bool:
+    """Check operands PF5.2 reads before we can compare the returned report."""
+    from nui.sdk.pnl_calculator import CalculatorInput, CapitalSnapshot, JournalFact, PositionMark, ValuationEvidence
+
+    def observation(mark):
+        return (
+            type(mark) is ValuationEvidence and type(mark.generation) is str
+            and type(mark.valuation_time_ms) is int and type(mark.observed_time_ms) is int
+            and type(mark.price) is Decimal
+        )
+
+    return (
+        type(cut) is CalculatorInput and type(cut.journal_watermark) is str
+        and type(cut.source_generation) is str and type(cut.as_of_ms) is int
+        and type(cut.valuation_max_age_ms) is int
+        and type(cut.capital) is CapitalSnapshot and type(cut.capital.generation) is str
+        and type(cut.capital.as_of_ms) is int
+        and type(cut.capital.opening_capital) is Decimal and type(cut.capital.current_capital) is Decimal
+        and type(cut.capital.margin_used) is Decimal
+        and type(cut.journal_facts) is tuple and all(
+            type(f) is JournalFact and type(f.identity) is str and type(f.component) is str
+            and type(f.generation) is str and type(f.amount) is Decimal and type(f.event_time_ms) is int
+            for f in cut.journal_facts
+        )
+        and type(cut.positions) is tuple and all(
+            type(p) is PositionMark and type(p.identity) is str
+            and type(p.quote_currency) is str and type(p.side) is str
+            and type(p.quantity) is Decimal and type(p.entry_price) is Decimal and type(p.mark_price) is Decimal
+            and observation(p.valuation) and (p.conversion is None or observation(p.conversion))
+            for p in cut.positions
+        )
+    )
+
+
 def evaluate_calculator_bound_admission(
     request: AdmissionRequest | Mapping[str, Any],
     proof: Mapping[str, Any],
@@ -1044,17 +1233,19 @@ def evaluate_calculator_bound_admission(
     journal_root_sha256: str,
     base_asset: str,
     calculator_input: object,
+    host_config: object = None,
+    gross_evidence: dict[str, Any] | None = None,
+    expected_proposal: PendingIncrease | None = None,
 ) -> AdmissionDecision:
     """Cross-check a synthetic single-position proof against an independent cut.
 
     The caller supplies verified facts and their enclosing account, epoch
     and root. This does not authenticate those inputs or enable execution.
     """
-    if isinstance(request, Mapping):
-        try:
-            request = AdmissionRequest.from_dict(request)
-        except (TypeError, ValueError):
-            return AdmissionDecision.deny_invalid_request()
+    try:
+        request = _calculator_request(request)
+    except Exception:  # Fail closed even if an input mapping raises during snapshot.
+        return AdmissionDecision.deny_invalid_request()
     decision = evaluate_account_bound_admission(request)
     if decision.status is not AdmissionStatus.ALLOW:
         return decision
@@ -1068,7 +1259,10 @@ def evaluate_calculator_bound_admission(
     except (TypeError, ValueError, RuntimeError):
         return _deny(AdmissionReason.INVALID_REQUEST, decision.binding)
 
-    from nui.sdk.pnl_calculator import calculate_admission_values
+    if not _matches_disabled_host(host_config, request):
+        return _deny(AdmissionReason.IDENTITY_MISMATCH, decision.binding)
+
+    from nui.sdk.pnl_calculator import JournalFact, PositionMark, calculate_admission_values
 
     identity = snapshot["identity"]
     claimed = snapshot["projection"]
@@ -1080,10 +1274,18 @@ def evaluate_calculator_bound_admission(
     ):
         return mismatch
 
+    unbound = _deny(AdmissionReason.PF5_CALCULATOR_UNBOUND, decision.binding)
     try:
+        if not _plain_report_inputs(calculator_input):
+            return unbound
+        # Admission requires unique facts. Do not ask PF5.2 to compare
+        # duplicate rows (including economic roots) for report deduplication.
+        facts = calculator_input.journal_facts
+        if len({fact.identity for fact in facts}) != len(facts):
+            return mismatch
         view = calculate_admission_values(calculator_input, strategy_id=identity["strategy_id"])
     except (ArithmeticError, AttributeError, TypeError, ValueError):
-        return _deny(AdmissionReason.PF5_CALCULATOR_UNBOUND, decision.binding)
+        return unbound
     report = view.projection
     if (
         report.calculator_id != claimed["calculator_id"]
@@ -1094,14 +1296,23 @@ def evaluate_calculator_bound_admission(
     ):
         return mismatch
     positions = calculator_input.positions
+    if len(positions) != 1:
+        return mismatch
+    # The six report values need not consume every link. Never invoke a
+    # supplied object's equality; defer missing links until after report denials.
+    position = positions[0]
+    links = (
+        (position.identity, snapshot["position"]["position_id"]),
+        (getattr(position, "instrument_id", None), claimed["instrument_id"]),
+        (getattr(position, "base_asset", None), base_asset),
+        (position.quote_currency, "USDT"),
+    )
     if (
-        len(positions) != 1
-        or positions[0].identity != snapshot["position"]["position_id"]
-        or positions[0].instrument_id != claimed["instrument_id"]
-        or type(base_asset) is not str or positions[0].base_asset != base_asset
-        or positions[0].quote_currency != "USDT" or positions[0].conversion is not None
+        type(base_asset) is not str or position.conversion is not None
+        or any(type(value) is str and value != wanted for value, wanted in links)
     ):
         return mismatch
+    incomplete = any(type(value) is not str for value, _ in links)
 
     now = request.now_ns
     if now - calculator_input.capital.as_of_ms * 1_000_000 >= PF5_EVIDENCE_MAX_AGE_NS:
@@ -1117,13 +1328,116 @@ def evaluate_calculator_bound_admission(
         event["journal_id"]: (event["native_event_id"], components[event["kind"]])
         for event in snapshot["economic_events"]
     }
-    facts = calculator_input.journal_facts
-    actual = {fact.identity: (fact.economic_root, fact.component) for fact in facts}
-    if len(actual) != len(facts) or actual != expected:
+    if len(facts) != len(expected):
         return mismatch
+    for fact in facts:
+        if fact.identity not in expected:
+            return mismatch
+        root, component = expected[fact.identity]
+        for value, wanted in ((getattr(fact, "economic_root", None), root), (fact.component, component)):
+            if type(value) is not str:
+                incomplete = True
+            elif value != wanted:
+                return mismatch
 
     for key in PF5_REQUIRED_METRICS:
         metric = claimed["metrics"][key]
         if metric["value"] != view.values[key] or set(metric["source_ids"]) != expected.keys():
             return mismatch
-    return decision
+
+    # Structural attestations and the six report values do not prove
+    # that the proposed increase fits the account's current gross limit.
+    from hashlib import sha256
+    import json
+    from nui.sdk.pnl_calculator import (
+        CapitalSnapshot, EntitlementCheckpoint, GrossInventory, GrossLimits, NormalizedCollateral,
+        CalculatorInput, PendingIncrease, PolicyCut, ValuationEvidence, calculate_gross_exposure,
+    )
+
+    unavailable = _deny(AdmissionReason.PF5_CAPITAL_EVIDENCE_INCOMPLETE, decision.binding)
+    if (
+        incomplete or not _complete_pin_record(position, PositionMark)
+        or not all(_complete_pin_record(fact, JournalFact) for fact in facts)
+        or type(gross_evidence) is not dict or any(type(k) is not str for k in gross_evidence)
+    ):
+        return unavailable
+    evidence = gross_evidence.copy()
+    if set(evidence) != {
+        "expected", "collateral", "limits", "pending", "proposed_client_id",
+        "inventory_complete", "expected_collateral_sha256", "expected_limits_sha256",
+        "expected_exposure_sha256",
+    }:
+        return unavailable
+    try:
+        # PF5.2 rejects expired rows as invalid input. Check ages first so
+        # expiry at the cut and expiry before the decision agree.
+        funds, pending = evidence["collateral"], evidence["pending"]
+        # Validate all three pin inputs before PF5.2 serializes them. Even
+        # equal cuts can be distinct objects with different field metadata.
+        limits = evidence["limits"]
+        if not (
+            _complete_pin_record(calculator_input, CalculatorInput)
+            and _complete_pin_record(calculator_input.capital, CapitalSnapshot)
+            and _complete_pin_record(evidence["expected"], PolicyCut)
+            and _complete_pin_record(funds, NormalizedCollateral)
+            and _complete_pin_record(funds.cut, PolicyCut)
+            and _complete_pin_record(limits, GrossLimits)
+            and _complete_pin_record(limits.checkpoint, EntitlementCheckpoint)
+            and _complete_pin_record(limits.checkpoint.cut, PolicyCut)
+            and _complete_pin_record(mark, ValuationEvidence)
+            and type(pending) is tuple
+            and all(_complete_pin_record(row, PendingIncrease) for row in pending)
+        ):
+            return unavailable
+        # A matching pin covers bytes, not constructor invariants. Rebuild the
+        # validated input bottom-up; never repair or normalize supplied evidence.
+        capital = calculator_input.capital
+        if not all(type(value) is str for value in (
+            capital.source_identity, capital.payload_hash, mark.source_identity, mark.payload_hash,
+            *(fact.source_payload_hash for fact in facts),
+        )):
+            return unavailable
+        replace(
+            calculator_input,
+            capital=replace(capital),
+            journal_facts=tuple(replace(fact) for fact in facts),
+            positions=(replace(position, valuation=replace(mark)),),
+        )
+        times = [mark.valuation_time_ms, funds.observed_ms]
+        times.extend(row.observed_ms for row in pending)
+        if any(type(t) is not int or not 0 <= t <= report.as_of_ms for t in times):
+            return unavailable
+        if any(now - t * 1_000_000 >= PF5_EVIDENCE_MAX_AGE_NS for t in times):
+            return _deny(AdmissionReason.PF5_EVIDENCE_STALE, decision.binding)
+        comparison = calculate_gross_exposure(calculator_input, **evidence)
+        if not _complete_pin_record(expected_proposal, PendingIncrease):
+            return unavailable
+        # Compare the selected client, not just any matching pending order.
+        # Require every replay of that client to preserve Decimal precision.
+        for row in pending:
+            if row.client_id == evidence["proposed_client_id"] and not _matches_proposal(row, expected_proposal):
+                return mismatch
+        cut = evidence["expected"]
+        product = request.financial_evidence["account_type"]
+        instrument = claimed["instrument_id"]
+        scope = dict(identity=dict(request.durable_identity), account_type=product, instrument_id=instrument)
+        raw = json.dumps(scope, sort_keys=True, separators=(",", ":")).encode("ascii")
+        if (
+            product != "USDT_FUTURES" or cut.execution_identity_sha256 != sha256(raw).hexdigest()
+            or cut.account_uid != account_uid or cut.accounting_epoch != accounting_epoch
+            or cut.strategy_id != identity["strategy_id"] or cut.journal_root_sha256 != journal_root_sha256
+            or any(row.instrument_id != instrument or row.native_id == snapshot["native_order"]["order_id"]
+                   for row in evidence["pending"])
+        ):
+            return mismatch
+    except (ArithmeticError, AttributeError, TypeError, ValueError):
+        return unavailable
+
+    inventory = GrossInventory(
+        cut, positions, calculator_input.valuation_max_age_ms, evidence["pending"],
+        evidence["proposed_client_id"], evidence["inventory_complete"],
+    )
+    binding = replace(decision.binding, gross_exposure=comparison, gross_inventory=inventory)
+    if not comparison.within_ceiling:
+        return _deny(AdmissionReason.PF5_GROSS_LIMIT_EXCEEDED, binding)
+    return replace(decision, binding=binding)

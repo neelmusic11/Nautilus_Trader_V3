@@ -205,3 +205,139 @@ does not authorize a strategy on another product. The cash fixture uses
 the identifier S11 on a synthetic account to exercise the Spot profile.
 It does not load strategy code or prove S11 eligibility, leverage
 semantics, calculator-bound Spot admission or release qualification.
+
+### Disabled PF2.1 host binding (§20.97)
+
+The calculator-bound comparison additionally requires an independent
+`host_config` (exact NativeHostConfig with exact NativeSourceIdentity).
+After earlier request and structural denials, revalidate the disabled
+LIVE-mode configuration without constructing a client. Require no
+credential reference, no bypass and no activation. Check all 15 shared
+identity fields, product, exact instrument membership and product-correct
+inventory. On absence or mismatch return IDENTITY_MISMATCH before
+calculator replay. A structural pass alone is not a substitute.
+
+The caller authenticates input provenance, including the source files,
+imports and configuration bytes. The request has no independent fields
+for those bytes or the source file digest. Matching declarations cannot
+prove a running deployment, a lease renewal, instrument coverage or
+credential ownership. Keep both structural evaluators unchanged.
+
+Revalidate exact typed requests at the calculator-bound boundary before
+comparing values. Reject invalid requests as INVALID_REQUEST. Mutable
+strategy settings, even nested in a frozen outer object, and unreadable
+settings must deny with IDENTITY_MISMATCH. Preserve earlier denials.
+
+Require consistent field views before validating a snapshot of raw or
+typed request evidence. Compare the original frozen host settings with
+the revalidated PF2.1 copy. Reject hidden extra fields and unreadable
+mappings. This protects data consistency, not arbitrary code execution:
+the caller remains responsible for trusted Python objects and provenance.
+
+Check direct lookup in addition to iteration and field views. Request
+records may return defensive copies with equal typed content. Do not
+coerce a Boolean to an integer. Host settings remain frozen, not copied
+from mutable containers.
+
+Each separately returned copy of a nested risk, lease or identity
+record must itself have consistent field views. Bound recursive comparison
+to the declared shape, ending at the financial identity. Contradictory
+copies are INVALID_REQUEST before replay.
+
+### §20.100 — required synthetic gross comparison
+
+The historical structural evaluators do not establish affordability.
+Their flags and the six projection strings are insufficient. After all
+previous checks, evaluate_calculator_bound_admission requires a plain
+gross_evidence dictionary of the nine keyword arguments accepted by
+PF5.2 calculate_gross_exposure. The request for that calculation is the
+same independent calculator_input, never caller-selectable a second
+time. No structural fallback. Preserve earlier denial precedence.
+
+For this bounded one-position, one-instrument USDT futures example the
+caller must independently verify the expected PolicyCut, current policy,
+checkpoint, exact proposal, completeness, pins and source payloads.
+The new increase is not the historical filled order. The caller must
+check the proposed client ID, price, remaining size and instrument against
+the actual intent; this fixture has no submission caller or live intent.
+No order may reuse the historical native order ID. No flat, Spot, FX,
+multi-instrument or multi-position qualification follows.
+
+Require the cut's UID, strategy, epoch and journal root to match. Bind
+execution_identity_sha256 to SHA-256 of compact, sorted-key ASCII JSON
+(Python ensure_ascii=True) of exactly identity, account_type and
+instrument_id. Use the whole durable PF4.1 identity including fence and
+the checked product and instrument. Compare every pending instrument.
+PF5.2 checks all three record pins, generation and amounts at the cut.
+At decision time also require mark valuation, collateral and each
+pending observation age in [0, 30 seconds), measured in nanoseconds.
+
+Deny missing or invalid gross evidence as PF5_CAPITAL_EVIDENCE_INCOMPLETE,
+wrong binding as PF5_PROJECTION_NOT_TIED and expired observations as
+PF5_EVIDENCE_STALE. A valid comparison above the ceiling denies with
+PF5_GROSS_LIMIT_EXCEEDED. Equality is within the ceiling. Both outcomes
+retain the frozen GrossInventory and GrossExposure including policy,
+limits, collateral and hashes in the in-memory binding; the structural
+checks alone leave these absent. Use PF5.2 precision without rounding.
+This is comparison evidence only, not a durable receipt or trading
+authority. No database action, native submission or venue dispatch.
+
+Classify expiry at the calculation cut exactly like expiry between
+that cut and the decision. Check times before PF5.2 gross replay;
+malformed timestamps and observations after the cut are incomplete,
+not proof of freshness. Prior structural and report denials still win.
+
+### §20.104 — compare a separately supplied proposal
+
+For the same one-position synthetic profile the comparator now requires
+expected_proposal, a PendingIncrease supplied independently of the gross
+inventory by the caller. It describes the intended increase at the same
+cut. This is not the historical signal, intent or already filled order.
+The caller still owns authentication, account and side binding, correct
+conservative pricing, sizing, source verification and completeness.
+Copying the pending row cannot establish independent provenance.
+
+After all earlier checks, including the three PF5.2 pins and evidence
+ages, compare the selected proposal against that separate record before
+using the gross verdict. Require exact field types and values, including
+Decimal sign, digits and exponent, on every replay of that client. A
+different pending row cannot satisfy the comparison. Reject incomplete
+records or instance metadata hiding fields from the inventory pin as
+PF5_CAPITAL_EVIDENCE_INCOMPLETE. Reject a different proposal as
+PF5_PROJECTION_NOT_TIED. A tied proposal still requires the ceiling
+check; its inventory already retains the full proposal. No dispatcher,
+runtime adapter, native permission or external action.
+
+Check the full record shape of the collateral, limits and exposure
+inputs before gross replay. This includes every individual PolicyCut,
+the entitlement checkpoint, the single position, its mark, and every
+pending row. Instance overrides cannot hide fields from these pins.
+Incomplete gross record shapes deny as PF5_CAPITAL_EVIDENCE_INCOMPLETE
+at this boundary; earlier report or structural denials still win.
+
+A complete six-value projection need not have consumed the position
+instrument, base asset or each journal fact's economic root. Compare
+only exact plain strings. Reject non-plain journal IDs, components and
+position IDs as PF5_CALCULATOR_UNBOUND before the calculator uses them
+as keys. Preserve independently determinable projection mismatches and
+stale capital or mark denials before deciding record completeness.
+If the report otherwise matches, deny missing or non-plain links and
+incomplete position or journal record shapes with
+PF5_CAPITAL_EVIDENCE_INCOMPLETE. Never infer identity from equality
+defined by a supplied object.
+
+Before PF5.2 replay, require plain report operands, including the
+watermark, source and row generations and observation timestamps.
+Invalid report operands are PF5_CALCULATOR_UNBOUND. The admission
+profile requires unique journal IDs even if rows replay identically.
+Repeated plain IDs are PF5_PROJECTION_NOT_TIED before report deduplication;
+do not invoke duplicate economic-root comparison. No change to PF5.2
+reporting, which has its own replay semantics.
+
+A matching pin does not prove that a record could be constructed.
+After earlier report checks, require complete records and re-run the
+PF5.2 constructors for the input, journal, capital, single marked
+position and valuation. This enforces consistent price, asset, quote
+and side, source metadata, nonnegative timestamps and observation
+chronology. Inconsistent evidence is PF5_CAPITAL_EVIDENCE_INCOMPLETE.
+No coercion or substituted valuation; the original pins still apply.
