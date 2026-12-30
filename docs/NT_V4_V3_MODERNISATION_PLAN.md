@@ -1526,6 +1526,24 @@ branches. Keep every branch intact pending separate cleanup approval.
   storage, database, migrations, application services, monitoring and health
   checks. Keep credentials, account bindings, logs and mutable data outside
   the archive. Default to trading disabled, including after restart.
+- [ ] Deliver a [single-command upgrade](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md#planned-single-command-upgrade)
+  for existing V4 servers. Proposed command `sudo ntctl upgrade` selects an
+  approved compatible release, verifies signed prebuilt assets and checks
+  free space, migration compatibility and rollback availability. Lock out
+  concurrent upgrades. Repeating a completed upgrade must be a safe no-op.
+- [ ] Before changing the installation, enforce §13.5 of the operations guide,
+  then automatically create and verify a consistent encrypted backup outside
+  the release directory. Include all persistent data, journals, custom strategy
+  code and state, parameters, account bindings, configuration, protected
+  secrets and permissions. Retain the previous release and schema. Abort
+  before migration if backup integrity or recoverability cannot be proven.
+- [ ] Stage changes separately. Require zero lost or duplicated records and
+  preserve user settings and strategy versions unless explicitly approved.
+  Automatically roll back on migration, startup, timeout, health or integrity
+  failure. Recover interrupted attempts after reboot. Restore the prior
+  compatible application and state, replay later events exactly once and
+  reconcile before declaring recovery. If unsafe, stay stopped and alert
+  the operator. Never resume trading automatically.
 - [ ] Document install, status, diagnostics, safe stop/start, backup, restore,
   upgrade and rollback with expected results and failure recovery. Require
   separate operator authorization for trading and exclusive execution.
@@ -1560,6 +1578,17 @@ branches. Keep every branch intact pending separate cleanup approval.
   a checkout or compiler. Repeat installation, interrupt and resume it, reboot
   and verify readiness, persistence, alert delivery and absence of trading.
   Repeat offline with network access disabled and staged assets.
+- [ ] Test the single command on every supported upgrade path with populated
+  databases, custom strategies, non-default settings and pending orders.
+  Compare record identities, financial totals, strategy hashes, checkpoints,
+  effective settings and permissions before and after success and rollback.
+  Prove zero data loss, including fills and fees arriving during maintenance.
+- [ ] Inject low disk space, corrupt backups, failed migrations, failed health
+  checks and power loss during activation. Verify safe abort before mutation
+  or automatic recovery to the previous version without a second command.
+  Test an unrecoverable restore separately and confirm trading remains blocked,
+  backups remain intact and the operator receives actionable diagnostics.
+  Retain redacted logs, backup IDs, version digests and reconciliation results.
 - [ ] Exercise supported upgrade and failed migration paths. Restore a backup
   on a fresh host, replay post-backup events, reconcile balances, positions,
   orders and protection, then prove compatible rollback and measured RPO/RTO.

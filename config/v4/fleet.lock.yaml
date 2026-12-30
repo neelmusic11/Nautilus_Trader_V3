@@ -209,7 +209,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: 464783cbf17cdb0a69d5b745442fd3fc3870bfde2646104ab0b23ac72f02b9f3
+  candidate_plan_sha256: f561b0784462f3b5f1ad650b5f7b549b73616cb51f831a88722edbb70c7beb86
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -281,7 +281,7 @@ sources:
       - path: CHANGELOG.md
         sha256: 80b349b2a300335dc081fe36e6245c4d1ae30b88dc2b2bde2e9a72fdddfdb369
       - path: README.md
-        sha256: 61afe6920593b77a194fb065a0f21d1cc908586a80a791a48ec7ba6dc9a741b8
+        sha256: 5107556a2ce37d485a801dcbce64d93bb42e0bc35d9eb44c98aeb47edf3b177c
       - path: SESSION_MEMORY.md
         sha256: b7395f8a3e63d032221e238f33433824ac4e3e7bf5f6ea531ff0dbbbe8c32c28
       - path: config/v4/validation/s11.yaml
@@ -301,9 +301,9 @@ sources:
       - path: docker-compose.yml
         sha256: 6831b96f2ed109221a0c4e5cf6f99be3f02b37fc89c55d59962b951d97cd2aef
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
-        sha256: 72b5ece54f4a99670592d09dc0a02d0a78cdf1451aeefdcc6a6afa28715347de
+        sha256: 0dd9b5228564a0decb039ecffe1da0233009b372bc10b8e3fcf78c7633a78d9e
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: 464783cbf17cdb0a69d5b745442fd3fc3870bfde2646104ab0b23ac72f02b9f3
+        sha256: f561b0784462f3b5f1ad650b5f7b549b73616cb51f831a88722edbb70c7beb86
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md

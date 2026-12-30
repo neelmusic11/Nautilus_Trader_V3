@@ -30,6 +30,14 @@ missing dependencies including Docker Engine and Compose, verify the release
 and start NT V4 with trading disabled. All runtime wheels must be ready and
 verified before upload to GitHub Releases. No compilation runs on your server.
 
+**Planned upgrades.** On an existing NT V4 server, `sudo ntctl upgrade`
+will automatically back up and verify data, strategies and configuration
+before applying a compatible release. Failed upgrades will trigger automatic
+rollback. If recovery cannot be verified, the system will stay stopped and
+alert the operator. Trading requires separate authorization to resume.
+See the [upgrade procedure](docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md#planned-single-command-upgrade).
+This command is not available in the development build.
+
 **Manual setup for testing and troubleshooting.** The production command is
 not available yet. These steps prepare the host only.
 

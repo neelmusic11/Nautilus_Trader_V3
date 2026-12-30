@@ -765,6 +765,33 @@ OCI equivalence, load images or authorize installation. The online bundle
 comes first. Actual offline packaging and host tests remain required
 before the final cutover rehearsal.
 
+#### Planned single-command upgrade
+
+The proposed production command is `sudo ntctl upgrade`. It is unavailable
+in the synthetic trial. A supported upgrade must perform these steps without
+a separate backup or rollback command.
+
+1. Lock the installation and record the attempt durably. Verify the approved
+   target, signed images, supported schema transition, retained predecessor
+   and space for both versions and a restore. Exit unchanged if already current.
+2. Enforce §13.5 before taking a consistent encrypted backup. Preserve the
+   database, journals, catalogs, strategy packages and checkpoints, account
+   mappings, local settings, secret material and permissions. Store the backup
+   outside both releases. Verify checksums and an isolated restore before
+   migration. Abort on failure and retain the original installation.
+3. Migrate a staged copy, keeping the old state intact. Check service health,
+   all strategy identities and effective configurations. Reconcile later
+   venue events and verify balances, positions, orders and protective stops
+   before accepting the release. Keep trading disabled.
+4. On failure after changes begin, automatically return to the prior verified
+   images, configuration and compatible data. Recover interrupted attempts
+   from the durable record on restart. Preserve subsequent facts, replay
+   missing events without duplicates and repeat the same checks. If recovery
+   cannot be verified, fence writers, retain both states and alert the operator.
+5. Report the active version, backup ID, outcome and any required operator
+   action. Return a failure status for a rolled-back upgrade. Require separate
+   authorization to resume trading even after a successful upgrade.
+
 ### 13.5 Offline quiescence evidence
 
 Before any separately authorized upgrade, restore or rollback, stop new
