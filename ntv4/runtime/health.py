@@ -24,8 +24,8 @@ _TIMEOUT = 0.5
 _LIMIT = 128
 
 
-def respond(conn: socket.socket, role: str, observe: Callable[[], bool]) -> None:
-    """Handle one local query; caller owns and closes the connection."""
+def respond(conn: socket.socket, role: str, observe: Callable[[str], bool]) -> None:
+    """Pass the request's role to the probe once. The caller owns the connection."""
     if role not in _ROLES:
         return
     prefix = b"NTV4/1 " + role.encode("ascii")
@@ -36,7 +36,7 @@ def respond(conn: socket.socket, role: str, observe: Callable[[], bool]) -> None
         if not match:
             return
         try:
-            ready = observe() is True
+            ready = observe(role) is True
         except Exception:
             ready = False
         conn.send(prefix + (b" READY " if ready else b" DENY ") + match[1])

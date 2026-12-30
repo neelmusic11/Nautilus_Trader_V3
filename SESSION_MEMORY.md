@@ -1,5 +1,312 @@
 # SESSION_MEMORY
 
+## 2026-12-30T21:04:13+04:00 Asia/Dubai — PF10.3 §§20.117–117.1 — integration freeze
+
+PF8.1 §§20.116–116.1: implemented-verified for comparing synthetic
+source and configuration bytes with a pinned native identity at
+`667483b2b8c540f1631f15449fb77ae380194dcf`. Both
+[pull_request 52787537988](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52787537988) (attempt 1)
+and [push 52787529565](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52787529565) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Rawls approved the nine frozen paths, including the indexed observation
+correction. Isolated regression passed 7294 tests. Validation reproduced
+40 failures and 262 controls before 354 onboarding tests passed. Nine
+commands matched isolation. This does not attest installed source or
+authorize registration, deployment, entry or execution.
+
+PF8.1 governance: push job 163392414714 and PR job 163392400933
+each reported 6114 passed and 17 skipped. All 6131 positions matched
+the local selection, including 354 onboarding passes. Hosted summaries
+do not name each skip. The 17 native cases passed locally.
+
+Fermat approved the preliminary PF10.3 snapshot on nine unchanged paths
+at 8856f880cfa43f78815a0347f6883372b5a6bd090d8eca1e9b8d4572a9b9d90b.
+Both earlier findings closed. 688 role and monitoring, 49 focused,
+2373 adjacent, nine docs and 7323 broader tests passed. Ruff,
+development lock and diff checks passed. The selection retained all
+6131 prior cases and added 29. Locally 6143 passed, 17 skipped with
+native imports disabled and all 17 passed separately with native imports.
+Selection commands:
+
+    NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest --collect-only -q -p no:cacheprovider tests/v4/test_github_governance.py tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/v4/test_schema_adoption_contract.py tests/v4/test_execution_authority.py tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/test_lifecycle_contract.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_rbac_contract.py tests/v4/test_health_contract.py tests/v4/test_alert_contract.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf5_financial_journal.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_admission.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/test_pf7_api_contract.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_cli_lifecycle.py tests/v4/platform/test_onboarding.py tests/v4/test_dashboard_projection.py tests/v4/test_dashboard_assets.py tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py
+    NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys;sys.modules["nautilus_trader"]=None;sys.modules["strategies"]=None;import pytest;raise SystemExit(pytest.main())' --tb=short -rs -q -p no:cacheprovider tests/v4/test_github_governance.py tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/v4/test_schema_adoption_contract.py tests/v4/test_execution_authority.py tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/test_lifecycle_contract.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_rbac_contract.py tests/v4/test_health_contract.py tests/v4/test_alert_contract.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf5_financial_journal.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_admission.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/test_pf7_api_contract.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_cli_lifecycle.py tests/v4/platform/test_onboarding.py tests/v4/test_dashboard_projection.py tests/v4/test_dashboard_assets.py tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys;sys.modules["strategies"]=None;import nautilus_trader;import pytest;raise SystemExit(pytest.main())' -q -p no:cacheprovider tests/v4/test_pf2_native_host.py::test_enabled_live_config_uses_import_identity_and_account_mode tests/v4/test_pf2_native_host.py::test_strategy_snapshot_independent_native_config_copies tests/v4/test_pf2_native_host.py::test_native_providers_load_only_bound_instruments tests/v4/test_pf2_native_host.py::test_native_providers_reject_unbound_instruments
+
+Parent, branch, authority, exact paths and prior results below. Repin
+after recording PF8.1 in the plan, guide, memories and changelog.
+Fermat flagged an ambiguous transfer count. The 34 failures below
+describe the initial 674 tests only. Replaying both parent modules in
+memory with the final tests gave 48 failures and 640 passes, including
+14 new explicit-label failures. The four task files did not change.
+Discard the superseded integration runs as moving-state evidence.
+Repeat regression and independent review after repinning this note.
+On validation apply both final test files first. Require 48 failures
+and 640 passes before transferring the responder and SDK together.
+Then require all 688 to pass. Compare staged tree, commit, push and check both
+exact-head workflows. PF10.3 remains implemented-candidate. Keep
+PF10.1 manager layout and PF10.3 listener work ahead of PF11.1.
+No runtime gates changed.
+
+PF10.1 read-only discovery on the PF8.1 head, not release proof.
+Huygens and coordinator independently checked clean /tmp/ntv4-pc59.7mwc5smw
+against 18 fleet pins. Ten runner inputs produced the same 163840-byte
+in-memory context (ff5ff7ceb5ca2bda6c0be7dddeae61910f6d7dc611ff1413236fc18763b52c12)
+in both orders. Four omissions failed static imports; six other
+re-pinned subsets passed, so independently reviewed inventory matters.
+52 context tests and 696 PF4/5/6 tests passed separately. Admission
+packaging is still blocked: ntv4/risk_admission.py and the containing
+manager reconciler are not permitted inputs. The calculator lands at
+app/sdk while admission imports nui.sdk. The reconciler imports a
+strategy helper outside the read-only PF6.1 evaluator. Do not weaken
+import checks or package V3 operational code. No payload execution,
+new source path, image build, signing, release or deployment.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_context.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf4_risk_admission.py tests/v4/test_pf5_financial_admission.py tests/v4/test_pf6_reconciliation.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf5_financial_admission.py -k 'account_cut or source_identity_pin' --tb=short
+
+PF10.3 supplementary static drill on the preliminary snapshot, before
+the final documentation freeze. Enumerated all 65,536 combinations
+of 16 Compose-derived links, holding the service observations healthy.
+536,576 correct-role probes ready, 380,928 denied, 917,504 crossed
+requests denied before observation. One aggregate ready state, 65,535
+distinct outages. Restored all 14 roles. Repeated with SyntheticRelay:
+all incidents required both deliveries and explicit acknowledgement,
+65,534 prior receipts rejected on the next incident. No trading entry,
+host, network, service, real alert or persistence proof. Command:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -u -c 'import sys
+from collections import Counter
+from math import comb
+from nui.sdk.synthetic_alerts import SyntheticRelay
+from tests.v4 import test_release_monitoring as t
+denied = []
+def guard(name, args):
+    if name.startswith("socket.") or name in {"subprocess.Popen","sqlite3.connect","os.system","os.exec","os.posix_spawn"}:
+        denied.append(name)
+        raise AssertionError(name)
+sys.addaudithook(guard)
+sample=t.sample.__wrapped__()
+sample["capture"]["backup_ms"]=t.NOW
+roles=sorted(set(t.SERVICES)-{"migrate"})
+links=sorted(t.LINKS)
+assert len(roles)==14 and len(links)==16
+calls=Counter()
+def observe(role):
+    calls[role]+=1
+    return t._role_evidence(sample,role)
+probes={role:t._role_probe(sample,role,lambda r=role:observe(r)) for role in roles}
+evidence=sample["capture"]["dependencies"]
+seen=set()
+counts=Counter()
+checks=Counter()
+prior=None
+for step in range(1<<len(links)):
+    mask=step^(step>>1)
+    failed=set()
+    impacted=set()
+    for i,(source,target) in enumerate(links):
+        key=source+":"+target
+        down=bool(mask&(1<<i))
+        evidence[key]["reachable"]=not down
+        if down:
+            failed.add("dependency:"+key)
+            impacted.add(source)
+    counts[len(failed)]+=1
+    for i,role in enumerate(roles):
+        probe=probes[role]
+        assert probe(role) is (role not in impacted),(mask,role)
+        assert not probe(roles[(i+1+step%13)%14])
+        assert calls[role]==step+1
+        checks[role in impacted]+=1
+    result=t.assess_monitoring(**sample)
+    assert set(result["findings"])==failed and len(result["findings"])==len(failed)
+    h=result["health"]
+    assert h["probes"]==dict(liveness="healthy",readiness="not_ready" if failed else "ready",trading_readiness="not_ready")
+    assert h["entry_admission"]==h["trading_readiness"]=="DENY"
+    assert h["auto_remediation"] is h["venue_mutation"] is result["host_verified"] is result["release_eligible"] is False
+    if failed:
+        token=result["alert_id"]
+        assert token and token not in seen and result["alert_outcome"]=="MISSING"
+        seen.add(token)
+        relay=SyntheticRelay(result,deadline_ms=t.NOW+2)
+        def check(at,outcome):
+            answer=t.assess_monitoring(**dict(sample,now_ms=at),alert=relay.receipt(at))
+            assert answer["alert_id"]==token and answer["alert_outcome"]==outcome
+            assert answer["health"]["probes"]==h["probes"] and answer["findings"]==result["findings"]
+            assert answer["health"]["entry_admission"]=="DENY" and not answer["health"]["auto_remediation"]
+        check(t.NOW,"DENY_DELIVERY_UNVERIFIED")
+        primary=relay.receive("primary",t.NOW+1)
+        check(t.NOW+1,"DENY_ACKNOWLEDGEMENT_REQUIRED")
+        relay.acknowledge(primary,t.NOW+2)
+        check(t.NOW+2,"DENY_ESCALATION_REQUIRED")
+        secondary=relay.receive("escalation",t.NOW+3)
+        assert primary.alert_id==secondary.alert_id==token and primary.receipt_id!=secondary.receipt_id
+        check(t.NOW+3,"VERIFIED")
+        if prior is not None:
+            rejected=t.assess_monitoring(**dict(sample,now_ms=t.NOW+3),alert=prior)
+            assert rejected["alert_outcome"]=="DENY_UNRELATED_ALERT"
+            assert rejected["health"]["probes"]==h["probes"]
+        prior=relay.receipt(t.NOW+3)
+    else:
+        assert result["alert_id"] is None and result["alert_outcome"]=="NOT_REQUIRED"
+    if (step+1)%8192==0: print("states",step+1,"alerts",len(seen),"observations",sum(calls.values()),"effects",denied)
+assert counts=={n:comb(16,n) for n in range(17)} and len(seen)==65535
+for row in evidence.values():row["reachable"]=True
+assert all(probes[r](r) for r in roles)
+assert t.assess_monitoring(**sample)["health"]["probes"]["readiness"]=="ready"
+assert not denied
+print("restored",len(roles),"valid",checks[False],"impacted",checks[True],"crossed",sum(checks.values()),"previous alerts denied",len(seen)-1)
+'
+```
+
+## 2026-12-30T20:06:55+04:00 Asia/Dubai — PF10.3 §§20.117–117.1 — isolated candidate
+
+Same authority and baseline below. Replayed the corrected paired change
+on the pushed PF8.1 parent. Test first: 34 failed, 640 passed. With the
+role bound, 674 passed. The earlier focused tests passed 264 cases even
+with an early clock call, relaxed label type or omitted false-like label
+check. The stronger matrix detected those regressions in memory (28,
+14 and 14 failures respectively). Corrected tests: 688 module and 49
+focused passed. Across 196 pairs, 182 mismatches denied without a
+collection and 14 matches ready. 336 direct labels, 322 denied and 14
+ready, plus 14 standalone ready. Cross-version comparison on 784 pairs:
+old responder with either SDK wrongly accepts mismatches; new responder
+with old SDK always denies. Transfer and roll back both together.
+
+Four task paths match Fermat's corrected review at
+999532804fae0e0bb323e8316096c9e33fc44b2ab540272a10179788ea6e25bd.
+Wait for independent review here, broad, offline and both PF8.1 CI
+events. Reconcile receipts and recheck the final freeze before any
+validation transfer. No runtime effects. Commands (synthetic only):
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_role_health.py tests/v4/test_release_monitoring.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_role_health.py tests/v4/test_release_monitoring.py --tb=short -k 'probe_binding or unbound_callback or compose_probe_only or no_optimistic_status'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_role_health.py tests/v4/test_release_monitoring.py --tb=short tests/v4/test_synthetic_alerts.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_github_governance.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+ruff check --no-cache ntv4/runtime/health.py nui/sdk/release_monitoring.py tests/v4/test_role_health.py tests/v4/test_release_monitoring.py
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+git diff --check
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+python3 -B -c 'from tests.v4 import test_release_monitoring as t
+from ntv4.runtime import health
+from itertools import product
+from collections import Counter
+from socket import socketpair, AF_UNIX, SOCK_SEQPACKET
+sample=t.sample.__wrapped__()
+services=sorted(t.SERVICES.keys()-{"migrate"})
+counts=Counter()
+for role,bound in product(services, repeat=2):
+ evidence=t._role_evidence(sample,bound)
+ called=[]
+ probe=t._role_probe(sample,bound,lambda: called.append(bound) or evidence)
+ client,server=socketpair(AF_UNIX, SOCK_SEQPACKET)
+ with client,server:
+  client.settimeout(1)
+  nonce=b"a"*32
+  prefix=b"NTV4/1 "+role.encode("ascii")
+  client.send(prefix+b" readiness "+nonce)
+  health.respond(server,role,probe)
+  reply=client.recv(128)
+  assert reply in (prefix+b" READY "+nonce,prefix+b" DENY "+nonce)
+  counts[role==bound,reply.split()[2],len(called)]+=1
+print(sum(counts.values()),counts)'
+python3 -B -c 'from tests.v4 import test_release_monitoring as t
+from collections import Counter
+s=t.sample.__wrapped__()
+counts=Counter()
+class Label(str): pass
+roles=sorted(t.SERVICES.keys()-{"migrate"})
+for bound in roles:
+ events=[]
+ def clock():
+  events.append("clock")
+  return t.NOW
+ def observe():
+  events.append("observe")
+  return t._role_evidence(s,bound)
+ probe=t._role_probe(s,bound,observe,clock)
+ for request in [*roles,None,[],{},True,1,Label(bound),bound.upper(),"migrate",bound+" ",bound+"\n"]:
+  events.clear()
+  expected=type(request) is str and request==bound
+  assert probe(request) is expected
+  assert events==(["clock","observe","clock"] if expected else [])
+  counts[expected]+=1
+ events.clear()
+ assert probe() is True and events==["clock","observe","clock"]
+print(len(roles),"direct controls",sum(counts.values()),counts)'
+python3 -B -c 'from tests.v4 import test_release_monitoring as t
+from ntv4.runtime import health
+from nui.sdk import release_monitoring as sdk
+from importlib.util import spec_from_file_location,module_from_spec
+from itertools import product
+from socket import socketpair,AF_UNIX,SOCK_SEQPACKET
+from collections import Counter
+def at_parent(name,path):
+ spec=spec_from_file_location(name,"/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation/"+path)
+ mod=module_from_spec(spec)
+ spec.loader.exec_module(mod)
+ return mod
+oldh=at_parent("priorhealth","ntv4/runtime/health.py")
+olds=at_parent("nui.sdk.priorprobe","nui/sdk/release_monitoring.py")
+sample=t.sample.__wrapped__()
+services=sorted(t.SERVICES.keys()-{"migrate"})
+for responder,factory in product([oldh,health],[olds,sdk]):
+ counts=Counter()
+ for r,b in product(services,repeat=2):
+  calls=[]
+  p=factory.make_role_probe(role=b,manifest=sample["manifest"],baseline=sample["baseline"],baseline_sha256=sample["baseline_sha256"],observe=lambda:calls.append(b) or t._role_evidence(sample,b),clock_ms=lambda:t.NOW)
+  client,server=socketpair(AF_UNIX,SOCK_SEQPACKET)
+  with client,server:
+   client.settimeout(1)
+   tag=b"0"*32
+   prefix=b"NTV4/1 "+r.encode("ascii")
+   client.send(prefix+b" readiness "+tag)
+   responder.respond(server,r,p)
+   ready=responder is oldh or (factory is sdk and r==b)
+   assert client.recv(128)==prefix+(b" READY " if ready else b" DENY ")+tag
+   assert len(calls)==int(ready)
+   counts[r==b,ready]+=1
+ print("new responder",responder is health,"new sdk",factory is sdk,counts)'
+```
+
+## 2026-12-30T20:05:49+04:00 Asia/Dubai — PF10.3 §§20.117–117.1 — isolated integration start
+
+§20.23 development only. Local single-branch clone /tmp/ntv4-ir58.xB3lXkAW of
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation, branch codex/nt-v4-m2b1-validation,
+HEAD 667483b2b8c540f1631f15449fb77ae380194dcf. Shared upstream 0/0, main 0/150,
+maintenance/v3 11/150. 28 worktrees, no concurrent dirt, 1584 ignored
+names (SHA-256 f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c).
+Isolate clean with no ignored files. PF8.1 was pushed at that HEAD after
+Rawls approved the frozen nine paths, 7294 broad passed and all nine
+validation commands matched isolation. Push 52787529565 and PR
+52787537988 pending. No integration before both pass.
+
+Task paths first four, then coordinator paths (changelog only upon
+parent acceptance). Both tests already selected in CI. No new paths.
+
+- `ntv4/runtime/health.py`
+- `nui/sdk/release_monitoring.py`
+- `tests/v4/test_role_health.py`
+- `tests/v4/test_release_monitoring.py`
+- `docs/NT_V4_V3_MODERNISATION_PLAN.md`
+- `docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md`
+- `AGENT_MEMORY.md`
+- `SESSION_MEMORY.md`
+- `CHANGELOG.md`
+- `config/v4/fleet.lock.yaml`
+
+659 role and monitoring tests passed on parent. Synthetic Unix socket
+pairs returned READY for 182 mismatches and 14 matches. Reproduce RED,
+apply the responder and SDK comparison together, repeat corrected review
+tests, regression and independent review before transfer. No listener,
+service, Docker, credentials, database, release, external access or
+operational effect. G-SOURCE and G-CONTRACT bounded; other gates open.
+
 ## 2026-12-30T19:56:10+04:00 Asia/Dubai — PF8.1 §§20.116–116.1 — integration freeze
 
 PF10.2 §§20.115–115.1: implemented-verified for the synthetic offline

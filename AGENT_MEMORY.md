@@ -30,7 +30,9 @@ PF4.1/PF5.3 account coverage and source identity (§§20.113–113.1) is accepte
 `7901ef576c73a0c11c02365354db6552b08d9ff6`.
 PF10.2 offline platform metadata (§§20.115–115.1) is accepted at
 `34db058323bdc7b88bd45b66000c6d7e992efbc6`.
-Next: obtain exact-head acceptance for PF8.1 synthetic source and config comparison (§§20.116–116.1).
+PF8.1 synthetic source and config comparison (§§20.116–116.1) is accepted at
+`667483b2b8c540f1631f15449fb77ae380194dcf`.
+Next: obtain exact-head acceptance for PF10.3 responder and probe role comparison (§§20.117–117.1).
 All remain bounded and non-live.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
@@ -1326,3 +1328,22 @@ bytes. The synthetic source comparison requires an independently pinned
 PF2.1 identity and the exact two supplied files, without importing them.
 This does not attest installation, Git membership or activation authority. An interrupted
 indexed observation is invalid, not an invitation to retry the producer.
+
+PF8.1 §§20.116–116.1: implemented-verified for comparing synthetic
+source and configuration bytes with a pinned native identity at
+`667483b2b8c540f1631f15449fb77ae380194dcf`. Both
+[pull_request 52787537988](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52787537988) (attempt 1)
+and [push 52787529565](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52787529565) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Rawls approved the nine frozen paths, including the indexed observation
+correction. Isolated regression passed 7294 tests. Validation reproduced
+40 failures and 262 controls before 354 onboarding tests passed. Nine
+commands matched isolation. This does not attest installed source or
+authorize registration, deployment, entry or execution.
+
+PF10.3 §20.117: role readiness belongs to the exact service, not
+its image. The local responder passes the requested service to the
+inventory-bound probe. Never adapt a mismatched or zero-argument
+callback by dropping the role. Migration remains exit-only.

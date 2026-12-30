@@ -114,7 +114,9 @@ def make_role_probe(*, role, manifest, baseline, baseline_sha256, observe, clock
 
     The caller owns the bounded observation and trusted millisecond clock.
     Read local status and only this consumer's paths, never global readiness.
-    Recreate the callback on inventory change. No host or trading authority.
+    Pass the responder's role on each query. Direct calls without a role
+    check only this probe's own inventory. Recreate on inventory change.
+    No host or trading authority.
     """
     if type(role) is not str or role not in _SERVICES or role == "migrate":
         raise ValueError("expected long-running synthetic role")
@@ -125,7 +127,9 @@ def make_role_probe(*, role, manifest, baseline, baseline_sha256, observe, clock
         for link in _DEPENDENCIES if link.startswith(role + ":")
     }
 
-    def ready() -> bool:
+    def ready(requested_role: str = role) -> bool:
+        if type(requested_role) is not str or requested_role != role:
+            return False
         try:
             start = clock_ms()
             if type(start) is not int or not 0 < start <= MAX_JSON_COUNT:

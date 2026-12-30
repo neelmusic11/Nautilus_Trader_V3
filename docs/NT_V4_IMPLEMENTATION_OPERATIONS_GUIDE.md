@@ -2117,3 +2117,30 @@ Curie approved the eight frozen paths. The isolated regression passed
 failures before all 93 module tests passed. Six commands matched
 isolation. No image contents, installation, runtime or release authority
 were established.
+
+### PF10.3 §20.117 — responder and probe must name the same service
+
+Pass the callback returned by `make_role_probe` directly to `respond`.
+The responder calls it once with the validated service name. Use the
+service, not its image alias: manager and supervisor are distinct.
+A mismatched role gets DENY before observation. A callback that accepts
+no arguments also fails closed; do not wrap it to ignore the service.
+
+The underlying collector still takes no arguments. A standalone
+`probe()` checks only its own bound role. Ship the responder and SDK
+together. This comparison does not authenticate an arbitrary callback
+or qualify a listener, container, dependency or host.
+
+PF8.1 §§20.116–116.1: implemented-verified for comparing synthetic
+source and configuration bytes with a pinned native identity at
+`667483b2b8c540f1631f15449fb77ae380194dcf`. Both
+[pull_request 52787537988](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52787537988) (attempt 1)
+and [push 52787529565](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52787529565) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Rawls approved the nine frozen paths, including the indexed observation
+correction. Isolated regression passed 7294 tests. Validation reproduced
+40 failures and 262 controls before 354 onboarding tests passed. Nine
+commands matched isolation. This does not attest installed source or
+authorize registration, deployment, entry or execution.

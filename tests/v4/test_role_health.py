@@ -51,7 +51,7 @@ def test_compose_probe_only_reads_local_role(name, pair, capsys):
     client.getsockopt.assert_called_once_with(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
     assert 0 < client.settimeout.call_args.args[0] < 1
     client.close.assert_called_once()
-    observe.assert_called_once_with()
+    observe.assert_called_once_with(name)
     assert capsys.readouterr() == ("", "")
 
 
@@ -84,7 +84,7 @@ def test_no_optimistic_status(pair, value, capsys):
         assert health.main(["redis", "--readiness"]) == 1
     finally:
         worker.join(timeout=2)
-    observe.assert_called_once_with()
+    observe.assert_called_once_with("redis")
     assert not worker.is_alive()
     assert capsys.readouterr() == ("", "")
 
@@ -144,3 +144,19 @@ def test_reply_must_match_current_challenge_and_role(monkeypatch, second):
     assert health.main(["manager", "--readiness"]) == 0
     assert health.main(["manager", "--readiness"]) == 1
     assert clients[0].send.call_args != clients[1].send.call_args
+
+
+def test_responder_denies_unbound_callback_without_retry(pair):
+    client, server, _ = pair
+    calls = []
+
+    def unbound():
+        calls.append(True)
+        return True
+
+    nonce = b"b" * 32
+    client.settimeout(1)
+    client.send(b"NTV4/1 manager readiness " + nonce)
+    health.respond(server, "manager", unbound)
+    assert client.recv(128) == b"NTV4/1 manager DENY " + nonce
+    assert not calls

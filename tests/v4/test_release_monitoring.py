@@ -685,3 +685,50 @@ def test_role_probe_clock_brackets_actual_collection(sample, start, duration, al
     probe = _role_probe(sample, "redis", observe, clock)
     assert probe() is allowed
     assert events == ["clock", "observe", "clock"]
+
+
+def _recording_role_probe(sample, bound):
+    events = []
+
+    def clock():
+        events.append("clock")
+        return NOW
+
+    def observe():
+        events.append("observe")
+        return _role_evidence(sample, bound)
+
+    return _role_probe(sample, bound, observe, clock), events
+
+
+@pytest.mark.parametrize("bound", sorted(SERVICES.keys() - {"migrate"}))
+def test_role_probe_binding_cannot_report_another_service_ready(sample, bound):
+    import socket
+    from ntv4.runtime.health import respond
+
+    probe, events = _recording_role_probe(sample, bound)
+    for role in sorted(SERVICES.keys() - {"migrate"}):
+        events.clear()
+        prefix = b"NTV4/1 " + role.encode("ascii")
+        nonce = b"a" * 32
+        client, server = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        with client, server:
+            client.settimeout(1)
+            client.send(prefix + b" readiness " + nonce)
+            respond(server, role, probe)
+            verdict = b"READY" if role == bound else b"DENY"
+            assert client.recv(128) == b" ".join([prefix, verdict, nonce]), (role, bound)
+        assert events == (["clock", "observe", "clock"] if role == bound else [])
+
+
+@pytest.mark.parametrize("bound", sorted(SERVICES.keys() - {"migrate"}))
+def test_role_probe_binding_explicit_bad_labels_are_not_standalone(sample, bound):
+    class Label(str):
+        pass
+
+    probe, events = _recording_role_probe(sample, bound)
+    for label in (None, "", False, 0, [], {}, Label(bound), bound.upper(), bound + " ", "migrate"):
+        assert probe(label) is False
+        assert not events
+    assert probe() is True
+    assert events == ["clock", "observe", "clock"]
