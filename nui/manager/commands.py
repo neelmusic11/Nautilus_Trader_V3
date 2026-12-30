@@ -439,6 +439,10 @@ def evaluate_lifecycle_control(
         return failed("supervisor_required")
     if persistence_succeeded is not True:
         return failed("desired_state_persistence_failed")
+    # Keep existing Resume failures first. Ownership permits queuing
+    # the intent, never dispatching a process restart.
+    if action == "resume" and supervisor_owned is not True:
+        return failed("supervisor_required")
 
     result = {"outcome": "queued", "desired_state": "RUNNING", "entry_ready": False}
     if action == "start":

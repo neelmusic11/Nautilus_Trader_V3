@@ -678,6 +678,11 @@ def evaluate_supervisor_lifecycle(
                 reason="FRESH_GATES_REQUIRED",
                 command_id=command,
             )
+        # Match PF3.3 ownership even for an otherwise valid Resume.
+        if owner is not True:
+            return _static_result(
+                outcome="DENY", reason="SUPERVISOR_REQUIRED", command_id=command
+            )
         return _static_result(
             outcome="QUEUED",
             reason=f"{action_name.upper()}_ACCEPTED",

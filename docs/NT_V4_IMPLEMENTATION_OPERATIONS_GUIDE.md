@@ -1997,3 +1997,24 @@ Fermat approved the seven frozen paths. The isolated regression passed
 and 10 failures, then 254 module tests passed, including 20 bridge
 cases. All seven comparison commands matched isolation. No strategy
 source change, execution, persistence or runtime attribution claim.
+
+### PF3.2/PF8.1 §20.103 — Resume is supervisor-owned
+
+For Resume, establish explicit supervisor ownership before requesting
+a RUNNING intent. The manager and supervisor checks both require it,
+as does the native restart check. Re-establish missing evidence rather
+than converting Resume into Start or Restart. A queued intent neither
+starts a process nor releases an entry block.
+
+PF6.1 §§20.94.1–2: implemented-verified for synthetic account coverage at
+`b107bad47ef7c4abad1dc4f5b5372f0dd7224596`. Both
+[pull_request 52731989434](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52731989434) (attempt 1)
+and [push 52731980044](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52731980044) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Rawls approved the nine frozen paths, including 3542 independent
+comparisons. The isolated regression passed 7059 tests. The validation
+branch reproduced 106 expected failures and 114 controls before 220
+module tests passed. Seven comparison commands matched isolation.
+No claim of live capture, source authentication or activation authority.

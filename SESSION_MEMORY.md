@@ -1,5 +1,157 @@
 # SESSION_MEMORY
 
+## 2026-12-30T15:35:33+04:00 Asia/Dubai — PF3.2/PF8.1 §20.103 — integration freeze
+
+PF6.1 §§20.94.1–2: implemented-verified for synthetic account coverage at
+`b107bad47ef7c4abad1dc4f5b5372f0dd7224596`. Both
+[pull_request 52731989434](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52731989434) (attempt 1)
+and [push 52731980044](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52731980044) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Rawls approved the nine frozen paths, including 3542 independent
+comparisons. The isolated regression passed 7059 tests. The validation
+branch reproduced 106 expected failures and 114 controls before 220
+module tests passed. Seven comparison commands matched isolation.
+No claim of live capture, source authentication or activation authority.
+
+PF6.1 governance jobs 163203949815 and 163203965085 each reported
+5879 passed and 17 skipped. Their 5896 progress markers matched the
+42-file collection order on the pushed SHA. All 220 reconciliation
+positions including 105 account coverage cases indicated passes.
+The 17 skip positions matched the optional native cases, which passed
+locally with native imports. This is an order comparison; remote logs
+did not name the skipped tests. No inference of live account evidence.
+
+The preliminary PF3.2/PF8.1 snapshot
+364d4eeb2605dc59dc5ecae26ad4a8d9f0cb475a11dfd1aca61c39999ac51528
+collected 5921 unique cases from the 42 governance files. The parent
+5896 remained in order. All 25 added cases concern Resume ownership.
+With native and strategy imports disabled 5904 passed, 17 skipped;
+all 17 passed with native imports and strategy imports still disabled.
+This checks local selection before this documentation and repin;
+it is not a remote receipt. Commands for parent and candidate collection,
+candidate governance and candidate native cases, respectively:
+
+    NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest --collect-only -q -p no:cacheprovider tests/v4/test_github_governance.py tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/v4/test_schema_adoption_contract.py tests/v4/test_execution_authority.py tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/test_lifecycle_contract.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_rbac_contract.py tests/v4/test_health_contract.py tests/v4/test_alert_contract.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf5_financial_journal.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_admission.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/test_pf7_api_contract.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_cli_lifecycle.py tests/v4/platform/test_onboarding.py tests/v4/test_dashboard_projection.py tests/v4/test_dashboard_assets.py tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py
+    NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys;sys.modules["nautilus_trader"]=None;sys.modules["strategies"]=None;import pytest;raise SystemExit(pytest.main())' --tb=short -rs -q -p no:cacheprovider tests/v4/test_github_governance.py tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/v4/test_schema_adoption_contract.py tests/v4/test_execution_authority.py tests/v4/test_pf2_native_host.py tests/v4/test_pf2_data_readiness.py tests/v4/test_lifecycle_contract.py tests/v4/test_restore_reconciliation_contract.py tests/v4/test_rbac_contract.py tests/v4/test_health_contract.py tests/v4/test_alert_contract.py tests/v4/test_pf3_execution_events.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_restart_state.py tests/v4/test_pf4_risk_admission.py tests/v4/test_pf4_risk_stops.py tests/v4/test_pf5_financial_journal.py tests/v4/test_pf5_pnl_calculator.py tests/v4/test_pf5_financial_admission.py tests/v4/test_pf6_reconciliation.py tests/v4/test_pf6_recovery.py tests/v4/test_pf6_recovery_adversarial.py tests/v4/test_pf6_restore.py tests/v4/test_pf7_api_contract.py tests/v4/test_pf7_operational_controls_contract.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/platform/test_cli_lifecycle.py tests/v4/platform/test_onboarding.py tests/v4/test_dashboard_projection.py tests/v4/test_dashboard_assets.py tests/v4/test_release_manifest.py tests/v4/test_release_compose.py tests/v4/test_release_context.py tests/v4/test_installer.py tests/v4/test_online_bundle.py tests/v4/test_offline_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_restore_delta.py tests/v4/test_release_monitoring.py tests/v4/test_role_health.py tests/v4/test_synthetic_alerts.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null python3 -B -c 'import sys;sys.modules["strategies"]=None;import nautilus_trader;import pytest;raise SystemExit(pytest.main())' -q -p no:cacheprovider tests/v4/test_pf2_native_host.py::test_enabled_live_config_uses_import_identity_and_account_mode tests/v4/test_pf2_native_host.py::test_strategy_snapshot_independent_native_config_copies tests/v4/test_pf2_native_host.py::test_native_providers_load_only_bound_instruments tests/v4/test_pf2_native_host.py::test_native_providers_reject_unbound_instruments
+
+Same parent and paths as below. Record the preceding acceptance in
+the plan, guide, changelog and memories. Fermat approved the unchanged
+eleven paths. Focused: 256 passed including 25 ownership cases; 980
+related and nine documentation tests passed. Ten source pins and plan
+digest matched before this update. No shared branch edits.
+Run the commands below on frozen bytes. Require independent re-review,
+broader regression and the seven expected failures with 249 controls
+on the validation parent before transferring the reviewed corrections.
+Check cached tree, commit and push only this change, require exact-head
+CI and record results at next closeout. Still implemented-candidate.
+G-SOURCE and G-CONTRACT remain bounded. G-CORE, G-EXTERNAL, G-STRATEGY,
+G-RELEASE and G-CUTOVER remain open. No operational authority.
+
+## 2026-12-30T14:36:34+04:00 Asia/Dubai — PF3.2/PF8.1 §20.103 — isolated candidate freeze
+
+Same parent and scope as below. PF6.1 exact CI pending. No shared edits.
+The two modules passed 231 cases before changes. The corrected tests
+alone reproduced seven failures and 249 controls; the ownership subset
+had seven failures and 18 controls. Both paths queued unowned Resumes.
+With the two ownership checks, 256 passed including 25 ownership cases.
+After updating both specifications the adjacent checks passed 980 tests.
+Ruff and diff clean. Compared 35840 pure lifecycle decisions against the
+unchanged parent evaluators. Only nine unowned Resume intents changed:
+eight manager and one supervisor. No dispatch, admission or mutation.
+The six task files match the previously corrected review, including
+denial precedence. Only coordinator records and pins changed afterward.
+Rerun focused checks, request read-only review and await both previous
+CI results. Full regression and re-review on the final frozen bytes
+before integration. G-CORE and later gates remain open.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_supervisor_lifecycle.py --tb=short --tb=no
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_supervisor_lifecycle.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_supervisor_lifecycle.py --tb=short tests/v4/platform/test_restart_state.py tests/v4/platform/test_cli_lifecycle.py tests/v4/platform/test_onboarding.py tests/v4/test_pf4_risk_stops.py tests/v4/test_lifecycle_contract.py tests/test_ntv3_cli_lifecycle.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_supervisor_lifecycle.py --tb=short -k resume_ownership
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+    ruff check --no-cache nui/manager/commands.py nui/sdk/supervisor_onboarding_contract.py tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_supervisor_lifecycle.py
+    python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+    git diff --check
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+    python3 -B -c 'from tests.v4.platform import test_lifecycle_commands as manager,test_supervisor_lifecycle as outer,test_restart_state as native
+    cut=manager._lifecycle_cut()
+    del cut["supervisor_owned"]
+    for owner in ({},{"supervisor_owned":False},{"supervisor_owned":1},{"supervisor_owned":True}):
+     print(owner, manager._evaluate()("resume",observed_state="paused",**cut,**owner))
+     print(outer._evaluate("resume",reconciliation_complete=True,**owner))
+     if owner.get("supervisor_owned") is not True:print(native._evaluate_native_restart()("resume", observed_state="paused",desired_state="RUNNING",native_state={},risk_stop=False,operator_stop=False,**owner))'
+    python3 -B -c 'from tests.v4.platform import test_lifecycle_commands as m, test_supervisor_lifecycle as s
+    from pathlib import Path
+    from itertools import product
+    from collections import Counter
+    from unittest.mock import patch
+    base=Path("/tmp/ntv4-iv37.CQDkV2ZY")
+    with patch.object(m,"COMMANDS_SOURCE",base/m.COMMANDS_SOURCE.relative_to(m.REPO)):
+     old_mgr=m._load_static_commands().evaluate_lifecycle_control
+    with patch.object(s,"SOURCE",base/s.SOURCE.relative_to(s.REPO)):
+     old_sup=s._contract_module().evaluate_supervisor_lifecycle
+    new_sup=s._contract_module().evaluate_supervisor_lifecycle
+    new_mgr=m._evaluate()
+    stats=Counter()
+    for kind,old,new in (("manager",old_mgr,new_mgr),("supervisor",old_sup,new_sup)):
+     for action,state,owner,flags in product(("start","pause","resume","restart","stop","reconcile","remove","force_exit"),("offline","running","paused","stopped","killed","reducing","other"),(False,True,1,None,"true"),product((False,True),repeat=6)):
+      persist,gate,rec,clear,x,y=flags
+      kw=dict(observed_state=state,supervisor_owned=owner,persistence_succeeded=persist,gates_current=gate,reconciliation_complete=rec,uncertain_commands=0 if clear else 1)
+      if kind=="manager":kw.update(generation="g1",expected_generation="g1" if x else "g2",restart_fenced=y)
+      else:kw.update(command_id="cmd",native_state_known=True,operator_stop=x,risk_stop=y)
+      a,b=old(action,**kw),new(action,**kw)
+      change=action=="resume" and owner is not True and a["outcome"].lower()=="queued"
+      assert change==(a!=b),(action,kw,a,b)
+      if change:
+       assert b["reason"].lower()=="supervisor_required" and "dispatch" not in b and "desired_state" not in b
+       assert b.get("entry_ready",False) is False and b.get("entry_admission","DENY")=="DENY"
+      stats[kind,change]+=1
+    print(sum(stats.values()),stats)
+    assert stats["manager",True]==8 and stats["supervisor",True]==1'
+
+## 2026-12-30T14:35:44+04:00 Asia/Dubai — PF6.1 push and PF3.2/PF8.1 §20.103 isolated replay
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation clean; HEAD and upstream 0/0 at
+b107bad47ef7c4abad1dc4f5b5372f0dd7224596. Main 0/145, maintenance/v3 11/145.
+28 worktrees; unchanged 1584 ignored paths. Draft #156 open and matching.
+PF6.1 §§20.94.1–2 implemented-candidate. Rawls approved nine frozen files
+after 3542 independent checks. Isolated regression 7059 passed. Compared
+1248 legacy page-only decisions against the parent; existing fields identical.
+Shared branch reproduced the same 106 RED cases with 114 passing controls.
+220 reconciliation, 1120 related and nine docs tests passed. Seven shared
+commands matched isolation. Staged and committed tree matched the preview
+5f043312df35207dca9396f05485d8a1ad40f668. Validation ref push only.
+Exact-head push 52731980044 and PR 52731989434 pending.
+
+Next §20.103 under §§20.9–10, 20.22–23, 20.32.1, 20.59 and 20.67.
+Isolate /tmp/ntv4-ir39.tA8Dpnbs only; clean matching parent at start.
+Verify the reviewed supervisor ownership correction on this base. Six
+task paths unchanged since the original parent. Test first. No transfer
+until prior exact CI acceptance; independent review and new CI required.
+Roll back only these changes, coordinator entries and matching pins.
+- nui/manager/commands.py
+- nui/sdk/supervisor_onboarding_contract.py
+- tests/v4/platform/test_lifecycle_commands.py
+- tests/v4/platform/test_supervisor_lifecycle.py
+- docs/superpowers/specs/2026-12-11-v4-pf3-lifecycle-command-contract.md
+- docs/superpowers/specs/2026-12-22-v4-pf8-supervisor-onboarding-cli-contract.md
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+- AGENT_MEMORY.md
+- SESSION_MEMORY.md
+- CHANGELOG.md
+- config/v4/fleet.lock.yaml
+Reserve CHANGELOG.md for prior acceptance only. No service, process
+control, credentials, Docker, DB, network acquisition, strategy execution,
+exchange, merge, settings, release, deployment or production actions.
+G-SOURCE and G-CONTRACT bounded; all later gates remain open.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/platform/test_lifecycle_commands.py tests/v4/platform/test_supervisor_lifecycle.py --tb=short
+
 ## 2026-12-30T14:26:35+04:00 Asia/Dubai — PF6.1 §§20.94.1–2 — integration freeze
 
 PF3.1 §§20.31.5–6: implemented-verified for the static bridge check at

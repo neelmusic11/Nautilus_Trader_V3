@@ -589,3 +589,27 @@ def test_explicit_lifecycle_queue_cannot_carry_a_claim(target, claimant):
     row = dict(command_id="cmd", lifecycle_state="queued", version=1, claimant="owner")
     with pytest.raises(ValueError, match="queued"):
         _transition()(row, target, claimant=claimant, expected_version=1)
+
+
+@pytest.mark.parametrize("ownership", [{}, {"supervisor_owned": False}, {"supervisor_owned": None},
+                                        {"supervisor_owned": 1}, {"supervisor_owned": "true"}])
+def test_resume_ownership_is_explicit_before_queue(ownership):
+    inputs = _lifecycle_cut()
+    del inputs["supervisor_owned"]
+    result = _evaluate()("resume", observed_state="paused", **inputs, **ownership)
+    assert result == {"outcome": "failed", "reason": "supervisor_required", "entry_ready": False}
+
+
+def test_resume_ownership_does_not_dispatch_a_restart():
+    result = _evaluate()("resume", observed_state="paused", **_lifecycle_cut())
+    assert result["outcome"] == "queued" and result["desired_state"] == "RUNNING"
+    assert result["reconcile_before_entries"] is True and result["entry_ready"] is False
+    assert "dispatch" not in result
+
+
+def test_resume_ownership_preserves_failed_persistence():
+    cut = dict(_lifecycle_cut(), persistence_succeeded=False, supervisor_owned=False)
+    result = _evaluate()("resume", observed_state="paused", **cut)
+    assert result == {
+        "outcome": "failed", "reason": "desired_state_persistence_failed", "entry_ready": False,
+    }

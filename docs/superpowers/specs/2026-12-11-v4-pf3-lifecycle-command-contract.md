@@ -145,3 +145,11 @@ command binding, current generation, ownership, persistence, risk and
 fencing proofs. This pure value checker cannot authenticate them or
 replace native restart or financial admission. No production adapter,
 schema, process or remove/undeploy change.
+
+### Resume ownership (§20.103)
+
+Like the PF3.3 native check, a Resume intent requires explicit
+`supervisor_owned=True`. Missing, false or non-Boolean evidence cannot
+queue a transition to RUNNING. Check the previous denials first, including
+failed persistence. A valid queued Resume does not start or restart a
+process, verify reconciliation or grant permission to trade.

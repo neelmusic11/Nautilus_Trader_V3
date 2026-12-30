@@ -5,6 +5,21 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 synthetic account coverage (2026-12-30)
+
+PF6.1 §§20.94.1–2: implemented-verified for synthetic account coverage at
+`b107bad47ef7c4abad1dc4f5b5372f0dd7224596`. Both
+[pull_request 52731989434](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52731989434) (attempt 1)
+and [push 52731980044](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52731980044) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Rawls approved the nine frozen paths, including 3542 independent
+comparisons. The isolated regression passed 7059 tests. The validation
+branch reproduced 106 expected failures and 114 controls before 220
+module tests passed. Seven comparison commands matched isolation.
+No claim of live capture, source authentication or activation authority.
+
 ## [Unreleased] — NT V4 relocated bridge and attribution checks (2026-12-30)
 
 PF3.1 §§20.31.5–6: implemented-verified for the static bridge check at

@@ -20,8 +20,10 @@ offline comparison (§§20.86–86.1, 20.93–93.3,
 `357d479c4583c753b51c0510fb416a76b104fc72`. The PF10.3 synthetic monitoring correction
 (§§20.92, 20.98, 20.108–108.1 and 20.112) is accepted at
 `d84b75430c705d7f20f96ee07266e6e51e8a27a9`. PF3.1 §§20.31.5–6 relocated bridge check
-is accepted at `47bab248e2be3d22ef2922c70567084418fdd9a7`. Next: obtain
-exact-head acceptance for PF6.1 account coverage (§§20.94.1–2).
+is accepted at `47bab248e2be3d22ef2922c70567084418fdd9a7`. PF6.1
+account coverage (§§20.94.1–2) is accepted at
+`b107bad47ef7c4abad1dc4f5b5372f0dd7224596`. Next: obtain exact-head acceptance
+for PF3.2/PF8.1 supervisor-owned Resume (§20.103).
 All remain bounded and non-live.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
@@ -1219,3 +1221,20 @@ coverage. Compare a separate complete account inventory across all five
 streams against the same generation, selected instruments and cache.
 Source integrity, capture and attribution still need independent evidence.
 Never infer entry authority from this synthetic comparison.
+
+PF6.1 §§20.94.1–2: implemented-verified for synthetic account coverage at
+`b107bad47ef7c4abad1dc4f5b5372f0dd7224596`. Both
+[pull_request 52731989434](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52731989434) (attempt 1)
+and [push 52731980044](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52731980044) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps in five
+jobs: Classify baseline v2 CI route, Lint scripts + compose, Migration
+test suite, m2b-fixture-contract and Accounting release contract.
+Rawls approved the nine frozen paths, including 3542 independent
+comparisons. The isolated regression passed 7059 tests. The validation
+branch reproduced 106 expected failures and 114 controls before 220
+module tests passed. Seven comparison commands matched isolation.
+No claim of live capture, source authentication or activation authority.
+
+PF3.2/PF8.1 §20.103: require explicit supervisor ownership for
+Resume intent as for PF3.3 native checks. Resume never dispatches
+a process restart or grants entry authority.

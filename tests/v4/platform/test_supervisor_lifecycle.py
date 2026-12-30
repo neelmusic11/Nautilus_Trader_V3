@@ -83,7 +83,7 @@ def test_persistent_stops_block_start(stop):
 def test_queue_is_never_entry_authority(action):
     for persisted in (False, True):
         result = _evaluate(
-            action, persistence_succeeded=persisted, reconciliation_complete=True
+            action, persistence_succeeded=persisted, reconciliation_complete=True, supervisor_owned=True
         )
         assert result["outcome"] == ("QUEUED" if persisted else "FAILED")
         assert result["entry_admission"] == "DENY"
@@ -344,3 +344,51 @@ def test_supervisor_inactive_stop_retains_operator_fence(state):
     assert result["exit_and_protection"] == "CONTINUE_MANAGED"
     assert "process_termination" not in result
     assert "dispatch" not in result
+
+
+@pytest.mark.parametrize("ownership,reason", [
+    ({}, "SUPERVISOR_REQUIRED"),
+    ({"supervisor_owned": False}, "SUPERVISOR_REQUIRED"),
+    ({"supervisor_owned": None}, "INVALID_LIFECYCLE_EVIDENCE"),
+    ({"supervisor_owned": 1}, "INVALID_LIFECYCLE_EVIDENCE"),
+    ({"supervisor_owned": "true"}, "INVALID_LIFECYCLE_EVIDENCE"),
+])
+def test_resume_ownership_is_required_even_with_fresh_gates(ownership, reason):
+    result = _evaluate("resume", reconciliation_complete=True, **ownership)
+    assert result["outcome"] == "DENY" and result["reason"] == reason
+    assert result["command_id"] == "cmd-resume-1"
+    assert "dispatch" not in result and "desired_state" not in result
+    assert result["entry_admission"] == "DENY" and result["venue_mutation"] is False
+
+
+def test_resume_ownership_does_not_authorize_dispatch():
+    result = _evaluate("resume", reconciliation_complete=True, supervisor_owned=True)
+    assert result["outcome"] == "QUEUED" and result["desired_state"] == "RUNNING"
+    assert result["reconcile_before_entries"] is True and "dispatch" not in result
+    assert result["entry_admission"] == "DENY" and result["venue_mutation"] is False
+
+
+@pytest.mark.parametrize("ownership", [{}, {"supervisor_owned": False}])
+@pytest.mark.parametrize(
+    "changes,reason,retained",
+    [
+        ({"persistence_succeeded": False}, "DESIRED_STATE_PERSISTENCE_FAILED", None),
+        ({"operator_stop": True}, "PERSISTENT_STOP_ACTIVE", "STOPPED"),
+        ({"risk_stop": True}, "PERSISTENT_STOP_ACTIVE", "KILLED"),
+        ({"observed_state": "REDUCING"}, "PERSISTENT_STOP_ACTIVE", "REDUCING"),
+        ({"uncertain_commands": 1}, "UNCERTAIN_STATE", None),
+        ({"native_state_known": False}, "NATIVE_STATE_UNKNOWN", None),
+    ],
+)
+def test_resume_ownership_preserves_prior_denials(ownership, changes, reason, retained):
+    result = _evaluate("resume", reconciliation_complete=True, **changes, **ownership)
+    assert result["outcome"] == ("FAILED" if "persistence_succeeded" in changes else "DENY")
+    assert result["reason"] == reason
+    assert result["command_id"] == "cmd-resume-1"
+    if retained is not None:
+        assert result["desired_state"] == retained
+        assert result["exit_and_protection"] == "CONTINUE_MANAGED"
+    else:
+        assert "desired_state" not in result
+    assert not {"dispatch", "process_termination", "flatten"} & result.keys()
+    assert result["entry_admission"] == "DENY" and result["venue_mutation"] is False
