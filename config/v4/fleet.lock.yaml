@@ -209,7 +209,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: f87cde30392cd991369b0262fb8955721044cce05854b9fd1115f730d709b497
+  candidate_plan_sha256: 6c3c5ef504f7378d00c723a5812acb4785ce863780fb4c1cfc7e64e782dfa005
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -277,13 +277,13 @@ sources:
       - path: .github/workflows/release.yml
         sha256: 2fc51fcfd39e63e9158ec77110f529f8cb6354f631140a6408a0928c5e750ca2
       - path: AGENT_MEMORY.md
-        sha256: 06e48ffedd9f09cdca7fcb421452de78e3509e9e2c65e779ac8427bc3ffca211
+        sha256: e2e5059fca7a425838fd184f2fea6829d6234fe62aec018f64d7ef3eee64d36a
       - path: CHANGELOG.md
-        sha256: f96e68ee6fd7843bff1485eec629b3d4a46358b112efd6a419c50a5db55376fa
+        sha256: 2ed83e73d46d1e826a17da38a6c4b439f8c76010c63ad5d71dda4dfda0a5311a
       - path: README.md
         sha256: 5107556a2ce37d485a801dcbce64d93bb42e0bc35d9eb44c98aeb47edf3b177c
       - path: SESSION_MEMORY.md
-        sha256: 8cb276c0a4da649e7dc5d504b070dd7a719cc48e51ae79ba841b780325f6f547
+        sha256: e6bbfc8664734ac0d5ff2c6d86c3afa5e5a160e9af12ba143d72fe0b70f55b70
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -301,9 +301,9 @@ sources:
       - path: docker-compose.yml
         sha256: 6831b96f2ed109221a0c4e5cf6f99be3f02b37fc89c55d59962b951d97cd2aef
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
-        sha256: 17f2974cf87fb27aef365e4290f89a971c5d63b2e75299774f82029a32c7e490
+        sha256: cd7db2b4f5f435fcf5d378a33e665eaf10c2ee702e728612273697741d0196a3
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: f87cde30392cd991369b0262fb8955721044cce05854b9fd1115f730d709b497
+        sha256: 6c3c5ef504f7378d00c723a5812acb4785ce863780fb4c1cfc7e64e782dfa005
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -491,7 +491,7 @@ sources:
       - path: nui/sdk/release_monitoring.py
         sha256: 3e014a666cb2d835549eb5790088e152715da71155dd6bde2b784d9d8a0a60b2
       - path: nui/sdk/restore_delta.py
-        sha256: 6cd80c3cd955a33ac5be759618f0746471f5c09c89732e98f6ecf9709224f15b
+        sha256: 218b3c57bab10ea4ee36ccd2e0612505e67999aac6157491a3023345e5c0856e
       - path: nui/sdk/supervisor_onboarding_contract.py
         sha256: d52dc66cf6aa1796503109cbb55328a9056f8074e0545783380f862b03c9659c
       - path: nui/sdk/synthetic_alerts.py
@@ -515,13 +515,13 @@ sources:
       - path: scripts/v4-m2b-validate.py
         sha256: cd85cbef8904738f73eeee82547c25dbbbb4f3d0fb5261bd4168eebd08f05950
       - path: scripts/v4/assemble-online-bundle.py
-        sha256: cb9bcdddf06c30e6a89bfbcd1aa516327ae8283fc1deea2868f0725ffbb1f7c5
+        sha256: 5d8bb162bee25e3074b8186d5e0c9f9121fe65ef6f3de54c288a1f0b54a5fda2
       - path: scripts/v4/assemble-release-context.py
         sha256: 08744e0cce029a369ae6c42f38124705eacdc6d6865dbc04615a0901f9eb35b3
       - path: scripts/v4/check-quiescence.sh
-        sha256: 792d87a98af41a1dfd2f51d93ce0bc06fee48a7a0cc20e51c8c2e7484074ba26
+        sha256: e951b2146e2dc8545836bf985316cab967a4017ce4166f733de3dd175ff65a2b
       - path: scripts/v4/install.sh
-        sha256: 4cd7de80b8cc987311b08542c0251d7e2ab048dc7b99c8c1d6ce9f79b540cd05
+        sha256: 9f2612eb83484efc7daabd4e9e53ab2c8f762a4e5dd5d9afd7a33acb1ded1cb0
       - path: scripts/v4/verify-offline-bundle.py
         sha256: 4b50f29cc9122c95096ef07953526ed7d23fcb518fd667971ff27fec55429f6d
       - path: scripts/v4/verify-release-manifest.py
@@ -709,7 +709,7 @@ sources:
       - path: tests/v4/test_health_contract.py
         sha256: 624d6abbc89343970f66a45f29610f8aeec7a9ef76ad9e5b5972d043e23a04d8
       - path: tests/v4/test_installer.py
-        sha256: 411fb2ac5943ecd2e95bff80c804e42d05115bbcaa48b5d7f7e81c59caba04ca
+        sha256: e16d533898a0fb545d8365abf17c21d9bd58c7600826c5c57a2db3d6b4f408a4
       - path: tests/v4/test_lifecycle_contract.py
         sha256: adcc867847741603d23e2999419d24170811defb5d22f3184d331f5f495bf9e8
       - path: tests/v4/test_nautilus_patch_audit.py
@@ -717,7 +717,7 @@ sources:
       - path: tests/v4/test_offline_bundle.py
         sha256: dd586d614d679740e1d5db38bf588fd8f11265bbc36bee26a156654419fe7432
       - path: tests/v4/test_online_bundle.py
-        sha256: ae68c81e968ea65027f88195c450e0bf4cd5a72d7598aa4efd7c5444701b41b9
+        sha256: 64fe5ff6e3bcab19373a05100433c22d0f7d07d19b3add094e7ea205bf92739a
       - path: tests/v4/test_pf2_data_readiness.py
         sha256: b87736a775bcdecb5a02690d3432e02a6cf0d43fc24b17409b00d586f0c5176d
       - path: tests/v4/test_pf2_native_host.py
@@ -759,7 +759,7 @@ sources:
       - path: tests/v4/test_release_monitoring.py
         sha256: cff5a8bb87083d0af4be98cbeccafe933ec687157e4bd072787bc8f818ce0f42
       - path: tests/v4/test_restore_delta.py
-        sha256: 3b2c5a6a7a64a53f62fddc0a11efd9d5eb1b78275301e579f4cf33e5f736fe94
+        sha256: 0a30738977f4201c50fb3ddf565318e555cda105b910b4274e57cf1aefecfeba
       - path: tests/v4/test_restore_reconciliation_contract.py
         sha256: ef04f7a0528193ab201cd23773096514b2fd18deaada46a6ed466834755e1c33
       - path: tests/v4/test_role_health.py
@@ -771,7 +771,7 @@ sources:
       - path: tests/v4/test_synthetic_alerts.py
         sha256: c0fced394f77f9e61fd74dc01d489072de1d57d7c211daecda65a7590ac00c27
       - path: tests/v4/test_upgrade_rollback.py
-        sha256: 9b2e1aad72e8aee26b414fc20ee6170ada20e4c778168794365b836eb40fce03
+        sha256: 4021045c619bdddb8babb55fc9e1495330c69c6ed3a53e812dbf39cfa3c357e2
       self_lock_path: config/v4/fleet.lock.yaml
       storage_profile:
         canonical_sha256: 01abc7c4c92135bb85635f6cfaffc4223511f1d97f04b391cab6e2cdfda9f892

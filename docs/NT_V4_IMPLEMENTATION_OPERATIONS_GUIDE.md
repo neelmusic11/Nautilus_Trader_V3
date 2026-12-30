@@ -1763,3 +1763,135 @@ archive identity headers, not package code. It does not resolve
 transitive requirements, qualify native binaries, inspect installations,
 authenticate the manifest, run an upload gate or authorize publishing.
 The ordinary integrity CLI makes no dependency inventory claim.
+
+PF10.1 §§20.83, 20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2:
+implemented-verified
+for the bounded synthetic manifest and dependency comparison at
+`8a6e654b73cc964a188c5e2e923440a2eed3a7f2`. Both
+[pull_request 52691470448](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52691470448) (attempt 1)
+and [push 52691465441](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52691465441) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps across
+five jobs: Classify baseline v2 CI route, Lint scripts + compose,
+Migration test suite, m2b-fixture-contract and Accounting release
+contract. Nietzsche approved all nine unchanged paths. The isolated suite
+passed 6394 tests. Local checks covered 560 manifest cases and 656
+related cases. These comparisons do not qualify a host, compiled
+modules, images, installation, upload, release or runtime.
+
+### PF10.2 synthetic online archive pairing (§20.86)
+
+On the trusted verifier system only, use `verify_received_online` in
+`scripts/v4/assemble-online-bundle.py`. Supply the expected v-prefixed
+RC tag, exact basename and compressed bytes, the independent outer
+SHA-256, original manifest and its independent SHA-256, full stationary
+staging tree, detached signature and independently provisioned public
+verification material and fingerprint. Also provide the independent
+§20.89 metadata for all eleven roles on both Linux architectures, keyed
+by (role, platform) with the child and config bytes in that order.
+Never take trust pins from the download. Do not send the build inventory to an installation target.
+
+The verifier compares opaque bytes to the in-memory transport wrapper
+from the fully checked inputs. It does not open the received archive.
+Use the same Python and compression toolchain as the producer. If even
+one byte differs, stop and investigate the candidate, pins and toolchain.
+Do not replace the candidate, repin a received file or substitute another
+artifact bearing the same version. A matching receipt binds the archive
+and manifest digests. It does not prove extraction, staging origin, host
+readiness or release eligibility. Retain the independent outer check
+and staged-file preflight. No installation or download is authorized.
+
+PF10.2 §20.93: in §13.5 reject a placeholder consisting entirely
+of zeroes for the attempt or any configured image digest, even on both
+sides. Recollect the evidence. Leading zeroes alone are valid. This
+comparison never substitutes for full manifest verification or fencing.
+
+PF10.2 §20.93.1: require the exact synthetic image inventory, UID and
+both Linux targets before comparing observations. Reject placeholder
+digests, reused runtime references and runtime/base overlap. Configured
+index, platform and observed local image ID are distinct concepts.
+Within the synthetic profile (§20.93.3), aliases of one configured
+image must agree on its local image ID. Do not accept the same local
+ID for different configured images, even if both observations agree.
+A match cannot identify a running image, validate host state, authorize
+a shutdown or establish that a backup can be restored.
+
+PF10.2 §20.107: retain `image_binding` from the received-archive
+receipt with its manifest pin. The online target is amd64, but omitting
+arm64 evidence invalidates the common index. Stop on disagreement.
+This nested result covers synthetic descriptor consistency only; it
+does not attest a running host, authenticate a signer or verify layers.
+
+### PF10.2 §20.102 — CLIENT denial
+
+Both staged preflights require the Docker CLI version banner and
+Compose short version, not just successful exit codes. For CLIENT,
+check the operator's Docker CLI and Compose plugin separately using
+the client checks in V4 host setup. Expect a Docker version banner
+with a three-part version and a three-part Compose version (optional
+v prefix). Check docker-ce-cli or docker-compose-plugin with the host
+administrator if absent or unrecognized. Do not bypass the check.
+A recognized client response does not establish a supported version,
+a running engine, the operator's access or permission to install.
+
+A binary NUL in either version response invalidates the check.
+The preflight reports CLIENT without forwarding tool diagnostics;
+use the separate operator checks to diagnose the failing prerequisite.
+
+### PF10.2 §20.111 — unchanged upgrade contents
+
+Use `compare_upgrade_restore` in the same trusted verification image
+with independently pinned source and target documents. This is an
+additional, closed profile. A `compare_restore` result alone is not an
+upgrade comparison. Retain the same financial evidence, attempt, backup
+and time bounds as §13.5. For every independently identified account
+compare the following backup-generation inventories:
+
+- Source: `original` before copying and `archived` from the sealed backup.
+- Target: `recovered` from the isolated restored copy before later events
+  are replayed. The financial `rows` must still include all subsequent
+  facts through the independently established cutoff.
+
+Require the same object at all three points. Use nonzero lowercase
+SHA-256 references for `settings`, `catalogs`, `permissions` and
+`protected_storage_receipt`. The last identifies independent custody
+evidence. Never supply secrets or direct hashes of credentials. Include
+`strategies` keyed by exactly the strategy IDs in `stops`. Each value
+contains references for `package`, `version`, `parameters`,
+`effective_config`, `checkpoint`, `state`, `account` and `permissions`.
+Require distinct account bindings and include the compared account.
+
+A match is limited to the supplied inventories. Independently establish
+coverage, source authenticity, encryption and recoverability, review
+every account and repeat financial and venue reconciliation. Any missing
+or altered evidence blocks progression. This profile allows no intentional
+settings or strategy changes. It cannot perform or authorize upgrade,
+rollback, restore, service start or resumption of trading.
+
+#### PF10.2 §20.111.1 — check all accounts together
+
+Do not combine individual matches by counting receipts. Use
+`compare_upgrade_fleet(pairs, expected_sha256=...)` with a nonempty
+tuple of (source bytes, source pin, target bytes, target pin) tuples.
+Use the same §20.111 document format for each account. Pass each
+account exactly once. The order of accounts is immaterial; journal
+order within each account is not.
+
+Obtain the expected SHA-256 separately from trusted evidence covering
+the whole cut. Hash one compact sorted ASCII JSON object without a
+trailing newline, with exactly these fields:
+
+- `scope`: the §13.5 scope without account, source and epoch. Require
+  one attempt, manifest, schema, backup, quiescence, active, target
+  and pre_restore_snapshot across the fleet.
+- `backup_ms`, `through_ms` and `stops`: one common interval and
+  complete preserved stop map.
+- `inventory_sha256`: SHA-256 of the original §20.111 inventory in
+  the same canonical encoding, including all strategy/account bindings.
+- `accounts`: keyed by account digest, each with exactly `source` and
+  `epoch` from that account's scope and `source_sha256` and
+  `target_sha256` for its two pinned documents.
+
+Never derive the expected reference from the candidate being checked.
+A match neither authenticates the supplied pins nor proves the original
+account or venue inventory was exhaustive. Preserve the independent
+writer, reconciliation, custody and recovery gates. Keep entries denied.

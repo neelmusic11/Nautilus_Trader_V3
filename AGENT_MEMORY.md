@@ -12,9 +12,11 @@ task. PF2.1 host inventory (§§20.76/84/94) was accepted at
 correction (§§20.105–105.1) is accepted at
 `49166ed100be8096faf153c0d0de2135639b9559`. PF4.1/PF5.3 synthetic
 host and proposal checks are accepted at
-`aa911ba2f0fc947943ce9ddf3e30f41cd7d42e57`. Next: obtain exact-head
-acceptance for the PF10.1 synthetic manifest corrections (§§20.83,
-20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2). All remain bounded and non-live.
+`aa911ba2f0fc947943ce9ddf3e30f41cd7d42e57`. PF10.1 synthetic manifest
+corrections (§§20.83, 20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2)
+are accepted at `8a6e654b73cc964a188c5e2e923440a2eed3a7f2`. Next: obtain exact-head
+acceptance for the PF10.2 offline comparison (§§20.86–86.1, 20.93–93.3,
+20.102–102.1, 20.107–107.1 and 20.111–111.1). All remain bounded and non-live.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -1086,3 +1088,53 @@ PF10.1 §20.110: the runner's Linux CPython 3.12 runtime lock is a
 separate input from the patched core wheels. Compare both dependency
 sets against an independently trusted lock pin before upload. Header
 and file consistency alone cannot qualify installation or release.
+
+PF10.1 §§20.83, 20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2:
+implemented-verified
+for the bounded synthetic manifest and dependency comparison at
+`8a6e654b73cc964a188c5e2e923440a2eed3a7f2`. Both
+[pull_request 52691470448](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52691470448) (attempt 1)
+and [push 52691465441](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52691465441) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps across
+five jobs: Classify baseline v2 CI route, Lint scripts + compose,
+Migration test suite, m2b-fixture-contract and Accounting release
+contract. Nietzsche approved all nine unchanged paths. The isolated suite
+passed 6394 tests. Local checks covered 560 manifest cases and 656
+related cases. These comparisons do not qualify a host, compiled
+modules, images, installation, upload, release or runtime.
+
+PF10.2 §20.86: bind the synthetic compressed archive to the same
+fully verified RC manifest on the trusted verifier. Tag equality alone
+does not establish byte identity. Never regenerate a release or update
+a pin to resolve a mismatch. No unpacking or installation authority.
+
+PF10.2 §20.93: a synthetic quiescence match requires nonzero attempt
+and configured image references, not just matching inventories. No
+authorization or gate transition follows from this comparison.
+
+PF10.2 §20.93.1: require the exact synthetic platform inventory with
+nonzero distinct runtime identities and separate base references in
+stop evidence. This does not authenticate a host or authorize a change.
+
+PF10.2 §20.107: one synthetic receipt binds the received online archive
+and all platform pairs through the same PF10.1 manifest. A transport
+match in isolation cannot prove platform identity or authorize installation.
+
+PF10.2 §20.102: client-only preflight requires version output as
+well as zero exit. No supported-version matrix, daemon health or
+installation authorization follows from this synthetic check.
+
+PF10.2 §20.111: matching later financial facts does not establish that
+an upgrade preserved settings or custom strategies. Compare the original,
+archived and recovered backup-generation identities for the complete
+stopped fleet before allowing any separate operational decision. The
+offline comparator grants no authority.
+
+PF10.2 §20.93.3: the synthetic role label is part of image config.
+One observed local image ID cannot represent two distinct configured
+roles. Consistent aliases remain permitted. This is not host proof.
+
+PF10.2 §20.111.1: independent per-account matches do not prove one
+fleet recovery cut. Require the complete distinct account set, shared
+backup, stop and inventory evidence and independently pinned source
+and target records per account. No restore or upgrade authority.

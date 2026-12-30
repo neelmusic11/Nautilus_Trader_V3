@@ -34,6 +34,8 @@ observed=$(capture "$9" "${10}" 2>/dev/null) || deny
 printf '%s\n' "$manifest" "$baseline" "$observed" |
     jq -es --arg project "$3" --arg attempt "$4" --arg purpose "$2" \
        --arg manifest "$6" --arg baseline "$8" '
+    def image_digest:
+        type == "string" and . != ("sha256:"+("0"*64)) and test("^sha256:[a-f0-9]{64}\\z");
     .[0] as $m | .[1] as $base | .[2] as $seen |
     {"migrate":"manager","supervisor":"manager","recovery-worker":"manager",
      "spot-accounting-coordinator":"accounting-coordinator","strategy":"runner"} as $aliases |
@@ -43,12 +45,26 @@ printf '%s\n' "$manifest" "$baseline" "$observed" |
      "health-monitor"] as $services |
     ["manager","supervisor","recovery-worker","strategy","ingestion",
      "accounting-coordinator","spot-accounting-coordinator","backup-scheduler"] as $writers |
+    [$services[] | . as $name | ($aliases[$name] // $name)] | unique as $roles |
+    [$m.images[] | .digest, .platforms[]] as $runtime |
+    ($m.images | keys) == $roles and
+    ($runtime | length) == ($runtime | unique | length) and
+    all($runtime[]; image_digest) and
+    all($m.images[];
+        (keys == ["base_digest","digest","platforms","repository","runtime_uid"]) and
+        (.platforms | keys == ["linux/amd64","linux/arm64"]) and
+        .runtime_uid == 10001 and
+        (.base_digest | image_digest) and
+        (.base_digest as $base_id | ($runtime | index($base_id)) == null)
+    ) and
+    $attempt != ("0"*64) and
     ($m.schema=="nt-v4-core-integrity/1" and $m.scope=="synthetic-core" and $m.strategies==[]) and
     ($base | keys == ["manifest_sha256","project","services"]) and
     $base.project==$project and $base.manifest_sha256==$manifest and
     ($base.services|keys)==($services|sort) and
     ([$base.services[].id]|unique|length)==($services|length) and
     all(([$base.services[]] | group_by(.image))[]; (map(.image_id) | unique | length)==1) and
+    all(([$base.services[]] | group_by(.image_id))[]; (map(.image) | unique | length)==1) and
     all($services[]; . as $name | ($aliases[$name] // $name) as $role |
         $m.images[$role] as $ref | $base.services[$name] as $row |
         ($row|keys)==["id","image","image_id","writer"] and
@@ -56,6 +72,7 @@ printf '%s\n' "$manifest" "$baseline" "$observed" |
         ($row.id | test("^[a-f0-9]{64}\\z")) and
         ($row.image_id | test("^sha256:[a-f0-9]{64}\\z")) and
         $row.writer==(($writers | index($name)) != null) and
+        $ref.digest != ("sha256:"+("0"*64)) and
         ($ref.digest | test("^sha256:[a-f0-9]{64}\\z")) and
         $ref.repository==("ghcr.io/neelmusic11/nt-v4-"+$role) and
         $row.image==($ref.repository+"@"+$ref.digest)

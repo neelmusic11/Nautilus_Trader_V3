@@ -30,6 +30,42 @@ def invoke(script, *args):
     )
 
 
+@pytest.mark.parametrize("cli,compose,fail,accepted", [
+    ("Docker version 27.3.1, build synthetic", "2.31.0", "", True),
+    ("Docker version 28.0.1-rc.1, build test", "v2.34.0-desktop.1", "", True),
+    ("Docker version 29.0.0", "5.0.0", "", True),
+    ("", "2.31.0", "", False),
+    ("  ", "2.31.0", "", False),
+    ("Docker version unknown", "2.31.0", "", False),
+    ("Docker version 27.3.1\nunavailable", "2.31.0", "", False),
+    ("Docker version 27.3.1", "", "", False),
+    ("Docker version 27.3.1", " \t", "", False),
+    ("Docker version 27.3.1", "unavailable", "", False),
+    ("Docker version 27.3.1", "2.31.0\n2.32.0", "", False),
+    ("Docker version 27.3.1", "2.31.0", "cli", False),
+    ("Docker version 27.3.1", "2.31.0", "compose", False),
+    (r"Dock\000er version 27.3.1", "2.31.0", "", False),
+    ("Docker version 27.3.1", r"2.3\x001.0", "", False),
+])
+def test_client_version_evidence(cli, compose, fail, accepted):
+    result = invoke(
+        """
+        source "$1"
+        fixture_cli=$2 fixture_compose=$3 fail=$4
+        docker() {
+            case "$*" in
+                --version) printf '%b\\n' "$fixture_cli"; [[ $fail != cli ]] ;;
+                "compose version --short") printf '%b\\n' "$fixture_compose"; [[ $fail != compose ]] ;;
+                *) echo unexpected >&2; return 99 ;;
+            esac
+        }
+        nt_client
+        """, INSTALL, cli, compose, fail,
+    )
+    assert not result.stdout and not result.stderr
+    assert (result.returncode == 0) is accepted
+
+
 @pytest.mark.parametrize("case", [
     "match", "latest", "stable", "leading_zero", "wrong_tag", "wrong_arch",
     "renamed", "uppercase", "short_pin", "wrong_pin", "missing", "extra",
@@ -142,6 +178,10 @@ def test_source_free_public_vector(tmp_path):
         ("larger", "SPACE"),
         ("bad-space", "SPACE"),
         ("missing-compose", "CLIENT"),
+        ("empty-docker-version", "CLIENT"),
+        ("empty-compose-version", "CLIENT"),
+        ("nul-docker", "CLIENT"), ("nul-compose", "CLIENT"),
+        ("error-docker", "CLIENT"), ("error-compose", "CLIENT"),
         ("enabled", "PROFILE"),
         ("adoption", "PROFILE"),
         ("missing", "PAYLOAD"),
@@ -277,7 +317,22 @@ def assert_preflight(tmp_path, trusted, case, reason, *args):
         fi
         nt_os() { [[ $scenario != os ]] && echo ubuntu-24.04 || echo debian; }
         nt_arch() { [[ $scenario != architecture ]] && echo x86_64 || echo i686; }
-        nt_client() { [[ $scenario != missing-compose ]]; }
+        docker() {
+            case "$scenario:$*" in
+                "nul-docker:--version") printf 'Dock\\000er version 27.3.1\\n'; return ;;
+                "nul-compose:compose version --short") printf '2.3\\0001.0\\n'; return ;;
+                "error-docker:--version"|"error-compose:compose version --short")
+                    echo diagnostic >&2; return 1 ;;
+            esac
+            case "$*" in
+                --version) [[ $scenario == empty-docker-version ]] || echo "Docker version 27.3.1" ;;
+                "compose version --short")
+                    [[ $scenario != missing-compose ]] || return 1
+                    [[ $scenario == empty-compose-version ]] || echo "2.31.0"
+                    ;;
+                *) echo unexpected >&2; return 99 ;;
+            esac
+        }
         nt_available() {
             case $scenario in
                 disk) echo 49999999999 ;;
@@ -358,6 +413,9 @@ def test_disk_probe_coverage(count, expected):
     ("bad-fingerprint", "SIGNATURE"), ("wrong-key", "SIGNATURE"),
     ("bundled-trust", "SIGNATURE"), ("short-sig", "SIGNATURE"),
     ("architecture", "HOST"), ("disk", "SPACE"), ("enabled", "PROFILE"),
+    ("empty-docker-version", "CLIENT"), ("empty-compose-version", "CLIENT"),
+    ("nul-docker", "CLIENT"), ("nul-compose", "CLIENT"),
+    ("error-docker", "CLIENT"), ("error-compose", "CLIENT"),
     ("missing-wheel-entry", "PROFILE"), ("config", "CONFIG"),
     ("compose", "CONFIG"), ("installer", "INSTALLER"), ("sbom", "PAYLOAD"),
     ("shared-installer", "INSTALLER"),

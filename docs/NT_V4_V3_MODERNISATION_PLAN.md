@@ -8,11 +8,11 @@
 **PF8.1 exact-head acceptance:** bounded static/non-live implementation commit `8f9b8604702ffa9b7fa8076f393eea1aa832ace6` and coordinator receipt `79ea79574fc91b56ecd0c6edf06831b67ab60e9a` are accepted by exact-head push run `51213123926` (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51213123926`), event `push`, terminal `success` across all five required jobs: `Classify baseline v2 CI route`, `m2b-fixture-contract`, `Lint scripts + compose`, `Migration test suite` and `Accounting release contract`. PF8.1 remains bounded static/non-live and has no runtime effect.
 
 
-**Status:** consolidated platform-first development plan; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1, PF5.2, PF5.3, PF6.1, PF6.2, PF6.3, PF6.4, PF7.1, PF7.2, PF7.3 and the original PF8.1 have prior CI receipts for bounded static/non-live evidence; the PF8.1 correction is implemented-verified within §20.22. PF9.1/PF9.2 are implemented-verified within the read-only loopback scope of §20.23. PF10.1 offline checks are implemented-verified within §§20.24–26; PF10.2 offline checks are implemented-verified within §§20.27–28.1. The PF10.1 corrections in §§20.28.2–3 are implemented-verified. PF10.3 offline synthetic monitoring is implemented-verified. PF10.2 synthetic transport is implemented-verified. PF10.1 independent review and CI evidence checks are implemented-verified. PF2.1 configuration isolation is implemented-verified. PF2.2 fixed-window evidence correction is implemented-verified. PF3.1 execution journal corrections are implemented-verified. PF3.2 lifecycle evidence correction is implemented-verified. PF3.3 native restart correction is implemented-verified. PF4.2 persistent stop correction is implemented-verified. PF4.1/PF5.3 structural admission correction is implemented-verified. PF5.1 journal arithmetic correction is implemented-verified. PF5.2 calculator correction is implemented-verified. PF4.1/PF5.3 launch and calculator evidence correction is implemented-verified. PF6.1 native reconciliation correction is implemented-verified. PF6.2 recovery readiness correction is implemented-verified. PF6.3 recovery replay correction is implemented-verified. PF6.4 restore evidence correction is implemented-verified. PF7.1 projection and receipt correction is implemented-verified. PF7.2/PF7.3 operational evidence correction is implemented-verified. PF2.2 readiness material correction is implemented-verified. PF8.1 supervisor and onboarding correction is implemented-verified. PF2.1 host identity and instrument selection is implemented-verified. PF5.2 synthetic capital and gross comparisons are implemented-verified for intact records only; the record-shape correction in §§20.105–105.1 is implemented-verified. PF4.1/PF5.3 synthetic host and gross proposal comparison (§§20.97, 20.100 and 20.104–104.5) is implemented-verified. PF10.1 synthetic manifest, platform and wheel checks (§§20.83, 20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2) are implemented-candidate. None of these qualifies a signed release or a host. `G-CONTRACT` retains the accepted static evidence and authorizes no effects; no schema adoption or production runtime is implemented; M2B.1 remains an unmerged, non-release candidate; runtime qualification, strategy compatibility, release, deployment and cutover remain incomplete or separately unauthorized.
+**Status:** consolidated platform-first development plan; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1, PF5.2, PF5.3, PF6.1, PF6.2, PF6.3, PF6.4, PF7.1, PF7.2, PF7.3 and the original PF8.1 have prior CI receipts for bounded static/non-live evidence; the PF8.1 correction is implemented-verified within §20.22. PF9.1/PF9.2 are implemented-verified within the read-only loopback scope of §20.23. PF10.1 offline checks are implemented-verified within §§20.24–26; PF10.2 offline checks are implemented-verified within §§20.27–28.1. The PF10.1 corrections in §§20.28.2–3 are implemented-verified. PF10.3 offline synthetic monitoring is implemented-verified. PF10.2 synthetic transport is implemented-verified. PF10.1 independent review and CI evidence checks are implemented-verified. PF2.1 configuration isolation is implemented-verified. PF2.2 fixed-window evidence correction is implemented-verified. PF3.1 execution journal corrections are implemented-verified. PF3.2 lifecycle evidence correction is implemented-verified. PF3.3 native restart correction is implemented-verified. PF4.2 persistent stop correction is implemented-verified. PF4.1/PF5.3 structural admission correction is implemented-verified. PF5.1 journal arithmetic correction is implemented-verified. PF5.2 calculator correction is implemented-verified. PF4.1/PF5.3 launch and calculator evidence correction is implemented-verified. PF6.1 native reconciliation correction is implemented-verified. PF6.2 recovery readiness correction is implemented-verified. PF6.3 recovery replay correction is implemented-verified. PF6.4 restore evidence correction is implemented-verified. PF7.1 projection and receipt correction is implemented-verified. PF7.2/PF7.3 operational evidence correction is implemented-verified. PF2.2 readiness material correction is implemented-verified. PF8.1 supervisor and onboarding correction is implemented-verified. PF2.1 host identity and instrument selection is implemented-verified. PF5.2 synthetic capital and gross comparisons are implemented-verified for intact records only; the record-shape correction in §§20.105–105.1 is implemented-verified. PF4.1/PF5.3 synthetic host and gross proposal comparison (§§20.97, 20.100 and 20.104–104.5) is implemented-verified. PF10.1 synthetic manifest, platform and wheel checks (§§20.83, 20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2) are implemented-verified. PF10.2 offline archive, stop, client and preservation checks (§§20.86–86.1, 20.93–93.3, 20.102–102.1, 20.107–107.1 and 20.111–111.1) are implemented-candidate. None of these qualifies a signed release or a host. `G-CONTRACT` retains the accepted static evidence and authorizes no effects; no schema adoption or production runtime is implemented; M2B.1 remains an unmerged, non-release candidate; runtime qualification, strategy compatibility, release, deployment and cutover remain incomplete or separately unauthorized.
 **Audit dates:** original evidence audit 2026-12-02; integrated read-only re-audit and plan reconciliation 2026-12-08; PF1.1 closeout, PF1.2 scope amendment/implementation, PF1.3 scope discovery/amendment/static implementation, PF2.1/PF2.2 offline implementation, PF3.1 discovery/implementation and PF3.2 correction 2026-12-10–2026-12-11; PF4.1/PF4.2 and PF5.1 bounded static implementation/closeout 2026-12-15–2026-12-16; PF5.2 approval and bounded implementation 2026-12-16; PF5.3 approval and bounded implementation 2026-12-17; PF6.1 approval, implementation and exact-head acceptance 2026-12-20; PF6.2/PF6.3/PF6.4 approval, implementation and static verification 2026-12-21; PF7.1/PF7.2/PF7.3 approval, implementation, coordinator closeout and exact-head acceptance 2026-12-22; PF8.1 approval, implementation, coordinator closeout and exact-head acceptance 2026-12-23 (Asia/Dubai)
 **Coordinating owner:** lead agent `/root`
 **Current platform main:** `Nautilus_Trader_V3` remote `main@31176d2b5eba2296f90227227a68d0dce847a92f`
-**Current planning/development candidate** on `codex/nt-v4-m2b1-validation` is the PF10.1 synthetic manifest correction (§§20.83, 20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2). It follows the accepted PF4.1/PF5.3 comparison. Integrity and metadata consistency cannot authorize a release. The PF8.1 baseline `08ca383d03e19d4b710f3f3239252a8264655343` passed [push run 51222974960](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51222974960) across all five required jobs. Independent review then identified gaps outside the original test coverage. Historical receipts cover only the named revisions.
+**Current planning/development candidate** on `codex/nt-v4-m2b1-validation` is the PF10.2 offline archive, stop, client and preservation comparison (§§20.86–86.1, 20.93–93.3, 20.102–102.1, 20.107–107.1 and 20.111–111.1). It follows the accepted PF10.1 synthetic manifest correction. Matching records do not establish host state or authorize installation. The PF8.1 baseline `08ca383d03e19d4b710f3f3239252a8264655343` passed [push run 51222974960](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51222974960) across all five required jobs. Independent review then identified gaps outside the original test coverage. Historical receipts cover only the named revisions.
 **Coordinator receipt state:** PF2.2 implementation exact-head push run `48695576505` and pull-request run `48695581919` completed `success` across all five required jobs. The prior coordinator receipt `7576e9a832d4fa29efdd8883ebe5dfe11c75cac0` was accepted by exact-head push run `48704330567` and pull-request run `48704336961`; final coordinator receipt `47d4571ead03467250461815145bd294c54c5822` was accepted by exact-head push run `48712164302` and pull-request run `48712169493`. All four receipt events completed `success` across all five required jobs. PF3.1 implementation/fixture correction `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` is accepted by exact-head push run `48777190720`; coordinator documentation receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is accepted by exact-head push run `48788405456`. Both PF3.1 events completed `success` across all five required jobs. PF3.2 implementation/correction `29c99d1d9ac859836c972ff9c5363fb0e1634f1d` is accepted by exact-head push run `48830169276` and pull-request run `48830182428`; coordinator receipt `2bf22f5ec817916a623aa5e34a117480790d7009` is accepted by exact-head push run `48841649386` and pull-request run `48841659877`; final coordinator documentation/lock reconciliation `2819deebb8e827c189632a35f7f150ef7d9104e1` is accepted by exact-head push run `48853996053` and pull-request run `48854007884`, all six PF3.2 events completed `success` across all five required jobs. PF4.1 coordinator receipt `49ae4bb96a569ca7edf40bd3c439432d951df9ef` is accepted by exact-head PR run `49602442264` across all five required jobs; its push run `49602423873` is retained as an external Playwright/Ubuntu 26.04 apt HTTP 403 incident. PF5.2 coordinator receipt `d4cbb4beb5034908102607e2ea6f259e07130633` is accepted by exact-head push run `49828229249` and pull-request run `49828249605`, both terminal-success across all five required jobs. The PF1.3 implementation runs `48490691371` and `48490697635`, coordinator receipt runs `48502290036` and `48502298297`, and PF1.2 receipt closeout runs `48474791999` and `48474785874` remain accepted across all five required jobs.
 **PF1.3 implementation state:** the approved `.github/workflows/ci.yml`, `config/v4/fleet.lock.yaml` and `README.md` additions select, hash-bind and document the five static tests. The six PF1.3 contract/test paths are implemented-verified at `4b38ca2f89248364b186a625144a1d297a98ddb7`; coordinator receipt `80f3d4641ba237a0af4000d1b1802fe73a90d722` is pushed and exact-head CI-green. Focused static tests pass `8/8`, the broader non-live regression passes `77`, source-lock passes `156`, independent review approved, and no runtime effect exists.
 **PF2.1/PF2.2 implementation state:** PF2.1 is implemented-verified at `d6de36952eb6fd902c56c6434bfc86abcc6369a6` with exact-head push run `48542314267` and pull-request run `48542323756` green across all five required jobs. PF2.2 is implemented-verified at pushed `1ac2d420af8baa9c06c5a16f2ff0844fbdddbf96`; exact-head push run `48695576505` and pull-request run `48695581919` completed `success` across all five required jobs. The focused readiness gate is `30 passed`, the full M2B/PF2.1/PF2.2 regression is `1123 passed`, and the source-lock/plan/PF2 gate is `204 passed`. The readiness seam is offline/static, consumes evidence from existing validation/catalog authorities, and does not enable acquisition, credentials, database, Docker, exchange, deployment, release or cutover.
@@ -1397,8 +1397,8 @@ Legacy phase mapping is explicit: `V4-0.1–0.3` and `2A.*` close through `PF0`,
 
 | Task / trace / status | Verified locations and intended minimal change | Dependencies; risk and affected components | Acceptance and verification | Rollback |
 |---|---|---|---|---|
-| `V4-PF10.1` — `INF-01`, `REL-01`, `GIT-01`, `SEC-01`, FND-001/003/004/012/017/020; `V4-2C.1–.3`; **approved; in progress (offline verification subset implemented-verified at `5fbf2676bd1a5fbcbbbc256d1e78a28bb91b70c1`, §§20.24–26; §§20.28.2–3 corrections implemented-verified at `fb69b45050355c7bef725c22f63c812e35abff33`; review and CI evidence implemented-verified at `4b1bd46e37309cbcd49cae9a1203121a02fd4f91`; §§20.83, 20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2 synthetic manifest correction implemented-candidate)** | Build one signed manifest and digest-only `deploy/v4/compose.release.yml`; the `G-CORE` artifact packages the generic platform runner, synthetic fixture, completed NUI and every platform/SDK/service artifact—never an implicit production-strategy port. Production strategy artifacts are added only by `CO1.1`. No `build`, mutable tag, source bind mount, compiler, Docker socket or undeclared service; correct networks/contexts and include SBOM/attestation. | `PF0.2`, `PF1`, stable `PF2`–`PF9.1` interfaces; governance prerequisites. Components: CI/release/GHCR/Compose. Critical supply-chain/deployment risk. | Manifest negative fixtures; full image matrix; same RC bytes promoted; resolved topology/service/health/storage inventory; exact source/schema/config/image binding. `VC-PF10`. | Failed candidate stays immutable prerelease; issue new RC. Prior signed compatible manifest remains available; never retag/replace. |
-| `V4-PF10.2` — `INF-01`, `REL-01`, `DB-01`, `REC-01`, FND-019/024; `V4-2C.4/.5`, `7.1`; **approved; in progress (offline verification subset implemented-verified at `c5b2a53219ca10ea20f02ed7e8857ffab5f332b2`, §§20.27–28.1; synthetic transport implemented-verified at `2bdc39b23ea9eafcd0a8d55c0060cde639121255`)** | Replace V3 install/start/stop/upgrade/restore paths with source-free signature-verifying install, quiesce, backup, upgrade, shutdown, compatible rollback and restore wrappers; strategies install disabled. | `PF10.1`, `PF1.1`, `PF6.4`. Components: installer/host/DB/backup. Critical data/provenance risk. | Clean supported host; wrong trust/hash/arch/disk/config fails before mutation; all writers/consumers checked; receipts; reboot/upgrade/rollback/restore drill; no secrets in files/logs. `VC-PF10`. | Switch only to prior signed schema-compatible release; preserve config/state/logs/backups and post-change facts; remain stopped if compatibility fails. |
+| `V4-PF10.1` — `INF-01`, `REL-01`, `GIT-01`, `SEC-01`, FND-001/003/004/012/017/020; `V4-2C.1–.3`; **approved; in progress (offline verification subset implemented-verified at `5fbf2676bd1a5fbcbbbc256d1e78a28bb91b70c1`, §§20.24–26; §§20.28.2–3 corrections implemented-verified at `fb69b45050355c7bef725c22f63c812e35abff33`; review and CI evidence implemented-verified at `4b1bd46e37309cbcd49cae9a1203121a02fd4f91`; §§20.83, 20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2 synthetic manifest correction implemented-verified at `8a6e654b73cc964a188c5e2e923440a2eed3a7f2`)** | Build one signed manifest and digest-only `deploy/v4/compose.release.yml`; the `G-CORE` artifact packages the generic platform runner, synthetic fixture, completed NUI and every platform/SDK/service artifact—never an implicit production-strategy port. Production strategy artifacts are added only by `CO1.1`. No `build`, mutable tag, source bind mount, compiler, Docker socket or undeclared service; correct networks/contexts and include SBOM/attestation. | `PF0.2`, `PF1`, stable `PF2`–`PF9.1` interfaces; governance prerequisites. Components: CI/release/GHCR/Compose. Critical supply-chain/deployment risk. | Manifest negative fixtures; full image matrix; same RC bytes promoted; resolved topology/service/health/storage inventory; exact source/schema/config/image binding. `VC-PF10`. | Failed candidate stays immutable prerelease; issue new RC. Prior signed compatible manifest remains available; never retag/replace. |
+| `V4-PF10.2` — `INF-01`, `REL-01`, `DB-01`, `REC-01`, FND-019/024; `V4-2C.4/.5`, `7.1`; **approved; in progress (offline verification subset implemented-verified at `c5b2a53219ca10ea20f02ed7e8857ffab5f332b2`, §§20.27–28.1; synthetic transport implemented-verified at `2bdc39b23ea9eafcd0a8d55c0060cde639121255`; §§20.86–86.1, 20.93–93.3, 20.102–102.1, 20.107–107.1 and 20.111–111.1 synthetic comparison implemented-candidate)** | Replace V3 install/start/stop/upgrade/restore paths with source-free signature-verifying install, quiesce, backup, upgrade, shutdown, compatible rollback and restore wrappers; strategies install disabled. | `PF10.1`, `PF1.1`, `PF6.4`. Components: installer/host/DB/backup. Critical data/provenance risk. | Clean supported host; wrong trust/hash/arch/disk/config fails before mutation; all writers/consumers checked; receipts; reboot/upgrade/rollback/restore drill; no secrets in files/logs. `VC-PF10`. | Switch only to prior signed schema-compatible release; preserve config/state/logs/backups and post-change facts; remain stopped if compatibility fails. |
 | `V4-PF10.3` — `INF-01`, `OBS-01`, `DATA-01`, FND-020; `V4-7.1`; **approved; in progress (offline synthetic monitoring implemented-verified at `a946814cbf0500b8e9450d4c3b61f35ca8368f86`, §§20.29–20.29.3)** | Bind complete service health/readiness/trading-readiness, logs, backup age, disk/storage, rate budgets and alert delivery to the exact release topology; updater/relay/proxy/provider/self are not omitted. | `PF7.3`, `PF10.1/.2`. Components: Compose/monitor/alerts/storage. High hidden-failure risk. | Clean-host failure injection, restart policy, dependency interruption, disk/rate/backup alerts, delivery/ack/escalation and no unsafe auto-remediation. `VC-PF10`. | Disable auto-remediation; keep monitoring/alerts; revert only to prior signed topology. |
 
 #### PF11 — isolated core-platform end-to-end qualification
@@ -4850,7 +4850,7 @@ Risk: internally consistent references to unavailable material.
   the schema, tests, corresponding records and pins. No standalone
   context, installer, build, signing, authentication, credential, release,
   publication, image, DB, host, venue or strategy changes. This cannot
-  prove source or content availability. Implemented-candidate.
+  prove source or content availability. Implemented-verified.
 
 #### 20.83.1 PF10.1 same candidate payload after a synthetic copy
 
@@ -4868,7 +4868,7 @@ internally consistent new build for the candidate that was inspected.
   release format, workflow or executable change. No signing, builds,
   image actions or actual promotion. This cannot attest a tag, establish
   absence of rebuilding, verify registry contents, validate a stable
-  metadata wrapper or qualify a candidate. Implemented-candidate.
+  metadata wrapper or qualify a candidate. Implemented-verified.
 
 ### 20.89 PF10.1 platform metadata binding
 
@@ -4890,7 +4890,7 @@ a substituted config. High impact on later runtime equivalence checks.
   images, layers, builds, pulls, registry or engine calls, credentials,
   signing, host operations, installer changes, deployment or release.
   Metadata consistency is not authentication or runtime proof.
-  Implemented-candidate.
+  Implemented-verified.
 
 ### 20.95 PF10.1 synthetic host wheel inventory
 
@@ -4905,7 +4905,7 @@ and selected defining modules, including target-specific compiled
 identifiers, backtest and risk extensions on all three tags. Deny each
 omission and empty Python module, and rehashed full-manifest omission.
 Run `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=short -k missing_host_module`, the manifest and adjacent synthetic
-contracts, broad, docs, lock, independent review and exact CI. Implemented-candidate. No extraction, compilation, module loading, signature,
+contracts, broad, docs, lock, independent review and exact CI. Implemented-verified. No extraction, compilation, module loading, signature,
 publication, installation or runtime proof.
 
 ### 20.109 PF10.1 — fork Python inventory before upload
@@ -4913,7 +4913,7 @@ publication, installation or runtime proof.
 Under §§12.5–6, 20.23–25 and 20.95 (ENG-01, INF-01, REL-01, FND-003/012).
 All three synthetic wheels with matching RECORD, subjects and patch
 version could omit 14 of 15 modified Python files. An upstream wheel and
-the fork can share a base version. Implemented-candidate. High risk of silently losing account,
+the fork can share a base version. Implemented-verified. High risk of silently losing account,
 execution, reconciliation and risk changes.
 
 - [x] Test omissions, empty entries and coherent substitutions first in
@@ -4922,7 +4922,7 @@ execution, reconciliation and risk changes.
   Python paths and consistent bytes across all three tags. Add a distinct
   comparison to the trusted, independently checked fork. Identical
   placeholders are not parity. Keep ordinary integrity non-authorizing.
-- [ ] Run `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=short`, adjacent PF10, broad, docs, Ruff, development lock,
+- [x] Run `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=short`, adjacent PF10, broad, docs, Ruff, development lock,
   independent review and exact CI. Roll back only this comparison,
   tests, coordinator records and matching pins. No real wheel, native
   verification, executable import, build, upload, signing or host action.
@@ -4934,7 +4934,7 @@ Per §§12.5–6, 20.23–25 and installer checklist B (INF-01, REL-01,
 FND-012/019). A pinned dependency list alone cannot show that the
 required binaries are staged. Missing or wrong-target dependencies risk
 an unusable release or an unexpected build on the target machine.
-Implemented-candidate.
+Implemented-verified.
 
 - [x] First test missing wheels, hash, metadata, target and inventory
   errors in `tests/v4/test_release_manifest.py`.
@@ -4942,7 +4942,7 @@ Implemented-candidate.
   stationary amd64 and arm64 sets to the independently pinned runner
   runtime lock. Record filenames, hashes and compatibility tags.
   Keep the synthetic archive inventory unchanged. No upload permission.
-- [ ] Run `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=short -k runtime_wheel`, manifest, adjacent PF10, docs, Ruff,
+- [x] Run `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_manifest.py --tb=short -k runtime_wheel`, manifest, adjacent PF10, docs, Ruff,
   development lock, broad regression, independent review and exact CI.
   Revert only this comparison, tests and associated records and pins.
   No network acquisition, installation, executable fixture, package build,
@@ -4962,4 +4962,194 @@ manylinux tags supported. No binary compatibility or install claim.
 Same scope, checks and rollback. Reject draft metadata 2.0 and supplied
 Python constraints which parse to zero specifiers. A missing optional
 constraint is distinct from an explicitly empty set. Preserve compressed
-manylinux tags and valid universal wheels. Implemented-candidate.
+manylinux tags and valid universal wheels. Implemented-verified.
+
+PF10.1 §§20.83, 20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2:
+implemented-verified
+for the bounded synthetic manifest and dependency comparison at
+`8a6e654b73cc964a188c5e2e923440a2eed3a7f2`. Both
+[pull_request 52691470448](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52691470448) (attempt 1)
+and [push 52691465441](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52691465441) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps across
+five jobs: Classify baseline v2 CI route, Lint scripts + compose,
+Migration test suite, m2b-fixture-contract and Accounting release
+contract. Nietzsche approved all nine unchanged paths. The isolated suite
+passed 6394 tests. Local checks covered 560 manifest cases and 656
+related cases. These comparisons do not qualify a host, compiled
+modules, images, installation, upload, release or runtime.
+
+### 20.86 PF10.2 synthetic online archive and manifest pairing
+
+Under §§12.5–7, 20.23, 20.27 and 20.38–20.38.1; INF-01, REL-01,
+SEC-01, FND-019/024. The separate compressed identity and staged checks
+cannot prove two independently matching inputs are one RC. Same version
+does not imply same bytes. Retain both existing checks.
+
+- Test first in `tests/v4/test_online_bundle.py`, implement only in
+  `scripts/v4/assemble-online-bundle.py` with plan, operations guide,
+  both memories and development pins. Existing CI selection.
+- Trusted verifier only: require independently pinned tag, archive and
+  manifest digests, independent public verification material and the full
+  stationary synthetic PF10.1 staging tree. Compare the bounded received
+  bytes and exact basename to the existing in-memory assembly after
+  rechecking the signed-input and integrity requirements. No parsing or
+  decompression of the received bytes, extraction, artifact rebuild,
+  download, host change, authorization or promotion. Fail on toolchain drift.
+- Test substitution with coherent replacement pins, changed or extra
+  data, wrong tag, limits and detached verification; run adjacent PF10,
+  broader, docs, lock, independent review and exact-SHA CI at integration.
+  Roll back only the diagnostic, tests, records and pins. No signing,
+  credentials, image, database, venue, service, deployment, installation
+  or release action. Implemented-candidate.
+
+#### 20.86.1 PF10.2 literal inputs and trusted fingerprint forwarding
+
+Review of §20.86 found that omitting strict archive pin, tag and name
+type checks still passed all 17 diagnostic cases. Change only
+`tests/v4/test_online_bundle.py` and the same records and development
+pins. Test exact-value string subclasses and require failure on a wrong
+independent fingerprint before signature matching. Demonstrate sensitivity
+with in-memory type-check omissions only. No cryptographic changes, no
+real keys and no runtime authority. Same gates and rollback as §20.86.
+
+### 20.93 PF10.2 offline stop evidence identities
+
+INF-01, REL-01, REC-01, FND-019/024; §§20.23, 20.28, 20.83.
+The comparison accepted a missing operation identity or image digest
+when repeated throughout pinned evidence. Require a nonzero attempt and
+configured OCI digests in scripts/v4/check-quiescence.sh for backup and
+shutdown. Test first in tests/v4/test_upgrade_rollback.py with re-pinned
+observations, shared manager roles and PostgreSQL. Preserve leading zeroes
+and the host-unverified, unauthorized result. Same stop prerequisites,
+VC-PF10 offline checks, exclusions and rollback as §20.28. No image,
+process, upgrade or backup operation. Implemented-candidate.
+
+#### 20.93.1 PF10.2 platform references in stop evidence
+
+Same risk, paths, gates, rollback and prohibitions as §20.93. Re-pinned
+synthetic evidence still matched with missing platform targets, repeated
+image identities or a runtime image used as base. Require exactly the
+§20.89 roles and image fields, synthetic UID 10001, Linux amd64 and arm64,
+nonzero canonical base, index and platform digests, distinct runtime
+identities and no runtime/base overlap. Shared bases remain allowed.
+Check both backup and shutdown, including manager aliases and PostgreSQL.
+A passing offline comparison does not link an observed local image ID
+to its actual bytes or attest a host. Still require independent verification
+of the full manifest and target. Implemented-candidate.
+Run `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_online_bundle.py tests/v4/test_upgrade_rollback.py --tb=short`, adjacent PF10, broad regression, docs,
+development lock, review and exact CI before acceptance.
+
+#### 20.93.2 PF10.2 isolate the exact-role guard
+
+Under §§20.23/27/93.1 (INF-01, REL-01, FND-019), a duplicate runtime
+identity hid removal of the role check. In tests/v4/test_upgrade_rollback.py
+give the extra role its own repository, index and two distinct platform
+digests. Verify that all four manager/PostgreSQL × backup/shutdown cases
+detect omission of just that check. No verifier changes. Same regression,
+review, exact-CI and rollback gates as §20.93.1. Implemented-candidate.
+
+#### 20.93.3 PF10.2 — distinct observed images across synthetic roles
+
+Under §§20.23/28/89/93.1 (INF-01, REL-01, FND-019/024), each
+synthetic image config binds a distinct role. Re-pinned backup and
+shutdown evidence could nevertheless reuse one local image ID across
+different configured images. In `tests/v4/test_upgrade_rollback.py`
+exercise single services and entire alias groups before requiring the
+inverse mapping in `scripts/v4/check-quiescence.sh`. Keep valid aliases
+and denial of host verification and operational authority. Same gates,
+commands, exclusions and rollback as §20.93.1. Implemented-candidate.
+
+### 20.107 PF10.2 — bind online transport to the platform inventory
+
+Under §§20.23, 20.86–86.1 and 20.89 (INF-01, REL-01, SEC-01,
+FND-012/019/020). Seven synthetic archives matched their pinned
+manifest and payload despite conflicting platform metadata. A matching
+transport receipt cannot substitute for verifying the image descriptors.
+
+- [x] Reproduce with tests in `tests/v4/test_online_bundle.py`.
+  Exercise missing evidence, wrong target or role, extra entries and
+  coherent descriptor changes, including a non-selected architecture.
+- [x] In `scripts/v4/assemble-online-bundle.py`, require the existing
+  PF10.1 image comparison for the same manifest bytes, independent pin
+  and stationary staging directory after archive pairing. Return that
+  comparison with the receipt; require all 22 pairs. No partial result,
+  alternate verifier, production image, layer or runtime inference.
+- [ ] Require adjacent PF10 and broad tests, Ruff, docs, development
+  lock, independent review and exact CI. Same commands and prohibitions
+  as §20.86. Roll back only these two paths and matching coordinator
+  records and pins. Implemented-candidate.
+
+#### 20.107.1 PF10.2 — transport denial precedence
+
+Same scope, commands and rollback. Moving the platform comparison
+ahead of the final tag, name and byte comparisons passed all 33 prior
+receipt tests. In `tests/v4/test_online_bundle.py` require every
+transport rejection to leave the platform verifier uncalled. Demonstrate
+that reordering in memory breaks the test. No verifier change.
+
+### 20.102 PF10.2 — synthetic client version evidence
+
+Implemented-candidate. §§20.23/27, INF-01, REL-01, FND-019/024.
+A zero exit with no output passed the client prerequisite despite
+missing evidence. First `tests/v4/test_installer.py`, then
+`scripts/v4/install.sh`, plan, guide, memories and development
+pins. Existing governance selection suffices.
+
+- Require successful client-only probes and recognizable Docker and
+  Compose version output. Reject empty, diagnostic-only and conflicting
+  multiline values. Test both staged profiles with private shell
+  functions; no real client calls or daemon contact. Keep CLIENT denial,
+  immutable verification, preflight-only outputs and V3 unchanged.
+- Run `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_installer.py --tb=short`,
+  shell syntax, PF10 and broader tests, docs, lock, Ruff, independent
+  review and exact-head CI after prerequisites. Roll back only this
+  scoped delta and pins. Not version qualification, engine health,
+  installation, startup, activation or release authority.
+
+#### 20.102.1 PF10.2 — preserve malformed client evidence
+
+Same paths, dependencies, regression gates and rollback. Reject binary
+NUL before Bash can discard it. Keep client diagnostics out of the typed
+CLIENT rejection and retain nonzero probe status under pipefail. Check
+both version probes and both staged profiles via private test functions.
+No real client call, compatibility approval or operational effect.
+
+### 20.111 PF10.2 — upgrade preservation comparison
+
+Under §§20.23, 20.27–28.1 and single-command upgrade checklist B;
+INF-01, REC-01, DB-01, REL-01, STR-02, FND-019/024. A correct financial
+replay alone could conceal changed custom packages or lost settings.
+Compare redacted evidence of the same pre-change state, archived copy
+and recovered backup contents, independently of later venue deltas.
+
+- [x] Test strict preservation, denial and delta replay together first
+  in `tests/v4/test_restore_delta.py`.
+- [x] Reuse the PF6.4 record comparison in `nui/sdk/restore_delta.py`.
+  Require the exact stopped strategy set, distinct account bindings
+  and unchanged settings, code, version, parameters, checkpoints and
+  permission inventory. Never relax the original two-document profile.
+- [ ] Run `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_restore_delta.py --tb=short`, adjacent PF6/PF10 tests, broad,
+  docs, Ruff, lock, independent review and exact CI. Revert only these
+  checks, tests, records and pins. No host, account, backup, DB, restore,
+  credential, strategy code, operational upgrade or automatic rollback.
+  The check cannot approve a migration, rollback or trading restart.
+  Implemented-candidate.
+
+#### 20.111.1 PF10.2 — one independently pinned fleet cut
+
+Same §§20.23, 20.27–28.1 and 20.111 paths, dependencies and rollback;
+REC-01, ACCT-01, REL-01, STR-02, DB-01, FND-019/024. Per-account
+comparisons can each match while describing different backups or stop
+attempts. An omitted account could hide lost financial facts.
+
+- [x] Test first in `tests/v4/test_restore_delta.py`. Cover partial,
+  duplicate and mixed cuts, changed stops, swapped or omitted facts,
+  independent reference drift and malformed inputs.
+- [x] In `nui/sdk/restore_delta.py` require one exact account set, common
+  backup, quiescence and inventory, and each account's source, epoch
+  and two independent document pins. Reuse §20.111 on every pair.
+  A successful comparison still denies restore, upgrade and entry.
+- [ ] Run `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_restore_delta.py --tb=short -k upgrade_fleet`, §20.111
+  regressions, independent review and exact-head CI. No operational
+  recovery, new database path, signing or runtime qualification.
+  Implemented-candidate.

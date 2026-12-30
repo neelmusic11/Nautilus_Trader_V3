@@ -44,7 +44,15 @@ nt_arch() {
 
 nt_client() {
     # Local client commands only. No daemon version query.
-    docker --version >/dev/null && docker compose version --short >/dev/null
+    # A successful exit without version evidence is not a client check.
+    # This checks output shape only, not supported versions or daemon health.
+    local cli compose version='[0-9]+[.][0-9]+[.][0-9]+([-+][[:alnum:]][[:alnum:].+~-]*)?'
+    # Bash strips NUL during command substitution. Preserve it as a
+    # forbidden control byte first; pipefail retains probe failures.
+    cli=$(docker --version 2>/dev/null | tr '\000' '\001' 2>/dev/null) || return 1
+    [[ $cli =~ ^Docker\ version\ ${version}(,\ build\ [[:graph:]]+)?$ ]] || return 1
+    compose=$(docker compose version --short 2>/dev/null | tr '\000' '\001' 2>/dev/null) || return 1
+    [[ $compose =~ ^v?${version}$ ]]
 }
 
 nt_available() {

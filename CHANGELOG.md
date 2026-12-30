@@ -5,6 +5,22 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 synthetic manifest and dependency comparison (2026-12-30)
+
+PF10.1 §§20.83, 20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2:
+implemented-verified
+for the bounded synthetic manifest and dependency comparison at
+`8a6e654b73cc964a188c5e2e923440a2eed3a7f2`. Both
+[pull_request 52691470448](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52691470448) (attempt 1)
+and [push 52691465441](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52691465441) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps across
+five jobs: Classify baseline v2 CI route, Lint scripts + compose,
+Migration test suite, m2b-fixture-contract and Accounting release
+contract. Nietzsche approved all nine unchanged paths. The isolated suite
+passed 6394 tests. Local checks covered 560 manifest cases and 656
+related cases. These comparisons do not qualify a host, compiled
+modules, images, installation, upload, release or runtime.
+
 ## [Unreleased] — NT V4 synthetic host and proposal comparison (2026-12-30)
 
 PF4.1/PF5.3 §§20.97, 20.100 and 20.104–104.5: implemented-verified

@@ -1,5 +1,235 @@
 # SESSION_MEMORY
 
+## 2026-12-30T11:05:34+04:00 Asia/Dubai — PF10.2 §§20.86–86.1, 20.93–93.3, 20.102–102.1, 20.107–107.1 and 20.111–111.1 — integration freeze
+
+PF10.1 §§20.83, 20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2:
+implemented-verified
+for the bounded synthetic manifest and dependency comparison at
+`8a6e654b73cc964a188c5e2e923440a2eed3a7f2`. Both
+[pull_request 52691470448](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52691470448) (attempt 1)
+and [push 52691465441](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52691465441) (attempt 1)
+passed at that exact head. Each passed all 16 selected steps across
+five jobs: Classify baseline v2 CI route, Lint scripts + compose,
+Migration test suite, m2b-fixture-contract and Accounting release
+contract. Nietzsche approved all nine unchanged paths. The isolated suite
+passed 6394 tests. Local checks covered 560 manifest cases and 656
+related cases. These comparisons do not qualify a host, compiled
+modules, images, installation, upload, release or runtime.
+
+Same parent, branch and scope as below, now including CHANGELOG.md.
+Huygens confirmed the cross-role and fleet checks on the preliminary
+correction. Before adding the parent receipt, 6677 broad tests passed
+alongside 175 archive and stop, 764 restore-related and 1179 related
+release tests. All 110 cross-role conflicts denied with two valid alias
+controls. Fleet comparison: 36 tests and seven account rotations passed;
+84 contradictory cases denied. An earlier local verification check
+rejected the temporary clone path as origin. Corrected isolated Git
+metadata to match validation and repeated the check successfully.
+Both parent governance test runs reported 5213 passed, 18 skipped
+(jobs 163069276279 and 163069841558). Their progress positions match
+17 optional PF2 native tests and the relocated PF3 bridge test in
+local collection order. This is not evidence of those tests running
+on CI. Retain separate bridge and native-suite checks on integration.
+No host verification or authorization follows. Freeze final
+bytes and matching pins, rerun checks and independent review. Repeat
+test-only RED on the validation worktree before transferring the rest.
+Review the exact index against this snapshot before scoped commit and
+push. Require exact push and PR CI. Carry those receipts into the next
+scoped handover. G-SOURCE and G-CONTRACT remain bounded; G-CORE,
+G-EXTERNAL, G-STRATEGY, G-RELEASE and G-CUTOVER remain open. No merge,
+tag, settings, installation, backup, DB, Docker, credential, venue,
+image publication, deployment, production, cutover or cleanup.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_online_bundle.py tests/v4/test_upgrade_rollback.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_context.py tests/v4/test_release_compose.py tests/v4/test_installer.py tests/v4/test_offline_bundle.py tests/v4/test_release_manifest.py tests/v4/test_release_monitoring.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_restore_delta.py --tb=short tests/v4/test_pf6_restore.py tests/v4/test_upgrade_rollback.py tests/v4/test_installer.py tests/v4/test_restore_reconciliation_contract.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+    ruff check --no-cache scripts/v4/assemble-online-bundle.py tests/v4/test_online_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_installer.py nui/sdk/restore_delta.py tests/v4/test_restore_delta.py
+    python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+    git diff --check
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+    bash -n scripts/v4/check-quiescence.sh
+    bash -n scripts/v4/install.sh
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_online_bundle.py --tb=short -k received_online
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_upgrade_rollback.py --tb=short -k 'stop_platform_evidence or stop_evidence_identity or stop_distinct_roles'
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_installer.py --tb=short -k 'client_version or empty-docker-version or empty-compose-version or missing-compose or nul-docker or nul-compose or error-docker or error-compose'
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_restore_delta.py --tb=short -k upgrade
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_restore_delta.py --tb=short -k upgrade_fleet
+
+## 2026-12-30T10:43:06+04:00 Asia/Dubai — PF10.2 §20.111.1 — corrected freeze
+
+Refreshed the three affected per-account pin pairs, preserving the
+original common reference. The three isolated omissions now each fail
+the intended test with 35 controls passing. Unmodified implementation
+passes all 36 fleet tests; Ruff and diff clean. Repeat the commands
+below after this note and lock pin refresh. Review pending. No shared
+transfer or runtime operation. Older isolated regression evidence does
+not count for these bytes.
+
+## 2026-12-30T10:42:56+04:00 Asia/Dubai — PF10.2 §20.111.1 — test sensitivity correction
+
+New isolate /tmp/ntv4-fleet33fix.7D8TrGui from the same shared parent.
+Review blocked the prior test snapshot. Omitting common stops, common
+inventory or inclusive replay individually still left 36 tests passing
+because three negative tests had stale account document pins. Reproduced
+all three misses. Change only tests/v4/test_restore_delta.py, this note and
+the corresponding development pins. No change to production code,
+no change to the 13-path scope or any runtime authority.
+
+## 2026-12-30T10:39:34+04:00 Asia/Dubai — PF10.2 §20.111.1 — isolated candidate freeze
+
+Same branch, parent and new scope below. Six carried task paths
+unchanged from the prior reviewed §20.111 candidate. Reproduced 26
+initial failures. A metadata-only digest missed matching fee loss.
+Added independent document pins and negative controls. Final test
+replay against the earlier candidate: 36 failed, 270 deselected; on
+the unchanged shared parent SDK: 145 failed, 161 deselected for
+-k upgrade. Corrected candidate: 36 fleet and 306 restore tests passed,
+Ruff and diff clean. Docs and pins changed afterwards. Rerun below
+against this freeze. Independent review, integrated regression, commit,
+push and exact CI remain outstanding. Keep all runtime gates closed.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_online_bundle.py tests/v4/test_upgrade_rollback.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_context.py tests/v4/test_release_compose.py tests/v4/test_installer.py tests/v4/test_offline_bundle.py tests/v4/test_release_manifest.py tests/v4/test_release_monitoring.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_restore_delta.py --tb=short tests/v4/test_pf6_restore.py tests/v4/test_upgrade_rollback.py tests/v4/test_installer.py tests/v4/test_restore_reconciliation_contract.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+    ruff check --no-cache scripts/v4/assemble-online-bundle.py tests/v4/test_online_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_installer.py nui/sdk/restore_delta.py tests/v4/test_restore_delta.py
+    python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+    git diff --check
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+    bash -n scripts/v4/check-quiescence.sh
+    bash -n scripts/v4/install.sh
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_online_bundle.py --tb=short -k received_online
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_upgrade_rollback.py --tb=short -k 'stop_platform_evidence or stop_evidence_identity or stop_distinct_roles'
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_installer.py --tb=short -k 'client_version or empty-docker-version or empty-compose-version or missing-compose or nul-docker or nul-compose or error-docker or error-compose'
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_restore_delta.py --tb=short -k upgrade
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_restore_delta.py --tb=short -k upgrade_fleet
+
+## 2026-12-30T10:36:53+04:00 Asia/Dubai — PF10.2 §20.111.1 — isolated offline fleet comparison start
+
+/tmp/ntv4-fleet33.mmnSIJuO, branch codex/nt-v4-m2b1-validation, clean local clone at
+8a6e654b73cc964a188c5e2e923440a2eed3a7f2 before matching the 13-file §20.111
+candidate (including pins) exactly. Shared validation branch 0/0, clean.
+Under §§20.23, 20.27–28.1 and 20.111, edit only:
+- nui/sdk/restore_delta.py
+- tests/v4/test_restore_delta.py
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+- AGENT_MEMORY.md
+- SESSION_MEMORY.md
+- config/v4/fleet.lock.yaml
+
+Two per-account checks each matched separately after changing either
+attempt, quiescence, manifest or backup on one pair; neither gave authority.
+Test first, then require one independently pinned fleet cut and every
+account exactly once, retaining per-account replay checks. No DB, real
+backup, restore, host, credential, service or trading action. Review,
+freeze and rerun before gated integration; PF10.1 exact CI still pending.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_restore_delta.py --tb=short -k upgrade_fleet
+
+## 2026-12-30T10:10:39+04:00 Asia/Dubai — PF10.2 §20.93.3 — corrected candidate freeze
+
+Eight focused cases and the 78-case stop identity selection passed.
+Shell syntax, Ruff and diff clean. Change only the inverse local image
+mapping, those tests, coordinator records and development pins since
+the prior review. Repin after recording the correction. Review, rerun
+all suites and compare frozen inputs. No shared integration or parent
+acceptance here. All exclusions below remain in force.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_upgrade_rollback.py --tb=short -k 'stop_platform_evidence or stop_evidence_identity or stop_distinct_roles'
+
+## 2026-12-30T10:10:05+04:00 Asia/Dubai — PF10.2 §20.93.3 — RED
+
+All six re-pinned conflicts returned EVIDENCE_MATCH for backup and
+shutdown despite different configured roles. Two valid controls passed.
+Only tests and session changed since the previous snapshot.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_upgrade_rollback.py --tb=short -k 'stop_distinct_roles or matching_preflight'
+
+## 2026-12-30T10:09:55+04:00 Asia/Dubai — PF10.2 §20.93.3 — preliminary review finding
+
+Huygens blocked the prior integration for contradictory local image
+identities across different synthetic roles. Same scope and parent;
+isolated correction in /tmp/ntv4-p102b.XSAJKHpb. Reproduce first using
+real offline checker and re-pinned synthetic records, no host probes.
+No acceptance of the earlier snapshot, no shared edits.
+
+## 2026-12-30T10:05:14+04:00 Asia/Dubai — PF10.2 §§20.86/93/102/107/111 — isolated candidate freeze
+
+All 242 selected cases now pass: 33 archive, 72 stop, 28 client, 109
+upgrade-preservation cases. The eight task files match their separate
+reviews. Curie closed the all-stage omission finding after 13 additional
+tests. Only coordinator records and matching development pins changed
+after the focused tests. Check frozen inputs, rerun tests and review
+these combined changes. Require a separate final integration and exact
+CI after PF10.1 acceptance. The validation branch is unchanged.
+Release eligibility remains false and images unbuilt. No installation,
+real backup, restore, release, authorization change or runtime action.
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_online_bundle.py tests/v4/test_upgrade_rollback.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_release_context.py tests/v4/test_release_compose.py tests/v4/test_installer.py tests/v4/test_offline_bundle.py tests/v4/test_release_manifest.py tests/v4/test_release_monitoring.py --tb=short
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_restore_delta.py --tb=short tests/v4/test_pf6_restore.py tests/v4/test_upgrade_rollback.py tests/v4/test_installer.py tests/v4/test_restore_reconciliation_contract.py
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+    ruff check --no-cache scripts/v4/assemble-online-bundle.py tests/v4/test_online_bundle.py tests/v4/test_upgrade_rollback.py tests/v4/test_installer.py nui/sdk/restore_delta.py tests/v4/test_restore_delta.py
+    python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+    git diff --check
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+    bash -n scripts/v4/check-quiescence.sh
+    bash -n scripts/v4/install.sh
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_online_bundle.py --tb=short -k received_online
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_upgrade_rollback.py --tb=short -k 'stop_platform_evidence or stop_evidence_identity'
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_installer.py --tb=short -k 'client_version or empty-docker-version or empty-compose-version or missing-compose or nul-docker or nul-compose or error-docker or error-compose'
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_restore_delta.py --tb=short -k upgrade
+
+## 2026-12-30T10:04:24+04:00 Asia/Dubai — PF10.2 — isolated combined RED
+
+Four selections below against the pushed parent: 33 missing archive
+comparison, 62 invalid stop records wrongly accepted, 22 client
+version/diagnostic failures and 109 missing preservation comparison;
+16 controls passed. All 226 failing test IDs matched the previous
+test-only trial. No implementation or shared edits at this point.
+
+## 2026-12-30T10:03:57+04:00 Asia/Dubai — PF10.2 §§20.86/93/102/107/111 — isolated integration start
+
+Validation /home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+codex/nt-v4-m2b1-validation clean 0/0 at 8a6e654b73cc964a188c5e2e923440a2eed3a7f2.
+PF10.1 pushed. Draft PR #156 against main. Exact push and PR CI pending:
+[push 52691465441](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52691465441)
+and [pull_request 52691470448](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52691470448).
+Nine files matched the reviewed tree. Nietzsche approved; 6,394 tests
+passed in isolation. Manifest suite 560; related PF10 suite 656. No
+release eligibility, compiled parity, signed artifacts or installation.
+
+Local clone /tmp/ntv4-p102a.mRtAIIFh on same revision. §§20.23/27/28:
+compare archive/manifest pairs, exact stop identities, client version
+evidence and unchanged upgrade contents. No shared transfer until
+parent acceptance. No live client, service, account, DB, backup, upgrade,
+restore, image, release, signing, credentials, production or venue work.
+No other files or concurrent edits at start. Test changes first, then
+reviewed implementation. Recheck assertions against the frozen paired
+trial, then regressions and review. CHANGELOG.md reserved for accepted
+parent evidence only. Disregard this local trial to roll back.
+
+scripts/v4/assemble-online-bundle.py
+scripts/v4/check-quiescence.sh
+tests/v4/test_online_bundle.py
+tests/v4/test_upgrade_rollback.py
+scripts/v4/install.sh
+tests/v4/test_installer.py
+nui/sdk/restore_delta.py
+tests/v4/test_restore_delta.py
+docs/NT_V4_V3_MODERNISATION_PLAN.md
+docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+AGENT_MEMORY.md
+SESSION_MEMORY.md
+config/v4/fleet.lock.yaml
+
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_online_bundle.py --tb=short -k received_online
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_upgrade_rollback.py --tb=short -k 'stop_platform_evidence or stop_evidence_identity'
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_installer.py --tb=short -k 'client_version or empty-docker-version or empty-compose-version or missing-compose or nul-docker or nul-compose or error-docker or error-compose'
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_restore_delta.py --tb=short -k upgrade
+
 ## 2026-12-30T09:52:30+04:00 Asia/Dubai — PF10.1 §§20.83/83.1/89/95/109/110–110.2 — integration freeze
 
 PF4.1/PF5.3 §§20.97, 20.100 and 20.104–104.5: implemented-verified
