@@ -560,6 +560,17 @@ Primary proposed target is Ubuntu 24.04 LTS x86_64 with Docker Engine/Compose; a
 
 #### V4 host setup
 
+**Planned production workflow.** Publish one independently trusted bootstrap
+command that works on a fresh Ubuntu installation with administrator access,
+systemd and working APT. It must check all packages below, install missing
+dependencies from signed repositories, verify Docker and Compose, fetch and
+authenticate the correct release, then install and check NT V4 in one run.
+Preserve compatible installations and stop on conflicts. Use only prebuilt
+images containing the exact wheels validated before GitHub release upload.
+For offline use, resolve dependencies from the staged signed package source.
+
+**Manual preparation for testing and troubleshooting**
+
 These steps prepare a fresh Ubuntu 24.04 LTS x86_64 host with systemd and
 sudo. They do not install NT V4 or authorize trading. The current synthetic
 preflight only checks Docker clients. The planned deployment also needs a

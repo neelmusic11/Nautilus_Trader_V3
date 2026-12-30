@@ -24,6 +24,15 @@ Prepare a fresh **Ubuntu 24.04 LTS x86_64** server or computer with sudo
 access. ARM64 requires separate clean-host qualification. The V3 requirements
 below apply only to V3. V4 is still in development.
 
+**Planned single-command installation.** On a fresh supported Ubuntu host
+with administrator access and working APT, one trusted command will install
+missing dependencies including Docker Engine and Compose, verify the release
+and start NT V4 with trading disabled. All runtime wheels must be ready and
+verified before upload to GitHub Releases. No compilation runs on your server.
+
+**Manual setup for testing and troubleshooting.** The production command is
+not available yet. These steps prepare the host only.
+
 1. Install the host utilities on an online Ubuntu machine.
 
    ```bash

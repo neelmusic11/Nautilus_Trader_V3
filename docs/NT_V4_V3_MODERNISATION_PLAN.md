@@ -1489,15 +1489,30 @@ branches. Keep every branch intact pending separate cleanup approval.
   containerd, Compose and verification utility versions per target. Test
   online installation and offline provisioning from a clean OS. Check missing
   and incompatible tools before installation and show exact remediation.
+- [ ] Deliver one trusted bootstrap command for a fresh supported Ubuntu host
+  with administrator access and working APT. In the same run, detect the OS,
+  CPU, free space and installed versions, install missing prerequisites,
+  verify the release, install NT V4 and report non-trading service health.
+  Require no separate package commands, manual unpacking or second invocation.
+  The bootstrap must work before curl, jq, Docker or Python is installed.
+- [ ] Check every host dependency listed in the [host setup guide](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md#v4-host-setup).
+  Automatically install missing Docker Engine, CLI, containerd, Compose plugin
+  and required utilities from authenticated, approved package sources. Verify
+  the new daemon and Compose. Reuse compatible installations. Stop with a
+  precise remedy before replacing conflicting packages or disrupting existing
+  workloads. Log changes and make reruns safe after interruption.
 - [ ] Prebuild the patched Nautilus Core wheel and supply pinned wheels for
   every Python runtime dependency for each supported OS, CPU and Python ABI.
   Record filenames, compatibility tags and SHA-256 hashes in the signed
   manifest. Use these exact wheels in the runtime images and offline payload.
-  Never compile or fall back to source distributions on the target machine.
+  Complete compilation and validate the full runtime wheel set on build
+  hosts before uploading any release assets to GitHub. Block upload for any
+  missing, incompatible or unverified wheel. Publish the tested bytes without
+  rebuilding. Never compile, build images or fall back to source distributions
+  on the target machine, including during upgrades and offline installation.
 - [ ] Make first installation on any supported new server, desktop or laptop
-  a single documented command after download and verification. Detect the
-  environment, select compatible assets automatically and guide the user
-  through prerequisites and local settings. Require no Git checkout, host
+  a single documented command that downloads and verifies compatible assets
+  automatically. Guide the user through local settings. Require no Git checkout, host
   Python setup, manual wheel selection or development tools. End with a
   readiness report and the next step. Publish supported environments and
   actionable instructions for unsupported hosts. Keep the native Windows
@@ -1517,6 +1532,15 @@ branches. Keep every branch intact pending separate cleanup approval.
 
 ##### C. Prove the package works before cutover
 
+- [ ] Start with Docker, Compose and optional utilities absent. Run exactly
+  the published command. Capture package changes, daemon and Compose checks,
+  and application health. Repeat on a host with compatible Docker and confirm
+  no replacement or restart of existing workloads. Test package conflicts,
+  insufficient privileges and interrupted installation.
+- [ ] Remove one required wheel in a release test and prove GitHub upload is
+  blocked. For a complete release compare installed image digests and wheel
+  records with the pre-upload inventory. Inspect install logs for zero source
+  builds and repeat with public package indexes for Python blocked.
 - [ ] Have a first-time user follow only the published quick start on a
   fresh server and a fresh personal computer for each supported environment.
   Start with empty caches and no compiler or build tools. Verify the single
