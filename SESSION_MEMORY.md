@@ -1,5 +1,95 @@
 # SESSION_MEMORY
 
+## 2026-12-30T03:57:48+04:00 Asia/Dubai — PF2.1 §§20.76/84/94 — implemented-candidate freeze
+Same authority, parent, branch and eight paths below. No concurrent changes.
+Parent host suite 39 passed. Test-only integration:
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf2_native_host.py --tb=no
+64 failed, 58 passed. With native_host.py, 122 passed; 802 related;
+130 host/native; Ruff passed. 640 synthetic configuration comparisons
+(128 valid, 512 rejected). Two-file ordered SHA-256
+e94e78014269c99f968e80d6a9d608b069db191085aa7973fc1afd46b2975645.
+Euclid previously approved these task bytes (122 tests and 672 probes);
+prior isolated broad 5573 passed. Documented the downstream risk:
+unfiltered reconciliation cannot prove coverage of uncached instruments.
+No claim of native execution or operational completeness.
+
+The December 24 temporary checkouts referenced below are historical,
+not recovery sources. Keep checkpoint dca4a8c934f0c85ef3c05a20cc0f9773d2b5800d
+immutable. Recovered §§20.76/84 Git blobs, rebuilt §20.94 and reran review.
+Queued isolated work on this parent is not integrated:
+- PF5.2 §§20.85/91/99 through §20.99.3 /tmp/ntv4-c29final.Fy2kwVYl, task digest
+  91814e192b691699bd2f18f67fe1b22f6822ad3fa1b022898c75101d7c7989cd. Huygens closed the four findings,
+  389 calculator, 917 related, 5805 broad passed.
+- PF4.1/PF5.3 §20.97.3 is held despite 5872 broad passes; alternate
+  nested views can contradict checked content. Reproduce and re-review
+  in /tmp/ntv4-h29deep.KaqcBwdI. Do not transfer the rejected version.
+- PF10.1 §§20.83/89/95 /tmp/ntv4-w29.2tDD9XuG, three-file digest
+  f15c2972bb373b4345e08d9702025a4de7cc71c111866001b82089525211acad. Nietzsche approved synthetic checks;
+  397 manifest, 656 adjacent and 5675 broad passed.
+Never copy aggregate coordinator records or pins. Integrate only scoped
+task changes after their predecessors, starting with PF5.2 after PF2.1.
+
+Frozen verification in /tmp/ntv4-i29mirror.UlcFM8HL (then inspect paths,
+hashes and diff on the validation worktree). Rerun:
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf2_native_host.py --tb=short
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf2_native_host.py --tb=short tests/v4/test_pf2_data_readiness.py tests/v4/platform/test_onboarding.py tests/v4/platform/test_supervisor_lifecycle.py tests/v4/test_pf4_risk_admission.py tests/v4/test_execution_authority.py tests/v4/test_pf5_financial_admission.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf2_native_host.py --tb=short tests/v4/platform/test_synthetic_native_execution.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme
+ruff check --no-cache ntv4/runtime/native_host.py tests/v4/test_pf2_native_host.py
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+git diff --check
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_pf6_reconciliation.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4 tests/test_i_installer_and_docs.py tests/test_ntv3_cli_lifecycle.py
+Repeat the same 640 comparisons of provider identity, launch spelling,
+unfiltered reconciliation and native risk. Require independent review
+of the integration, exact-path staging and cached diff review, scoped
+commit and explicit push only to codex/nt-v4-m2b1-validation.
+Require terminal push and PR #156 CI for the exact SHA, all five jobs
+and 16 selected steps, before acceptance. No push or CI yet for this
+freeze. Reconcile the outcome in the next bounded closeout. Rollback
+only this host correction, tests, records and pins. No changes to
+operational authority or gate status.
+
+## 2026-12-30T03:56:52+04:00 Asia/Dubai — PF8.1 correction accepted; PF2.1 §§20.76/84/94 integration start
+PF8.1 §§20.67, 20.71–20.71.1 and 20.90–20.90.2: implemented-verified at
+`d090b25289bb0fe0a72db228d7836ba722651f54`. Both
+[pull_request 52553785422](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52553785422) (attempt 1)
+and [push 52553775589](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52553775589) (attempt 1)
+completed successfully at that exact head. Each passed all 16 selected
+steps across five jobs: Classify baseline v2 CI route, Lint scripts +
+compose, Migration test suite, m2b-fixture-contract and Accounting release
+contract. Offline only: preserve supervisor stops and reduction intent,
+reserve offline Start for the supervisor and bind onboarding to one
+replayed PF2.2 observation. No execution or deployment authority.
+
+PF8.1 frozen local rerun: 461 focused, 463 with CLI, 24 material
+boundary, 9 docs, Ruff and development lock passed. Broad 5490
+passed in 358.87s. Independent review by Anscombe closed the test
+coverage gap. Ten paths at ordered digest 4a3d6d750b051ef28eccc3b660932fa164015e5013bcf38d7b71b1c9990fbe30.
+Commit and push to codex/nt-v4-m2b1-validation confirmed by git ls-remote
+and PR #156, still draft against main. No merge or release.
+
+V4-PF2.1 approved; in progress under §20.23 through scoped pushes.
+Worktree /home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation, branch codex/nt-v4-m2b1-validation.
+HEAD d090b25289bb0fe0a72db228d7836ba722651f54, upstream 0/0, main 0/132,
+maintenance/v3 11/132. Baseline clean (28 worktrees, 1584 ignored;
+sorted NUL inventory digest f657c63f17f6b2d5ffc2ef16842e530075670a666ab4d52d3441de581cb6991c).
+No other dirty paths. Owned paths, including prior receipt only in changelog:
+ntv4/runtime/native_host.py
+tests/v4/test_pf2_native_host.py
+docs/NT_V4_V3_MODERNISATION_PLAN.md
+docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+AGENT_MEMORY.md
+SESSION_MEMORY.md
+config/v4/fleet.lock.yaml
+CHANGELOG.md
+
+Use tests first from the reviewed synthetic host candidate, then host.
+Recompute coordinator records and pins and verify on /tmp/ntv4-i29mirror.UlcFM8HL.
+G-SOURCE and G-CONTRACT retain bounded evidence. All later gates open.
+No client construction, actual credentials, exchange, DB, migration,
+restore, Docker startup, publication, settings, deployment or cutover.
+
 ## 2026-12-24T13:13:48+04:00 Asia/Dubai — PF8.1 correction — final validation freeze after review
 Same ten paths and parent below. Initial isolated mirror had 437
 focused passes and 4123 extra independent probes; approved with one

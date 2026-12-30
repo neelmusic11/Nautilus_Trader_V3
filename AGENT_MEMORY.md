@@ -7,8 +7,8 @@ reserved for important decisions. §20.23 supersedes the earlier per-task
 development limits. Follow dependency and evidence gates. PF9.1/PF9.2
 are implemented-verified for the read-only loopback scope. PF10.1's offline
 integrity and review evidence subsets are accepted, not the full release
-task. Next: PF8.1 supervisor and onboarding (§§20.67, 20.71–20.71.1
-and 20.90–20.90.2), then PF2.1 host integration and PF5.2 arithmetic.
+task. Next: PF2.1 host integration (§§20.76/84/94), then PF5.2 arithmetic
+and PF4.1/PF5.3 host comparison. All are bounded non-live development.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
 all seven post-backup groups in journal order across the inclusive boundary;
 matching receipt text cannot prove recovery. Neither the installer preflight
@@ -888,3 +888,38 @@ deployment. No evidence of installation, provenance or current market data.
 PF8.1 §20.90.2: structural checks, manifest identity and replay must
 use the same captured onboarding values. No later mapping read can
 replace a failed assertion or substitute a second manifest pin.
+
+## PF8.1 supervisor and onboarding acceptance
+
+PF8.1 §§20.67, 20.71–20.71.1 and 20.90–20.90.2: implemented-verified at
+`d090b25289bb0fe0a72db228d7836ba722651f54`. Both
+[pull_request 52553785422](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52553785422) (attempt 1)
+and [push 52553775589](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52553775589) (attempt 1)
+completed successfully at that exact head. Each passed all 16 selected
+steps across five jobs: Classify baseline v2 CI route, Lint scripts +
+compose, Migration test suite, m2b-fixture-contract and Accounting release
+contract. Offline only: preserve supervisor stops and reduction intent,
+reserve offline Start for the supervisor and bind onboarding to one
+replayed PF2.2 observation. No execution or deployment authority.
+
+## PF2.1 configuration limits
+
+PF2.1 §20.76 rejects null object IDs and all-zero source, config and
+deployment references at host construction. This validates syntax only;
+disabled boot and independent source qualification remain mandatory.
+
+PF2.1 §20.84 validates exact identity text, relative source path spelling,
+import reference structure and explicit ordered instrument sequences.
+No parsing shortcut, automatic normalization or runtime lookup.
+
+PF2.1 §20.94: bind both native providers to the explicit launch
+inventory. Do not restrict reconciliation to that inventory. A config
+is not proof of account state, executable identity or activation.
+
+On 2026-12-29 the user confirmed standing NT-V4 development approval
+through scoped Git pushes. §20.23 operational boundaries still apply.
+
+PF2.1 §20.94: native reconciliation can skip reports for uncached
+instruments yet return success. Account-wide signed coverage and
+attribution must be proved independently before activation. Pending
+PF6.1/PF11 qualification; no inference from unfiltered config alone.

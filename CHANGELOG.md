@@ -5,6 +5,19 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 supervisor and onboarding (2026-12-29)
+
+PF8.1 §§20.67, 20.71–20.71.1 and 20.90–20.90.2: implemented-verified at
+`d090b25289bb0fe0a72db228d7836ba722651f54`. Both
+[pull_request 52553785422](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52553785422) (attempt 1)
+and [push 52553775589](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52553775589) (attempt 1)
+completed successfully at that exact head. Each passed all 16 selected
+steps across five jobs: Classify baseline v2 CI route, Lint scripts +
+compose, Migration test suite, m2b-fixture-contract and Accounting release
+contract. Offline only: preserve supervisor stops and reduction intent,
+reserve offline Start for the supervisor and bind onboarding to one
+replayed PF2.2 observation. No execution or deployment authority.
+
 ## [Unreleased] — NT V4 readiness material (2026-12-24)
 
 PF2.2 §20.87: implemented-verified at

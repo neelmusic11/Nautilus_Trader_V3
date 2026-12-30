@@ -1357,3 +1357,34 @@ PF8.1 §20.90.2: provide one stable observation for validation and
 PF2.2 replay. Reject ambiguous declarations or conflicting flags.
 Recollect a full input set instead of rereading individual fields.
 Do not use a structural result alone to establish data readiness.
+
+### PF2.1 host identity (§20.76)
+
+Reject all-zero Git commit and tree values and all-zero source, config
+or deployment hashes. Do not strip leading zeros, fetch missing inputs
+or generate substitute references. A valid shape cannot attest the files
+or authorize the native host.
+
+### PF2.1 exact references (§20.84)
+
+Supply printable identifiers without padding and exact relative POSIX
+file names. Empty components, dot components, backslashes and colons
+are invalid in those paths. A module:Class import needs one class
+token and a module with no empty components. Only plain instrument
+lists and tuples are supported; the host keeps an ordered immutable
+copy. Do not infer product, dependency coverage, source validity or
+execution authority from a successful constructor.
+
+### PF2.1 instrument scope (§20.94)
+
+Use explicit native Binance IDs. Spot uses uppercase alphanumeric
+symbols followed by .BINANCE; USDT perpetuals use an uppercase
+alphanumeric base followed by USDT-PERP.BINANCE. Both providers must
+select the same instruments. Never use that list as a reconciliation
+filter. Correct spelling is not evidence that a product is listed.
+
+Native success does not attest coverage of uncached instruments.
+Require separate proof over the whole account, including unexpected
+instruments, before enabling entries. Resolve missing coverage while
+stopped or reducing with protection managed. Import tokens here are
+structural references only, not Python import or executable validation.
