@@ -5,6 +5,12 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 re-audit (2026-12-31)
+
+Mapped R1–R14 to [A0–A6](docs/NT_V4_V3_MODERNISATION_PLAN.md#audit-remediation-and-cutover-acceptance).
+C verifies the stable package before A6 rehearses transfer. All findings
+remain open. Planning only. No changes to runtime or authorization.
+
 ## [Unreleased] — NT V4 audit acceptance (2026-12-31)
 
 Added the A0–A6 remediation checklist and mandatory evidence before cutover.

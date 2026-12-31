@@ -1,5 +1,11 @@
 # SESSION_MEMORY
 
+## 2026-12-31 — NT V4 re-audit follow-up
+
+Mapped R1–R14 to [A0–A6](docs/NT_V4_V3_MODERNISATION_PLAN.md#audit-remediation-and-cutover-acceptance).
+C verifies the stable package before A6 rehearses transfer. All findings
+remain open. Planning only. No changes to runtime or authorization.
+
 ## 2026-12-31 — Assurance checklist after the security handoff
 
 The user requested documentation and GitHub synchronization of the audit

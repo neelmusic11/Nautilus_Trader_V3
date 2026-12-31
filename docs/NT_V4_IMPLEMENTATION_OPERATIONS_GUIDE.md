@@ -601,9 +601,12 @@ Primary proposed target is Ubuntu 24.04 LTS x86_64 with Docker Engine/Compose; a
 
 **Planned production workflow.** Publish one independently trusted bootstrap
 command that works on a fresh Ubuntu installation with administrator access,
-systemd and working APT. It must check all packages below, install missing
-dependencies from signed repositories, verify Docker and Compose, fetch and
-authenticate the correct release, then install and check NT V4 in one run.
+systemd and working APT. Inspect the host and packages below without changes.
+Use an independently trusted base-host verifier to authenticate the release,
+target, complete payload and prerequisite sources in unprivileged staging.
+Stop before privileged writes if verification is unavailable or fails.
+Only then install missing dependencies from signed repositories, verify
+Docker and Compose, install NT V4 and check health in the same invocation.
 Preserve compatible installations and stop on conflicts. Use only prebuilt
 images containing the exact wheels validated before GitHub release upload.
 For offline use, resolve dependencies from the staged signed package source.
@@ -697,6 +700,13 @@ Proposed paths:
 - `/var/backups/nt-v4` local restore set plus encrypted off-host copy.
 
 The installer verifies signature/checksum/schema/OS/arch/free space before mutation, authenticates read-only to the private Release/GHCR, pulls/imports only manifest digests, creates exact permissions, initializes/migrates a fresh DB, hashes resolved Compose, starts non-trading services, and writes a receipt. The manifest verification key/fingerprint must already be provisioned through an independent trusted channel; a key downloaded beside the bundle is not trusted. Download/package credentials are ephemeral and never written to release/config/log files. The installer never creates exchange credentials and leaves all strategies disabled. A successful install proves packaging, not trading readiness.
+
+Milestone B builds the candidate. Freeze fleet bytes at G-STRATEGY and
+obtain separate SC1.5 qualification before CO1.1 scope approval. Complete
+A5 and C candidate checks before G-RELEASE. Promote unchanged bytes only
+with explicit release approval. C signs stable verification. A6 consumes
+that receipt and CO1.2 evidence, then records CO1.3 rehearsals separately.
+G-CUTOVER and explicit CO1.4 authorization must precede live action.
 
 Cutover is per account after one global shared-account quiescence. Stop entries, reconcile/classify open state, disable V3 restart, revoke/rotate V3 credential, bind V4 credential, start V4 fail-closed, attest/reconcile, then explicitly authorize RUNNING.
 

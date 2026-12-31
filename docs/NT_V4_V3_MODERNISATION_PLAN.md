@@ -880,7 +880,7 @@ V4 release assets use deterministic names:
 - `nautilus_trader-<custom-version>-cp312-cp312-manylinux_2_36_x86_64.whl`;
 - `nautilus_trader-<custom-version>-cp312-cp312-manylinux_2_36_aarch64.whl`;
 - `nautilus_trader-<custom-version>-cp312-cp312-win_amd64.whl` (developer/validation artifact, not a production host package);
-- `nt-v4-<version>-online-linux-{amd64|arm64}.tar.gz` containing installer, digest-pinned Compose/config examples, manifest, checksums, signature/public verification material and SBOMs;
+- `NT-V4-<version>.tar.gz` as the sole operator download, selecting signed internal payloads such as `nt-v4-<version>-online-linux-{amd64|arm64}.tar.gz` containing installer, digest-pinned Compose/config examples, manifest, checksums, signature/public verification material and SBOMs;
 - required before final cutover rehearsal: `nt-v4-<version>-offline-linux-<arch>-<component>-partNN.tar.zst` OCI archives, each below 1,900,000,000 bytes, plus an index/checksum manifest;
 - `release-manifest.json`, `release-manifest.sig`, `SHA256SUMS`, `*.spdx.json`, release notes and migration/compatibility report.
 
@@ -1561,10 +1561,79 @@ the isolated core, then to each authorized strategy and the exact release
 fleet. No later phase waives an earlier requirement. Live-only evidence must
 never be collected by prematurely activating the candidate.
 
+##### Re-audit decision and prerequisite order
+
+The 2026-12-31 re-audit compared `cbb4f8c9c55e0074a05fad1cea1495454493b194`
+with `ce92de689a011534727e28483ecec600eddb6a2f` on the same strategy revision.
+Restricted report SHA-256
+`dd1167a6037713802c033c154cb0f0995ad25215ab63fa8a0fde823a6fb4d3e6`.
+The diff changed documents and hashes only. All 26 earlier findings remain
+open. R1–R14 below supplement their acceptance criteria. R1 and R2 are
+critical, R3–R12 high and R13–R14 medium. All are mandatory before cutover.
+
+The focused run passed 1,835 cases and reproduced the governance mismatch
+in R13. Remote checks were pending at review time. The review covered 744
+Python files structurally. It did not attest to a running host, deployed
+dependencies, live account state or exhaustive code coverage. Treat R4–R8
+as control or evidence gaps until the installed path is demonstrated.
+
+Track **contract**, **installed artifact**, **operational rehearsal** and
+**live authorization** separately for every applicable requirement. Start
+each open, record the evidence rule above per stage and require independent
+sign-off for any inapplicable stage. An earlier pass cannot imply a later
+one. Expired, contradictory or missing evidence blocks the affected gate.
+Live approval remains a separate decision after G-CUTOVER.
+
+1. Establish A0 custody and A1 authority. Apply A2–A4 per scope as interfaces
+   become available. Extract the shared decision before joint PF5.3/PF6.1
+   acceptance. PF10.1 consumes interfaces through PF9.1. Use its isolated
+   graph for final PF9.2 evidence. PF9.2 cannot block creation of that graph.
+2. Preserve G-CORE and G-EXTERNAL requirements. Build under milestone B
+   before freezing the fleet RC. At G-STRATEGY freeze an
+   immutable non-production fleet RC after SC1.1–4. Bind executable bytes,
+   schema, strategy and config hashes, account references and target
+   artifacts. Keep credentials external. Obtain separate permission for
+   SC1.5 Demo/Paper on that RC. CO1.1 approves the qualified scope without
+   adding code. A material change starts a new RC and repeats affected gates.
+3. Complete A5 and the RC checks in C before
+   G-RELEASE, including CO1.1 approval. With separate release approval,
+   promote identical bytes and finish C by verifying the stable package.
+   C issues a stable receipt independently of any transfer rehearsal.
+4. Bind CO1.2 shadow evidence to that stable identity. A6 consumes C and
+   CO1.2 evidence, conducts CO1.3 rehearsals and issues the transfer index.
+   Only then decide G-CUTOVER. Obtain separate CO1.4 authorization before
+   any live action. Retain V3 through the accepted observation window.
+
+**Dependency review and optional maintenance.** Seven Python import groups
+included deferred, type-only and test references. No cycle was found in the
+checked Cargo workspace, two uv locks, two npm locks or three Compose graphs.
+That result excludes dynamic initialization and unresolved optional features.
+No startup deadlock was reproduced. The following cleanups are optional.
+
+- `ntv4/validation/adapters/__init__.py:92–93` loads `s11_ns4dca.py:62`
+  and `synthetic.py:45`, which import the package bindings defined earlier.
+  Three cold imports passed. If refactoring, move bindings to a leaf module,
+  preserve exports, refresh source identities and repeat all three imports.
+- The 18-module Manager group routes back through deferred context lookups,
+  including `routers/admin.py:109 → recovery_ops.py:1111 → manager.py`.
+  Narrow injected dependencies incrementally. Leave SDK sibling imports,
+  native analysis re-exports, type-only and test helper relationships alone
+  absent a reproduced failure. Keep Babel and browser tools build/test-only.
+- Share golden byte vectors across validation, source locks, execution events
+  and Binance encodings before sharing helpers. Cover decimal precision,
+  Unicode, ordering and rejection. Preserve bootstrap independence. Require
+  parity before removing database adapters and measurements before a native
+  rewrite. No performance improvement was measured in this review.
+
 ##### A0 — Establish operational ownership and preserve evidence
 
 Operations and risk owners · P0 · prerequisite for any operational intervention
 
+- [ ] **R10 / R7 · current evidence.** Assign named service, recovery and
+  secret custodians. Obtain current, redacted service identities, durable
+  record checkpoints, Redis health and alert delivery. Compare to the prior
+  sample. Require operations and risk to resolve unexplained differences
+  before relying on readiness. Keep V3 protection and recovery copies intact.
 - [ ] **OPS-01.** The sampled Docker context had Redis repeatedly restarting,
   four healthy services and eleven created but inactive containers including
   Manager, monitor and six strategies. No V4 deployment was identified there.
@@ -1585,6 +1654,17 @@ Operations and risk owners · P0 · prerequisite for any operational interventio
 
 Governance and test owners · G-SOURCE and G-CONTRACT
 
+- [ ] **R13 · independent pin test.** Compare
+  `tests/test_subaccount_baseline_v2_governance.py:2300–2312` against
+  `.github/workflows/ci.yml:568,619` and `config/v4/fleet.lock.yaml:863–865`
+  at the audited revision. Preserve the historical fixture separately from
+  current policy. Require both assertions to pass and an unauthorized pin
+  change to fail. Never derive expected and actual pins from the same input.
+- [ ] **R12 / R11 · order review.** Validate the prerequisite order above
+  with a dependency graph and a dry run from a clean candidate. Reject any
+  circular prerequisite, post-qualification artifact substitution, trust
+  established by the downloaded bundle alone or early transfer receipt.
+  Record the operator filename and distinct RC, stable and transfer signers.
 - [ ] **GOV-01.** Reconcile the historical `dabda68` assertion in
   `tests/test_subaccount_baseline_v2_governance.py` with the approved
   `bb49864` selection in CI and the fleet lock. Preserve separate historical
@@ -1610,6 +1690,27 @@ Governance and test owners · G-SOURCE and G-CONTRACT
 
 Data, infrastructure and platform owners · security phases 1–2 · G-CORE
 
+- [ ] **R2 · PF1 adoption.** Resolve the seed constraints in
+  `postgres/init/01_schema.sql:145–161` and `06_ml_tables.sql:15–39`,
+  revision 014 prerequisites and forward coverage of init 57/58. Retain
+  the Manager head check. Exercise psycopg2 compatibility and Psycopg 3
+  migration paths with locked versions. Require parity for generated IDs,
+  rows, placeholders, percent literals, transactions and rollback. Compare
+  fresh, populated upgrade and restored copies with zero unexplained schema,
+  privilege, identity, balance or journal differences.
+- [ ] **R3 · PF5.3/PF6.1.** Remove the dependency of
+  `ntv4/risk_admission.py:1244,1504` on Manager by extracting only the pure
+  decision from `nui/manager/order_reconciler.py:285`. Keep cancellation and
+  persistence with their authorized owner. Include the evaluator and callers
+  in the verified release context. Without a source checkout prove identical
+  decimal results and denial reasons, including stale generation, missing
+  evidence and uncertain ownership on every exposure increase.
+- [ ] **R10 · PF10 service readiness.** Compare the resolved production
+  graph with the synthetic template. Prove database → migration → Manager →
+  Supervisor → strategy and provider → updater → ingestion → strategy
+  startup, dependency timeouts and degraded restart without mutual waits.
+  Verify native PostgreSQL and Redis persistence, network boundaries and
+  independent alerts on each supported target.
 - [ ] **DB-01.** Compare all 57 init scripts and the 18-revision chain.
   Resolve upgrade equivalents for init 57/58, revision 014 prerequisites,
   and conflicting `ab_test_results.seed` uniqueness and existing duplicates.
@@ -1642,6 +1743,25 @@ Data, infrastructure and platform owners · security phases 1–2 · G-CORE
 
 Execution, strategy and financial owners · G-CORE, G-EXTERNAL and G-STRATEGY
 
+- [ ] **R9 · installed adapter.** Trace Binance factories through Python
+  Spot/Futures selection and native HTTP calls. Record the actual factory,
+  loaded binary paths, ABI, build IDs and account/environment identity,
+  including missing credential behavior. Reject implicit account fallback.
+  Require reproducible traces and independent venue completeness before
+  declaring flatness. Reuse signing, quotas and retry handling unless
+  measured evidence justifies a change.
+- [ ] **R4 · emergency capability.** Match S1 V1C registration at
+  `VisionDonchianV1C_NT.py:2647–2662` to the SDK exclusion at
+  `nui/sdk/client.py:3219–3232`, bridge and active lifecycle subscriber.
+  Derive readiness from the subscriber. On every approved strategy require
+  one active handler and one durable terminal outcome after reconnect and
+  replay. Disable unsupported capability and alert if the handler is absent.
+- [ ] **R5 · uncertainty.** Preserve unknown journal and close lookup states
+  across the bridge, command lifecycle and SDK. Bind intent to owner epoch.
+  Replay competing closes, timeout, partial fill, stale feed, storage loss
+  and restart together. Require zero duplicate exposure, no increase during
+  uncertainty, continuous authorized protection and ledger convergence
+  before resuming.
 - [ ] **DATA-01.** Bind strict configuration, source registry, factory code,
   actor, target, time window and generation. Reject ambiguous serialization,
   duplicate fields, unsafe references and substituted settings. Bound public
@@ -1708,6 +1828,36 @@ Execution, strategy and financial owners · G-CORE, G-EXTERNAL and G-STRATEGY
 
 Identity, security and monitoring owners · security phases 3–4 · recheck at G-RELEASE
 
+- [ ] **R6 · PF7/PF9 authority.** No direct runtime caller of
+  `nui/sdk/operational_controls_contract.py:254` was established. Demonstrate
+  that decision or equivalent enforcement at each mutation and consumer,
+  including relay, SDK and automation. Reconcile additions and removals
+  against the prior route inventory. Bind individual or machine identity,
+  account, environment, approval and expiry. Denied cross-scope or replayed
+  requests must produce no unauthorized command, order or secret output.
+  Retain independent decision logs and verify effective assistant/CI grants.
+  No runtime LLM trading integration was established.
+- [ ] **R7 · sessions.** Inventory the custom HS256 path in
+  `nui/manager/auth.py:127–172`, shared password, token responses, browser
+  consumers and Manager revocation grace. Select one maintained decoder
+  with fixed algorithm, explicit issuer, audience, type, expiry and required
+  claims under [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725). Prefer
+  approved identity infrastructure. Evaluate a maintained declared library
+  first, or PyJWT if justified. Document compatibility, MIT notices, locked
+  dependencies and session rotation. Never run permissive parallel decoders.
+  Preserve rate limits, CSRF and HttpOnly/SameSite cookies. Require provisioned
+  secrets, trusted TLS termination and Secure cookies. Missing secrets block
+  production startup. Separate machine and browser responses. Prove no
+  browser JSON or log contains bearer or refresh credentials. Exercise
+  logout, rotation, stream expiry and multi-replica outages. Deny sensitive
+  writes while revocation is uncertain.
+- [ ] **R14 · input contracts.** Compare dictionary inputs in Manager
+  `routers/strategies_2.py:204–215,501–534` and `routers/trades.py:668–697`
+  with strict Pydantic v2 accounting and identity repair models. Reuse
+  equivalent validators and retain command allowlists. Pin the tested
+  dependency directly. Replay valid legacy requests with unchanged decimal
+  strings, side, account, owner and idempotency semantics. Reject malformed
+  values and unknown fields before enqueueing.
 - [ ] **AC-01.** Verify login, refresh rotation, logout, long-lived streams,
   revocation during Redis loss and failover, TLS, cookie flags, CSRF, trusted
   proxy handling, bounded rate limits and subscriber capacity. Prove no
@@ -1740,6 +1890,33 @@ Identity, security and monitoring owners · security phases 3–4 · recheck at 
 
 Release engineering and recovery owners · security phase 5 · G-RELEASE
 
+- [ ] **R8 · dependency disposition.** Manager FastAPI 0.115.0 requires
+  Starlette ≥0.37.2 and <0.39.0, excluding the first fix at 0.40.0 for
+  [GHSA-f96h-pmfr-66vw](https://github.com/Kludex/starlette/security/advisories/GHSA-f96h-pmfr-66vw).
+  Both python-jose advisories below first received fixes in 3.4.0. These
+  historical floors do not establish current support or runtime exposure.
+  Check actual call sites and installed images before removing unused jose
+  or passlib. Qualify FastAPI, Starlette and Pydantic together. Recheck
+  Python 3.12 security updates, Rust 1.93.1 and distributed standard library,
+  Cargo, npm, CI and base layers against current vendor advisories. Require
+  signed inventories and passing API, middleware, stream, auth, migration
+  and installed-service tests. Retain separate platform MIT and core
+  LGPL-3.0-or-later notices and verify binary source and fleet distribution
+  rights before release.
+- [ ] **R10 · B and C.** Publish one operator bootstrap and signed target
+  payloads. Compare every pre-upload wheel hash, ABI, architecture and loaded
+  module against each installed image. Require zero local builds on both
+  architectures, online and preloaded offline. A5 accepts only RC evidence.
+  Repeat on the stable download at C after promotion.
+  Keep V3 release isolation intact. A synthetic AMD64 bundle cannot qualify
+  a production target.
+- [ ] **R11 · trust and recovery.** Retain established manifest parsing and
+  Ed25519 verification with independent key identity. Test wrong target,
+  absent assets and invalid metadata with zero privileged writes. At every
+  supported upgrade failure boundary compare strategies, configuration,
+  balances, journal and later facts against independently restored evidence.
+  Require automatic rollback only within the fenced compatibility envelope
+  below. Otherwise stop safely, preserve evidence and escalate.
 - [ ] **DEP-01.** Resolve direct and transitive dependencies per shipped
   service. Reconcile Manager's python-jose 3.3.0 declaration with actual use,
   GHSA-cjwg-qfpm-7377 and GHSA-6c5p-j8vq-pqhj. Remove unused dependencies or
@@ -1748,7 +1925,8 @@ Release engineering and recovery owners · security phase 5 · G-RELEASE
   unresolved applicable critical or high issues.
 - [ ] **DEL-01.** Complete the final milestone’s package and installation
   checks for the release candidate (RC) before G-RELEASE. Stable promotion
-  and transfer receipts follow in that order under milestone C. Verify independent bootstrap trust before privileged changes,
+  and verification complete milestone C. Only A6 issues transfer receipts.
+  Verify independent bootstrap trust before privileged changes,
   signed prerequisite sources, precompiled wheel completeness before upload,
   immutable tags, signer separation and actual loaded image layers. Reject
   tampering or wrong targets. Prove one-command online installation and
@@ -1770,6 +1948,13 @@ Release engineering and recovery owners · security phase 5 · G-RELEASE
 
 Independent cutover lead and risk owner · TR-05 · G-CUTOVER
 
+- [ ] **R1 / R12 · CO1.2–3.** Verify the C stable receipt and CO1.2 shadow
+  comparison against the frozen V3 fallback and stable V4 digest before
+  rehearsing. Record separate forward and fallback results with independent
+  signatures, credential and restart fencing times, final old-owner write,
+  first successor write and continuous protection. Require zero overlapping
+  authority, no unexplained financial delta and a separate transfer index.
+  A software rollback can never reassign exchange ownership.
 - [ ] Verify the stable package receipt from milestone C and all preceding
   evidence on one compatible release and approved fleet. Confirm actual V3 identity, current credentials by reference, shadow
   parity, monitoring window, alarm thresholds, incident contacts, reversal
@@ -1795,7 +1980,7 @@ Independent cutover lead and risk owner · TR-05 · G-CUTOVER
 
 | Task / trace / status | Verified locations and intended minimal change | Dependencies; risk and affected components | Acceptance and verification | Rollback |
 |---|---|---|---|---|
-| `V4-PF10.1` — `INF-01`, `REL-01`, `GIT-01`, `SEC-01`, FND-001/003/004/012/017/020; `V4-2C.1–.3`; **approved; in progress (offline verification subset implemented-verified at `5fbf2676bd1a5fbcbbbc256d1e78a28bb91b70c1`, §§20.24–26; §§20.28.2–3 corrections implemented-verified at `fb69b45050355c7bef725c22f63c812e35abff33`; review and CI evidence implemented-verified at `4b1bd46e37309cbcd49cae9a1203121a02fd4f91`; §§20.83, 20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2 synthetic manifest correction implemented-verified at `8a6e654b73cc964a188c5e2e923440a2eed3a7f2`; §20.118 manager projection layout implemented-verified at `28c1e1181a7385687feae593e755c3346a20b792`)** | Build one signed manifest and digest-only `deploy/v4/compose.release.yml`; the `G-CORE` artifact packages the generic platform runner, synthetic fixture, completed NUI and every platform/SDK/service artifact—never an implicit production-strategy port. Production strategy artifacts are added only by `CO1.1`. No `build`, mutable tag, source bind mount, compiler, Docker socket or undeclared service; correct networks/contexts and include SBOM/attestation. | `PF0.2`, `PF1`, stable `PF2`–`PF9.1` interfaces; governance prerequisites. Components: CI/release/GHCR/Compose. Critical supply-chain/deployment risk. | Manifest negative fixtures; full image matrix; same RC bytes promoted; resolved topology/service/health/storage inventory; exact source/schema/config/image binding. `VC-PF10`. | Failed candidate stays immutable prerelease; issue new RC. Prior signed compatible manifest remains available; never retag/replace. |
+| `V4-PF10.1` — `INF-01`, `REL-01`, `GIT-01`, `SEC-01`, FND-001/003/004/012/017/020; `V4-2C.1–.3`; **approved; in progress (offline verification subset implemented-verified at `5fbf2676bd1a5fbcbbbc256d1e78a28bb91b70c1`, §§20.24–26; §§20.28.2–3 corrections implemented-verified at `fb69b45050355c7bef725c22f63c812e35abff33`; review and CI evidence implemented-verified at `4b1bd46e37309cbcd49cae9a1203121a02fd4f91`; §§20.83, 20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2 synthetic manifest correction implemented-verified at `8a6e654b73cc964a188c5e2e923440a2eed3a7f2`; §20.118 manager projection layout implemented-verified at `28c1e1181a7385687feae593e755c3346a20b792`)** | Build one signed manifest and digest-only `deploy/v4/compose.release.yml`; the `G-CORE` artifact packages the generic platform runner, synthetic fixture, completed NUI and every platform/SDK/service artifact—never an implicit production-strategy port. After G-CORE, freeze qualified strategy artifacts in the non-production fleet RC at G-STRATEGY. CO1.1 approves scope after SC1.5 without changing RC bytes. No `build`, mutable tag, source bind mount, compiler, Docker socket or undeclared service; correct networks/contexts and include SBOM/attestation. | `PF0.2`, `PF1`, stable `PF2`–`PF9.1` interfaces; governance prerequisites. Components: CI/release/GHCR/Compose. Critical supply-chain/deployment risk. | Manifest negative fixtures; full image matrix; same RC bytes promoted; resolved topology/service/health/storage inventory; exact source/schema/config/image binding. `VC-PF10`. | Failed candidate stays immutable prerelease; issue new RC. Prior signed compatible manifest remains available; never retag/replace. |
 | `V4-PF10.2` — `INF-01`, `REL-01`, `DB-01`, `REC-01`, FND-019/024; `V4-2C.4/.5`, `7.1`; **approved; in progress (offline verification subset implemented-verified at `c5b2a53219ca10ea20f02ed7e8857ffab5f332b2`, §§20.27–28.1; synthetic transport implemented-verified at `2bdc39b23ea9eafcd0a8d55c0060cde639121255`; §§20.86–86.1, 20.93–93.3, 20.102–102.1, 20.107–107.1 and 20.111–111.1 synthetic comparison implemented-verified at `357d479c4583c753b51c0510fb416a76b104fc72`; §§20.115–115.1 offline platform metadata implemented-verified at `34db058323bdc7b88bd45b66000c6d7e992efbc6`)** | Replace V3 install/start/stop/upgrade/restore paths with source-free signature-verifying install, quiesce, backup, upgrade, shutdown, compatible rollback and restore wrappers; strategies install disabled. | `PF10.1`, `PF1.1`, `PF6.4`. Components: installer/host/DB/backup. Critical data/provenance risk. | Clean supported host; wrong trust/hash/arch/disk/config fails before mutation; all writers/consumers checked; receipts; reboot/upgrade/rollback/restore drill; no secrets in files/logs. `VC-PF10`. | Switch only to prior signed schema-compatible release; preserve config/state/logs/backups and post-change facts; remain stopped if compatibility fails. |
 | `V4-PF10.3` — `INF-01`, `OBS-01`, `DATA-01`, FND-020; `V4-7.1`; **approved; in progress (offline synthetic monitoring implemented-verified at `a946814cbf0500b8e9450d4c3b61f35ca8368f86`, §§20.29–20.29.3; §§20.92, 20.98, 20.108–108.1 and 20.112 synthetic monitoring correction implemented-verified at `d84b75430c705d7f20f96ee07266e6e51e8a27a9`; §§20.117–117.1 responder and probe role comparison implemented-verified at `cedcaa1124a2e2950da55c25de29bff69c8a69e7`; §§20.120–120.1 role-owned readiness listener implemented-verified at `5498e2e92c03ef6040dade8a4a9bd2bd7426ceb8`)** | Bind complete service health/readiness/trading-readiness, logs, backup age, disk/storage, rate budgets and alert delivery to the exact release topology; updater/relay/proxy/provider/self are not omitted. | `PF7.3`, `PF10.1/.2`. Components: Compose/monitor/alerts/storage. High hidden-failure risk. | Clean-host failure injection, restart policy, dependency interruption, disk/rate/backup alerts, delivery/ack/escalation and no unsafe auto-remediation. `VC-PF10`. | Disable auto-remediation; keep monitoring/alerts; revert only to prior signed topology. |
 
@@ -1820,9 +2005,9 @@ Independent cutover lead and risk owner · TR-05 · G-CUTOVER
 
 | Task / trace / status | Verified locations and intended minimal change | Dependencies; risk and affected components | Acceptance and verification | Rollback |
 |---|---|---|---|---|
-| `V4-CO1.1` — all requirements; `V4-7.1`; **proposed/unapproved** | Finalize the explicitly approved release fleet, strategy hashes/configs/accounts, core manifest, schema and qualification receipts after the non-production candidate fleet RC has passed demo/paper. The original approved full fleet is the default; a reduced-fleet release is a separate scope amendment. | `G-CORE`, `G-EXTERNAL`, `G-STRATEGY`, `SC1.5`, governance/release trust. Components: release manifest/fleet. Critical scope/provenance risk. | Every strategy in the approved release fleet and the exact RC demo/paper run pass; no “all prior” prerequisite silently waived; fleet-specific load, rate, headroom, latency, freshness, RPO/RTO and alert tests rerun rather than inherited from the synthetic core. `VC-CO`. | Reject RC and issue a new one; no asset replacement. |
+| `V4-CO1.1` — all requirements; `V4-7.1`; **proposed/unapproved** | Approve the unchanged qualified RC and record its release fleet, strategy hashes/configs/accounts, core manifest, schema and qualification receipts after the non-production candidate fleet RC has passed demo/paper. The original approved full fleet is the default; a reduced-fleet release is a separate scope amendment. | `G-CORE`, `G-EXTERNAL`, `G-STRATEGY`, `SC1.5`, governance/release trust. Components: release manifest/fleet. Critical scope/provenance risk. | Every strategy in the approved release fleet and the exact RC demo/paper run pass; no “all prior” prerequisite silently waived; fleet-specific load, rate, headroom, latency, freshness, RPO/RTO and alert tests rerun rather than inherited from the synthetic core. `VC-CO`. | Reject RC and issue a new one; no asset replacement. |
 | `V4-CO1.2` — `REC-01`, `REL-01`, `DOC-01`; `V4-7.2`; **proposed/unapproved** | Isolated migration/shadow comparison plus a frozen V3 fallback manifest and replay/tie-out adapter for all post-cutover commands/orders/fills/fees/funding/cashflows/config revisions. | `CO1.1`, current `V4-0.4` runtime attestation. Components: V3/V4/schema/history/runbooks. Critical fallback-loss risk. | Read-only comparisons tie behavior/accounting; V3 starts fail-closed and cannot share authority; failed fallback qualification means controlled hold. `VC-CO`. | Discard isolated rehearsal; preserve V3 operational fallback unchanged. |
-| `V4-CO1.3` — `EXEC-01`, `REC-01`, `SEC-01`; `V4-7.3`; **proposed/unapproved** | Rehearse exclusive authority transfer and delta-preserving rollback with open orders/positions/protection/inflight events, credential rotation/revocation and restart-policy fencing. | `CO1.2`, backup/restore/financial tie-out. Components: account credentials/processes/schema/recovery. Critical duplicate-trading risk. | Exactly one owner throughout; V4 authority revoked first on rollback; fresh venue evidence and post-cutover delta reconciled before conditional V3 authorization. `VC-CO`. | Remain stopped/REDUCING if any proof fails; never restore old DB or auto-restart V3 as rollback. |
+| `V4-CO1.3` — `EXEC-01`, `REC-01`, `SEC-01`; `V4-7.3`; **proposed/unapproved** | At A6, require the stable milestone C receipt before rehearsal. Rehearse exclusive authority transfer and delta-preserving rollback with open orders/positions/protection/inflight events, credential rotation/revocation and restart-policy fencing. | `CO1.2`, backup/restore/financial tie-out. Components: account credentials/processes/schema/recovery. Critical duplicate-trading risk. | Exactly one owner throughout; V4 authority revoked first on rollback; fresh venue evidence and post-cutover delta reconciled before conditional V3 authorization. `VC-CO`. | Remain stopped/REDUCING if any proof fails; never restore old DB or auto-restart V3 as rollback. |
 | `V4-CO1.4` — all requirements; `V4-7.4`; **not authorized** | Execute the versioned operator checklist in `docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md` against the exact signed fleet manifest, sequentially, only after a separate production authorization. | `G-CUTOVER` plus explicit live approval. Components: production/accounts/exchange. Maximum risk. | All gates current at action time; per-account activation/observation; financial/authority checks after each step. `VC-CO`. | Execute the rehearsed delta-preserving authority rollback; preserve V3 as operational fallback. |
 
 #### Final milestone — one protected platform branch and one installation package
@@ -1889,8 +2074,12 @@ branches. Keep every branch intact pending separate cleanup approval.
   and incompatible tools before installation and show exact remediation.
 - [ ] Deliver one trusted bootstrap command for a fresh supported Ubuntu host
   with administrator access and working APT. In the same run, detect the OS,
-  CPU, free space and installed versions, install missing prerequisites,
-  verify the release, install NT V4 and report non-trading service health.
+  CPU, free space and installed versions. Using independently trusted
+  bootstrap verification available on the base host, validate the signed
+  release, target, complete payload and prerequisite sources in unprivileged
+  staging before any privileged change. If verification is unavailable,
+  stop without mutation. Then install missing prerequisites, verify installed
+  versions, install NT V4 and report non-trading service health.
   Require no separate package commands, manual unpacking or second invocation.
   The bootstrap must work before curl, jq, Docker or Python is installed.
 - [ ] Check every host dependency listed in the [host setup guide](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md#v4-host-setup).
@@ -1947,6 +2136,11 @@ branches. Keep every branch intact pending separate cleanup approval.
   separate operator authorization for trading and exclusive execution.
 
 ##### C. Prove the package works before cutover
+
+Run the candidate checks below before G-RELEASE. After approval repeat
+package qualification against the stable download on both targets. C ends
+with a verified stable receipt. Authority rehearsals and their signatures
+belong exclusively to A6 after C.
 
 - [ ] Start with Docker, Compose and optional utilities absent. Run exactly
   the published command. Capture package changes, daemon and Compose checks,
@@ -2033,8 +2227,8 @@ The [mandatory security phases](#mandatory-security-phases-before-deployment) ap
 | `G-CORE` — core-platform completion | `PF0`–`PF11` pass on one signed immutable manifest and clean isolated host. The synthetic strategy proves native execution/adapters, data readiness, orders/positions/protection, risk/admission, exact journal/PnL, reconciliation/recovery/restore, DB/API/CLI/NUI, RBAC, monitoring/alerts, install/upgrade/rollback and adversarial/load/RPO/RTO/freshness criteria end to end. | No individual production strategy, production account, live release or cutover is thereby qualified. |
 | `G-EXTERNAL` | Separately authorized `SC1.0` Task 13 P1Y approved-source evidence satisfies the Dec-6 amendment’s external-qualification contract. The optional six-month pilot is non-substituting unless policy is explicitly amended. | Local fixtures, remote CI and a shorter pilot do not establish external qualification. |
 | `G-STRATEGY` — later compatibility/migration | For each exact strategy/version/config/account binding, `SC1.1/.2` prove behavioral parity, dependencies/data, lifecycle, risk, accounting, recovery, ownership and non-live integration against the accepted core; required external data evidence is complete. The candidate fleet manifest lists only strategies that passed and yields the immutable non-production RC used by `SC1.5`. | Qualification never transfers to another strategy/config. The original approved full fleet remains the default production release scope unless a reduced scope is explicitly approved. |
-| `G-RELEASE` | Exact approved fleet and core RC pass `G-EXTERNAL`, `G-STRATEGY` and separately authorized `SC1.5` demo/paper qualification, plus immutable provenance, security, clean-host install/upgrade/rollback, backup/restore/post-backup tie-out, fleet-specific load/rate/latency/freshness/RPO/RTO, alert delivery and signed review. | A Release asset, local fixture or passing simulation alone is not deployment/cutover authority. |
-| `G-CUTOVER` — final V3→V4 readiness | Current runtime attestation; `CO1.2/.3` shadow/rehearsal; complete financial reconciliation; one execution owner; open-order/position/protection/inflight plan; credential/restart fencing; qualified V3 fallback; tested delta-preserving rollback; signed operator checklist. | Live `CO1.4` still requires separate, explicit production authorization. |
+| `G-RELEASE` | Require CO1.1 scope approval, A5 and C candidate evidence. Exact approved fleet and core RC pass `G-EXTERNAL`, `G-STRATEGY` and separately authorized `SC1.5` demo/paper qualification, plus immutable provenance, security, clean-host install/upgrade/rollback, backup/restore/post-backup tie-out, fleet-specific load/rate/latency/freshness/RPO/RTO, alert delivery and signed review. | A Release asset, local fixture or passing simulation alone is not deployment/cutover authority. |
+| `G-CUTOVER` — final V3→V4 readiness | C stable receipt and A6 signed transfer index required. Current runtime attestation; `CO1.2/.3` shadow/rehearsal; complete financial reconciliation; one execution owner; open-order/position/protection/inflight plan; credential/restart fencing; qualified V3 fallback; tested delta-preserving rollback; signed operator checklist. | Live `CO1.4` still requires separate, explicit production authorization. |
 
 V3 remains the operational fallback until `CO1.4` is completed and the post-cutover observation window is accepted. “Fallback” means a frozen, qualified release plus a replay/tie-out procedure; it never means concurrent credentials, automatic restart or restoring an old database while discarding venue facts.
 
