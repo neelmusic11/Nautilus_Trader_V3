@@ -5,6 +5,20 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 audit acceptance (2026-12-31)
+
+Added the A0–A6 remediation checklist and mandatory evidence before cutover.
+Clarified the limited rollback authority for a fenced application upgrade.
+Documentation only. No remediation or operational change.
+
+## [Unreleased] — NT V4 synthetic minute actor (2026-12-31)
+
+PF11.1 §§20.119–119.1: accepted offline at `cbb4f8c9c55e0074a05fad1cea1495454493b194`.
+[PR 52858272133](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52858272133)
+and [push 52858263299](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52858263299)
+passed five jobs each. The comparison binds synthetic actor and configuration
+bytes before native simulation. It does not qualify installed code or trading.
+
 ## [Unreleased] — NT V4 synthetic Spot account comparison (2026-12-30)
 
 PF11.1 §§20.114–114.1 fixed Spot account reconciliation:

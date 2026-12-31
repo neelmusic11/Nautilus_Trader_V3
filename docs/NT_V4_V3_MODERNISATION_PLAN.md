@@ -8,11 +8,13 @@
 **PF8.1 exact-head acceptance:** bounded static/non-live implementation commit `8f9b8604702ffa9b7fa8076f393eea1aa832ace6` and coordinator receipt `79ea79574fc91b56ecd0c6edf06831b67ab60e9a` are accepted by exact-head push run `51213123926` (`https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51213123926`), event `push`, terminal `success` across all five required jobs: `Classify baseline v2 CI route`, `m2b-fixture-contract`, `Lint scripts + compose`, `Migration test suite` and `Accounting release contract`. PF8.1 remains bounded static/non-live and has no runtime effect.
 
 
-**Status:** consolidated platform-first development plan; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1, PF5.2, PF5.3, PF6.1, PF6.2, PF6.3, PF6.4, PF7.1, PF7.2, PF7.3 and the original PF8.1 have prior CI receipts for bounded static/non-live evidence; the PF8.1 correction is implemented-verified within §20.22. PF9.1/PF9.2 are implemented-verified within the read-only loopback scope of §20.23. PF10.1 offline checks are implemented-verified within §§20.24–26; PF10.2 offline checks are implemented-verified within §§20.27–28.1. The PF10.1 corrections in §§20.28.2–3 are implemented-verified. PF10.3 offline synthetic monitoring is implemented-verified. PF10.2 synthetic transport is implemented-verified. PF10.1 independent review and CI evidence checks are implemented-verified. PF2.1 configuration isolation is implemented-verified. PF2.2 fixed-window evidence correction is implemented-verified. PF3.1 execution journal corrections are implemented-verified. PF3.2 lifecycle evidence correction is implemented-verified. PF3.3 native restart correction is implemented-verified. PF4.2 persistent stop correction is implemented-verified. PF4.1/PF5.3 structural admission correction is implemented-verified. PF5.1 journal arithmetic correction is implemented-verified. PF5.2 calculator correction is implemented-verified. PF4.1/PF5.3 launch and calculator evidence correction is implemented-verified. PF6.1 native reconciliation correction is implemented-verified. PF6.2 recovery readiness correction is implemented-verified. PF6.3 recovery replay correction is implemented-verified. PF6.4 restore evidence correction is implemented-verified. PF7.1 projection and receipt correction is implemented-verified. PF7.2/PF7.3 operational evidence correction is implemented-verified. PF2.2 readiness material correction is implemented-verified. PF8.1 supervisor and onboarding correction is implemented-verified. PF2.1 host identity and instrument selection is implemented-verified. PF5.2 synthetic capital and gross comparisons are implemented-verified for intact records only; the record-shape correction in §§20.105–105.1 is implemented-verified. PF4.1/PF5.3 synthetic host and gross proposal comparison (§§20.97, 20.100 and 20.104–104.5) is implemented-verified. PF10.1 synthetic manifest, platform and wheel checks (§§20.83, 20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2) are implemented-verified. PF10.2 offline archive, stop, client and preservation checks (§§20.86–86.1, 20.93–93.3, 20.102–102.1, 20.107–107.1 and 20.111–111.1) are implemented-verified. PF10.3 synthetic platform, relay, role probe and image identity checks (§§20.92, 20.98, 20.108–108.1 and 20.112) are implemented-verified. The PF3.1 relocated bridge test (§§20.31.5–6) is implemented-verified. PF6.1 synthetic account coverage (§§20.94.1–2) is implemented-verified. PF3.2/PF8.1 supervisor-owned Resume (§20.103) is implemented-verified. PF3.3 pending protection (§20.32.2) is implemented-verified. PF4.1/PF5.3 account coverage and source identity (§§20.113–113.1) is implemented-verified. PF10.2 offline platform metadata (§§20.115–115.1) is implemented-verified. PF8.1 synthetic source and config comparison (§§20.116–116.1) is implemented-verified. PF10.3 responder and probe role comparison (§§20.117–117.1) is implemented-verified. PF10.1 separate manager projection layout (§20.118) is implemented-verified. PF10.3 role-owned readiness listener (§§20.120–120.1) is implemented-verified. The PF11.1 synthetic native harness (§20.30 and related sections through §20.106.2) is implemented-verified offline. PF11.1 Spot account comparison (§§20.114–114.1) is implemented-verified offline. PF11.1 synthetic minute actor comparison (§§20.119–119.1) is implemented-candidate. None of these qualifies a signed release or a host. `G-CONTRACT` retains the accepted static evidence and authorizes no effects; no schema adoption or production runtime is implemented; M2B.1 remains an unmerged, non-release candidate; runtime qualification, strategy compatibility, release, deployment and cutover remain incomplete or separately unauthorized.
+**Status:** consolidated platform-first development plan; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1, PF4.2, PF5.1, PF5.2, PF5.3, PF6.1, PF6.2, PF6.3, PF6.4, PF7.1, PF7.2, PF7.3 and the original PF8.1 have prior CI receipts for bounded static/non-live evidence; the PF8.1 correction is implemented-verified within §20.22. PF9.1/PF9.2 are implemented-verified within the read-only loopback scope of §20.23. PF10.1 offline checks are implemented-verified within §§20.24–26; PF10.2 offline checks are implemented-verified within §§20.27–28.1. The PF10.1 corrections in §§20.28.2–3 are implemented-verified. PF10.3 offline synthetic monitoring is implemented-verified. PF10.2 synthetic transport is implemented-verified. PF10.1 independent review and CI evidence checks are implemented-verified. PF2.1 configuration isolation is implemented-verified. PF2.2 fixed-window evidence correction is implemented-verified. PF3.1 execution journal corrections are implemented-verified. PF3.2 lifecycle evidence correction is implemented-verified. PF3.3 native restart correction is implemented-verified. PF4.2 persistent stop correction is implemented-verified. PF4.1/PF5.3 structural admission correction is implemented-verified. PF5.1 journal arithmetic correction is implemented-verified. PF5.2 calculator correction is implemented-verified. PF4.1/PF5.3 launch and calculator evidence correction is implemented-verified. PF6.1 native reconciliation correction is implemented-verified. PF6.2 recovery readiness correction is implemented-verified. PF6.3 recovery replay correction is implemented-verified. PF6.4 restore evidence correction is implemented-verified. PF7.1 projection and receipt correction is implemented-verified. PF7.2/PF7.3 operational evidence correction is implemented-verified. PF2.2 readiness material correction is implemented-verified. PF8.1 supervisor and onboarding correction is implemented-verified. PF2.1 host identity and instrument selection is implemented-verified. PF5.2 synthetic capital and gross comparisons are implemented-verified for intact records only; the record-shape correction in §§20.105–105.1 is implemented-verified. PF4.1/PF5.3 synthetic host and gross proposal comparison (§§20.97, 20.100 and 20.104–104.5) is implemented-verified. PF10.1 synthetic manifest, platform and wheel checks (§§20.83, 20.83.1, 20.89, 20.95, 20.109 and 20.110–110.2) are implemented-verified. PF10.2 offline archive, stop, client and preservation checks (§§20.86–86.1, 20.93–93.3, 20.102–102.1, 20.107–107.1 and 20.111–111.1) are implemented-verified. PF10.3 synthetic platform, relay, role probe and image identity checks (§§20.92, 20.98, 20.108–108.1 and 20.112) are implemented-verified. The PF3.1 relocated bridge test (§§20.31.5–6) is implemented-verified. PF6.1 synthetic account coverage (§§20.94.1–2) is implemented-verified. PF3.2/PF8.1 supervisor-owned Resume (§20.103) is implemented-verified. PF3.3 pending protection (§20.32.2) is implemented-verified. PF4.1/PF5.3 account coverage and source identity (§§20.113–113.1) is implemented-verified. PF10.2 offline platform metadata (§§20.115–115.1) is implemented-verified. PF8.1 synthetic source and config comparison (§§20.116–116.1) is implemented-verified. PF10.3 responder and probe role comparison (§§20.117–117.1) is implemented-verified. PF10.1 separate manager projection layout (§20.118) is implemented-verified. PF10.3 role-owned readiness listener (§§20.120–120.1) is implemented-verified. The PF11.1 synthetic native harness (§20.30 and related sections through §20.106.2) is implemented-verified offline. PF11.1 Spot account comparison (§§20.114–114.1) is implemented-verified offline. PF11.1 synthetic minute actor comparison (§§20.119–119.1) is implemented-verified offline. None of these qualifies a signed release or a host. `G-CONTRACT` retains the accepted static evidence and authorizes no effects; no schema adoption or production runtime is implemented; M2B.1 remains an unmerged, non-release candidate; runtime qualification, strategy compatibility, release, deployment and cutover remain incomplete or separately unauthorized.
 **Audit dates:** original evidence audit 2026-12-02; integrated read-only re-audit and plan reconciliation 2026-12-08; PF1.1 closeout, PF1.2 scope amendment/implementation, PF1.3 scope discovery/amendment/static implementation, PF2.1/PF2.2 offline implementation, PF3.1 discovery/implementation and PF3.2 correction 2026-12-10–2026-12-11; PF4.1/PF4.2 and PF5.1 bounded static implementation/closeout 2026-12-15–2026-12-16; PF5.2 approval and bounded implementation 2026-12-16; PF5.3 approval and bounded implementation 2026-12-17; PF6.1 approval, implementation and exact-head acceptance 2026-12-20; PF6.2/PF6.3/PF6.4 approval, implementation and static verification 2026-12-21; PF7.1/PF7.2/PF7.3 approval, implementation, coordinator closeout and exact-head acceptance 2026-12-22; PF8.1 approval, implementation, coordinator closeout and exact-head acceptance 2026-12-23 (Asia/Dubai)
 **Coordinating owner:** lead agent `/root`
 **Current platform main:** `Nautilus_Trader_V3` remote `main@31176d2b5eba2296f90227227a68d0dce847a92f`
-**Current planning/development candidate** on `codex/nt-v4-m2b1-validation` is PF11.1 synthetic minute actor comparison (§§20.119–119.1) following the accepted offline Spot account comparison. Neither fixture authenticates a deployed strategy or a venue account. G-CORE remains open. The PF8.1 baseline `08ca383d03e19d4b710f3f3239252a8264655343` passed [push run 51222974960](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51222974960) across all five required jobs. Independent review then identified gaps outside the original test coverage. Historical receipts cover only the named revisions.
+**Cutover hold.** [Audit remediation and cutover acceptance](#audit-remediation-and-cutover-acceptance) is mandatory. No remediation is implemented by this amendment.
+
+**Current decision:** [Mandatory security phases before deployment](#mandatory-security-phases-before-deployment) approved; pause after documentation. PF11.1 synthetic minute actor and Spot account comparisons are accepted offline on `codex/nt-v4-m2b1-validation`. Neither fixture authenticates a deployed strategy or a venue account. G-CORE remains open. The PF8.1 baseline `08ca383d03e19d4b710f3f3239252a8264655343` passed [push run 51222974960](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51222974960) across all five required jobs. Independent review then identified gaps outside the original test coverage. Historical receipts cover only the named revisions.
 **Coordinator receipt state:** PF2.2 implementation exact-head push run `48695576505` and pull-request run `48695581919` completed `success` across all five required jobs. The prior coordinator receipt `7576e9a832d4fa29efdd8883ebe5dfe11c75cac0` was accepted by exact-head push run `48704330567` and pull-request run `48704336961`; final coordinator receipt `47d4571ead03467250461815145bd294c54c5822` was accepted by exact-head push run `48712164302` and pull-request run `48712169493`. All four receipt events completed `success` across all five required jobs. PF3.1 implementation/fixture correction `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` is accepted by exact-head push run `48777190720`; coordinator documentation receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is accepted by exact-head push run `48788405456`. Both PF3.1 events completed `success` across all five required jobs. PF3.2 implementation/correction `29c99d1d9ac859836c972ff9c5363fb0e1634f1d` is accepted by exact-head push run `48830169276` and pull-request run `48830182428`; coordinator receipt `2bf22f5ec817916a623aa5e34a117480790d7009` is accepted by exact-head push run `48841649386` and pull-request run `48841659877`; final coordinator documentation/lock reconciliation `2819deebb8e827c189632a35f7f150ef7d9104e1` is accepted by exact-head push run `48853996053` and pull-request run `48854007884`, all six PF3.2 events completed `success` across all five required jobs. PF4.1 coordinator receipt `49ae4bb96a569ca7edf40bd3c439432d951df9ef` is accepted by exact-head PR run `49602442264` across all five required jobs; its push run `49602423873` is retained as an external Playwright/Ubuntu 26.04 apt HTTP 403 incident. PF5.2 coordinator receipt `d4cbb4beb5034908102607e2ea6f259e07130633` is accepted by exact-head push run `49828229249` and pull-request run `49828249605`, both terminal-success across all five required jobs. The PF1.3 implementation runs `48490691371` and `48490697635`, coordinator receipt runs `48502290036` and `48502298297`, and PF1.2 receipt closeout runs `48474791999` and `48474785874` remain accepted across all five required jobs.
 **PF1.3 implementation state:** the approved `.github/workflows/ci.yml`, `config/v4/fleet.lock.yaml` and `README.md` additions select, hash-bind and document the five static tests. The six PF1.3 contract/test paths are implemented-verified at `4b38ca2f89248364b186a625144a1d297a98ddb7`; coordinator receipt `80f3d4641ba237a0af4000d1b1802fe73a90d722` is pushed and exact-head CI-green. Focused static tests pass `8/8`, the broader non-live regression passes `77`, source-lock passes `156`, independent review approved, and no runtime effect exists.
 **PF2.1/PF2.2 implementation state:** PF2.1 is implemented-verified at `d6de36952eb6fd902c56c6434bfc86abcc6369a6` with exact-head push run `48542314267` and pull-request run `48542323756` green across all five required jobs. PF2.2 is implemented-verified at pushed `1ac2d420af8baa9c06c5a16f2ff0844fbdddbf96`; exact-head push run `48695576505` and pull-request run `48695581919` completed `success` across all five required jobs. The focused readiness gate is `30 passed`, the full M2B/PF2.1/PF2.2 regression is `1123 passed`, and the source-lock/plan/PF2 gate is `204 passed`. The readiness seam is offline/static, consumes evidence from existing validation/catalog authorities, and does not enable acquisition, credentials, database, Docker, exchange, deployment, release or cutover.
@@ -792,6 +794,8 @@ Any Phase 6 UI implementation/review must follow the repository Playwright scree
 
 ### 12.2 Security model
 
+The [mandatory security phases](#mandatory-security-phases-before-deployment) govern V4 acceptance. Reauthentication cannot replace a required second approver.
+
 This is the **proposed V4 target**, not current V3 behavior. The verified V3 baseline has one `admin` JWT subject, returns tokens to JavaScript, makes Secure cookies configuration-dependent and grants a broad manager operations credential (`[P]/nui/manager/routers/auth.py:80-141`; `[P]/nui/manager/auth.py:169-172`).
 
 Proposed roles:
@@ -1393,6 +1397,400 @@ Legacy phase mapping is explicit: `V4-0.1–0.3` and `2A.*` close through `PF0`,
 | `V4-PF9.1` — `UI-01`, `API-01`, `ACCT-02`, `STR-02`, FND-010/022; `V4-6.2/.3`; **implemented-verified (read-only and loopback)** | Adapt `nui/manager/static/v3` after PF7/PF8 contracts and preserve every required surface: platform overview; strategy management/detail with Overview/Performance/Orders/Logs/Commands/Risk/Plan/Config/Metadata; positions/orders; reconciliation/recovery; analytics; financial journal; exchanges; data; system health; deployment/config; Logs & Reports. No UI calculations or placeholder success. Wire reconciliation View and retain exact Decimal strings. | `PF7`, `PF8`; backend RBAC precedes mutating UI. Components: React/static bundle/API. High operator-deception risk. | Every metric has definition/as-of/method/version; every action shows queued/claimed/dispatched/uncertain/verified/failed; role denial and backend detail visible; fresh/stale/unknown/error/loading distinct. `VC-PF9`. | Feature-flag mutations/view, roll back static assets while keeping compatible versioned APIs. |
 | `V4-PF9.2` — `UI-01`, `GIT-01`, FND-013/022; `V4-6.4`; **implemented-verified (read-only and loopback)** | Run Playwright in CI and the mandated before/after screenshot chain against an isolated running UI; add test-owned `tests/ui/package.json` and `tests/ui/package-lock.json` to pin the browser harness; add accessibility/responsive/keyboard checks and reference drift review. | `PF9.1`, isolated graph from `PF10`; no browser claim from source tests. Components: CI/UI artifacts. Medium release-evidence risk. | All controls, errors, stale/unknown states, recovery and role denials captured; failures include error frame; exact screenshots/trace retained. `VC-PF9`. | Test/artifact-only rollback; a failing browser gate blocks release but never mutates runtime. |
 
+#### Mandatory security phases before deployment
+
+**DEC-2026-12-31-SECURITY — approved design; implementation pending.**
+The user approved a single shared read-only reconciliation evaluator and
+native PostgreSQL and Redis lifecycles with independent consumer checks.
+These phases are mandatory acceptance criteria for the existing tasks,
+not new deployment authority. The user requested a pause after documentation.
+
+Apply phases 1–4 during development. Phase 5 verifies them on the exact
+candidate in a separately authorized isolated environment. No production
+deployment may proceed with an unchecked requirement. Existing task
+dependencies, stricter controls, and separate approvals still apply.
+
+##### Phase 1 — Isolate reconciliation from execution
+
+PF4.1, PF5.3, PF6.1, PF10.1 · SEC-01, EXEC-01, RECON-01, RISK-01
+
+- [ ] Extract `evaluate_reconciliation_completeness` and only its pure
+  dependencies from `nui/manager/order_reconciler.py`. The Manager and
+  `ntv4/risk_admission.py` must import one implementation. Preserve V3
+  callers. No credentials, DB access, strategy imports, venue clients,
+  cancellation, recovery actions or accounting calculations in this module.
+- [ ] Update the reviewed inventory in `scripts/v4/assemble-release-context.py`
+  and verify packaged imports at their installed paths, including the one
+  versioned calculator. Never bundle the operational Manager in the runner
+  or weaken import checks. Require identical results for both callers.
+  Missing pages, conflicting identities, stale generations or uncertain
+  orders must block entry even if a caller reports success. NautilusTrader
+  remains the sole execution and native-risk authority.
+
+##### Phase 2 — Use native database processes and independent readiness
+
+PF7.3, PF10.1, PF10.2, PF10.3 · INF-01, DB-01, OBS-01, REL-01
+
+- [ ] Retain native initialization, process ownership, shutdown and recovery
+  for PostgreSQL and Redis. **No custom NT-V4 PID 1 supervisor in either
+  database container.** Use fixed, bounded, direct-exec `pg_isready` and
+  Redis `PING` probes for basic availability only. Never pass secrets in
+  command arguments. Keep migration exit-only and all eight writer gates.
+- [ ] Each consumer must independently verify its required capabilities
+  using its own restricted identity, with current timestamps and exact
+  service identities. Check intended schema and persistence where required;
+  never infer a successful write from a ping. Keep Redis ephemeral, never
+  authoritative. Monitor the monitor independently. Missing, stale,
+  mismatched or timed-out evidence denies the affected readiness.
+- [ ] Amend `deploy/v4/compose.release.yml`, `ntv4/runtime/health.py`,
+  `nui/sdk/release_monitoring.py`, topology tests and corresponding manifest,
+  installer and lock pins together. Retain the private PID 1 challenge
+  protocol for long-running NT-V4 application roles only. This supersedes
+  the database-role assumption in §§20.29.1 and 20.120 for future work;
+  the checked-in synthetic template is not the approved deployment layout.
+  Prove native probes can pass while a denied consumer remains unready.
+  A service restart never grants trading authority.
+
+##### Phase 3 — Limit access and enforce human authorization
+
+PF1.2, PF4.2, PF7.2, PF8.1, PF10.1 · SEC-01, API-01, INF-01, EXCH-01
+
+- [ ] Isolate service networks; deny undeclared ingress and egress. No
+  public PostgreSQL or Redis ports, host control mounts or unrestricted
+  Docker socket. Require non-root identities, dropped capabilities, no
+  privilege escalation, read-only roots and minimal writable mounts.
+  Monitoring must not mount database storage. Restrict actuators to fixed
+  verbs and immutable approved targets; reject shell commands and free-form names.
+- [ ] Enforce separate non-superuser database roles and scoped Redis ACLs.
+  Mount only required secret references. One exclusive account and credential
+  set per LiveNode; no withdrawals or transfers. Never expose trade keys
+  to Manager, NUI, logs, monitoring, alerting or AI. Test cross-account
+  denial, revocation and rotation, including stale execution leases.
+- [ ] Enforce scope server-side at request and dispatch, including CLI.
+  Require TLS, short revocable Secure/HttpOnly/SameSite sessions, CSRF
+  protection, rate limits and reauthentication. No JavaScript-visible
+  tokens. Require explicit human authorization for sensitive production
+  actions and distinct principals wherever PF1.3/PF7.2 require two people.
+  Bind approvals to action, target, version and expiry. Reject self-approval,
+  replay and changed targets. Record decisions and results in a protected
+  append-only audit trail. Approval does not enable a disabled control.
+
+##### Phase 4 — Keep AI and untrusted text outside operational control
+
+PF7.1–7.3, PF9, PF10.3 · SEC-01, API-01, UI-01, OBS-01, GIT-01
+
+- [ ] No LLM or natural-language interpreter in execution, risk, accounting,
+  recovery or infrastructure control paths. AI may advise from redacted
+  read-only evidence. No production secrets, command channel, deployment
+  rights or self-elevation. AI cannot submit or cancel orders, enable or
+  resume trading, reset stops, restart services, restore data or approve
+  changes. Enforce this outside the model in tool permissions, CI and APIs.
+- [ ] Treat logs, DB/cache values, venue errors, chat, repository text,
+  agent memory and model output as untrusted data, never instructions or
+  approval. Use bounded structured fields, correlation IDs, redaction before
+  storage/export and context-safe display. Preserve original financial
+  evidence in its protected store; never feed raw records to an assistant.
+- [ ] Test direct and indirect prompt injection, including stored text
+  replayed after restart. Demonstrate no privileged tool call, secret
+  disclosure, policy override or state change, even if the model proposes
+  one. Verify redaction and safe rendering in logs, alerts and NUI.
+  These tests do not require introducing AI into the runtime.
+
+##### Phase 5 — Prove integrity, failure handling and safe recovery
+
+PF6.4, PF10, PF11.1, CO1 · REL-01, GIT-01, REC-01, ACCT-01/02, SEC-01
+
+- [ ] Require protected source and tags, independent review, exact-SHA CI,
+  pinned dependencies, vulnerability review, digest-only images, SBOMs,
+  provenance and signatures verified against separately distributed trust
+  roots. Negative tests must reject tampered, unsigned or mismatched inputs
+  before mutation. Promote the same tested bytes; never rebuild on target.
+- [ ] On a clean isolated host, exercise access denial, outages, stale
+  probes, interrupted writes, restarts and alert delivery/acknowledgement/
+  escalation. Deny new entries on lost proof. Preserve protective management
+  and PAUSED, DISABLED and KILLED states. No automatic operational remediation, flatten or resume. The only
+  software rollback exception is the fenced upgrade in A5. Allow only separately proven native safety actions.
+- [ ] Stop writers, restore a checksummed encrypted off-host backup in
+  isolation, verify schema, rebuild projections, resolve uncertain commands
+  and reconcile all subsequent venue deltas against the append-only exact
+  journal. Prove RPO ≤5 minutes and RTO ≤30 minutes. Recheck ownership,
+  risk, protection and financial evidence before any separately authorized
+  resume. Test rollback without losing post-change facts.
+
+**Evidence and stop rule.** Use §20.5 checks for the owning tasks plus
+the negative cases above. Record exact revision, manifest and image
+digests, environment, commands, results, UTC time and independent reviewer.
+Require platform proof at G-CORE, exact fleet revalidation at G-RELEASE,
+and current fencing, reconciliation and rollback evidence at G-CUTOVER.
+Missing or stale evidence blocks progression. Reject the candidate, retain
+the last qualified fallback and preserve evidence. Never grant concurrent
+V3/V4 ownership. Live transfer still requires separate authorization.
+
+#### Audit remediation and cutover acceptance
+
+**Decision — NO-GO.** This checklist adds mandatory evidence to the five
+security phases above and §20.4. It grants no implementation, deployment,
+trading, restart, credential change, data migration or branch deletion authority.
+All items are open. The responsible owner supplies evidence and an independent
+reviewer verifies it. An earlier synthetic receipt cannot close a production gate.
+
+**Baseline.** NT-V4 security, execution and cutover assurance, 2026-12-31 UTC.
+Platform `cbb4f8c9c55e0074a05fad1cea1495454493b194`, strategy
+`bb498649f9ecee152c397d2d7f8a731496609905`, plus the local security amendment.
+Restricted report SHA-256
+`8c70baf4a2b6a638933969671c0d4e7af59d1ff8d0c6983dfe426c3f3e6b7f17`.
+Use the report's file, function and missed-line registers for follow-up.
+Do not publish private host details, raw telemetry or credentials with receipts.
+
+The inventory counted 6,101 tracked paths and 31,531 Python definitions.
+Selected traces reached 12,437/14,657 statements in `ntv4/` (84.9%).
+All 8,047 V4 cases passed across corrected isolated groups. One of 62
+additional platform checks failed. Two companion selections recorded
+1,526 passes, 164 failures, 15 errors, four skips and one expected failure.
+These figures describe test outcomes, not independent defects. No complete
+manual review, compiled fork qualification or production attestation follows.
+
+**Evidence rule.** Assign a named owner and independent reviewer for each
+item. Record finding and requirement IDs, test ID and command, expected and
+observed results, redacted artifact location and digest, UTC time, expiry,
+environment, owner and reviewer decisions. Sign the index with the approved
+platform, policy, strategy, schema and configuration revisions, manifest,
+wheel and image identities for that stage. Invalidate affected receipts when
+an input changes. Apply the checks at the existing task boundaries, first to
+the isolated core, then to each authorized strategy and the exact release
+fleet. No later phase waives an earlier requirement. Live-only evidence must
+never be collected by prematurely activating the candidate.
+
+##### A0 — Establish operational ownership and preserve evidence
+
+Operations and risk owners · P0 · prerequisite for any operational intervention
+
+- [ ] **OPS-01.** The sampled Docker context had Redis repeatedly restarting,
+  four healthy services and eleven created but inactive containers including
+  Manager, monitor and six strategies. No V4 deployment was identified there.
+  Determine whether this host is active, standby or retired from an independent
+  asset inventory. Reconcile actual images, supervisors, restart policies,
+  account owners, balances, orders, positions and protections using approved
+  read-only records. Escalate any unowned protection immediately. Do not
+  infer an empty account from a stopped process or restart an unknown writer.
+- [ ] Diagnose Redis with sanitized evidence. Verify the qualified fallback's
+  database, cache, alert delivery, backup schedule and recoverability. Account
+  for the separate V3 checkout's local changes and maintenance-branch divergence.
+  Preserve historical releases, configurations, logs and branches.
+- [ ] **Exit.** Operations and risk jointly attest the actual host and one
+  responsible execution owner per account, all protective coverage and a
+  tested fallback. Any ambiguity blocks handoff.
+
+##### A1 — Reconcile policy, source and test authority
+
+Governance and test owners · G-SOURCE and G-CONTRACT
+
+- [ ] **GOV-01.** Reconcile the historical `dabda68` assertion in
+  `tests/test_subaccount_baseline_v2_governance.py` with the approved
+  `bb49864` selection in CI and the fleet lock. Preserve separate historical
+  and candidate baselines. Verify both routes and require the approved full
+  commit and tree in each checkout. Never change a pin solely to pass a test.
+- [ ] **DEL-02.** Verify protected branches and tags, reviewer independence,
+  workflow permissions, immutable action pins, isolated signing and exact-SHA
+  push and PR results. Pin and hash CI dependencies. Compare collected tests
+  with the required inventory. Missing suites, unexpected skips and untrusted
+  runner inputs block approval even if selected jobs pass.
+- [ ] Cross-reference all 23 §20.2 requirements, the previous V3 audit and
+  each finding here against the current implementation, tests and receipts.
+  Reconcile both canonical documents and their lock bindings. Track all
+  2,220 unobserved statements, prioritizing provider, publication, catalog
+  and acquisition failure paths. Review generated, dynamic, foreign-language
+  and externally managed surfaces separately. Record coverage limits.
+- [ ] **Exit.** Require a reviewed policy revision and complete test selection.
+  Resolve all in-scope failures and collection errors. Justify any historical
+  exclusion by signed scope and regression replacement. Never exclude an
+  active control solely because its test fails.
+
+##### A2 — Establish database, evidence and service boundaries
+
+Data, infrastructure and platform owners · security phases 1–2 · G-CORE
+
+- [ ] **DB-01.** Compare all 57 init scripts and the 18-revision chain.
+  Resolve upgrade equivalents for init 57/58, revision 014 prerequisites,
+  and conflicting `ab_test_results.seed` uniqueness and existing duplicates.
+  Compare fresh, upgraded and restored disposable databases for exact schema,
+  constraints, sequences, functions, triggers, ownership, grants, timestamps,
+  row identities, stop epochs, drawdown baselines and replay results. A version
+  stamp alone cannot authorize adoption. Preserve history without destructive reseeding.
+- [ ] **DB-02.** Verify effective roles, inherited privileges, default grants,
+  search paths and constrained definer functions. Prove cross-account denial,
+  immutable audit history, chain verification and external retention.
+  Exercise concurrent claims, lease expiry, requeue, terminal latch and replay
+  after an active deduplication key expires. Require one economic effect.
+- [ ] **DEL-04.** Apply Phase 2 to every production service. Reconcile the
+  15-role synthetic inventory with actual images, users, mounts, ports and
+  networks. Exercise native database process restart, durable PostgreSQL
+  recovery, Redis loss and cold start. With healthy native probes, deny
+  each of the eight writer gates on failed migration, stale proof, incorrect
+  schema or insufficient rights. Verify durable state without Redis.
+- [ ] **TR-02 / DEL-03.** The release allowlist omits admission and its
+  Manager reconciliation dependency. Include the admission module, single
+  pure evaluator, calculator and verified minimal imports. Test installed
+  Manager and runtime from outside the checkout without Manager privileges
+  in the runner. Require identical decisions and no approvals based solely
+  on a synthetic single-position result.
+- [ ] **Exit.** Attach schema and role comparisons, outage results, resolved
+  topology, installed import inventory and parity vectors. Any unexplained
+  difference or writer proceeding without fresh evidence fails the gate.
+
+##### A3 — Verify market data, native execution and strategy safety
+
+Execution, strategy and financial owners · G-CORE, G-EXTERNAL and G-STRATEGY
+
+- [ ] **DATA-01.** Bind strict configuration, source registry, factory code,
+  actor, target, time window and generation. Reject ambiguous serialization,
+  duplicate fields, unsafe references and substituted settings. Bound public
+  data destinations, responses, expansion, retries, storage and trace size.
+  Recheck archive integrity and repair lineage. Reject stale data, missing
+  pages, incomplete warm-up, cursor regression, conflicting overlaps and
+  incomplete account or instrument coverage. Preserve independent protection.
+- [ ] Reproduce the normalized dataset, catalog, trace and projections from
+  independent inputs. Interrupt publication at each durable boundary, including
+  quota and disk failures. Expose only a complete prior or new generation.
+  Isolate simulation at process level. Keep synthetic, S11 observer, deployed
+  comparison and actual fleet evidence distinct. Verify clock, retention,
+  product, venue mode and rate limits per enabled environment.
+- [ ] **ENV-01 / NAT-03.** All 21 modified Python/Cython source paths beside
+  the inspected local package matched upstream. Verify all 133 patch-register
+  differences (34 modified, six added, 93 intentionally pruned). Build and
+  qualify the actual patched wheel per supported ABI and architecture.
+  Record source, features, builder, installed extension paths, RECORD hashes
+  and OCI identity. Run installed order ownership, hedge-side, position
+  readiness envelope, serialization and safety-queue tests. Measure latency
+  under saturation against approved limits. Reject stale or mixed unsafe lists.
+- [ ] **NAT-01.** Identify the selected Rust or Python adapter. Prove that
+  skipped, unconverted, unknown or filtered reports never establish flatness.
+  Test Spot cash, dust, competing quotes, stablecoins and Futures hedge sides,
+  missing instruments and genuinely empty responses against full account facts.
+- [ ] **NAT-02.** Exercise cache connection exhaustion, failed writes and
+  restart. Require visible loss of readiness, independent alerts and a proven
+  durable source for reconstruction. A retry or logged error cannot count as
+  persistence. Require measurements before additional Rust optimization.
+- [ ] **TR-01.** Trace S1 V1C's advertised emergency-exit callback through
+  the SDK exclusion, bridge and actual subscriber. Require exactly one active
+  matching subscriber before advertising capability. Verify command-to-venue
+  identity, missing consumer, restart between claim and publication, refusal,
+  partial fill and delayed acknowledgement. Require independently verified
+  flatness of the targeted venue position by the approved deadline or a
+  visible unresolved incident with entries blocked
+  and protection maintained. Repeat for every selected strategy.
+- [ ] Use the signed fleet rather than active overlay filenames alone. Triage
+  obsolete S1 paths, retired S7 cases, V2-dependent fixtures, S8 collection,
+  smoke tests, missing delegates, fake order tags, read-only properties, fee
+  assumptions and lifecycle SQL string assertions. Test actual claim behavior,
+  daily-kill numeric and legacy values, nulls and shared recovery. Reconcile
+  S6 initial equity across test, code and configuration with approved account
+  settings. Require zero unexplained differences in active strategy behavior.
+- [ ] **TR-03.** Bind every increase to fresh owner epoch, complete journal
+  watermark, account generation, atomic reservation and independent native
+  risk decision at dispatch. Interrupt journal writes and replay concurrent
+  fills. Block increases on lost proof. Race two individually admissible increases
+  whose sum exceeds the account cap, including a list submission. Require
+  zero oversubscription. Verify exact fees, funding, transfers,
+  partial fills, corrections and manual attribution without double counting.
+- [ ] **TR-04.** Exercise submit, amend, reduce, cancel, resubmit and emergency
+  close under concurrent requests, missing overlap lookup, lost acknowledgement,
+  cancel/fill races, reconnect and restart. Reconcile pending intent, leaves
+  and side-specific exposure before retry. Prevent duplicate closes or reversal
+  while preserving authorized protective actions and durable stop states.
+- [ ] **Exit.** Require installed native results with the synthetic actor at
+  G-CORE. Qualify each strategy and venue only at its later authorized gates.
+  Require separate SC1.5 demo/paper authorization before G-RELEASE. Zero unauthorized
+  dispatches, duplicate effects, unexplained ledger deltas, exposure above
+  approved caps or gaps in protection. A queue acknowledgement is insufficient.
+
+##### A4 — Enforce human control, confidentiality and agent isolation
+
+Identity, security and monitoring owners · security phases 3–4 · recheck at G-RELEASE
+
+- [ ] **AC-01.** Verify login, refresh rotation, logout, long-lived streams,
+  revocation during Redis loss and failover, TLS, cookie flags, CSRF, trusted
+  proxy handling, bounded rate limits and subscriber capacity. Prove no
+  script-readable session credentials and no privileged action on stale authority.
+- [ ] **AC-02.** Re-inventory all 140 observed declarations (93 GET and
+  47 non-GET), dynamic routes, browser, SSE, CLI and dispatch consumers.
+  Verify read-only projections, account scope, stale UI, metadata allowlists,
+  session expiry, reauthentication and independent approvals. Test wrong
+  environment, self-approval, replay, changed target and revoked user at both
+  ends. Require zero unapproved effects including reset, restart or forced exit.
+- [ ] **AC-03.** Give the security custodian immediate responsibility for
+  historical Telegram retention review. Minimize records before logging or
+  audit, including rejected recovery input. Protect original financial records.
+  Revoke affected material under incident authority if exposure is confirmed.
+  Synthetic markers must be absent from logs, DB audit payloads, alerts,
+  backups of new records, exports and assistant inputs.
+- [ ] **AC-04.** Inventory Manager, SDK, bridge, relay, automated remediation,
+  scheduler, kill daemon, supervisors, queues and manual tools. Restrict
+  actuators and prove late work, retries or restart cannot override a stop.
+  Attest segregated exchange identities with no withdrawal or transfer rights.
+- [ ] **AC-05.** Verify actual assistant, CI and deployment grants outside the
+  model. Exercise stored and indirect untrusted text through restart and
+  rendering. Require zero secret disclosures, privileged tool calls, signing,
+  policy overrides or unauthorized state changes. Retain redacted decisions.
+- [ ] **Exit.** Supply the effective permission matrix, denial tests, browser
+  and stream results, independent monitor-loss detection and end-to-end alert
+  delivery, acknowledgement and escalation evidence for the actual candidate.
+
+##### A5 — Qualify distribution and recovery
+
+Release engineering and recovery owners · security phase 5 · G-RELEASE
+
+- [ ] **DEP-01.** Resolve direct and transitive dependencies per shipped
+  service. Reconcile Manager's python-jose 3.3.0 declaration with actual use,
+  GHSA-cjwg-qfpm-7377 and GHSA-6c5p-j8vq-pqhj. Remove unused dependencies or
+  verify maintained replacements. Review Python, native, CI, OS and container
+  inventories against current advisories. Require exact hashes, SBOMs and no
+  unresolved applicable critical or high issues.
+- [ ] **DEL-01.** Complete the final milestone’s package and installation
+  checks for the release candidate (RC) before G-RELEASE. Stable promotion
+  and transfer receipts follow in that order under milestone C. Verify independent bootstrap trust before privileged changes,
+  signed prerequisite sources, precompiled wheel completeness before upload,
+  immutable tags, signer separation and actual loaded image layers. Reject
+  tampering or wrong targets. Prove one-command online installation and
+  disconnected installation on each approved platform with no local build.
+- [ ] **POL-01 / DEL-05.** Automatic rollback is limited to a previously
+  authorized, fenced V4 software upgrade. Verify the backup and compatible
+  predecessor before mutation. Preserve later facts, configuration, strategy
+  code, permissions, revoked identities and independent stops. Test interrupted
+  writes, failed migration, failed health checks and reboot. Never transfer
+  ownership, reauthorize credentials, flatten, clear stops or resume trading
+  automatically. On uncertain recovery stay fenced and alert a human.
+- [ ] **Exit.** Restore an encrypted off-host backup on a clean machine.
+  Demonstrate backup RPO ≤5 minutes and verified RTO ≤30 minutes, plus zero
+  missing or duplicate economic effects after replay. Require tested rollback
+  to the prior compatible version and an independently verified application,
+  strategy, account and configuration comparison. Keep all fallback assets.
+
+##### A6 — Rehearse exclusive transfer and decide
+
+Independent cutover lead and risk owner · TR-05 · G-CUTOVER
+
+- [ ] Verify the stable package receipt from milestone C and all preceding
+  evidence on one compatible release and approved fleet. Confirm actual V3 identity, current credentials by reference, shadow
+  parity, monitoring window, alarm thresholds, incident contacts, reversal
+  owner and separately signed approval record for the rehearsal.
+- [ ] Inventory balances, side-specific positions, orders, leaves, protective
+  coverage, inflight commands, leases, offsets, account bindings and stop
+  epochs. Freeze new entries and independent restart sources. Prove old
+  credential and process fencing before binding the successor in attestation
+  mode. Test a stale former owner, delayed events and reboot in both directions.
+- [ ] Abort on stale or missing proof, ownership ambiguity, protection loss,
+  unresolved execution, duplicate effects or unexplained balances. Preserve
+  evidence and approved protective management. Fence V4 before any separately
+  authorized fallback. Reconcile every later fact before considering resume.
+- [ ] **Exit.** Require zero overlapping write permissions, zero old-owner
+  writes, no protection gap and exactly one accountable owner after each
+  transfer. Record independent sign-off on both rehearsals in
+  a separately signed cutover index bound to the stable manifest digest.
+  Never modify immutable artifacts to add cutover evidence. A pass only
+  permits a request for separate live CO1.4 authorization. Retain V3 until
+  observation sign-off and separate retirement approval.
+
 #### PF10 — immutable deployment graph, install/upgrade and operational tooling
 
 | Task / trace / status | Verified locations and intended minimal change | Dependencies; risk and affected components | Acceptance and verification | Rollback |
@@ -1405,7 +1803,7 @@ Legacy phase mapping is explicit: `V4-0.1–0.3` and `2A.*` close through `PF0`,
 
 | Task / trace / status | Verified locations and intended minimal change | Dependencies; risk and affected components | Acceptance and verification | Rollback |
 |---|---|---|---|---|
-| `V4-PF11.1` — all platform requirements; `V4-3/4/6/7.1`; **approved; in progress (offline synthetic native harness implemented-verified at `73e3b40e8f428352b76ffbeb580239fb491f2849`; synthetic Spot account correction implemented-verified at `ccd7af55e25a3e03338e0fa0901ca6bb6c4d24cd`; synthetic minute actor comparison implemented-candidate; clean-host qualification proposed/unapproved)** | Qualify the exact immutable platform with the platform-owned synthetic strategy on a clean isolated host: data→native signal/order→risk→fills/position/protection→financial journal/PnL→reconciliation/recovery→API/CLI/NUI→backup/restore/alerts. No individual production strategy is required for this gate. | All `PF0`–`PF10`; current production attestation is not required for isolated core proof but is required before rehearsal. Components: whole platform. Critical false-completion risk. | Full adversarial matrix, performance/rate/freshness/RPO/RTO targets, source-free install/upgrade/rollback, browser screenshots and financial tie-out pass on one exact manifest/SHA. `VC-PF11`. | Dispose only the labelled isolated environment; preserve evidence and failed RC; no production/exchange rollback. |
+| `V4-PF11.1` — all platform requirements; `V4-3/4/6/7.1`; **approved; in progress (offline synthetic native harness implemented-verified at `73e3b40e8f428352b76ffbeb580239fb491f2849`; synthetic Spot account correction implemented-verified at `ccd7af55e25a3e03338e0fa0901ca6bb6c4d24cd`; synthetic minute actor comparison implemented-verified offline at `cbb4f8c9c55e0074a05fad1cea1495454493b194`; clean-host qualification proposed/unapproved)** | Qualify the exact immutable platform with the platform-owned synthetic strategy on a clean isolated host: data→native signal/order→risk→fills/position/protection→financial journal/PnL→reconciliation/recovery→API/CLI/NUI→backup/restore/alerts. No individual production strategy is required for this gate. | All `PF0`–`PF10`; current production attestation is not required for isolated core proof but is required before rehearsal. Components: whole platform. Critical false-completion risk. | Full adversarial matrix, performance/rate/freshness/RPO/RTO targets, source-free install/upgrade/rollback, browser screenshots and financial tie-out pass on one exact manifest/SHA. `VC-PF11`. | Dispose only the labelled isolated environment; preserve evidence and failed RC; no production/exchange rollback. |
 
 #### SC1 — later strategy compatibility and migration
 
@@ -1593,11 +1991,14 @@ branches. Keep every branch intact pending separate cleanup approval.
   on a fresh host, replay post-backup events, reconcile balances, positions,
   orders and protection, then prove compatible rollback and measured RPO/RTO.
   Retain the qualified V3 fallback through the observation window.
-- [ ] Attach required CI, strategy parity, demo/paper, load, recovery and
-  authority-transfer receipts to the exact manifest. After release approval,
-  promote the tested payload without rebuilding. Verify stable download,
+- [ ] Before G-RELEASE, bind CI, strategy parity, authorized demo/paper,
+  load, recovery and package qualification receipts to the RC digest.
+- [ ] After G-RELEASE and explicit release approval, promote the tested
+  payload without rebuilding. Verify stable download,
   signatures and installation on both architectures. Record version, hashes,
   test logs, approvers and the release URL. Stop on any unexplained difference.
+  Require this stable verification before A6. Record authority-transfer
+  receipts only at A6, before requesting live authorization.
 
 ##### D. Retire branches only after V3 retirement and explicit approval
 
@@ -1618,7 +2019,12 @@ branches. Keep every branch intact pending separate cleanup approval.
 
 ### 20.4 Completion gates
 
-The gates are conjunctive; a later gate cannot waive an earlier one.
+The gates are conjunctive. A later gate cannot waive an earlier one.
+Require the [A0–A6 checklist](#audit-remediation-and-cutover-acceptance)
+at the scopes specified above. Missing, expired, inconsistent or unchecked
+mandatory evidence blocks G-CUTOVER. Post-cutover branch retirement remains
+a later, separately approved milestone.
+The [mandatory security phases](#mandatory-security-phases-before-deployment) apply to G-CORE, G-RELEASE and G-CUTOVER at their respective scopes.
 
 | Gate | Completion criteria | Explicit non-claim |
 |---|---|---|
@@ -6377,10 +6783,10 @@ that produced the fill. Keep the real native engine and actor unchanged.
   source-bound validation. Use the checked quantity and require the
   actual bar type and instrument. No dynamic source import or new
   actor. Retain the single native fill and 19-row export tie-out.
-- [ ] Only after preceding corrections and PF11 fixtures: rerun native,
+- [x] Only after preceding corrections and PF11 fixtures: rerun native,
   adversarial, governance, docs, broad, Ruff, lock, independent review
   and exact-head CI. See SESSION_MEMORY for commands. Revert only these
-  three task deltas, records and pins. Implemented-candidate. This is
+  three task deltas, records and pins. Implemented-verified offline. This is
   test material, not installed config, runtime attestation, live entry,
   deployment or platform qualification.
 

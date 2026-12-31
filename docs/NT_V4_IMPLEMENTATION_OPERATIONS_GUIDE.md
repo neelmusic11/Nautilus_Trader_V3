@@ -431,7 +431,46 @@ Backups include PostgreSQL plus fleet/config/migration/source manifests and any 
 
 Restoring an old database does not undo venue executions. Reconcile and ingest all post-backup venue facts before readiness.
 
+## Mandatory security phases before deployment
+
+**DEC-2026-12-31-SECURITY.** Use the [canonical phase requirements](NT_V4_V3_MODERNISATION_PLAN.md#mandatory-security-phases-before-deployment)
+as a blocking checklist. The decisions are approved; the runtime evidence
+is outstanding. This section authorizes no deployment or operational test.
+
+- [ ] **Phase 1 — Reconciliation.** Compare Manager and runtime results
+  on the same evidence. Inspect the installed package: one read-only
+  evaluator, no Manager cancellation or database code in the runner.
+  Missing account coverage must deny entry.
+- [ ] **Phase 2 — Database readiness.** Verify native PostgreSQL and Redis
+  lifecycle and shutdown without custom PID 1 wrappers. Record native probe
+  results separately from each consumer's authenticated capability check.
+  A green probe with a denied writer or stale consumer must not clear
+  readiness. Confirm migration succeeded by exit status, not probe status.
+- [ ] **Phase 3 — Privileges.** Review the resolved network, mount, secret
+  and role inventory. Verify public DB/cache access, excessive grants,
+  unapproved actuator targets, session replay and self-approval are denied.
+  Require an auditable human decision for sensitive production actions.
+- [ ] **Phase 4 — AI isolation.** Check redacted diagnostics, safe display
+  and direct, indirect and stored prompt-injection tests. Confirm an
+  assistant cannot access secrets or operate production through any tool.
+  Treat generated advice and all external text as data, never authorization.
+- [ ] **Phase 5 — Qualification.** Verify trusted signatures, immutable
+  digests, provenance, SBOMs, independent review and exact-head results.
+  Attach failure, alert, restore, post-backup tie-out and rollback drill
+  receipts. Check stop persistence, exclusive authority and recovery targets.
+
+For each phase attach the UTC timestamp, environment, revision, artifact
+identities, test results and reviewer to the candidate record. Revalidate
+changed inputs. If proof is missing, inconsistent or stale, stop promotion,
+preserve evidence and retain the qualified fallback. Do not restart trading.
+The steps below require their own approvals even when every check passes.
+
 ## 13. Deployment, cutover and rollback
+
+**Cutover hold.** Complete the [mandatory audit remediation checklist](NT_V4_V3_MODERNISATION_PLAN.md#audit-remediation-and-cutover-acceptance)
+before requesting live authority. Attach the signed evidence index and
+independent approvals. Missing evidence or an unverified fallback blocks
+transfer. The software transaction below cannot change execution ownership.
 
 Release evidence includes source/fleet lock, image digests/attestations, migration and restore evidence, focused test results, strategy parity, simulation/paper evidence, rate/load/recovery results, open-state inventory and approval identities.
 
@@ -791,10 +830,13 @@ a separate backup or rollback command.
    all strategy identities and effective configurations. Reconcile later
    venue events and verify balances, positions, orders and protective stops
    before accepting the release. Keep trading disabled.
-4. On failure after changes begin, automatically return to the prior verified
+4. Only within the preauthorized, fenced V4 upgrade, on failure after
+   changes begin, automatically return to the prior verified
    images, configuration and compatible data. Recover interrupted attempts
    from the durable record on restart. Preserve subsequent facts, replay
-   missing events without duplicates and repeat the same checks. If recovery
+   missing events without duplicates and repeat the same checks. Preserve
+   revocations, stop epochs and writer fences. Never automate a transfer
+   back to V3 or a restoration of trading authority. If recovery
    cannot be verified, fence writers, retain both states and alert the operator.
 5. Report the active version, backup ID, outcome and any required operator
    action. Return a failure status for a rolled-back upgrade. Require separate
@@ -904,6 +946,13 @@ A missing or interrupted path denies readiness even when both processes
 are alive. This evaluator never opens a connection or qualifies a host.
 
 #### Role-local readiness interface
+
+**Scope amendment:** the current synthetic template predates
+DEC-2026-12-31-SECURITY. Its PostgreSQL and Redis wrapper commands are
+not deployment instructions. For those two services require native
+`pg_isready` and `PING` plus independent consumer checks as specified in
+[Phase 2](#mandatory-security-phases-before-deployment). The following
+PID 1 protocol is retained for long-running NT-V4 application roles only.
 
 For the Linux synthetic profile, `ntv4/runtime/health.py` supplies the
 future `ntv4-health <role> --readiness` client and one-request responder.
@@ -2175,6 +2224,8 @@ All 182 cross-role pairs denied without collecting evidence. Keep the
 responder and SDK paired. No listener, live collection or host qualification.
 
 ### PF10.3 §20.120 — readiness socket ownership
+
+Applies only to NT-V4 application roles under DEC-2026-12-31-SECURITY, not PostgreSQL, Redis or migration.
 
 The synthetic Linux role host can call `serve_readiness(role, observe, stop)`
 once in PID 1, UID/GID 10001. Supply the matching §20.117 role probe and

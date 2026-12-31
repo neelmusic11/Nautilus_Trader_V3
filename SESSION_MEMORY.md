@@ -1,5 +1,47 @@
 # SESSION_MEMORY
 
+## 2026-12-31 — Assurance checklist after the security handoff
+
+The user requested documentation and GitHub synchronization of the audit
+findings and earlier security amendment. See [A0–A6](docs/NT_V4_V3_MODERNISATION_PLAN.md#audit-remediation-and-cutover-acceptance).
+All remediation remains open. No operational intervention, implementation,
+branch retirement or cutover was authorized. The earlier handoff below
+records the state before this documentation request.
+
+## 2026-12-31T05:37:28+04:00 Asia/Dubai — SEC-01 / PF10.1–PF11.1 — documentation only
+
+DEC-2026-12-31-SECURITY: the user approved a single shared read-only
+reconciliation evaluator and the **hybrid** PostgreSQL/Redis design,
+made the security phases mandatory before deployment, and requested a
+pause after documentation. No implementation, staging, commit or push
+in this handoff. Wait for the user's next decision. Earlier next-action
+notes are historical.
+
+Baseline: /home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+on `codex/nt-v4-m2b1-validation` at `cbb4f8c9c55e0074a05fad1cea1495454493b194`.
+Clean at start, upstream 0/0, main…HEAD 0/156, maintenance/v3…HEAD
+11/156, 28 worktrees, 1,584 ignored paths retained. No concurrent changes
+observed. PR #156 open, draft. Parent PR 52858272133 and push 52858263299
+both passed 5/5 on attempt 1 for §20.119 only, not these local changes.
+
+Coordinator paths (no task code):
+- `docs/NT_V4_V3_MODERNISATION_PLAN.md`
+- `docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md`
+- `AGENT_MEMORY.md`
+- `SESSION_MEMORY.md`
+- `CHANGELOG.md`
+- `config/v4/fleet.lock.yaml`
+
+At discovery, all six checks for placement, phase coverage, architectural
+decisions, injection/gate criteria and decision linkage were absent.
+Validation: `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme`, `git diff --check`, compare the
+five documentation hashes and candidate plan digest to the development
+lock. Review the exact diff before any future integration. G-SOURCE and
+G-CONTRACT retain bounded status; G-CORE, G-EXTERNAL, G-STRATEGY,
+G-RELEASE and G-CUTOVER remain open. No GitHub mutation, merge, tag,
+release, build, Docker startup, DB operation, secret, exchange, deployment,
+cutover or cleanup. V3 remains in place.
+
 ## 2026-12-31T02:53:04+04:00 Asia/Dubai — PF11.1 §§20.119–119.1 synthetic minute actor binding — integration freeze
 
 PF11.1 §§20.114–114.1 fixed Spot account reconciliation:

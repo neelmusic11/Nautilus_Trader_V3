@@ -1,5 +1,20 @@
 # AGENT_MEMORY
 
+## 2026-12-31 — Audit follow-up
+
+[A0–A6 acceptance](docs/NT_V4_V3_MODERNISATION_PLAN.md#audit-remediation-and-cutover-acceptance) is mandatory.
+Documentation and GitHub sync only. Keep implementation and cutover paused.
+
+## DEC-2026-12-31-SECURITY — mandatory before deployment
+
+User approved the [five security phases](docs/NT_V4_V3_MODERNISATION_PLAN.md#mandatory-security-phases-before-deployment).
+Share one read-only reconciliation evaluator between Manager and admission.
+Use native PostgreSQL and Redis lifecycles and probes plus independent
+consumer checks. No custom NT-V4 PID 1 supervisor for either. Keep AI
+advisory and outside all live controls. Require human authorization and
+independent evidence at the applicable gates. No runtime proof is implied.
+**Next: pause after documentation; await the user's decision before more work.**
+
 ## Standing development authority — 2026-12-23
 
 The user approved NT-V4 development through the end of cutover with input
@@ -42,7 +57,8 @@ PF11.1 synthetic native harness (through §20.106.2) accepted at
 `73e3b40e8f428352b76ffbeb580239fb491f2849` within the page-only Spot scope.
 PF11.1 fixed Spot account comparison (§§20.114–114.1) accepted at
 `ccd7af55e25a3e03338e0fa0901ca6bb6c4d24cd` for fixed synthetic profiles only.
-Next: exact-head acceptance for the PF11.1 synthetic minute actor.
+PF11.1 synthetic minute actor (§§20.119–119.1) accepted offline at
+`cbb4f8c9c55e0074a05fad1cea1495454493b194` (PR 52858272133 and push 52858263299).
 No host or strategy qualification follows from these checks.
 All remain bounded and non-live.
 The PF10.2 offline subset in §§20.27–28.1 requires corroborating
