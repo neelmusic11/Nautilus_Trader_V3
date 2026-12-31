@@ -828,6 +828,13 @@ The proposed production command is `sudo ntctl upgrade`. It is unavailable
 in the synthetic trial. A supported upgrade must perform these steps without
 a separate backup or rollback command.
 
+Apply the canonical [audit acceptance criteria](NT_V4_V3_MODERNISATION_PLAN.md#audit-remediation-and-cutover-acceptance).
+Under GAP-05 use one durable upgrade operation ID across all stages, retries,
+reboots and rollback. Bind the backup watermark, replay cursor and final
+outcome to that ID. Verify isolated restore with separately controlled
+recovery keys and retain only redacted key references. Missing, invalid
+or revoked keys require a fenced stop and an alert.
+
 1. Lock the installation and record the attempt durably. Verify the approved
    target, signed images, supported schema transition, retained predecessor
    and space for both versions and a restore. Exit unchanged if already current.

@@ -1625,6 +1625,55 @@ No startup deadlock was reproduced. The following cleanups are optional.
   parity before removing database adapters and measurements before a native
   rewrite. No performance improvement was measured in this review.
 
+##### Audit coverage and original finding crosswalk
+
+The coverage review of `f5e705c03e31e11d03cf11dbcf614b948d477414`
+identified seven documentation gaps. GAP-01 through GAP-07 below are
+mandatory additions to their owning phase exits. Apply the evidence rule
+above to every case. An untested criterion remains open even if its
+documentation is complete. G-RELEASE requires the applicable candidate
+evidence through A5. G-CUTOVER also requires stable verification and A6.
+No change to live authority follows from adding these requirements.
+
+**Trading design boundary.** These are evidence requirements for §§1, 6–9
+and 16, consistent with the foundation plan at `c50ee1b` and subsequent
+approved decisions. Keep one immutable deployment, LiveNode, exclusive
+account or subaccount, credential set and accounting pool/epoch per strategy.
+NautilusTrader retains execution, order state, portfolio and native risk.
+No change to signals, sizing, risk thresholds, product modes, pending-entry
+defaults or accounting rules is authorized. Session controls govern human
+and machine requests. Session loss alone never cancels existing orders,
+flattens positions, clears stops or grants authority. Keep shadow V4
+read-only. A rehearsal uses isolated identities and simulated events.
+Software rollback never authorizes an ownership change or trading resume.
+Escalate any conflicting design proposal for separate approval.
+
+Restricted sources, identified by SHA-256
+
+- Original NT-V4 security and cutover audit at `cbb4f8c`
+  `d68a1fc46ea1c5fc3771f93891bd8adf81c04cb3dd97d8003786427f9a2b4aa1`.
+- Coverage register at `f5e705c`
+  `b7d5f70950b6c747943a539ea1f84956d01caf05ead138a14882c6be2f33e4c1`.
+- The assurance and re-audit digests appear in the baseline and re-audit
+  sections above. Keep raw reports and restricted evidence outside Git.
+
+The original F identifiers below are distinct from historical FND identifiers.
+Overlapping findings share evidence only where their pass conditions match.
+
+| Original | Required controls and proof | Assurance and re-audit links | Phase |
+|---|---|---|---|
+| F01 | Signed per-account writer inventory, credential and process fencing, protected handoff and reversal | OPS-01, TR-05, R1, GAP-06 | A0, A6 |
+| F02 | Installed admission and versioned calculator parity without Manager privileges | TR-02, DEL-03, R3 | A2 |
+| F03 | Native order identity, account limits, incomplete observations, partial fills and recovery | DATA-01, ENV-01, NAT-01, NAT-02, NAT-03, TR-01, TR-03, TR-04, R4, R5, R9 | A3 |
+| F04 | Individual scope, request and dispatch checks, revocation, approvals, command races and protected stops | AC-01, AC-02, AC-04, R6, R7, R14, GAP-02, GAP-03, GAP-04 | A4 |
+| F05 | Immediate retention review, minimized Telegram records and zero synthetic marker leakage | AC-03, R7 | A0, A4 |
+| F06 | Native database readiness, least privilege, service isolation, durable recovery and independent monitoring | OPS-01, DB-01, DB-02, DEL-04, R2, R10 | A0, A2, A4 |
+| F07 | Trusted bootstrap, signed immutable artifacts, precompiled wheels and clean-host verification | DEL-01, DEL-02, R10, R11, R12 | A1, A5, B, C |
+| F08 | Target-specific locked inventories, advisory dispositions and expiry | DEP-01, DEL-02, R8, GAP-01 | A1, A5 |
+| F09 | Fenced software upgrade, independent restore and exact financial continuity | POL-01, DEL-05, TR-05, R11, GAP-05, GAP-06 | A5, A6 |
+| F10 | External agent restrictions, independent identities, redacted evidence and append-only tool decisions | AC-04, AC-05, R6 | A4 |
+| F11 | One current signed evidence set, consistent policy, protected refs and exact revision CI | GOV-01, DEL-02, R12, R13, GAP-01, GAP-07 | A1, A6 |
+
 ##### A0 — Establish operational ownership and preserve evidence
 
 Operations and risk owners · P0 · prerequisite for any operational intervention
@@ -1653,6 +1702,30 @@ Operations and risk owners · P0 · prerequisite for any operational interventio
 ##### A1 — Reconcile policy, source and test authority
 
 Governance and test owners · G-SOURCE and G-CONTRACT
+
+- [ ] **GAP-07 · audit traceability.** Governance and an independent reviewer
+  must reconcile the three report digests, every original F01–F11 row,
+  all 26 assurance findings, R1–R14 and these seven additions against
+  the source reports. Record each recommendation, owning task and gate,
+  acceptance case, owner, reviewer and receipt or explicit open status.
+  Record optional maintenance separately with rationale. Retain both
+  source IDs for merged controls. Any supersession requires signed scope,
+  evidence of equal or stronger coverage and a replacement reference.
+  Require 100% mapping within each source, zero missing recommendations,
+  zero orphaned cases and no conflicting dispositions. Reconcile the
+  candidate plan, operations guide and lock on one revision. Revalidate
+  the index before G-CUTOVER. Missing, stale or failed required cases
+  block approval even when all IDs have a mapping.
+- [ ] **GAP-01 · CI collection and scan evidence.** Version the required
+  suite and case inventory by commit, event, route and target. Record
+  expected and actual node IDs, collected, run, passed, failed, skipped
+  and deselected counts for push and PR. Bind logs to the tested SHA and
+  workflow revision. Demonstrate rejection of a missing suite, a present
+  suite collecting zero tests, an unexpected skip or deselection, a
+  collection error and a failed required case. Account for conditional
+  routes with explicit scope and separate passing proof of mandatory cases.
+  Include the R13 historical and candidate assertions. A green aggregate
+  cannot waive a missing result. Repeat the scan checks at A5 per artifact.
 
 - [ ] **R13 · independent pin test.** Compare
   `tests/test_subaccount_baseline_v2_governance.py:2300–2312` against
@@ -1828,6 +1901,41 @@ Execution, strategy and financial owners · G-CORE, G-EXTERNAL and G-STRATEGY
 
 Identity, security and monitoring owners · security phases 3–4 · recheck at G-RELEASE
 
+- [ ] **GAP-02 · session termination deadline.** Use one server-side
+  authority for browser access, refresh families, live and replay streams
+  and queued work. Document separate machine credential policy. On logout,
+  expiry, revocation or privilege removal, invalidate the refresh family,
+  reject stale credentials and prevent old sessions from reconnecting.
+  Require termination across all replicas within **5 seconds maximum**
+  of the authoritative change or scheduled expiry, whichever applies.
+  This is a proposed acceptance limit for security and risk approval before
+  qualification. Record clock uncertainty, event time and last accepted
+  action per replica. Include uncertainty in the worst-case result.
+  Test Redis loss, flapping, failover, replica restart and stale queued
+  commands. No grace for consequential writes. Recheck at dispatch and deny
+  immediately on stale or uncertain authority. Require zero unauthorized
+  effects, no token values in evidence and no restoration on reconnect.
+- [ ] **GAP-03 · protection without an operator session.** In isolation,
+  establish a protected simulated position and a pending privileged command.
+  Expire or revoke the operator session while the authority store is
+  unavailable. Verify uninterrupted preauthorized protective management
+  throughout disconnect, failover and restart. Require zero new exposure
+  from the denied request,
+  no unauthorized cancellation, reset, restart or resume, and zero
+  protection gaps. Compare protection IDs, quantities, stops and owner
+  against independent observations before, during and after. Confirm alert
+  delivery and a blocked entry state on uncertainty. Recovery requires
+  fresh authorization. Never grant new trading rights for this test.
+- [ ] **GAP-04 · relay and terminal kill.** Race reactivation against a
+  terminal kill in both delivery orders. Delay acknowledgement, replay the
+  same command after the deduplication window and repeat with the same ID
+  and changed payload. Restart the relay and old worker during rollback.
+  Require durable terminal disposition for every pending command, one
+  authorized effect per economic identity, zero stale or duplicate effects
+  and zero automatic resume. Verify the kill latch and protection survive.
+  Match redacted request, owner epoch, dispatch and completion receipts
+  to independent state. Acknowledgement alone cannot prove execution.
+
 - [ ] **R6 · PF7/PF9 authority.** No direct runtime caller of
   `nui/sdk/operational_controls_contract.py:254` was established. Demonstrate
   that decision or equivalent enforcement at each mutation and consumer,
@@ -1890,6 +1998,31 @@ Identity, security and monitoring owners · security phases 3–4 · recheck at 
 
 Release engineering and recovery owners · security phase 5 · G-RELEASE
 
+- [ ] **GAP-01 scan evidence · release engineering.** For each final
+  target and installed image, bind the SBOM, OS packages, wheels, native
+  libraries and CI tools to digests. Record scanner name and version,
+  advisory database date and digest, UTC scan time, approved freshness
+  policy, affected version, applicability, disposition and owner. Require
+  independent review, rationale, compensating controls and expiry for any
+  permitted exception. Test missing or stale data and an expired exception.
+  Each must block promotion. Rescan changed inputs. Require zero unresolved
+  applicable critical or high findings and no unreviewed inventory gaps.
+- [ ] **GAP-05 · upgrade identity and recovery keys.** For every supported
+  upgrade on both architectures retain one durable operation ID from
+  preflight through final outcome, including retries, restart and rollback.
+  Bind predecessor and target digests, writer fences, backup ID and journal
+  watermark, stage intent and commit, replay cursor, checksums and verdict.
+  Interrupt each stage before and after commit. Require deterministic
+  continuation or fenced recovery with the same ID and no duplicate
+  migration or economic effect on repeated replay. Exclude concurrent upgrades.
+  Restore to a clean isolated host with separately controlled recovery keys
+  obtained through authorized custody, independent of the backup and failed
+  host. Missing, wrong or revoked keys must block recovery and alert without
+  destructive writes. Retain redacted key references only. Verify permissions,
+  stops, strategies, configuration and per-account events through the final
+  watermark. Require A5 RPO/RTO, zero unexplained differences and no
+  automatic trading resume. Repeat under C on the stable download.
+
 - [ ] **R8 · dependency disposition.** Manager FastAPI 0.115.0 requires
   Starlette ≥0.37.2 and <0.39.0, excluding the first fix at 0.40.0 for
   [GHSA-f96h-pmfr-66vw](https://github.com/Kludex/starlette/security/advisories/GHSA-f96h-pmfr-66vw).
@@ -1947,6 +2080,24 @@ Release engineering and recovery owners · security phase 5 · G-RELEASE
 ##### A6 — Rehearse exclusive transfer and decide
 
 Independent cutover lead and risk owner · TR-05 · G-CUTOVER
+
+- [ ] **GAP-06 · ambiguous execution at handoff.** Within each isolated
+  CO1.3 rehearsal, forward and reverse, simulate a lost acknowledgement
+  and a late partial fill crossing the credential fence, separately and
+  together. Replay the delayed event twice and restart the fenced worker.
+  Record owner and credential epochs, client and venue order IDs, event
+  IDs, receipt times, original, filled and remaining quantities, position
+  side, balance, fees, protection and journal watermark at each boundary.
+  Require independent venue and ledger tie-out. Recognize each canonical
+  economic root exactly once with all its balanced postings atomic under §7.
+  Keep attribution-only fills distinct from economic roots. Require zero
+  overlapping authority, zero old-owner writes after fencing,
+  zero duplicate orders and continuous protection of the remaining exposure.
+  Block resubmission of uncertain orders and new exposure while unresolved.
+  Preserve authorized protective actions under §§8–9. Demonstrate a controlled
+  hold and escalation if the event cannot be matched. Both signed results
+  must enter the external transfer index before G-CUTOVER. A3 unit or
+  component results alone cannot satisfy this rehearsal.
 
 - [ ] **R1 / R12 · CO1.2–3.** Verify the C stable receipt and CO1.2 shadow
   comparison against the frozen V3 fallback and stable V4 digest before

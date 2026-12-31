@@ -5,6 +5,12 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## [Unreleased] — NT V4 audit coverage (2026-12-31)
+
+Added the [original finding crosswalk](docs/NT_V4_V3_MODERNISATION_PLAN.md#audit-coverage-and-original-finding-crosswalk)
+and seven mandatory acceptance criteria. All implementation and live
+authorization gates remain open. Documentation only.
+
 ## [Unreleased] — NT V4 re-audit (2026-12-31)
 
 Mapped R1–R14 to [A0–A6](docs/NT_V4_V3_MODERNISATION_PLAN.md#audit-remediation-and-cutover-acceptance).
