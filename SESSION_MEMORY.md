@@ -1,5 +1,12 @@
 # SESSION_MEMORY
 
+## 2026-12-31 — NT V4 CI coverage review
+
+Expanded [GAP-01](docs/NT_V4_V3_MODERNISATION_PLAN.md#gap-01-ci-findings-and-mandatory-acceptance)
+with the governance pin mismatch, skipped and unselected tests, database
+fixture evidence and mandatory release checks. Documentation only.
+The findings remain open even if existing CI jobs pass.
+
 ## 2026-12-31 — NT V4 audit coverage
 
 Added the [original finding crosswalk](docs/NT_V4_V3_MODERNISATION_PLAN.md#audit-coverage-and-original-finding-crosswalk)

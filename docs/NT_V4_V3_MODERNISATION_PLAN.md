@@ -1727,6 +1727,148 @@ Governance and test owners · G-SOURCE and G-CONTRACT
   Include the R13 historical and candidate assertions. A green aggregate
   cannot waive a missing result. Repeat the scan checks at A5 per artifact.
 
+###### GAP-01 CI findings and mandatory acceptance
+
+**Open · A1 governance and test owners, A2 data owners and A5 release
+engineering.** This register extends GAP-01, R13, GOV-01, DEL-02 and DEL-04.
+Apply every criterion below at its stated gate and revalidate on the release
+candidate. Keep the earlier scan requirements. These are evidence requirements
+only. They do not change branch routing, test selection or trading behavior.
+
+**Evidence baseline, 2026-12-31 UTC.** [Push 52971008097](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52971008097)
+tested `1b00ada0030bd4075a0e7f85b3791d6e97c9106d`.
+[PR 52971012903](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52971012903)
+used that head and the migration and accounting jobs checked out merge
+`9e67cbfe5f69bc21196c9ce5285d959a841d737b`. All five jobs per event passed.
+Each run skipped 21 conditional workflow steps, including setup. Count these
+separately from pytest skips, deselections and files never selected.
+Line references and counts below refer to the audited revision. Refresh
+the inventory for every candidate. Historical counts are not pass thresholds.
+
+Restricted evidence for the GAP-07 index, identified by SHA-256
+
+- `NT-V4-CI-review-1b00ada.md` — `162da8e541d926fdc68e05f45f99902bd930d7fa26a3338b101e38b31fb27fa1`
+- `NT-V4-selection-1b00ada.csv` — `28ed3847e5b280d8b807704d88281addb968e9d0f8f931b218e7ef5a930763a9`
+- `NT-V4-skips-1b00ada.csv` — `5ec19ca8f6ef607f54a7348d7173340a0b800148ea6e151f5c69f9806001a395`
+
+**Governance mismatch.** Commit `c8bf2ea` pinned the historical value in
+the legacy assertion. Commit `90dfb1d` advanced the workflow and fleet lock.
+The legacy test still loads the current workflow and expects its old
+environment. Both events returned ordinary before the legacy module import
+(`.github/workflows/ci.yml:180–220`). Only the static accounting step at
+1089–1100 selects that file. Ordinary CI selected the V4 governance suite at
+779–816. Its independent assertion at `tests/v4/test_github_governance.py:57,1265–1283`
+agreed with the current checkout. A full-history isolated run of the legacy
+file and three foundation-only files gave 54 passes and one failure at
+`tests/test_subaccount_baseline_v2_governance.py:2312` in
+`test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked`.
+Earlier shallow-history errors disappeared with the required commits present.
+
+| Pytest group per event | Passed | Skipped | Disposition to verify |
+|---|---:|---:|---|
+| Static migration | 122 | 3 | Demo/live secret file presence and permissions in `tests/test_a1_no_v2_paths.py:20–28` |
+| V4 governance and source locks | 6,214 | 17 | Native host checks at `tests/v4/test_pf2_native_host.py:151,284,391,427`. The native-enabled group ran the file and passed all 819 group cases |
+| Phase 1 Manager, SDK and schema | 974 | 200 | Database-backed accounting cases in the isolated comparison |
+| Phase 1 safety | 287 | 23 | PostgreSQL identity repair and reconciliation |
+| Phase 2 journal | 10 | 27 | Repeated journal subset |
+| Phase 2 risk calendar | 16 | 5 | Repeated calendar subset |
+| Phase 2 observation coordinator | 85 | 1 | Repeated coordinator case |
+
+Each event reported **276 skip occurrences**. The isolated comparison
+matched **243 distinct nodes**, including **223 database cases**. All 33
+Phase 2 skips repeated Phase 1 nodes in that comparison. Only the three
+secret-file skips had direct per-node CI output. The remaining matches
+are evidence for investigation. The quiet CI logs do not establish their
+exact reasons. The lightweight native run passed 105 and skipped 17.
+With the native package installed all 122 passed in isolation.
+
+The database guard at `tests/test_initdb_replay.py:49–75,108–112` skips on
+unavailable Docker or images. The default PostgreSQL tag is
+`nt-v3-postgres:16-pgbr`. The Manager image was built first, but
+`scripts/test-accounting-release.sh:2109–2139,2145–2153,2263–2274` built
+`nt-v3-accounting-postgres-test:<short-commit>` after the Python groups
+and passed `NT_V3_PG_IMAGE` to UI commands. A missing Python fixture image
+is the leading explanation. The isolated comparison without a daemon
+exercised the same guard and matched the counts. Verify the actual runner
+reason before attributing a failed prerequisite.
+
+**Selection scope.** The ordinary platform route directly targeted 144 of
+312 tracked Python test files under `tests/`, including directory targets.
+The other 168 comprised 161 top-level files, all five under `tests/migration/`
+and two of 84 V4 files. All 30 accounting files were targeted. This inventory
+excludes the separate native core, strategy companion and browser trees.
+Indirect coverage needs its own evidence. The 28 file-existence conditions
+at workflow lines 814–894 and 1361–1365 found their targets in this revision
+but alone cannot detect removal.
+
+**Mandatory acceptance**
+
+- [ ] **GAP-01.1 · A1 governance.** On ordinary pushes and PRs run both
+  governance suites with full history and independently test the static,
+  foundation, ordinary and blocked route decisions. Retain the frozen
+  historical workflow with `dabda68f268b997dcb3030ca798c12eb4735370b`.
+  Verify the current workflow environment, checkout, tree and lock against
+  independent reviewed runtime policy (audited pin
+  `bb498649f9ecee152c397d2d7f8a731496609905`). Keep the legacy companion
+  `6459d02` and CI requirements `69db9b6` separate from runtime authority.
+  Require the full tests, including assertions after the former failure,
+  to pass. Reject a wrong pin, missing checkout, wrong tree, changed
+  environment keys and simultaneous unapproved workflow and lock edits.
+  Never weaken the assertion or roll back the fleet to clear CI.
+- [ ] **GAP-01.2 · A1 selection.** Classify every tracked test file and
+  every required case by event, target and owner. Record required,
+  environment-specific, historical or retired status, justification,
+  replacement evidence and independent approval. Reconcile all 168 files
+  without direct selection and every conditional target. Include applicable
+  migration and foundation cases on ordinary CI. Verify
+  `tests/v4/test_compose_safety.py`, `tests/v4/test_nautilus_patch_audit.py`
+  and `tests/test_build_provenance.py` outside the foundation-only route
+  (workflow 71–81, 918–925). Preserve ordinary source-lock coverage.
+  Explicitly disposition initdb replay, Redis AOF recovery, SEC-007 audit
+  hash-chain and legacy governance tests. Inventory native, companion and
+  browser suites separately. Require zero unexplained omissions. Removing
+  a required file must fail even when the workflow checks for its existence.
+- [ ] **GAP-01.3 · A1 reporting.** Retain redacted pytest `-ra` summaries
+  and JUnit XML per invocation with collected and deselected node lists,
+  skip reasons, job and attempt, event, route, head, actual checkout,
+  dependency and image identities, runner prerequisites and artifact hashes.
+  Record conditional step decisions separately. Reconcile the seven
+  explicit Phase 1 deselections at workflow 1172–1180 with their seven
+  passing isolated cases at 1186–1196. Each of three focused reuse checks
+  passed three and deselected 101 through the same filter. Verify every
+  required counterpart in the broad or isolated run. Never count these
+  303 filter occurrences as distinct missing tests.
+- [ ] **GAP-01.4 · A1 environment coverage.** Use disposable synthetic
+  secret files to check presence, absence and permissions without loading
+  any live credentials. Require matching native-enabled passing node IDs
+  for every lightweight native skip on each applicable target. Confirm
+  imported package provenance. Deliberately omit the native package and
+  the counterpart receipt in controlled tests. Each missing mandatory
+  prerequisite or receipt must fail qualification.
+- [ ] **GAP-01.5 · A2 PostgreSQL assurance.** Reproduce the CI skip reasons
+  on isolated runners. Before any Python database group, build and verify
+  one revision-tagged disposable PostgreSQL image and the matching Manager
+  image. Bind image IDs to the tested revision. Propagate the verified
+  `NT_V3_PG_IMAGE` to both Python phases and UI checks. Verify daemon,
+  driver, migrations, health, isolation and role prerequisites. A missing
+  prerequisite must fail the mandatory job. Require node-level passing
+  proof for the 223 matched cases or reviewed equivalent replacements,
+  including 80 reservation concurrency, 27 journal, 23 identity repair
+  and 12 atomic reset allocation cases. Retain both phase receipts for
+  repeated cases. Require zero skipped mandatory database tests. Never
+  substitute a UI result or a live database for isolated database evidence.
+- [ ] **GAP-01.6 · A5 aggregate gate.** Require a protected, independently
+  reviewed result reconciling all required jobs and node IDs on both
+  events to the exact candidate. Test missing reports, mismatched head or
+  merge evidence, unapproved suite shrinkage, zero collection, unexpected
+  failures, skips or deselections, stale exceptions and absent counterpart
+  results. Each negative case must block qualification. Require zero
+  unexplained differences, all mandatory outcomes passing in their assigned
+  environments and current signed evidence before G-RELEASE. Recheck at
+  G-CUTOVER. CI success alone cannot close GAP-01.
+
+###### A1 governance and source checks
+
 - [ ] **R13 · independent pin test.** Compare
   `tests/test_subaccount_baseline_v2_governance.py:2300–2312` against
   `.github/workflows/ci.yml:568,619` and `config/v4/fleet.lock.yaml:863–865`
@@ -1997,6 +2139,9 @@ Identity, security and monitoring owners · security phases 3–4 · recheck at 
 ##### A5 — Qualify distribution and recovery
 
 Release engineering and recovery owners · security phase 5 · G-RELEASE
+
+Apply [GAP-01.6](#gap-01-ci-findings-and-mandatory-acceptance) to the
+release candidate alongside the following scan gate. Both must pass.
 
 - [ ] **GAP-01 scan evidence · release engineering.** For each final
   target and installed image, bind the SBOM, OS packages, wheels, native
