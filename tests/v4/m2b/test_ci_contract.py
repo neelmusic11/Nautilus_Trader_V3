@@ -384,11 +384,12 @@ def test_ordinary_lanes_bind_the_exact_public_companion_checkout() -> None:
 
     migration = _job_step("test", "Run static-only migration tests")
     assert "env" not in migration
-    for step_name in (
-        "Run the accounting release lane",
-        "Run the Phase 2 accounting release lane",
+    for step_name, role in (
+        ("Run the accounting release lane", "phase1"),
+        ("Run the Phase 2 accounting release lane", "phase2"),
     ):
         assert _job_step("accounting-contract", step_name)["env"] == {
+            "NT_V4_LANE_STEP": role,
             "STRATEGIES_COMMIT": "${{ env.LEGACY_BASELINE_STRATEGIES_COMMIT }}",
             "STRATEGIES_REPO": "${{ env.LEGACY_BASELINE_STRATEGIES_REPO }}",
         }

@@ -126,14 +126,38 @@ inventory, checker and output hashes. These fingerprints do not attest
 the imported code. Never promote a failed, absent or partial diagnostic
 batch, or an artifact from another event, to passing evidence.
 
+**A1 / GAP-01.3 · local failure inspection.** Withhold failed batches
+from the passing upload. Keep them in the original trusted private
+directory only. Restore the producer's exact interpreter, checkout,
+group, root and context, then use the reviewed checker:
+
+```sh
+python3 -B scripts/v4/check-ci-selection.py --inspect-failure GROUP
+```
+
+Require **exit 3 and** `CI selection: diagnostic only; batch did not pass`
+on standard error to recognize a structurally consistent failed batch.
+Every other result is unverified. Never map this status to success,
+replace the original exit, rerun the test from the report or upload
+failed evidence under a passing name. This command neither runs tests
+nor writes reports. It checks the exact expected invocations before,
+at and after the stopping point, binding the reviewed node IDs and
+fixed reason classes. It rejects missing or foreign outcomes, ambiguous
+redactions outside collection, malformed input, unsafe files, JSON
+over 512 KiB per invocation and re-rendering drift. XML is compared as
+bytes, not parsed. The same checkout and directory integrity assumptions
+apply. This check cannot prove why the child failed, establish operator
+trust or authorize sharing. Retention of hosted failures remains open.
+
 **A1 / GAP-01.3 · ordinary step decisions.** Before comparing PF2
 outcomes, independently verify both events for this validation branch.
 Use the trusted GitHub run and current attempt, not an ID extracted
 from a log. Verify the head and actual checkout separately. Compare
 the workflow bytes on head and PR merge; require identical reviewed
 SHA-256 before supplying the digest. The checker is offline. It
-allowlists the reporting and counterpart workflow revisions, but
-cannot establish which bytes ran or authenticate the input.
+allowlists the reporting, native counterpart and Accounting overlap
+workflow revisions. It cannot establish which bytes ran or authenticate
+the input.
 
 Supply four compact JSON lines on stdin, one pair per event, push
 first. Project only these arrays from the corresponding Actions API
@@ -196,6 +220,155 @@ PyO3 aliases and Rust namespace layout. This is not independent proof
 of wheel origin, a deployed runtime, or an independent protected gate.
 If any line, job or match is missing, ambiguous or invalid, stop and
 preserve the failure. Never infer success from a green job alone.
+
+**A1 / GAP-01.3 · Accounting overlap.** First verify ordinary steps as
+above. For each event use only one successful Accounting job and attempt
+on the exact head. Check job ID, event and actual checkout independently.
+Push must check out the head. For a PR verify the tested merge parents
+and tree. Use the independently observed event checkout SHA below.
+
+Read only complete `NTV4_LANE ` frames after removing the runner timestamp.
+Reject malformed, additional or out-of-step frames. Keep their original
+order and one LF per frame. Require the following step boundaries:
+
+| Step | Role | Passed / deselected in test_release_lane.py |
+|---|---|---|
+| Assert accounting source and schema reuse boundaries | reuse | 3 / 101 |
+| Run the accounting release lane | phase1 | 97 / 7 then 3 / 101 |
+| Run isolated accounting fixture regressions | isolated | 7 / 0 |
+| Run the Phase 2 accounting release lane | phase2 | 3 / 101 |
+
+Supply just those five lines on standard input to:
+
+```sh
+python3 -I -B scripts/v4/accounting_lane_receipts.py EVENT RUN_ID ATTEMPT EVENT_CHECKOUT_SHA
+```
+
+Each frame binds SHA-256 digests of four NUL-separated context fields
+in argument order, the step role, the sorted passed IDs and the sorted
+deselected IDs. Encode in UTF-8; terminate each ID with LF, retaining
+duplicates. Require successful setup, call and teardown. Missing or
+malformed diagnostic data is not a successful comparison. The hook does
+not change pytest selection or exit status. Require exit zero separately
+from the comparator, which checks reported outcomes but cannot authenticate
+a log, step boundary or checkout. Use a trusted copy of the checker.
+
+Count 104 distinct passes once. The reuse triple is part of the 97.
+These reports do not resolve any database skips. For an offline check
+using only syntax and inert child test bodies, run:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_ci_selection.py -k accounting_report_pair
+```
+
+**A1 / GAP-01.7 · adjacent path checks.** Use full platform history:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_github_governance.py -k adjacent_suite
+```
+
+The platform test compares path sets, not outcomes or content. The
+Rust scope is files named `test.rs` or `tests.rs` or Rust files under
+`test/` or `tests/` in the fork. Audit inline tests separately.
+The browser scope is JS/TS test and spec filenames. Naming alone is
+not a reason to execute an example, import a retired suite, remove
+a control or waive an applicable check.
+
+For each approved local companion object, verify commit and tree
+against the role pins first. Use `git --no-replace-objects ls-tree -rz REV`
+in that repository. Keep raw records with basename matching
+`test_*.py` or `*_test.py` (including two suffix-only research/archive
+candidates per role). Require regular blobs. Sort by full path bytes,
+then SHA-256 the concatenated records, each encoded as Git mode,
+space, `blob`, space, full object ID, TAB, path and NUL. No fetch.
+
+| Strategy role | Commit | Paths | SHA-256 of records |
+|---|---|---:|---|
+| Legacy | `6459d02e87c91940a77d3e11556e36595e1b28d8` | 169 | `24e2b9345a711479846f97f94deb46cfaf992da2d7a46ea3a556a3af87831f99` |
+| Fleet | `bb498649f9ecee152c397d2d7f8a731496609905` | 150 | `9baa5d63c18ff2efb1e753fa105c1158e9dec54521c18cef231136de497f8594` |
+| Dependency | `69db9b679cea0276ddbf13fb6698cf4cd9ca93fa` | 151 | `cc2e638ed1a35ad0cf5eb30865399c83cdbce667d712d5a9cc3db0694218d7f5` |
+| Validation | `058c7b49087f0b298b75127c1fba7e462153206e` | 152 | `aed934662a06c8d689d6ca2108a4baa61f5e08ca2c57bd6efb30d358abd9b6b8` |
+| Comparison | `de68aaa86f624798980e9e42e5e6a6764b582ca2` | 169 | `c1f0a7c8f205d590cd4296b883c6c81a8d9d314f9bb117d2601b7f5e5b52ab98` |
+
+There are 172 distinct path names, 150 common. Among the common names,
+150 dependency blobs, 149 validation blobs and 126 legacy and comparison
+blobs each match fleet. Validation changes `tests/test_order_sizing.py`
+as recorded by the overlay. The two 169-file sets differ on the S99
+composition and S11 deployed-delta tests. Do not substitute one role
+for another. These observations describe locked trees, not passing cases.
+
+**A1 / GAP-07 register check.** Use an ordinary full-history checkout:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py tests/v4/test_github_governance.py::test_platform_test_file_inventory_requires_disposition
+```
+
+Compare against the plan blob from
+`git --no-replace-objects show ca4e853f4c8b42032a92e735373992148f6d5b4e:docs/NT_V4_V3_MODERNISATION_PLAN.md`.
+Keep the original F01–F11 table separate from the old failure table.
+For each of these five inputs hash the ordered UTF-8 lines, each ending
+in one LF. Exclude headers, separators and blank lines:
+
+1. The original 11 audit data rows.
+2. The 168 file data rows.
+3. The single 157 explanation row in the family table.
+4. The 31 failure rows. First verify both current ID columns against
+   the same ordinal. Replace just those columns by the historical
+   failure column: `GAP-01/FAIL-01` and `ca4e853/GAP-01/F01` map
+   to `F01` **only inside that historical failure table**. Keep the
+   file ID, line and case including parameters unchanged.
+5. The database file headings and data rows together, including
+   the phase field. Require 223 distinct cases and 33 repeats.
+
+Compare controls with the assigned phases even if a checkbox is marked.
+The source check reads syntax only. It removes the parameter suffix
+before matching a top-level function; a double colon inside a parameter
+is not a class separator. Never reconstruct a missing receipt from
+a name or count. Stop on ambiguity or drift. Preserve the original
+registers and review changes against external evidence; do not update
+a digest just to accept the working copy.
+
+**A1 / GAP-01.9 · local skip identities.** Use the same GAP-07 command
+on Linux. Compare the 22 skip-bearing source paths to regular tracked
+blobs at the tested checkout. Require clean modes and matching raw bytes.
+Review any line movement against the original register before changing
+the mapping. The extractor reads pinned paths via directory descriptors
+without following symlinks. It checks qualified syntax, not runtime
+binding. For 126 and 159 include the unique module literal, and for
+137 preserve inline parameter rows. The identity pin uses Python 3.12
+`repr` of sorted tuples (file ID, historical line, qualified name,
+static parameter inputs) in UTF-8. Hash changes require independent
+review. Collection skips are tracked separately from the 256 ordinary
+database skip occurrences; no repaired service, skip cause or passing
+outcome follows from these checks.
+
+**A1 / DEL-02.** On the same detached revision check the two workflow
+files against the reviewed action pins and job permission declarations:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_github_governance.py -k 'workflow_permission_boundaries or workflow_dependency_lock_exactly or release_workflow_is_least_privilege'
+```
+
+Inspect every job override separately from top-level permissions.
+Do not execute a workflow to test a policy change. This is a source
+check, not an audit of effective token rights or protected settings.
+
+**A1 / R12 and R11.** Run the GAP-07 command above on a clean detached
+candidate. Compare the execution-table edges with §§20.3–20.4 and
+A5/A6 before accepting a changed table digest. The handoff graph
+models prerequisites at the gate level; it does not schedule tasks,
+test an installation or verify signatures. Require one operator
+download, `NT-V4-<version>.tar.gz`, and independent bootstrap trust.
+Match the frozen manifest digest through qualification, promotion,
+stable verification, shadow and both directions of rehearsal.
+
+Record three distinct, independently verified signer identities for
+the RC, stable receipt and A6 transfer index. The rehearsal uses
+`synthetic-candidate`, `synthetic-stable` and `synthetic-transfer`
+only. None identifies or appoints a real signer. Custody and review
+are separate from these assignments. Block actual qualification on
+missing signers, missing approvals or a changed digest. Never infer
+production authority from the rehearsal.
 
 For file 001, run the full migration group on a disposable checkout.
 Keep the existing BTC/ETH CSVs read-only. The checker verifies committed

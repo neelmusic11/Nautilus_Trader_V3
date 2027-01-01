@@ -1,5 +1,21 @@
 # AGENT_MEMORY
 
+## 2027-01-01 — A1/GAP-01.3–.4 · ordinary workflow and native counterparts
+
+**Implemented-verified (ordinary step mapping and synthetic counterparts
+only)** at `2143e84af95ff8c256537916fb46be4eb7f786c7`.
+[push 53141043954](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53141043954) and
+[pull_request 53141047318](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53141047318)
+each passed 5/5. PR merge checkout `2c4951500c50b822030f637b07a91c8b1acc72c9`
+matched the push tree. Per event: 17 disposable slot passes, 17
+lightweight native skips matched to the same 17 passing native cases,
+62 ordinary workflow steps passed, 19 static and three M2A steps
+skipped as designed. No proof of package origin, live slot state or
+database qualification. The earlier rejected revision remains denied.
+Continue A1 inventory and report checks. Keep all 223 distinct database
+cases and ten outstanding Required PR sets open. Preserve the historical
+storage evidence on revert-150-codex/subaccount-baseline-v2 before D.
+
 ## 2027-01-01 — A1/GAP-01.2–.3 · definition and report checks
 
 **Implemented-verified (definition check and successful 875-case

@@ -1331,6 +1331,7 @@ jobs:
       - name: Assert accounting source and schema reuse boundaries
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         env:
+          NT_V4_LANE_STEP: reuse
           STRATEGIES_COMMIT: ${{ env.LEGACY_BASELINE_STRATEGIES_COMMIT }}
           STRATEGIES_REPO: ${{ env.LEGACY_BASELINE_STRATEGIES_REPO }}
         run: |
@@ -1340,6 +1341,7 @@ jobs:
       - name: Run the accounting release lane
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         env:
+          NT_V4_LANE_STEP: phase1
           STRATEGIES_COMMIT: ${{ env.LEGACY_BASELINE_STRATEGIES_COMMIT }}
           STRATEGIES_REPO: ${{ env.LEGACY_BASELINE_STRATEGIES_REPO }}
         run: |
@@ -1366,6 +1368,8 @@ jobs:
 
       - name: Run isolated accounting fixture regressions
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        env:
+          NT_V4_LANE_STEP: isolated
         run: |
           PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q \
             tests/accounting/test_release_lane.py::test_phase3_rejects_unverifiable_strategy_status_before_running \
@@ -1379,6 +1383,7 @@ jobs:
       - name: Run the Phase 2 accounting release lane
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         env:
+          NT_V4_LANE_STEP: phase2
           STRATEGIES_COMMIT: ${{ env.LEGACY_BASELINE_STRATEGIES_COMMIT }}
           STRATEGIES_REPO: ${{ env.LEGACY_BASELINE_STRATEGIES_REPO }}
         run: |

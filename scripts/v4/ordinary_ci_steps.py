@@ -11,6 +11,7 @@ BRANCH = "codex/nt-v4-m2b1-validation"
 WORKFLOWS = {
     "5ba25b2bd4fd0a008be01f5011abbc9591f92841161bd20f0d564993099eff09",
     "f6cb65b43c1e667198de09ca91ed007f2aa76fae9bd2fa514f6359bea42d30b2",
+    "9867cc1dce5705c4b0c3f629c1244bf1aab32a5342268795289a1ddffd8eb394",
 }
 # Workflow count, static-only and M2A-only step numbers, SHA-256 of
 # LF-joined ordered step names (including runner setup/post/completion).

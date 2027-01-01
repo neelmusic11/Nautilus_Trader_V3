@@ -5,6 +5,19 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## 2027-01-01 — NT V4 ordinary workflow and native counterpart checks
+
+**Implemented-verified (ordinary step mapping and synthetic counterparts
+only)** at `2143e84af95ff8c256537916fb46be4eb7f786c7`.
+[push 53141043954](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53141043954) and
+[pull_request 53141047318](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53141047318)
+each passed 5/5. PR merge checkout `2c4951500c50b822030f637b07a91c8b1acc72c9`
+matched the push tree. Per event: 17 disposable slot passes, 17
+lightweight native skips matched to the same 17 passing native cases,
+62 ordinary workflow steps passed, 19 static and three M2A steps
+skipped as designed. No proof of package origin, live slot state or
+database qualification. The earlier rejected revision remains denied.
+
 ## 2027-01-01 — NT V4 ordinary case reports and definition inventory
 
 **Implemented-verified (definition check and successful 875-case

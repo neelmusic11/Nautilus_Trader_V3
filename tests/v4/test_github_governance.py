@@ -1162,6 +1162,53 @@ def test_codeowners_covers_all_platform_trust_and_runtime_boundaries() -> None:
         )
 
 
+def _require_job_policy(path: Path, workflow: dict) -> None:
+    # Step-level action pins do not constrain a job-level permission override
+    # or a reusable workflow. Keep both publication exceptions V3-only.
+    assert path in (CI, RELEASE)
+    assert workflow["permissions"] == {"contents": "read"}
+    readers = (
+        {"baseline-route", "lint", "test", "accounting-contract", "m2b-fixture-contract"}
+        if path == CI else {"prepare", "build-nt-core-wheels", "build-nt-core-windows-wheel"}
+    )
+    writers = {} if path == CI else {
+        "publish-nt-core-wheels": {"contents": "write"},
+        "build": {
+            "attestations": "write", "contents": "read", "id-token": "write", "packages": "write",
+        },
+    }
+    assert set(workflow["jobs"]) == readers | writers.keys()
+    for name, job in workflow["jobs"].items():
+        assert "uses" not in job
+        if name in readers:
+            assert "permissions" not in job and "environment" not in job
+        else:
+            assert job.get("permissions") == writers[name]
+            assert job.get("environment") == "release"
+
+
+def test_workflow_permission_boundaries_reject_job_drift() -> None:
+    for path in (CI, RELEASE):
+        original = _workflow(path)
+        for name in original["jobs"]:
+            for change in (
+                {"permissions": {"contents": "write", "actions": "write"}},
+                {"uses": "./.github/workflows/other.yml"},
+                {"environment": "other"},
+            ):
+                altered = copy.deepcopy(original)
+                altered["jobs"][name].update(change)
+                with pytest.raises(AssertionError):
+                    _require_job_policy(path, altered)
+        for change in (
+            {"permissions": "write-all"},
+            {"jobs": {**original["jobs"], "extra": {"steps": []}}},
+            {"jobs": dict(list(original["jobs"].items())[1:])},
+        ):
+            with pytest.raises(AssertionError):
+                _require_job_policy(path, {**original, **change})
+
+
 def test_workflow_dependency_lock_exactly_matches_all_external_action_uses() -> None:
     lock = _json(DEPENDENCIES)
     fleet_lock = yaml.safe_load(FLEET_LOCK.read_text(encoding="utf-8"))
@@ -1186,8 +1233,11 @@ def test_workflow_dependency_lock_exactly_matches_all_external_action_uses() -> 
     ]
 
     seen: dict[str, set[str]] = {}
+    assert {p for p in CI.parent.iterdir() if p.suffix.lower() in (".yml", ".yaml")} == {CI, RELEASE}
     for path in (CI, RELEASE):
-        for step in _steps(_workflow(path)):
+        workflow = _workflow(path)
+        _require_job_policy(path, workflow)
+        for step in _steps(workflow):
             uses = step.get("uses")
             if not uses or uses.startswith("./"):
                 continue
@@ -1317,6 +1367,50 @@ def test_checkout_is_verified_before_use(job, checkout, root, commit, tree):
     ]
 
 
+def _adjacent_suites(raw: bytes) -> dict[str, set[str]]:
+    """Separate path inventory only. Neither discovery nor evidence of passes."""
+    buckets = {role: set() for role in (
+        "core_python", "core_examples", "core_rust_paths", "browser", "retired",
+    )}
+    for path in raw.decode("utf-8").split("\0"):
+        name = path.rsplit("/", 1)[-1]
+        if path.startswith("nautilus_core/"):
+            if name.startswith("test_") and name.endswith(".py"):
+                buckets["core_python"].add(path)
+            elif name.endswith("_test.py"):
+                buckets["core_examples"].add(path)
+            elif re.search(r"/(?:tests?/.*|tests?)\.rs$", path):
+                buckets["core_rust_paths"].add(path)
+        if re.search(r"\.(?:spec|test)\.[cm]?[jt]sx?$", name):
+            buckets["browser"].add(path)
+        if path.startswith("retired/tests/") and name.startswith("test_") and name.endswith(".py"):
+            buckets["retired"].add(path)
+    return buckets
+
+
+def test_adjacent_suite_inventories_cannot_cancel_each_other():
+    reference = subprocess.check_output([
+        "git", "--no-replace-objects", "ls-tree", "-rz", "--name-only",
+        "2143e84af95ff8c256537916fb46be4eb7f786c7",
+    ], cwd=REPO)
+    current = subprocess.check_output([
+        "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+    ], cwd=REPO)
+    expected = _adjacent_suites(reference)
+    assert {role: len(paths) for role, paths in expected.items()} == {
+        "core_python": 379, "core_examples": 2, "core_rust_paths": 85,
+        "browser": 6, "retired": 10,
+    }
+    assert _adjacent_suites(current) == expected
+    for names in expected.values():
+        for path in names:
+            source = REPO / path
+            assert source.is_file() and source.resolve() == source, path
+        name = min(names)
+        altered = current.replace((name + "\0").encode(), ("removed/" + name + "\0").encode())
+        assert _adjacent_suites(altered) != expected
+
+
 def _platform_test_files(root, *git_args):
     paths = subprocess.check_output(
         ["git", *git_args, "--", "tests"], cwd=root
@@ -1411,8 +1505,9 @@ DEFINITION_BASE = "94c16d837171e8aadcf8e68d5ad70a264c04855b"
 REVIEWED_ADDITIONS = {
     # Python 3.12: sorted, qualified names, kinds and decorator ASTs.
     "tests/test_a1_no_v2_paths.py": (6, "ff3518bba8e38423437e3d034456fc2cf78b98cd7e045be2748285f5b767ff57"),
-    "tests/v4/test_ci_selection.py": (16, "07a14442ca0a6e31565a68ef2266ef532aefa221fe881f8b75fe4285b015ba5a"),
-    "tests/v4/test_github_governance.py": (1, "bef637160affa3ab5ea4d6fbf3a787aca7652aefd242d4c5ad1f03ba4bf10833"),
+    "tests/v4/test_ci_selection.py": (20, "4b92504485f25f098e3dd3a66a0cc8ddae007119a225766ca426d4a918276aa4"),
+    "tests/v4/test_github_governance.py": (3, "83a7b90b6be38477421f4eaff82d5a585a8ef6fc94b300f5ae06bdfcb2cf6e73"),
+    "tests/v4/test_plan_traceability.py": (14, "b89863246c74dd55dd11f31c54086e01ac7dff4427be48948da8f41c7163ad2a"),
 }
 
 
@@ -1549,6 +1644,10 @@ def _require_definitions(paths):
 
 def _paired_steps(steps):
     # Only these exact substitutions are permitted relative to SELECTOR_BASE.
+    for role in ("reuse", "phase1", "isolated", "phase2"):
+        env = steps[role].setdefault("env", {})
+        assert "NT_V4_LANE_STEP" not in env
+        env["NT_V4_LANE_STEP"] = role
     for group, old, new in (
         ("governance", r'''PYTHONDONTWRITEBYTECODE=1 python -m pytest -q''', r'''pf2_job="$GITHUB_EVENT_NAME $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT ${{ github.event.pull_request.head.sha || github.sha }} $GITHUB_SHA $(git --no-replace-objects show -s --format='%H %T %P' HEAD)"
 NTV4_PF2_JOB="$pf2_job" PYTHONDONTWRITEBYTECODE=1 python -B scripts/v4/pf2_native_receipts.py lightweight -q'''),
@@ -2513,7 +2612,9 @@ def test_accounting_lane_isolates_synthetic_strategy_fixture_environment() -> No
     )
 
     assert phase1["if"] == isolated["if"]
+    assert isolated["env"] == {"NT_V4_LANE_STEP": "isolated"}
     assert phase1["env"] == {
+        "NT_V4_LANE_STEP": "phase1",
         "STRATEGIES_COMMIT": "${{ env.LEGACY_BASELINE_STRATEGIES_COMMIT }}",
         "STRATEGIES_REPO": "${{ env.LEGACY_BASELINE_STRATEGIES_REPO }}",
     }

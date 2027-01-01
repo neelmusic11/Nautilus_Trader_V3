@@ -509,6 +509,151 @@ def test_verify_reports_before_retention(repo, reports, event_context, monkeypat
     assert "SENSITIVE" not in str(status)
 
 
+@pytest.mark.parametrize("case", [
+    "fail-first", "fail-last", "interrupted", "collection", "skip", "deselected",
+    "all-passed", "all-not-run", "later-pass", "attempt", "receipt", "xml", "extra",
+    "symlink", "mode", "foreign", "dupe", "overlap", "bad-reason", "unexpected-key",
+])
+def test_failed_batch_is_diagnostic_only(repo, reports, event_context, monkeypatch, case, capsys):
+    api = runpy.run_path(str(CHECKER))
+    main = api["main"]
+    revision = " ".join(c * 40 for c in "bcda")
+    monkeypatch.setitem(main.__globals__, "checkout_revision", lambda: revision)
+    monkeypatch.setitem(main.__globals__, "REVIEWED_INVENTORY", hashlib.sha256(INVENTORY.read_bytes()).hexdigest())
+    monkeypatch.setitem(main.__globals__, "run_isolated", lambda *args: pytest.fail("ran tests"))
+    monkeypatch.setenv("PYTEST_ADDOPTS", "")
+    event_context["job"] = "accounting-contract"
+    context = api["receipt_context"](json.dumps(event_context), "isolated", revision)
+    suites = api["load_cases"]("isolated")
+    start = b"collected 0\nstarted 0\nsetup_passed 0\nbody 0\n"
+    end = b"teardown_passed 0\nfinished -1\n"
+    good = start + b"call_passed 0\n" + end
+    stream = {
+        "interrupted": start,
+        "collection": b"collection_failed -1\nfinished -1\n",
+        "skip": start + b"call_skipped 0\n" + end,
+        "deselected": b"collected 0\ndeselected 0\nfinished -1\n",
+    }.get(case, start + b"call_failed 0\n" + end)
+    with api["diagnostics"](reports, "isolated", suites, None, context) as records:
+        for i, record in enumerate(records.values()):
+            if case == "all-not-run" or (i == 1 and case not in ("fail-last", "all-passed", "later-pass")):
+                continue
+            passed = case == "all-passed" or (case == "fail-last" and not i) or (case == "later-pass" and i)
+            record.start()
+            record.log.seek(0, 2)
+            record.log.write(good if passed else stream)
+            if passed:
+                record.state = "passed"
+
+    name = "isolated-001"
+    target = reports / (name + ".json")
+    if case == "attempt":
+        event_context["attempt"] = "4"
+    elif case == "receipt":
+        (reports / (name + ".receipt.json")).write_text("{}")
+    elif case == "xml":
+        (reports / (name + ".xml")).write_text("SENSITIVE")
+    elif case == "extra":
+        (reports / "other").touch()
+    elif case == "symlink":
+        target.unlink()
+        target.symlink_to(reports / "isolated-002.json")
+        os = api["os"]
+        original = os.open
+
+        def checked_open(path, *args, **kwargs):
+            if path == target.name:
+                pytest.fail("attempted to open a non-regular entry")
+            return original(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "open", checked_open)
+    elif case == "mode":
+        target.chmod(0o644)
+    elif case in ("foreign", "dupe", "overlap", "bad-reason", "unexpected-key"):
+        data = json.loads(target.read_bytes())
+        node = data["failed"][0]
+        if case == "foreign":
+            data["failed"] = ["SENSITIVE"]
+        elif case == "dupe":
+            data["failed"].append(node)
+        elif case == "overlap":
+            data["passed"].append(node)
+        elif case == "bad-reason":
+            data["failed"] = []
+            data["errors"] = [{"nodeid": node, "reason": "SENSITIVE"}]
+        else:
+            data["unreviewed"] = "SENSITIVE"
+        # Recompute even the receipt. Self-consistent hashes must not suffice.
+        parts = api["Invocation"].format_summary(name, data)
+        parts["receipt.json"] = api["receipt"](name, parts, context)
+        for ext, value in parts.items():
+            (reports / f"{name}.{ext}").write_text(value)
+
+    def verify(flag):
+        monkeypatch.setattr(sys, "argv", [str(CHECKER), flag, "isolated"])
+        monkeypatch.setenv("NT_V4_REPORT_ROOT", str(reports))
+        monkeypatch.setenv("NT_V4_REPORT_CONTEXT", json.dumps(event_context))
+        return main()
+
+    result = verify("--inspect-failure")
+    assert result and "SENSITIVE" not in str(result)
+    assert (result == 3) == (case in {
+        "fail-first", "fail-last", "interrupted", "collection", "skip", "deselected",
+    })
+    assert (verify("--verify-reports") == 0) == (case == "all-passed")
+    output = capsys.readouterr()
+    assert "SENSITIVE" not in output.out + output.err
+
+
+def test_diagnostic_inspection_rejects_reordered_missing_cases(repo, reports, event_context):
+    api = runpy.run_path(str(CHECKER))
+    suites = api["load_cases"]("foundation")
+    revision = " ".join(c * 40 for c in "bcda")
+    context = api["receipt_context"](json.dumps(event_context), "foundation", revision)
+    with api["diagnostics"](reports, "foundation", suites, None, context) as records:
+        records[None].start()
+    name = "foundation-001"
+    data = json.loads((reports / f"{name}.json").read_bytes())
+    assert len(data["not_run"]) == 2
+    data["not_run"].reverse()
+    parts = api["Invocation"].format_summary(name, data)
+    parts["receipt.json"] = api["receipt"](name, parts, context)
+    for ext, value in parts.items():
+        (reports / f"{name}.{ext}").write_text(value)
+    with pytest.raises(ValueError):
+        api["verify_batch"](reports, "foundation", suites, None, context, failure=True)
+
+@pytest.mark.parametrize("body", [
+    "def test_ok(): assert False, 'SENSITIVE'",
+    "def test_ok(): pytest.skip('SENSITIVE')",
+    "def test_ok(): os._exit(0)",
+])
+def test_diagnostic_inspection_never_runs_a_child(repo, reports, event_context, monkeypatch, body):
+    # Produce a real failing pytest command in a synthetic project.
+    (repo / FIRST).write_text("import pytest, os\n" + body + "\n")
+    api = runpy.run_path(str(CHECKER))
+    main = api["main"]
+    monkeypatch.setitem(main.__globals__, "checkout_revision", lambda: " ".join(c * 40 for c in "bcda"))
+    monkeypatch.setitem(main.__globals__, "REVIEWED_INVENTORY", hashlib.sha256(INVENTORY.read_bytes()).hexdigest())
+    monkeypatch.setenv("PYTEST_ADDOPTS", "")
+    monkeypatch.delenv("PYTEST_PLUGINS", raising=False)
+
+    def invoke(*flags):
+        monkeypatch.setattr(sys, "argv", [str(CHECKER), *flags, "commands"])
+        monkeypatch.setenv("NT_V4_REPORT_ROOT", str(reports))
+        monkeypatch.setenv("NT_V4_REPORT_CONTEXT", json.dumps(event_context))
+        return main()
+
+    assert "required cases" in invoke()
+    before = {p.name: p.read_bytes() for p in reports.iterdir()}
+    assert len(before) == 4 and all(b"SENSITIVE" not in v for v in before.values())
+    monkeypatch.setitem(main.__globals__, "run_ordinary", lambda *args: pytest.fail("unexpected run"))
+    assert invoke("--inspect-failure") == 3
+    assert invoke("--verify-reports")
+    assert before == {p.name: p.read_bytes() for p in reports.iterdir()}
+
+
+
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 def test_receipt_identifies_event_checkout_and_report_bytes(event_context, event, reports):
     api = runpy.run_path(str(CHECKER))
@@ -2196,3 +2341,162 @@ def test_native_identity_never_reads_untrusted_files(native_install, tmp_path, m
     else:
         with pytest.raises(ValueError, match="^invalid native identity$"):
             identity()
+
+
+# The real Accounting module is read as syntax only. A disposable pytest
+# project uses its reviewed names with inert bodies, never its implementations.
+def test_accounting_report_pair(tmp_path):
+    import ast
+    import re
+    import shlex
+
+    import yaml
+
+    path = "tests/accounting/test_release_lane.py"
+    local = tmp_path / path
+    local.parent.mkdir(parents=True)
+    # This child must never inherit a parent repository's collection root.
+    (tmp_path / "pytest.ini").write_text("[pytest]\n")
+    shutil.copy("tests/accounting/conftest.py", local.parent)
+    names = [n.name for n in ast.parse(Path(path).read_bytes()).body
+             if isinstance(n, ast.FunctionDef) and n.name.startswith("test_")]
+    assert len(set(names)) == len(names) == 104
+    local.write_text("".join(f"def {name}(): pass\n" for name in names))
+    steps = yaml.load(Path(".github/workflows/ci.yml").read_bytes(), Loader=yaml.BaseLoader)
+    runs = {s["name"]: s["run"] for s in steps["jobs"]["accounting-contract"]["steps"]
+            if "run" in s and "name" in s}
+    isolated = runs["Run isolated accounting fixture regressions"]
+    seven = [s for s in isolated.split() if s.startswith(path + "::")]
+    assert len(set(seven)) == len(seven) == 7
+    focus = [path, "-k", "hard_do_not_create_registry or designated_reuse_seams_remain_canonical"]
+    omit = ["--deselect=" + s for s in seven]
+    # Check argument identities as text. Never execute shell or pass parsed
+    # workflow options to pytest in the disposable project.
+    def tokens(command):
+        return shlex.split(command.replace("\\\n", " "))
+
+    assert tokens(runs["Assert accounting source and schema reuse boundaries"]) == [
+        "python", "-m", "pytest", "-q", *focus,
+    ]
+    assert tokens(isolated) == [
+        "PYTHONDONTWRITEBYTECODE=1", "python3", "-m", "pytest", "-q", *seven,
+    ]
+    broad = runs["Run the accounting release lane"]
+    roles = {
+        "Assert accounting source and schema reuse boundaries": "reuse",
+        "Run the accounting release lane": "phase1",
+        "Run isolated accounting fixture regressions": "isolated",
+        "Run the Phase 2 accounting release lane": "phase2",
+    }
+    assert [(s["name"], s.get("env", {}).get("NT_V4_LANE_STEP"))
+            for s in steps["jobs"]["accounting-contract"]["steps"]
+            if s.get("name") in roles or "NT_V4_LANE_STEP" in s.get("env", {})] == list(roles.items())
+    phase2 = runs["Run the Phase 2 accounting release lane"]
+    assert 'TMPDIR="$secure_tmp" ./scripts/test-accounting-release.sh phase2' in phase2.splitlines()
+    assert re.findall(r'phase1_addopts\+=" (.*?)"', broad) == omit
+    assert 'PYTEST_ADDOPTS="$phase1_addopts" ./scripts/test-accounting-release.sh phase1' in broad
+    shell = Path("scripts/test-accounting-release.sh").read_text()
+    assert "MANAGER_SDK_SCHEMA_TESTS=(\n  tests/accounting\n" in shell
+
+    def child_targets(source, label):
+        # Print-only summaries elsewhere in the script do not run a child.
+        lines = source.replace("\\\n", " ").splitlines()
+        calls = [tokens(s) for s in lines if s.lstrip().startswith(f"run_child {label} ")]
+        assert len(calls) == 1
+        assert calls[0][:6] == ["run_child", label, "python3", "-m", "pytest", "-q"]
+        return calls[0][6:]
+
+    assert child_targets(shell, "manager-sdk-schema") == ["${MANAGER_SDK_SCHEMA_TESTS[@]}"]
+    for label in ("source-schema-reuse", "phase2-reuse-do-not-create"):
+        assert child_targets(shell, label) == focus
+    with pytest.raises(AssertionError):
+        child_targets(shell.replace("run_child manager-sdk-schema ", "print_command "),
+                      "manager-sdk-schema")
+    env = dict(PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", PYTHONDONTWRITEBYTECODE="1",
+               GITHUB_JOB="accounting-contract", GITHUB_EVENT_NAME="push", GITHUB_RUN_ID="17",
+               GITHUB_RUN_ATTEMPT="2", GITHUB_SHA="c" * 40)
+
+    def observe(step, args, expected=0, **overrides):
+        run = subprocess.run(
+            [sys.executable, "-B", "-m", "pytest", "-p", "no:cacheprovider", "-q", *args],
+            cwd=tmp_path, env={**env, "NT_V4_LANE_STEP": step, **overrides},
+            text=True, capture_output=True, timeout=20,
+        )
+        assert run.returncode == expected, (run.stdout, run.stderr)
+        return [s for s in run.stdout.splitlines() if s.startswith("NTV4_LANE ")]
+
+    def reports(event):
+        lines = []
+        for step, args in (("reuse", focus), ("phase1", ["tests/accounting", *omit]),
+                           ("phase1", [*focus, *omit]), ("isolated", seven), ("phase2", focus)):
+            output = observe(step, args, GITHUB_EVENT_NAME=event)
+            assert len(output) == 1
+            lines.extend(output)
+        return lines
+
+    lines = reports("push")
+    assert not observe("reuse", focus, GITHUB_JOB="other")
+    assert not observe("unknown", focus)
+    assert not observe("", focus)
+    for key in ("GITHUB_RUN_ID", "GITHUB_SHA", "GITHUB_RUN_ATTEMPT", "GITHUB_EVENT_NAME"):
+        assert not observe("reuse", focus, **{key: ""})
+
+    def check(records, attempt="2", event="push", run="17", checkout="c" * 40):
+        return subprocess.run(
+            [sys.executable, "-I", "-B", "scripts/v4/accounting_lane_receipts.py",
+             event, run, attempt, checkout],
+            input="\n".join(records) + "\n", text=True, capture_output=True, timeout=10,
+        )
+
+    valid = check(lines)
+    assert valid.returncode == 0, valid.stderr
+    assert "104 distinct passes" in valid.stdout
+    assert check(lines, attempt="3").returncode == 1
+    assert check(lines, run="18").returncode == 1
+    assert check(lines, checkout="d" * 40).returncode == 1
+    # Replace only the seven deselections by the empty-set digest.
+    forged = lines[1].rsplit(" ", 1)[0] + " " + lines[3].split()[-1]
+    assert check([lines[0], forged, *lines[2:]]).returncode == 1
+    pr = reports("pull_request")
+    assert check(pr, event="pull_request").returncode == 0
+    assert check(pr).returncode == 1
+    assert check([*lines[:4], pr[4]]).returncode == 1
+    other = [f"{path}::{name}" for name in names if f"{path}::{name}" not in seven]
+    wrong = observe("isolated", seven[1:] + other[:1])
+    assert len(wrong) == 1
+    for changed in (
+        [lines[4], *lines[1:4], lines[0]],
+        lines[:-1], lines + lines[:1], lines[::-1], lines[:4] + lines[:1],
+        lines[:3] + wrong + lines[4:], ["bad frame", *lines[1:]],
+    ):
+        invalid = check(changed)
+        assert (invalid.returncode, invalid.stdout, invalid.stderr) == (
+            1, "", "accounting: unmatched lane reports\n"
+        )
+
+    # Even a zero pytest exit is insufficient if a required report is
+    # skipped, expected to fail, or never called.
+    assert not observe("isolated", [*seven, "--collect-only"])
+    base = local.read_text()
+    selected = "def " + seven[0].split("::")[1] + "(): pass"
+    assert base.count(selected) == 1
+    for prelude, code in (
+        ("@pytest.mark.skip", 0),
+        ("@pytest.mark.xfail", 0),  # unexpected pass
+        ("@pytest.mark.xfail(run=False)", 0),
+        ("def setup_function(): assert False", 1),
+        ("def teardown_function(): assert False", 1),
+    ):
+        local.write_text("import pytest\n" + base.replace(selected, prelude + "\n" + selected))
+        assert not observe("isolated", seven, expected=code)
+
+    # A broken third-party report should withhold evidence without
+    # turning otherwise passing tests into a failing pytest job.
+    local.write_text(base)
+    (tmp_path / "conftest.py").write_text(
+        "import pytest\n"
+        "@pytest.hookimpl(tryfirst=True)\n"
+        "def pytest_terminal_summary(terminalreporter):\n"
+        "    terminalreporter.stats[''].append(type('Broken', (), {'nodeid': 1})())\n"
+    )
+    assert not observe("isolated", seven)

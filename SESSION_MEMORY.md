@@ -1,5 +1,357 @@
 # SESSION_MEMORY
 
+## 2027-01-01 13:55 UTC — GAP-01.3–.4 · counterpart acceptance / next A1 candidate
+
+/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation, `codex/nt-v4-m2b1-validation`.
+Local and upstream `2143e84af95ff8c256537916fb46be4eb7f786c7`,
+0/0, main 0/169, maintenance/v3 11/169, draft PR #156 open.
+Earlier 2922e464 events both rejected; no retries or exemptions.
+
+- [push 53141043954](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53141043954) attempt 1, 5/5; headSha
+  `2143e84af95ff8c256537916fb46be4eb7f786c7`. Checkout `2143e84af95ff8c256537916fb46be4eb7f786c7`.
+  Classify baseline v2 CI route 164558634040; m2b-fixture-contract 164558634227; Lint scripts + compose 164558692863; Accounting release contract 164558795867; Migration test suite 164558795892. All completed/success.
+  - accounting-contract-strategy-migration 18404448010, 10216 bytes,
+    `sha256:65463d08dcd746c38ce4e422f4f9a3f7336e6e9b597ee8bab19f3a57d0972dc4`, expires 2027-01-02T13:54:29Z.
+  - accounting-contract-isolated 18403531319, 101545 bytes,
+    `sha256:05dd2f320a3b9a312b3e85e6c8c6d597a10128d92ede8ac2e43a9cd4b3001b98`, expires 2027-01-02T13:16:30Z.
+  - test-foundation-commands 18401888286, 36584 bytes,
+    `sha256:87084eb326fed74d3f307670a61c310d327b32e7a3bab924f9635937c665e75b`, expires 2027-01-02T12:59:27Z.
+- [pull_request 53141047318](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53141047318) attempt 1, 5/5; headSha
+  `2143e84af95ff8c256537916fb46be4eb7f786c7`. Checkout `2c4951500c50b822030f637b07a91c8b1acc72c9`.
+  m2b-fixture-contract 164558644466; Classify baseline v2 CI route 164558644699; Lint scripts + compose 164558711654; Migration test suite 164558822446; Accounting release contract 164558822481. All completed/success.
+  - accounting-contract-strategy-migration 18403333981, 10281 bytes,
+    `sha256:6ac31fba59a19c255f523be74d1415ca726cc544db1ac4600c12293982bfded1`, expires 2027-01-02T13:39:58Z.
+  - accounting-contract-isolated 18402154661, 102629 bytes,
+    `sha256:332615c5beac176af2cd006bea1b3c3f7a471be9dc95bd379c4803f7b5d02303`, expires 2027-01-02T13:11:19Z.
+  - test-foundation-commands 18402127258, 36648 bytes,
+    `sha256:c189567170ba0ae92fc2c7f48e38761722a6b902d47ac10f03dca97e2fbf41fa`, expires 2027-01-02T12:59:16Z.
+
+Verified via gh run view and Actions run, attempt jobs, filtered job
+logs and artifact metadata. Both checkouts have tree
+`97848f5dbc7bdafb1c338957dde1ebaa272d316e`. Workflow SHA-256
+`f6cb65b43c1e667198de09ca91ed007f2aa76fae9bd2fa514f6359bea42d30b2`.
+Replayed the operator guide's ordinary_ci_steps.py check with both
+events at attempt 1. Per event: 62 ordinary plus 29 runner steps
+successful; 19 static and three M2A skipped. Matched 17 synthetic
+slots and 17 exact native counterparts as below, 138 static, 6757
+governance (17 native skips), 1249 + 819 M2B. Native distribution
+1.224.0 (252 files) same reported files digest
+`dc3563fab554190e58063c728484d294c18a88073b93ed571b065fbb96bf247b`
+and RECORD digest
+`6e3c224307b311be864d0debc735b1a363c7bdd867c84f6ce837ff4783ca6c48`.
+Not provenance or target qualification. For the 875 cases confirmed
+333 + 33 + 422 + 11 + 76 and 38 invocations, three ZIP digests,
+8 + 136 + 8 producer files. No archive download. Keep 256 Accounting
+skip occurrences (223 cases + 33 repeats), seven Phase 1 deselections
+and three filtered sets omitting 101 occurrences each distinct.
+
+A1 next 875-case batch implemented-candidate. No concurrent dirt.
+Reviewed scope including earlier coordinator session notes:
+- tests/v4/test_plan_traceability.py
+- tests/v4/test_github_governance.py
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+- tests/accounting/conftest.py
+- scripts/v4/accounting_lane_receipts.py
+- tests/v4/test_ci_selection.py
+- .github/workflows/ci.yml
+- tests/test_subaccount_baseline_v2_governance.py
+- scripts/v4/ordinary_ci_steps.py
+- tests/v4/m2b/test_ci_contract.py
+- scripts/v4/check-ci-selection.py
+- AGENT_MEMORY.md
+- CHANGELOG.md
+- SESSION_MEMORY.md
+- config/v4/fleet.lock.yaml
+
+13:55 UTC coordinator freeze for final review. Update development pins
+last. Any later edit invalidates the freeze. Run on those exact bytes:
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_ci_selection.py tests/test_subaccount_baseline_v2_governance.py tests/v4/test_github_governance.py tests/v4/m2b/test_ci_contract.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme tests/test_build_provenance.py tests/v4/test_nautilus_patch_audit.py
+git diff --check
+```
+Require exact dirty set, scoped Ruff, no conflicts or exposed material,
+independent final review, cached diff, matching detached tests and
+source verification before explicit push. Then require both exact runs
+and five Accounting overlap observations per event. No acceptance of
+the new batch yet. Exclude subsequent 018 and 089 trials. Bounded
+G-SOURCE and static G-CONTRACT only. A0 custody, A1, later gates
+and all operational exclusions unchanged. No merge, release, settings,
+signing, service, database, acquisition, exchange, deployment, production
+action, branch archival or cleanup.
+
+## 2027-01-01 13:53 UTC — A1 · isolated 089 review and test results
+
+Same shared branch, base, upstream and dirty set. Push Phase 2 since
+13:50:07, PR 5/5. Only the operational handover changed here.
+
+089 trial adds negative tests for four of 13 import paths to the
+separate 018 trial. RED missing tests, then undispositioned definition
+gate. Initial eight passed. Review requested missing transitive dependency
+coverage too. Expanded RED 12 passed/one inventory failure before three
+fingerprint updates. Final isolated commands:
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_source_lock.py::test_required_yaml_import_failure_blocks_source_check tests/v4/test_release_manifest.py::test_required_verifier_import_failure_blocks_signature_check tests/v4/platform/test_onboarding.py::test_source_bound_required_import_failure tests/v4/test_github_governance.py::test_platform_test_file_inventory_requires_disposition
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_release_manifest.py -k 'required_verifier_import or detached_mode_binds or detached_cli_cannot or cli_never_accepts'
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/platform/test_onboarding.py
+```
+13/13 including inventory, 6 passed/557 deselected, 360 passed.
+False diagnostics and suppressed failure controls failed 6/6. Reviewer
+could not access historical tree through alternates, then verified all
+13 in a self-contained clone with local history. Approved these four
+hashes:
+```
+daf73cbfb1074109150b5c4c24d94abcf070dfd229e6b7f551a43610c255122e  tests/v4/test_source_lock.py
+ea66b67ba9a633619bc32cc1fe77270798ffee0713fdd073dbadef9ae0cce7a7  tests/v4/test_release_manifest.py
+db2a578daa9cba95c686bf960d1424f833a792fcd0270f144359c38a14812816  tests/v4/platform/test_onboarding.py
+42d392df5e05d6da233603b816f75dc4a2b1c87297d0e299a5cdd1a59e897add  tests/v4/test_github_governance.py
+```
+18-path isolated static trial: 616 focused + 230 broader, Ruff and
+diff clean. No scanner exemption, product or real-library evidence
+for 018, no release authority. Keep this separate from the preceding
+13-path 875-case freeze. Next require fresh integration and checks
+after preceding batch acceptance. No operational actions.
+
+## 2027-01-01 13:45 UTC — A1/GAP-01.2/.8 089 read-only review, next isolated scope
+
+Unchanged branch, HEAD = upstream `2143e84af95ff8c256537916fb46be4eb7f786c7`,
+PR success / push Accounting pending, no shared implementation edits.
+File 018 isolated development pins and operator notes reviewed locally;
+same four code hashes; isolated 15-path trial 616 focused, 227 broader
+passed, Ruff and diff clean. These are static checks, not execution
+of the four new diagnostics. PR Accounting installation log reports
+Alembic 1.20.1 and SQLAlchemy 2.1.10; no inference of future passes.
+
+089 independent review identified one conditional targeted negative
+among 13 untagged imports. Hold FAIL-11 and the existing scanner.
+Next trial only: test missing versus broken imports at source-lock
+YAML, release verification and two onboarding dependencies. Own:
+- `tests/v4/test_source_lock.py`
+- `tests/v4/test_release_manifest.py`
+- `tests/v4/platform/test_onboarding.py`
+- `tests/v4/test_github_governance.py`
+Preserve old definitions. Review original and negative controls,
+then operator/plan notes and development pins if accepted. No product
+or scanner edits, key use, new CI steps, services or runtime actions.
+
+## 2027-01-01 13:41 UTC — A1 · PR passed, push pending / 018 separated
+
+Same validation branch and worktree, local = remote
+`2143e84af95ff8c256537916fb46be4eb7f786c7`. Only coordinator handover
+dirty. PR 53141047318 terminal success at this head, attempt 1, merge
+`2c4951500c50b822030f637b07a91c8b1acc72c9`: all five jobs passed.
+Matched three upload IDs and digests (8/136/8 files), all 38 counts
+and the 19 static + three M2A skips. Push 53141043954 4/5, Accounting
+pending. No paired acceptance yet. Previous 2922e464 runs terminal
+failure, Migration only.
+
+Separate 018 trial only, no shared edits. Baseline and owned paths
+as at 13:36. No changes to product code or workflow. Selection RED
+2 failed/2 passed/88 deselected before registering exact source guard
+and four isolated IDs. Kept independent driver guard; precise legacy
+initialization, downgrade-warning and upgrade messages plus matching
+revision. Checked original inventory SHA-256 and dictionary equality
+after excluding exactly four expected additions; no removal from 875.
+`PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_github_governance.py -k 'definition_scope_and_reviewed_additions or platform_test_file_inventory_requires_disposition or ordinary_ci_requires_isolated_case_inventory_before_services or ordinary_ci_requires_foundation_and_migration_cases'`
+4 passed, 88 deselected. `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_github_governance.py tests/v4/test_ci_selection.py`
+580 passed, Ruff and diff clean. Independent review 4 passed/88
+deselected, design approved. Trial manifest unchanged:
+```
+b843689c7dfd30713865d91d44af831aa082facf05e187a47fb17a6f395ab1a5  tests/test_assert_alembic_head_messages.py
+a647172a5289ffbbcb9b0eac9d200a3598478adfd04ce518fbeb9087a9db92a1  tests/v4/fixtures/ci_required_cases.json
+24d9abb9bd4ac2e94e4c274efeb7ee07587012eed946d398cbec5ed3a28d600b  tests/v4/test_github_governance.py
+8e8f517261b0528e0e038e14c9c70034462bf6ae633670e1f576b6573efcf108  scripts/v4/check-ci-selection.py
+```
+In read-only networkless bwrap with no operator mounts, file 018
+direct pytest collection failed with exit 2: SQLAlchemy absent. Four
+diagnostics passed only with in-memory Alembic and SQLAlchemy test
+doubles; intentionally wrong messages and rejecting the matching
+revision failed all four. Never use these doubles as package evidence.
+Require genuine imports and four passing nodes in the existing guarded
+Accounting step separately. FAIL-02 through FAIL-04 remain open.
+Do not conflate the 879-case trial with the reviewed 875-case batch.
+No new dependencies, DB calls or runtime changes.
+
+## 2027-01-01 13:36 UTC — A1 retest green / separate 018 scope
+
+Same shared worktree and branch; HEAD = remote
+`2143e84af95ff8c256537916fb46be4eb7f786c7`, 0/0, main 0/169, maintenance
+11/169. Only coordinator handover dirty. Same ignored list and draft PR.
+13-path isolated freeze unchanged after supplying local object:
+616 + 227 passed, Ruff and diff clean. Independent integration verdict
+PASS, 24 passed/464 deselected; narrow wording on untrusted IDs in
+the plan before final freeze. PR Accounting advanced to Phase 2,
+push Phase 1 running. Previous rejected events terminal 4/5 each.
+No promotion. Same non-operational exclusions.
+
+Separate A1/GAP-01.2/.8 Required PR 018 trial only, FAIL-02/03/04.
+Independent review approved diagnostic design, held integration.
+Isolated test-only scope before any shared change:
+- `tests/test_assert_alembic_head_messages.py`
+- `tests/v4/fixtures/ci_required_cases.json`
+- `tests/v4/test_github_governance.py`
+- `scripts/v4/check-ci-selection.py`
+
+Later require plan, operator guide, coordinator notes and overlay
+review. Test the guarded selection before changing any expectation;
+keep the driver tripwire and require direct dependencies. No new
+workflow, library installation, connection or A2 qualification.
+Real library proof remains open; existing Accounting dependencies
+are declared but absent locally. Preserve all 875 existing IDs.
+
+## 2027-01-01 13:31 UTC — A1 / inventory A · single-branch evidence dependency
+
+Same branch, shared HEAD = upstream `2143e84af95ff8c256537916fb46be4eb7f786c7`.
+Both exact events 4/5 at 13:29; Accounting pending. Only this handover
+changed here. No staging. Isolated candidate extends the 13:04 paths
+with `scripts/v4/check-ci-selection.py` (GAP-01.3 failed-report inspection)
+and its existing selector tests. RED 6 failed/14 passed, then 20 + 14
+passed. Independent review found noncanonical missing-case order,
+unsafe file-type checks and insufficient output verification. Additional
+RED 2 failed/36 passed; GREEN and re-review 38 passed, 450 deselected.
+Even a valid failure diagnostic exits 3, never a successful receipt.
+
+Ordered 13-file isolated digest
+`a78f05b90b15ce9cc038e81c69f06ff4f699fa1b4635c01cf8e13f3fb914d878`.
+616 focused passed, broader 226 passed, one failed:
+`test_checked_repository_artifact_contract_is_ci_portable` could not
+resolve the historical storage evidence in a full-depth, single-branch
+clone. Git rev-parse and merge-base confirm that the lock requires
+`docs/QUICKSTART.md` at `ab257673ce8a1e9d59b5617430ba4cd96fd82145`,
+not an ancestor of HEAD. Git for-each-ref --contains across heads,
+origin and tags found only revert-150-codex/subaccount-baseline-v2:
+origin tip confirmed by git ls-remote, local tip
+`c165e9f0b560e8632c87a5fefccb5a44340a80fc` 15 commits ahead.
+Hold both tips. Before D require recoverable provenance and clean
+verification independent of a retired ref. A bundle alone does not
+supply an object to a fresh single-branch checkout.
+
+Supplied only the exact existing commit history from local Git to
+the disposable clone using file-only git fetch --no-write-fetch-head
+--no-tags --no-auto-maintenance; no shared ref or file changes.
+Blob `2a3545cf3dcccf5242d7d0fbcf11be7ee4c19e0d` and SHA-256
+`c09c94a8ad298470609d9c40aea699c1e40eddd4d7a0116fcc6bf2dd0625e81c`
+match the lock. Same 13 paths under retest and integration review.
+One add-line pattern match: the guide's git show SHA/path for the
+historical plan at ca4e853; git cat-file -t confirms a blob. No
+bypass or changed scan policy. Same gate and operational exclusions.
+
+## 2027-01-01 13:19 UTC — A1 review passed · current hosted Accounting pending
+
+Same HEAD = remote `2143e84af95ff8c256537916fb46be4eb7f786c7`, branch, worktree,
+counts and draft PR as below. Only coordinator handover dirty. Both
+Classify, Lint, Migration and M2B results green for the correction:
+push M2B 164558634227 and PR M2B 164558644466 each 1249 and 819 passes.
+Both PF2 pairs verified offline (17/17 per event); mixed-event pairs
+and previous-head substitutions rejected. Current Accounting jobs
+164558795867 / 164558822481 pending, so neither event accepted.
+
+Next A1 batch: same isolated paths below. Preserved all 104 Accounting
+records, added cross-run, checkout and deselection-only negative checks.
+Adjacent guard: 379 native Python files, two examples, 85 Rust paths,
+six browser specs and ten retired paths. Five local strategy role
+inventories compared by Git blobs only. Skip register binds 119 historical
+records and separate 20/14 method expansions; no live suites imported.
+After independent findings, chained assignments, duplicate class owners,
+non-regular sources and reassigned/deleted methods failed new checks
+before fixes. Final traceability 45 passed; 22 skip-source blobs and
+modes checked against HEAD. Independent re-review passed.
+
+Isolated consolidated freeze: 592 focused + 227 broader passed using
+the two pytest commands below. Ruff and diff clean. Two new overlay
+entries, nine refreshed, original authority digest intact. Independent
+full-history clone (no alternates) reviewed 11 tracked changes and new
+comparator; 47 + 3 focused passed. Matched ordered 12-path SHA-256
+manifest `530f38b21b23617af1f02fef3d1615da5392fb15f6e423b6728727c83f523b1f`.
+Next require both current Accounting jobs and every exact-event receipt.
+Then integrate on those bytes, reconcile accepted receipts, update
+pins, repeat tests and review before staging. No later gate, restricted
+report access, signing or operational intervention.
+
+## 2027-01-01 13:04 UTC — A1 · Migration correction green / other jobs pending
+
+Same worktree and branch as below. HEAD = upstream
+`2143e84af95ff8c256537916fb46be4eb7f786c7`. Both current runs: Classify,
+Lint and Migration passed. Migration 164558795892 / 164558822446:
+each 138 static, 6757 governance passes and 17 skips, 333 foundation
+and 33 commands. Matched 17/17 expected slot IDs on each, event/checkout
+and tree, lightweight report and eight-file upload ID and SHA-256.
+M2B and Accounting still pending. Do not advance any gate.
+
+Read-only inventory A refresh 12:55–13:03 UTC, same repository:
+`git ls-remote --heads origin | LC_ALL=C sort -k2,2 | sha256sum`
+`46f8d19f7c04530b8c826ad091c84f913aef913545e31e4f9a8b393da974e9f4`.
+88 remote tips, only the validation tip moved from the initial inventory.
+60 reachable, two checkpoints absent locally, 26 divergent local objects.
+Compared merge bases and raw mode/blob changes with
+`git diff-tree -r --no-renames --raw -z --no-commit-id`. 12 divergent
+tips include 362 path/tip pairs unchanged on the candidate since the
+common base. Not unique files. Preserve all tips. Seven tips have full
+non-merge patch matches per `git cherry HEAD TIP`. Only
+cleanup-fleet-slot-operator-messages has all changed paths identical
+to HEAD. On the other six, 23 paths have later differences; the earlier
+tip blobs appear in path history via `git log --no-renames --raw --no-abbrev`.
+No conclusion on behavioral equivalence or retirement. Local and remote
+release/v3.1.16 `eaba185f01ebedf64cd735d6c3adb611c14136f5`,
+peeled v3.1.16 `5980f7ff79e545154b43a01cbb0d08e96e97ac6a`
+remain 0/16. No new branches, archive, host access or disposition.
+
+In isolated copies only: GAP-07, R12/R11, DEL-02 and GAP-01.3
+integration with explicit roles. Coordinator owns plan/guide, memories,
+changelog and development overlay. Candidate paths:
+- `tests/v4/test_plan_traceability.py`
+- `tests/v4/test_github_governance.py`
+- `tests/accounting/conftest.py`
+- `scripts/v4/accounting_lane_receipts.py`
+- `tests/v4/test_ci_selection.py`
+- `.github/workflows/ci.yml`
+- `tests/test_subaccount_baseline_v2_governance.py`
+- `scripts/v4/ordinary_ci_steps.py`
+- `tests/v4/m2b/test_ci_contract.py`
+
+Prior trial: 5 failures, 586 passes. Corrected role and workflow checks,
+moved hook after fixtures; all 104 inventory records unchanged after
+normalizing only the conftest source digest. Five reruns passed.
+591 focused, then two lock failures/201 passes before repin; 591 + 203
+passed after repin on unchanged isolated bytes. Independent review passed
+code scope. Further wrong-run/checkout/deselection-only negatives passed
+in a separate trial. Next: GAP-01.9 static skip binding in
+`tests/v4/test_plan_traceability.py`, integrate after review and both
+current events. Repeat all final checks. Shared dirt limited to this
+handover. No changes to operational scope or gate authority.
+
+## 2027-01-01 12:52 UTC — A1 GAP-01.4 correction pushed · acceptance pending
+
+Worktree `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`,
+`codex/nt-v4-m2b1-validation` HEAD = remote `2143e84af95ff8c256537916fb46be4eb7f786c7`,
+0/0, main 0/169, maintenance/v3 11/169. Draft PR #156 open. Merge
+`2c4951500c50b822030f637b07a91c8b1acc72c9` has expected (main, head) parents and
+identical tree `97848f5dbc7bdafb1c338957dde1ebaa272d316e`. Both events in progress:
+[push 53141043954](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53141043954),
+[PR 53141047318](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53141047318).
+Prior two Migration failures stand. No gate advance.
+
+Frozen four paths below, no movement. Independent final review approved
+(2 passes, Ruff clean). Scope, conflict, secret-pattern and diff checks clean.
+Exact-path stage and complete cached diff matched isolated replica; diff
+SHA-256 `861874058f3f5c38bc9b9b9660878512428a19b9c687b8d5208ffe77e8951d62`. Shared commands:
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_ci_selection.py tests/test_subaccount_baseline_v2_governance.py tests/v4/test_github_governance.py tests/v4/m2b/test_ci_contract.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme tests/test_build_provenance.py tests/v4/test_nautilus_patch_audit.py
+ruff check --no-cache tests/v4/test_ci_selection.py
+git diff --check
+```
+589 + 190 passed. Clean detached correction passed the same 589 plus
+nine traceability/README checks and the source-lock command below:
+DEVELOPMENT_CHECK_OK `9c2065c07afdfc59e73691d3cfb8a82570fa5732db1f35f10d5e68878af98508`.
+Release ineligible, images not built. Explicit
+`git push origin HEAD:refs/heads/codex/nt-v4-m2b1-validation`. Clean at
+push, 28 worktrees, 1584 ignored paths untouched. Only this subsequent
+coordinator note. Require both exact events, step, upload, slot and
+native counterpart checks before integrating further A1 trials. No live,
+database, deployment, settings, merge or branch disposition action.
+
 ## 2027-01-01 12:47 UTC — A1 GAP-01.4 · both Migration jobs denied, correction candidate
 
 Same worktree, branch, parent, merge tree, run links and upstream counts

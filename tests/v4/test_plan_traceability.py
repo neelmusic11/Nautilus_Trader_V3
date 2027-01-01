@@ -1,6 +1,14 @@
 from __future__ import annotations
 
+import ast
+import hashlib
+import html
+import os
 import re
+import stat
+from collections import Counter
+from collections.abc import Callable
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 import pytest
@@ -648,3 +656,609 @@ def test_storage_authorities_are_reachable_from_readme() -> None:
 
     for authority_path in STORAGE_AUTHORITY_PATHS:
         assert f"]({authority_path})" in readme
+
+
+# Historical authority: ca4e853f4c8b42032a92e735373992148f6d5b4e, same plan.
+# SHA-256 of the ordered UTF-8 data lines, each LF-terminated. Database
+# lines include the 16 file headings. These are not restricted report hashes.
+def _assert_a1_registers(document: str) -> None:
+    def pin(lines: list[str], size: int, expected: str) -> None:
+        assert len(lines) == size
+        assert hashlib.sha256(("\n".join(lines) + "\n").encode()).hexdigest() == expected
+
+    headings = ("### GAP-01 file register", "### GAP-01 failure register",
+                "### GAP-01 database register", "### Database scope that must pass")
+    for heading in headings:
+        assert document.splitlines().count(heading) == 1
+    files, failures, database, scope = map(document.index, headings)
+    assert files < failures < database < scope
+    assert document.count(
+        "| Original | Required controls and proof | Assurance and re-audit links | Phase |\n"
+    ) == 1
+    # Check first cells even outside the pinned tables. Treat emphasis,
+    # links, inline tags and character references as decoration, not new IDs.
+    identity = re.compile(
+        r"(F\d+|GAP-01/FAIL-\d+|DB\d+|[a-f0-9]+/GAP-01/F\d+|\d{3})"
+        r"(?:\]\(.*\)|\]\[.*\]|\])?",
+    )
+    ids = []
+    for line in document.splitlines():
+        first, pipe, _ = line.lstrip().removeprefix("|").partition("|")
+        if not pipe:
+            continue
+        visible = re.sub(r"<[^>]*>", "", html.unescape(first))
+        visible = re.sub(r"[`*_~\\]", "", visible).strip().lstrip("[")
+        if match := identity.fullmatch(visible):
+            ids.append(match[1])
+    assert ids == (
+        [f"F{i:02}" for i in range(1, 12)]
+        + [f"{i:03}" for i in range(1, 169)]
+        + ["157"]  # Single-file explanation in the family table, not a second file.
+        + [f"GAP-01/FAIL-{i:02}" for i in range(1, 32)]
+        + [f"DB{i:03}" for i in range(1, 224)]
+    )
+
+    # The historical document used F01 twice. Only original audit rows
+    # may use bare F identifiers now; do not treat a FAIL receipt as F01.
+    originals = re.findall(r"^\| F\d+ \|.*$", document, re.MULTILINE)
+    pin(originals, 11, "b3ba195ac3721a2c456f54d6393920ed5330276b03ff7d996274684e778a689e")
+    rows = re.findall(r"^[ \t]*\|?[ \t]*\d+[ \t]*\|.*$", document[files:failures], re.MULTILINE)
+    pin(rows, 168, "2e8d93ba19ef5a53f0a2805a201ab69ff5fa3d3b8198961d53f4b19a0b0054a1")
+
+    aliases = []
+    entries = document[failures:database]
+    family = re.findall(r"^\| 157 \|.*$", entries, re.MULTILINE)
+    pin(family, 1, "4263fbe3c337118d7c90ac076e1e7bcae4c4654a21f7667c9225949d36551b1b")
+    header = "| Failure | Legacy alias | File ID | Line | Case |\n|---|---|---|---|---|\n"
+    assert entries.count(header) == 1
+    for index, line in enumerate(entries.split(header)[1].rstrip("\n").splitlines(), 1):
+        prefix = f"| GAP-01/FAIL-{index:02} | ca4e853/GAP-01/F{index:02} | "
+        assert line.startswith(prefix), line
+        aliases.append(f"| F{index:02} | " + line[len(prefix):])
+    pin(aliases, 31, "cdcc44221ad3408a952a611ba0658f014821d8e353bd4deab26daeb4f1632bd8")
+
+    db = re.findall(r"^(?:\*\*`tests/|\| DB\d+ \|).*$", document[scope:], re.MULTILINE)
+    pin(db, 16 + 223, "4d32ad2cf823e0b88f607c68c84135f91a83fb6819173aa3b47fd48937fcd073")
+    assert sum(line.endswith("| 1 + 2 |") for line in db) == 33
+
+
+def test_gap07_register_identity() -> None:
+    document = PLAN_PATH.read_text(encoding="utf-8")
+    _assert_a1_registers(document)
+
+
+@pytest.mark.parametrize("shadow", [
+    "| 018 | `tests/wrong.py` | A1 | 0/0/0 | 1 | conflicting | override |",
+    "| 157 | `tests/wrong.py` | A1 | 0/0/0 | 1 | conflicting | override |",
+    "| ca4e853/GAP-01/F01 | 157 | 1 | `test_other` |",
+    "  |`ca4e853/GAP-01/F02`| 157 | 1 | `test_other` |",
+    "| F01 | duplicate |",
+])
+def test_gap07_rejects_shadow_registers(shadow: str) -> None:
+    document = PLAN_PATH.read_text(encoding="utf-8")
+    marker = "| Failure | Legacy alias |"
+    assert document.count(marker) == 1
+    with pytest.raises(AssertionError):
+        _assert_a1_registers(document.replace(marker, shadow + "\n\n" + marker))
+
+
+def test_gap07_rejects_unreviewed_register_changes() -> None:
+    document = PLAN_PATH.read_text(encoding="utf-8")
+    first = next(line for line in document.splitlines() if line.startswith("| GAP-01/FAIL-01 |"))
+    second = next(line for line in document.splitlines() if line.startswith("| GAP-01/FAIL-02 |"))
+    repeated = next(line for line in document.splitlines() if line.startswith("| DB009 |"))
+    for old, new in (
+        ("| F01 | Signed per-account", "| F02 | Signed per-account"),
+        ("| F01 | Signed per-account", "| F01 | Unsigned per-account"),
+        ("| F11 | One current signed", "| F11 | Optional"),
+        (first, ""),
+        (first, first + "\n" + first),
+        (first, second),
+        (first, first.replace("GAP-01/FAIL-01", "F01")),
+        (first, first.replace("ca4e853/GAP-01/F01", "F01")),
+        (first, first.replace("ca4e853", "0000000")),
+        (first, first.replace("/F01", "/F02")),
+        (first, first.replace("006", "007")),
+        (first, first.replace("166", "167")),
+        (first, first.replace("manager_loc", "writer_exclusivity")),
+        ("| 006 | `tests/", "| 006 | `tests/other/"),
+        ("| DB001 | 466 |", "| DB001 | 467 |"),
+        (repeated, repeated.replace("1 + 2", "1")),
+        (repeated, repeated + "\n" + repeated),
+        ("**`tests/accounting/test_012_accounting_journal.py`", "**`tests/other.py`"),
+        ("### GAP-01 failure register", "### GAP-01 failure register\n### GAP-01 failure register"),
+        (first, first + "\n\n|F01|duplicate|"),
+        ("### GAP-01 file register", first + "\n\n### GAP-01 file register"),
+        ("| 006 | `tests/", "|006| hidden |\n| 006 | `tests/"),
+        ("| Original | Required controls", "| Other | Required controls"),
+        ("| Failure | Legacy alias |", "| __F01__ | conflicting |\n| Failure | Legacy alias |"),
+        ("| Failure | Legacy alias |", "| [**DB009**](#x) | forged |\n| Failure | Legacy alias |"),
+        ("| Failure | Legacy alias |", "| ~~018~~ | override |\n| Failure | Legacy alias |"),
+        ("| Failure | Legacy alias |", "| <b>F01</b> | duplicate |\n| Failure | Legacy alias |"),
+        ("| Failure | Legacy alias |", "| F&#48;1 | duplicate |\n| Failure | Legacy alias |"),
+        (repeated, repeated + "\n|DB009|duplicate|"),
+        ("### GAP-01 file register", repeated + "\n\n### GAP-01 file register"),
+        (first, first + "\n\n| F01 | forged |"),
+    ):
+        assert document.count(old) == 1 and old != new, old
+        with pytest.raises(AssertionError):
+            _assert_a1_registers(document.replace(old, new))
+
+
+def _registered_cases(document: str) -> dict[str, list[str]]:
+    # Pin file, case and phase data before interpreting any path.
+    _assert_a1_registers(document)
+    files = _section(document, "### GAP-01 file register", "### GAP-01 failure register")
+    paths = dict(re.findall(r"^\| (\d{3}) \| `([^`]+\.py)`", files, re.MULTILINE))
+    assert len(paths) == len(set(paths.values())) == 168
+    cases: dict[str, list[str]] = {}
+    for row in document.splitlines():
+        if row.startswith("| GAP-01/FAIL-"):
+            _, _, _, file_id, _, case, _ = row.split("|")
+            cases.setdefault(paths[file_id.strip()], []).append(case.strip().strip("`"))
+    assert len(cases) == 19 and sum(map(len, cases.values())) == 31
+    for row in document.split("### Database scope that must pass")[1].splitlines():
+        if row.startswith("**`tests/"):
+            path = row.split("`")[1]
+            assert path not in cases
+            cases[path] = []
+        elif row.startswith("| DB"):
+            cases[path].append(row.split("`")[1])
+    return cases
+
+
+def _require_test_definitions(path: str, source: bytes, ids: list[str]) -> None:
+    # A parameter can contain "::"; strip the bracketed suffix first.
+    definitions = Counter(
+        node.name for node in ast.parse(source, filename=path).body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    )
+    assert len(ids) == len(set(ids)), path
+    for case in ids:
+        assert definitions[case.partition("[")[0]] == 1, (path, case)
+
+
+def test_gap07_cases_bind_current_source_without_import() -> None:
+    cases = _registered_cases(PLAN_PATH.read_text(encoding="utf-8"))
+    assert len(cases) == 19 + 16
+    assert sum(len(ids) for ids in cases.values()) == 31 + 223
+    for path, ids in cases.items():
+        source = REPO_ROOT / path
+        assert source.resolve(strict=True) == source
+        _require_test_definitions(path, source.read_bytes(), ids)
+
+
+def test_gap07_case_binding_denies_missing_or_ambiguous_functions() -> None:
+    name = "test_case"
+    node = "test_case['infinity'::timestamptz]"
+    function = b"def test_case(): pass\n"
+    # A bare name is not a match for a class method or nested helper.
+    for source in (
+        b"", function + function, b"async def test_other(): pass",
+        b"class TestOther:\n    " + function, b"def helper():\n    " + function,
+    ):
+        with pytest.raises(AssertionError, match=name):
+            _require_test_definitions("synthetic", source, [node])
+    _require_test_definitions("synthetic", b"raise RuntimeError()\n" + function, [node, "test_case[b]"])
+    with pytest.raises(AssertionError):
+        _require_test_definitions("synthetic", function, [node, node])
+
+
+def _read_skip_source(path: str) -> bytes:
+    # Pinned skip paths are direct children of tests/. Check the opened file,
+    # not a pathname that could be swapped between resolve() and read_bytes().
+    assert re.fullmatch(r"tests/test_\w+\.py", path), path
+    directory = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    root = os.open(REPO_ROOT, directory)
+    try:
+        tests = os.open("tests", directory, dir_fd=root)
+        try:
+            fd = os.open(Path(path).name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=tests)
+            with os.fdopen(fd, "rb") as source:
+                assert stat.S_ISREG(os.fstat(fd).st_mode), path
+                return source.read()
+        finally:
+            os.close(tests)
+    finally:
+        os.close(root)
+
+
+def _binding_counts(tree: ast.Module | ast.ClassDef) -> Counter:
+    # Conservative syntax check, not runtime name resolution. Count all store
+    # targets (including chained and unpacked assignments), not just targets[0].
+    bindings = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            bindings.append(node.id)
+        elif isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef,
+                               ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+            bindings.append(node.name)
+        elif isinstance(node, ast.MatchMapping):
+            bindings.append(node.rest)
+        elif isinstance(node, ast.alias):
+            bindings.append(node.asname or node.name.partition(".")[0])
+    return Counter(bindings)
+
+
+def _skip_parameters(tree: ast.Module, test: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[int, list[str]]:
+    marks = [
+        d for d in test.decorator_list
+        if isinstance(d, ast.Call) and ast.unparse(d.func) == "pytest.mark.parametrize"
+    ]
+    if not marks:
+        return 1, []
+    assert len(marks) == 1
+    mark = marks[0]
+    values = mark.args[1]
+    # 137 has inline rows. 126 and 159 refer to literal module constants.
+    if isinstance(values, ast.List):
+        return len(values.elts), [ast.unparse(mark)]
+    symbol = {"sorted(EXPECTED_INDEXES)": "EXPECTED_INDEXES", "LIVE_STRATEGY_IDS": "LIVE_STRATEGY_IDS"}
+    key = ast.unparse(values)
+    assert key in symbol
+    assert _binding_counts(tree)[symbol[key]] == 1, symbol[key]
+    literals = [
+        node.value for node in tree.body if isinstance(node, (ast.Assign, ast.AnnAssign))
+        if isinstance(node, ast.AnnAssign) or len(node.targets) == 1
+        for target in ([node.target] if isinstance(node, ast.AnnAssign) else node.targets)
+        if isinstance(target, ast.Name) and target.id == symbol[key]
+    ]
+    assert len(literals) == 1 and isinstance(literals[0], (ast.List, ast.Set))
+    items = ast.literal_eval(literals[0])
+    assert len(set(items)) == len(literals[0].elts)
+    return len(items), [ast.unparse(mark), *(sorted(items) if key.startswith("sorted") else items)]
+
+
+def _assert_local_skips(document: str, read_source: Callable[[str], bytes]) -> None:
+    _assert_a1_registers(document)
+    files = _section(document, "### GAP-01 file register", "### GAP-01 failure register")
+    modules = {"082": 20, "151": 14}
+    counts = Counter()
+    identities = []
+    rows = _table_rows(files, "ID")
+    # Only numbered rows are covered by the historical file-register digest.
+    assert [row[0] for row in rows] == [f"{i:03}" for i in range(1, 169)]
+    for file_id, file, _, results, anchors, _, _ in rows:
+        passed, failed, skipped = map(int, results.split("/"))
+        if not skipped:
+            continue
+        assert not failed
+        counts["partial" if passed else "skip-only"] += 1
+        counts["skips"] += skipped
+        path = file.strip("`")
+        lines = list(map(int, anchors.split(", ")))
+        tree = ast.parse(read_source(path), filename=path)
+        tests = {
+            node.lineno: (prefix + node.name, node)
+            for scope, prefix in [(tree, "")] + [
+                (cls, cls.name + "::") for cls in tree.body if isinstance(cls, ast.ClassDef)
+            ]
+            for node in scope.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_")
+        }
+        names = [name for name, _ in tests.values()]
+        assert len(names) == len(set(names)), path
+        counts_by_owner = {"": _binding_counts(tree)}
+        for cls in tree.body:
+            if isinstance(cls, ast.ClassDef):
+                counts_by_owner[cls.name] = _binding_counts(cls)
+        for name in names:
+            owner, _, method = name.rpartition("::")
+            if owner:
+                assert counts_by_owner[""][owner] == 1, owner
+            assert counts_by_owner[owner][method] == 1, name
+        if file_id in modules:
+            # Each collection skip is ONE historical record, not a result per method.
+            calls = [
+                stmt.value for top in tree.body
+                for stmt in (top.body if isinstance(top, ast.If) else [top])
+                if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)
+                and ast.unparse(stmt.value.func) == "pytest.skip"
+                and any(kw.arg == "allow_module_level" and ast.unparse(kw.value) == "True"
+                        for kw in stmt.value.keywords)
+            ]
+            assert skipped == len(lines) == 1 and [call.lineno for call in calls] == lines, path
+            assert len(names) == modules[file_id], path
+            identities.extend((file_id, lines[0], name, []) for name in names)
+            continue
+
+        occurrences = 0
+        for line in lines:
+            assert line in tests, (path, line)
+            name, test = tests[line]
+            size, parameters = _skip_parameters(tree, test)
+            occurrences += size
+            identities.append((file_id, line, name, parameters))
+        assert occurrences == skipped, path
+
+    assert counts == {"partial": 13, "skip-only": 9, "skips": 119}
+    # Pin qualified names and static parameter inputs, not collected node IDs or pass receipts.
+    assert len(identities) == 81 + 20 + 14
+    assert hashlib.sha256(repr(sorted(identities)).encode()).hexdigest() == (
+        "f23d07cf5d994d7f4ba150e514c02cca92e209c2ed5972d2cf9266bd1314949b"
+    )
+
+
+def test_gap01_rejects_unpinned_rows_before_reading_sources() -> None:
+    document = PLAN_PATH.read_text(encoding="utf-8")
+    row = next(line for line in document.splitlines() if line.startswith("| 015 |"))
+    shadow = row.replace("| 015 |", "| alias |")
+    with pytest.raises(AssertionError):
+        _assert_local_skips(document.replace(row, shadow + "\n" + row), pytest.fail)
+
+
+def test_gap01_local_skips_bind_current_source_without_import() -> None:
+    _assert_local_skips(PLAN_PATH.read_text(encoding="utf-8"), _read_skip_source)
+
+
+def test_gap01_rejects_non_regular_open_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    fifo = os.stat_result((stat.S_IFIFO,) + (0,) * 9)
+    monkeypatch.setattr(os, "fstat", lambda fd: fifo)
+    with pytest.raises(AssertionError, match="test_pg_indexes_present"):
+        _read_skip_source("tests/test_pg_indexes_present.py")
+
+
+@pytest.mark.parametrize("before", [True, False], ids=["before", "after"])
+@pytest.mark.parametrize(("file", "name", "replacement"), [
+    ("test_pg_indexes_present.py", "EXPECTED_INDEXES", "other = EXPECTED_INDEXES = {'other'}"),
+    ("test_telegram_strategy_config_nonsparse.py", "LIVE_STRATEGY_IDS", "other = LIVE_STRATEGY_IDS = []"),
+    ("test_frontend_build.py", "class TestSourceFiles", "class TestSourceFiles: pass"),
+    ("test_manager_boot.py", "class TestPublicEndpoints", "class TestPublicEndpoints: pass"),
+    ("test_sdk_smoke.py", "class TestSDKBasic", "class TestSDKBasic: pass"),
+])
+def test_gap01_rejects_shadowed_skip_owners(
+    file: str, name: str, replacement: str, before: bool,
+) -> None:
+    path = "tests/" + file
+    source = _read_skip_source(path)
+    lines = source.splitlines()
+    declaration = next(n for n in ast.parse(source).body if lines[n.lineno - 1].startswith(name.encode()))
+    if before and not isinstance(declaration, ast.ClassDef):
+        lines[declaration.lineno - 1] = replacement.encode() + b"; " + lines[declaration.lineno - 1]
+    else:
+        index = declaration.lineno - 2 if before else declaration.end_lineno
+        assert lines[index] == b""  # Keep the registered anchors unchanged.
+        lines[index] = replacement.encode()
+    changed = b"\n".join(lines)
+    ast.parse(changed)
+    document = PLAN_PATH.read_text(encoding="utf-8")
+    with pytest.raises(AssertionError):
+        _assert_local_skips(document, lambda p: changed if p == path else _read_skip_source(p))
+
+
+@pytest.mark.parametrize(("file", "old", "new"), [
+    ("test_a6_sidecar_mtls.py", b"def test_cert_chain_files_exist", b"def helper"),
+    ("test_frontend_build.py", b"class TestSourceFiles:", b"class TestOther:"),
+    ("test_pg_indexes_present.py", b"def test_expected_index_exists", b"def test_other"),
+    ("test_restart_drawdown_baseline_integration.py", b'"FAILED", 50', b'"OTHER", 50'),
+    ("test_telegram_strategy_config_nonsparse.py", b"ids=LIVE_STRATEGY_IDS", b"ids=None"),
+    ("test_manager_boot.py", b"allow_module_level=True", b"allow_module_level=False"),
+    ("test_manager_boot.py", b"def test_ping(", b"def test_other("),
+    ("test_manager_boot.py", b"class TestAuthenticatedEndpoints:",
+     b"    test_ping = None\nclass TestAuthenticatedEndpoints:"),
+    ("test_sdk_smoke.py", b"class TestSDKStrategyOps:",
+     b"    del test_ping\nclass TestSDKStrategyOps:"),
+    ("test_sdk_smoke.py", b"def test_ping(", b"def helper("),
+    ("test_sdk_smoke.py", b"def test_ping(", b"def test_other("),
+])
+def test_gap01_rejects_missing_or_replaced_skip_identities(file: str, old: bytes, new: bytes) -> None:
+    path = "tests/" + file
+    source = _read_skip_source(path)
+    assert source.count(old) == 1
+    changed = source.replace(old, new)
+    ast.parse(changed)
+    document = PLAN_PATH.read_text(encoding="utf-8")
+    with pytest.raises(AssertionError):
+        _assert_local_skips(document, lambda p: changed if p == path else _read_skip_source(p))
+
+
+def _assert_audit_assignments(document: str) -> None:
+    # Independent historical A0–A6 assignments, ca4e853. Keep secondary
+    # placements as well as unique control IDs; status is a separate gate.
+    expected = {
+        "A0": "R10 R7 OPS-01",
+        "A1": "GAP-07 GAP-01 R13 R12 R11 GOV-01 DEL-02",
+        "A2": "R2 R3 R10 DB-01 DB-02 DEL-04 TR-02 DEL-03",
+        "A3": "R9 R4 R5 DATA-01 ENV-01 NAT-03 NAT-01 NAT-02 TR-01 TR-03 TR-04",
+        "A4": "GAP-02 GAP-03 GAP-04 R6 R7 R14 AC-01 AC-02 AC-03 AC-04 AC-05",
+        "A5": "GAP-01 GAP-05 R8 R10 R11 DEP-01 DEL-01 POL-01 DEL-05",
+        "A6": "GAP-06 R1 R12 TR-05",
+    }
+    sections = re.split(r"^##### (A\d+) — ", document.partition("\n#### PF10 — ")[0], flags=re.MULTILINE)
+    assert sections[1::2] == list(expected)
+    assigned = set()
+    for phase, body in zip(sections[1::2], sections[2::2], strict=True):
+        found = []
+        for label in re.findall(r"^- \[[ x]\] \*\*(.+?)\*\*", body, re.MULTILINE):
+            # Do not mistake GAP-01.1 through .12 for extra GAP-01 placements.
+            if not re.match(r"GAP-01\.\d+", label):
+                found.extend(re.findall(r"\b(?:R\d+|[A-Z]+-\d{2})\b", label.split(" ·")[0]))
+        if phase == "A6":
+            assert "Independent cutover lead and risk owner · TR-05 · G-CUTOVER" in body
+            found.append("TR-05")
+        assert Counter(found) == Counter(expected[phase].split()), phase
+        assigned.update(found)
+    links = {
+        control
+        for row in re.findall(r"^\| F\d{2} \|.*$", sections[0], re.MULTILINE)
+        for control in row.split("|")[3].strip().split(", ")
+    }
+    assert len(links) == 26 + 14 + 7 and links == assigned
+
+
+def test_gap07_original_links_have_assigned_phase_controls() -> None:
+    _assert_audit_assignments(PLAN_PATH.read_text(encoding="utf-8"))
+
+
+def test_gap07_rejects_reassigned_or_missing_controls() -> None:
+    document = PLAN_PATH.read_text(encoding="utf-8")
+    for old, new in (
+        ("##### A2 —", "##### A1 —"),
+        ("**OPS-01.**", "**OPS-02.**"),
+        ("**R12 / R11 ·", "**R12 ·"),
+        ("**GAP-01 scan evidence ·", "**Scan evidence ·"),
+        ("**GAP-06 ·", "**GAP-05 ·"),
+        ("TR-05 · G-CUTOVER", "TR-04 · G-CUTOVER"),
+        ("**GOV-01.**", "**GOV-01.**\n- [ ] **GOV-01.**"),
+        ("**R1 / R12 ·", "**R1 ·"),
+        ("TR-05, R1, GAP-06 |", "TR-05, R1, GAP-99 |"),
+    ):
+        assert document.count(old) == 1, old
+        with pytest.raises(AssertionError):
+            _assert_audit_assignments(document.replace(old, new))
+    moved = document.replace("**DB-01.**", "**OTHER.**")
+    moved = moved.replace("**TR-03.**", "**TR-03 / DB-01.**")
+    with pytest.raises(AssertionError):
+        _assert_audit_assignments(moved)
+
+
+# R12/R11: rehearse the reviewed gate handoffs, not an installer or authorizer.
+# Keep this projection bound to the canonical execution table. On any change,
+# review the corresponding edges before updating the digest.
+def _reviewed_handoffs(document: str) -> dict[str, tuple[str, ...]]:
+    table = _section(document, "| Step and owner |", "### Historical evidence and navigation")
+    assert document.count("| Step and owner |") == 1
+    assert hashlib.sha256((table.rstrip() + "\n").encode()).hexdigest() == (
+        "880532b23d6e00131e10abac829675ffe874594868dad84d48692dd86d945adc"
+    )
+    assert document.count("`NT-V4-<version>.tar.gz`") == 2
+    assert "Only A6 issues transfer receipts." in document
+    assert "against an independently provisioned trust root before running its code." in document
+    return {
+        "G-SOURCE": (),
+        "G-CONTRACT": ("G-SOURCE",),
+        "PF9.1": ("G-CONTRACT",),
+        "PF10.1": ("PF9.1",),
+        "PF9.2": ("PF10.1",),
+        "G-CORE": ("PF9.2", "PF11"),
+        "PF11": ("PF9.2", "PF10.3"),
+        "PF10.3": ("PF10.2",),
+        "PF10.2": ("PF10.1",),
+        "G-EXTERNAL": ("G-CORE", "acquisition-approval"),
+        "acquisition-approval": (),
+        "fleet": ("G-EXTERNAL", "G-CORE"),
+        "A": ("G-SOURCE",),
+        "B": ("A", "fleet"),
+        "G-STRATEGY": ("fleet", "B"),
+        "RC": ("G-STRATEGY",),
+        "demo-approval": ("RC",),
+        "SC1.5": ("RC", "demo-approval"),
+        "CO1.1": ("SC1.5",),
+        "bootstrap": (),
+        "C-candidate": ("bootstrap", "CO1.1"),
+        "A5": ("CO1.1", "C-candidate"),
+        "G-RELEASE": ("A5", "C-candidate"),
+        "promotion-approval": ("G-RELEASE",),
+        "C-stable": ("promotion-approval", "bootstrap"),
+        "attestation": (),
+        "CO1.2": ("C-stable", "attestation"),
+        "rehearsal-approval": ("CO1.2",),
+        "CO1.3-forward": ("rehearsal-approval",),
+        "CO1.3-fallback": ("rehearsal-approval",),
+        "A6-index": ("C-stable", "CO1.3-forward", "CO1.3-fallback"),
+        "G-CUTOVER": ("A6-index",),
+        "live-approval": ("G-CUTOVER",),
+        "CO1.4": ("G-CUTOVER", "live-approval"),
+    }
+
+# Ordered, synthetic inputs only. No key material, signatures or actual approvals.
+def _synthetic_handoffs() -> dict[str, dict[str, str]]:
+    before = """G-SOURCE G-CONTRACT PF9.1 PF10.1 PF9.2 PF10.2 PF10.3 PF11
+                G-CORE acquisition-approval G-EXTERNAL fleet A B bootstrap"""
+    after = """G-STRATEGY RC demo-approval SC1.5 CO1.1 C-candidate A5 G-RELEASE
+               promotion-approval C-stable attestation CO1.2 rehearsal-approval
+               CO1.3-forward CO1.3-fallback A6-index G-CUTOVER live-approval CO1.4"""
+    records: dict[str, dict[str, str]] = {name: {} for name in before.split()}
+    records["bootstrap"]["trust"] = "independent"
+    for name in after.split():
+        records[name] = {"digest": "a" * 64}
+    for name, role in (("RC", "candidate"), ("C-stable", "stable"), ("A6-index", "transfer")):
+        records[name]["signer"] = f"synthetic-{role}"
+    return records
+
+
+def _rehearse(edges: dict[str, tuple[str, ...]], records: dict[str, dict[str, str]]) -> None:
+    # Reject cycles and dangling endpoints independently of the supplied chronology.
+    assert set(TopologicalSorter(edges).static_order()) == set(edges) == set(records)
+    frozen = records["G-STRATEGY"].get("digest", "")
+    assert re.fullmatch("[a-f0-9]{64}", frozen) and frozen != "0" * 64
+    seen: set[str] = set()
+    for stage, record in records.items():
+        assert seen.issuperset(edges[stage]), stage
+        if stage == "G-STRATEGY" or "G-STRATEGY" in seen:
+            assert record.get("digest") == frozen, stage
+        seen.add(stage)
+    assert records["bootstrap"]["trust"] == "independent"
+    signers = {records[name]["signer"].strip() for name in ("RC", "C-stable", "A6-index")}
+    assert len(signers) == 3 and all(signers)
+
+
+def test_a1_order_rehearsal_binds_canonical_gate_edges() -> None:
+    document = PLAN_PATH.read_text(encoding="utf-8")
+    edges = _reviewed_handoffs(document)
+    _rehearse(edges, _synthetic_handoffs())
+    for old, new in (
+        ("PF9.2 cannot block graph creation", "PF9.2 must precede graph creation"),
+        ("G-RELEASE requires all candidate evidence", "G-RELEASE requires C stable"),
+        ("Only A6 issues transfer receipts", "C issues transfer receipts"),
+        ("NT-V4-<version>.tar.gz", "nt-v4-<version>.tar.gz"),
+    ):
+        assert old in document
+        with pytest.raises(AssertionError):
+            _reviewed_handoffs(document.replace(old, new))
+
+
+def test_a1_order_rehearsal_rejects_circular_or_unsafe_proof() -> None:
+    edges = _reviewed_handoffs(PLAN_PATH.read_text(encoding="utf-8"))
+    good = _synthetic_handoffs()
+    for step, back_edge in (
+        ("PF10.1", "PF9.2"),
+        ("G-RELEASE", "C-stable"),
+        ("C-stable", "A6-index"),
+    ):
+        with pytest.raises(CycleError):
+            _rehearse({**edges, step: (*edges[step], back_edge)}, good)
+    # A consistent replacement from RC onward still violates the strategy freeze.
+    stages = list(good)
+    replaced = {
+        name: {**good[name], "digest": "b" * 64}
+        for name in stages[stages.index("RC"):]
+    }
+    with pytest.raises(AssertionError):
+        _rehearse(edges, {**good, **replaced})
+    for digest in ("", "0" * 64, "f" * 63):
+        with pytest.raises(AssertionError):
+            _rehearse(edges, {
+                name: {**record, "digest": digest} if "digest" in record else record
+                for name, record in good.items()
+            })
+    for stage in ("G-STRATEGY", "RC", "SC1.5", "C-candidate", "C-stable", "CO1.2", "A6-index"):
+        with pytest.raises(AssertionError):
+            _rehearse(edges, {**good, stage: {**good[stage], "digest": "b" * 64}})
+    with pytest.raises(AssertionError):
+        _rehearse(edges, {**good, "bootstrap": {"trust": "bundle-only"}})
+    for missing in edges:
+        with pytest.raises(AssertionError):
+            _rehearse(edges, {k: v for k, v in good.items() if k != missing})
+    for stage, other in (("RC", "C-stable"), ("C-stable", "A6-index"), ("A6-index", "RC")):
+        with pytest.raises(AssertionError):
+            _rehearse(edges, {**good, stage: good[other]})
+    # Retain every other prerequisite; withhold just the one named receipt
+    # until immediately after its consumer (including each direction at A6).
+    for stage, late in (
+        ("PF9.2", "PF10.1"),
+        ("SC1.5", "demo-approval"),
+        ("G-RELEASE", "A5"),
+        ("C-stable", "promotion-approval"),
+        ("CO1.2", "C-stable"),
+        ("CO1.2", "attestation"),
+        ("A6-index", "CO1.3-forward"),
+        ("A6-index", "CO1.3-fallback"),
+        ("G-CUTOVER", "A6-index"),
+        ("CO1.4", "live-approval"),
+    ):
+        order = list(good)
+        order.remove(late)
+        order.insert(order.index(stage) + 1, late)
+        with pytest.raises(AssertionError):
+            _rehearse(edges, {name: good[name] for name in order})

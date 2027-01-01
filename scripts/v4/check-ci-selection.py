@@ -548,24 +548,94 @@ def diagnostics(root, group, suites, base, context=None):
             verify_outputs(root, directory, expected)
 
 
-def verify_passing_batch(root, group, suites, base, context):
-    """Before retention, require the exact public bytes for a successful run.
+def failed_summary(directory, name, nodes, passed):
+    """Read bounded public JSON only. Never parse runner XML or arbitrary text."""
+    def require(condition):
+        if not condition:
+            raise ValueError("invalid failed diagnostics")
+
+    limit = 512 * 1024
+
+    def check_file(info):
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600
+                and info.st_size <= limit)
+
+    filename = name + ".json"
+    before = os.stat(filename, dir_fd=directory, follow_symlinks=False)
+    check_file(before)
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(filename, flags, dir_fd=directory), "rb") as source:
+        info = os.fstat(source.fileno())
+        check_file(info)
+        require(os.path.samestat(info, before))
+        payload = source.read(limit + 1)
+        require(len(payload) == info.st_size)
+    data = json.loads(payload.decode("utf-8"), object_pairs_hook=unique_object)
+    require(isinstance(data, dict) and list(data) == list(passed))
+    state = data["state"]
+    if state == "passed":
+        require(data == passed)
+        return data
+    if state == "not_run":
+        require(data == {key: ("not_run" if key == "state" else nodes if key == "not_run" else [])
+                         for key in passed})
+        return data
+
+    require(state in ("failed", "incomplete"))
+    known = set(nodes)
+    outcomes = []
+    for key, entries in data.items():
+        if key == "state":
+            continue
+        require(isinstance(entries, list))
+        for item in entries:
+            if key in ("skipped", "errors"):
+                require(isinstance(item, dict) and list(item) == ["nodeid", "reason"])
+                item, reason = item["nodeid"], item["reason"]
+                if reason == "collection":
+                    require(item == "<redacted>")
+                    continue
+                reasons = (("setup", "teardown", "unverified") if key == "errors"
+                           else ("setup", "call", "teardown", "xfail"))
+                require(reason in reasons)
+            require(isinstance(item, str) and item in known)
+            if key not in ("collected", "not_run"):
+                outcomes.append(item)
+    require(len(data["interrupted"]) <= (1 if state == "incomplete" else 0))
+    collected = Counter(data["collected"])
+    require(Counter(outcomes) <= collected <= Counter(nodes))
+    missing = Counter(nodes) - collected
+    available = collected - Counter(outcomes)
+    require(data["not_run"] == list((missing + available).elements()))
+    return data
+
+
+def verify_batch(root, group, suites, base, context, *, failure=False):
+    """Before retention, require the exact public bytes for the requested mode.
 
     A report's own hashes cannot authorize its contents. Reconstruct from
     the ordered, reviewed inventory and independently observed checkout.
     This is a disclosure and completeness check, not proof of execution.
     """
     expected = {}
+    saw_failure = False
     with private_directory(root, base) as directory:
         batches = batches_for(group, suites)
         for number, batch in enumerate(batches.values(), 1):
             name = f"{group}-{number:03}"
             nodes = [f"{path}::{node}" for path, names in batch.items() for node in names]
-            contents = Invocation.format_summary(name, {
+            summary = {
                 "collected": nodes, "deselected": [], "passed": nodes, "failed": [],
                 "xpass": [], "skipped": [], "errors": [], "interrupted": [],
                 "state": "passed", "not_run": [],
-            })
+            }
+            if failure:
+                summary = failed_summary(directory, name, nodes, summary)
+                if saw_failure != (summary["state"] == "not_run"):
+                    raise ValueError("invalid stop order")
+                saw_failure |= summary["state"] in ("failed", "incomplete")
+            contents = Invocation.format_summary(name, summary)
             contents["receipt.json"] = receipt(name, contents, context)
             for ext, content in contents.items():
                 filename = f"{name}.{ext}"
@@ -573,6 +643,8 @@ def verify_passing_batch(root, group, suites, base, context):
                 if not stat.S_ISREG(info.st_mode):
                     raise ValueError("unexpected report type")
                 expected[filename] = (info, content.encode("utf-8"))
+        if failure and not saw_failure:
+            raise ValueError("missing failure")
         verify_outputs(root, directory, expected)
 
 
@@ -907,7 +979,8 @@ def run_isolated(suites, base, reports):
 
 
 def main():
-    verify = len(sys.argv) == 3 and sys.argv[1] == "--verify-reports"
+    failure = len(sys.argv) == 3 and sys.argv[1] == "--inspect-failure"
+    verify = failure or (len(sys.argv) == 3 and sys.argv[1] == "--verify-reports")
     if (not verify and len(sys.argv) != 2) or sys.argv[-1] not in GROUPS:
         return "CI selection: usage: check-ci-selection.py " + "|".join(sorted(GROUPS))
     group = sys.argv[-1]
@@ -955,7 +1028,10 @@ def main():
             return "CI selection: invalid report identity"
     try:
         if verify:
-            verify_passing_batch(Path(root), group, suites, base, context)
+            verify_batch(Path(root), group, suites, base, context, failure=failure)
+            if failure:
+                print("CI selection: diagnostic only; batch did not pass", file=sys.stderr)
+                return 3
             return 0
         with diagnostics(Path(root), group, suites, base, context) as reports:
             return execute(reports)
