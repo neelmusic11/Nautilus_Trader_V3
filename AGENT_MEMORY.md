@@ -1,5 +1,16 @@
 # AGENT_MEMORY
 
+## 2027-01-01 — GAP-01.1 / GOV-01 / GAP-01/FAIL-22
+
+**Implemented-verified (governance only)** at `c88575f96b01317d22fe113065e32762b99b4eb8`.
+[push 53106048570](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53106048570) and
+[pull_request 53106052756](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53106052756) both passed all five jobs.
+The PR ran on merge checkout `a77c94c200d4c06d96056f0b8799f306bbee77d8`.
+GAP-01 overall remains open, including 223 mandatory database cases. No
+service, release, deployment or branch-retirement decision.
+Next: GAP-01.2 ordinary selection and explicit case disposition; preserve
+the audit registers and independently reconcile skips on both events.
+
 ## 2027-01-01 — A1 development resumed
 
 User resumed governance and coverage remediation at GAP-01.1 (GOV-01,

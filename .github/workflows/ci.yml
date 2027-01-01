@@ -835,6 +835,7 @@ jobs:
           governance_contracts=(
             tests/test_subaccount_baseline_v2_governance.py
             tests/v4/test_github_governance.py
+            tests/v4/test_ci_selection.py
             tests/v4/test_source_lock.py
           )
           if [[ -f "$plan_traceability_test" ]]; then
@@ -940,6 +941,17 @@ jobs:
             --validation-strategy-root "$NTV4_VALIDATION_STRATEGY_ROOT" \
             --comparison-strategy-root "$NTV4_COMPARISON_STRATEGY_ROOT" \
             --pristine-root "$NTV4_PRISTINE_ROOT"
+
+      - name: Require foundation case inventory
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        shell: bash
+        env:
+          PYTEST_ADDOPTS: ""
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          DOCKER_HOST=unix:///dev/null python3 -B scripts/v4/check-ci-selection.py foundation
 
       - name: Run M2A foundation tests
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route == 'true' }}
@@ -1291,6 +1303,37 @@ jobs:
             tmp/screenshots/NTV4Dashboard/**/*.png
             tmp/pf9-results/**/trace.zip
           if-no-files-found: error
+
+      - name: Checkout pinned strategy for synthetic migration cases
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: neelmusic11/Nautilus_Strategies
+          ref: bb498649f9ecee152c397d2d7f8a731496609905
+          path: _ci_migration/strategy
+          persist-credentials: false
+
+      - name: Require migration case inventory
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        shell: bash
+        env:
+          PYTEST_ADDOPTS: ""
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          root="$GITHUB_WORKSPACE/_ci_migration/strategy"
+          [[ -d "$root/.git" && -d "$root/strategies" ]]
+          [[ "$(git -C "$root" rev-parse HEAD)" == "bb498649f9ecee152c397d2d7f8a731496609905" ]]
+          [[ "$(git -C "$root" rev-parse 'HEAD^{tree}')" == "d852a6f088b948f7a81fe723c66f95c962cf7f85" ]]
+          git -C "$root" diff --quiet
+          git -C "$root" diff --cached --quiet
+          untracked="$(git -C "$root" ls-files --others)"
+          [[ -z "$untracked" ]]
+          git ls-files --error-unmatch tests/migration/data/{BTC,ETH}USDT-PERP_5m.csv >/dev/null
+          git diff --quiet HEAD -- tests/migration/data/{BTC,ETH}USDT-PERP_5m.csv
+          PYTHONPATH="$root" NT_V3_NS_STRATEGIES_DIR="$root/strategies" \
+            python3 -B scripts/v4/check-ci-selection.py migration
 
   m2b-fixture-contract:
     name: m2b-fixture-contract

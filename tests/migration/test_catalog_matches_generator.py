@@ -8,6 +8,7 @@ committed CSVs.
 """
 from __future__ import annotations
 
+import hashlib
 import subprocess
 import sys
 from pathlib import Path
@@ -34,6 +35,9 @@ def test_committed_catalog_matches_generator(tmp_path: Path) -> None:
     )
 
     for name in _EXPECTED_CSVS:
+        assert hashlib.sha256((_DATA_DIR / name).read_bytes()).digest() == hashlib.sha256(
+            (tmp_path / name).read_bytes()
+        ).digest(), f"catalog byte drift in {name}"
         committed = pd.read_csv(_DATA_DIR / name)
         regenerated = pd.read_csv(tmp_path / name)
         pd.testing.assert_frame_equal(

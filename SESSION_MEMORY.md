@@ -1,5 +1,450 @@
 # SESSION_MEMORY
 
+## 2027-01-01 08:19 UTC — GAP-01.1 accepted · GAP-01.2 first integration
+
+Worktree `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`
+branch `codex/nt-v4-m2b1-validation`, HEAD and GitHub
+`c88575f96b01317d22fe113065e32762b99b4eb8`, upstream 0/0,
+main 0/163, maintenance/v3 11/163. Baseline 28 worktrees, 1584 ignored
+entries (unchanged inventory hash); coordinator notes only, no staged
+changes. PR 156 open draft, base 31176d2. GAP-01.1 implemented-verified:
+[push 53106048570](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53106048570)
+checked out HEAD, [pull_request 53106052756](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53106052756)
+checked out `a77c94c200d4c06d96056f0b8799f306bbee77d8` for the same head.
+Terminal success on both events for each job, IDs push / pull_request:
+
+- Classify baseline v2 CI route: 164449359043 / 164449372701
+- Lint scripts + compose: 164449413679 / 164449437930
+- Migration test suite: 164449519585 / 164449977193
+- m2b-fixture-contract: 164449359362 / 164449372929
+- Accounting release contract: 164449519630 / 164449977221
+
+Both accounting summaries match 08:04, including 223 skips, 33 repeats
+and 14 dashboard passes. This closes only GAP-01.1. No G-CORE or release.
+
+GAP-01.2 implemented-candidate, first selection only. Ten source/test
+files and initial development lock match the combined isolated clone
+exactly before documentation repin. Spec and quality approved the frozen
+selection. Coordinator owns plan, guide, both memories, changelog and
+development lock. No other changes here. Exclude further isolated batches
+until first exact-head acceptance. Freeze these 16 paths; rerun below,
+review, verify cached diff, commit, check detached provenance, push only
+the validation ref and verify both head events. Do not relax failures.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_ci_selection.py tests/test_subaccount_baseline_v2_governance.py tests/v4/test_github_governance.py tests/v4/m2b/test_ci_contract.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme tests/test_build_provenance.py tests/v4/test_nautilus_patch_audit.py
+DOCKER_HOST=unix:///dev/null PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B scripts/v4/check-ci-selection.py foundation
+PYTHONPATH=/tmp/ntv4-a1-case.asoKCIzu/_ci_migration/strategy NT_V3_NS_STRATEGIES_DIR=/tmp/ntv4-a1-case.asoKCIzu/_ci_migration/strategy/strategies PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B scripts/v4/check-ci-selection.py migration
+ruff check --no-cache tests/v4/test_github_governance.py tests/v4/test_ci_selection.py scripts/v4/check-ci-selection.py tests/test_command_projection_vocab_sync.py tests/test_enqueue_ensure_reducible_strip.py tests/test_phase_i_safety_tag_contract.py tests/test_risk_engine_source_contract.py tests/migration/test_catalog_matches_generator.py
+git diff --check
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+```
+
+Run the final source verifier on a clean detached commit. No settings,
+merge, tag, signing, publication, Docker startup, database/venue access,
+deployment, production, transfer or cleanup by the coordinator.
+
+## 2027-01-01 08:17 UTC — A1 relay fixtures, independent approval
+
+PR accounting first phase and fixture regressions passed; phase two
+pending. Row 117: 44 attempted config/offset lookups reduced to 4 log
+lookups, then 0. Assert normal sent-state/evaluation and zero normal
+dispatch for quarantined events. All five files in the relay clone
+passed 169 checks with zero guarded actions, confirmed independently
+by spec and quality reviewers. No production or CI path in this delta.
+Include in isolated selection only after inventory and lock review.
+
+```text
+96822ed79477098f0c0f991d0932ad7666343035a80765f91b07b93cadaad074  tests/test_kill_switch_pnl_units.py
+7bbea55dd762ef96c78de153384649277c2dec999d35bd8a273ba49360555c66  tests/test_operator_drawdown_surfaces.py
+1324b0526871e1c0408c158f437b078af897998fed91734441a4b4f275bdf5f2  tests/test_trade_exit_schema_fix.py
+b33318493a0b11960e3a1810c9e732331a71cac9df3c88f13db73a8a6c3a3c98  tests/test_kill_switch_daemon_force_exit_payload.py
+24e56c0138fbed9cb2483e633e79715e8e5527470491f57dc897ecafad1f88f5  tests/test_p1_safety_event_reject.py
+```
+
+## 2027-01-01 08:15 UTC — A1/075 and 077 boundary
+
+Four frozen relay suites: 157 passed, zero denied actions. Row 077
+asserts the 9/15 missing warning and tests 50% known explicitly; two
+mutations previously survived and now fail. Include row 117 next in
+the same clone, `tests/test_p1_safety_event_reject.py` only. Empty isolated
+environment: 12 assertions passed but 44 synthetic secret resolver, DSN
+or offset-read function entries, exit 79. Mock configuration and offset
+lookup before constructing the test relay; keep real quarantine behavior.
+
+## 2027-01-01 08:14 UTC — A1 fixture extension
+
+Same relay clone. Include only `tests/test_kill_switch_daemon_force_exit_payload.py`
+for 075. RED 52 passing assertions, but exit 79 with 39 DSN attempts
+from each of the threshold query and configured-state checks. Isolate
+the optional DSN resolver, not the threshold or command behavior.
+
+## 2027-01-01 08:13 UTC — A1 isolated and worktree checks
+
+Three relay test fixtures in the clone below now pass all 104 checks,
+0 DSN resolver calls (independent coordinator rerun). No product change.
+Review pending; do not include in either frozen selection group.
+
+Inventory A: `git --no-optional-locks status --porcelain=v1
+--untracked-files=all` counts on accounting and detached trees only.
+Ancestry columns relative to c88575f9. Counts exclude ignored
+artifacts. Neither untracked files nor tracked edits are preserved by
+pushing the validation branch. Restricted backups and proof of recovery
+remain outstanding; no file content copied and no cleanup.
+
+```text
+HEAD worktree tracked_dirty untracked tip_only candidate_only
+56e44336c6a9553c887bc27ec0135c19ad4b98ec binance-accounting-phase1 0 1 0 389
+9d123768111c7e866d8ceaece5cafc9eb0d3b51a binance-accounting-phase2 0 2 0 377
+f23cd89e3799103656213135973b1678d28c8ef2 binance-accounting-phase3 0 17 1 363
+4fd2e6571e18520d826cd5346d1d0bfda3f8bfb9 binance-accounting-phase4 0 25 12 348
+5791941518cf433e310d261738799688806c3291 binance-accounting-phase4-integration 0 71 15 212
+49215c95a2d6eb566c74f07082c6ca8a0cf04a87 binance-accounting-phase4-resume-plan 0 0 2 332
+6db291af31030fba619b3a1c2e2b5de1d8693b82 plan-t00-old-corpus-6db291a 0 0 1 170
+b73eb8a54ec4bf3be64b240f77292366b5d72886 plan-t00-old-corpus-precommit-b73eb8a 19 0 0 170
+b73eb8a54ec4bf3be64b240f77292366b5d72886 source-origin-main-b73eb8a 0 0 0 170
+```
+
+## 2027-01-01 08:10 UTC — A1 isolated fixture discovery
+
+Rows 077/109/160 in `/tmp/ntv4-a1-relay.WGbvRwhf`, fresh clean
+detached c88575f9, no upstream. Only owned test paths:
+`tests/test_kill_switch_pnl_units.py`, `tests/test_operator_drawdown_surfaces.py`, `tests/test_trade_exit_schema_fix.py`.
+Guarded RED: 104 passing assertions but 72 DSN resolver entries (18/1/53),
+exit 79. No real DSN, database or network in the namespace. Isolate only
+the synthetic tests' resolver boundaries; preserve all assertions and
+production behavior. Separate from both frozen groups. Review each delta
+before incorporating on a subsequent accepted base.
+
+## 2027-01-01 08:09 UTC — GAP-01.2 · two frozen selection batches
+
+Primary parent `c88575f96b01317d22fe113065e32762b99b4eb8`,
+push green, PR still in progress. Integrate in sequence only after both
+receipts. First batch: 51 suites, 390 cases. Second batch: 29 more
+files in independent Python processes (80 suites, 643 cases altogether).
+All runs here are local synthetic checks; no hosted acceptance implied.
+
+Follow-up in `/tmp/ntv4-a1-isolation.2BoIrLNM`: corrected PostgreSQL
+tripwires; synthetic sendto/sendmsg cases both failed then passed.
+Spec and quality independently approved 155 tests each. Frozen rerun:
+188 focused, 190 broader, 333 foundation, 57 migration, 253 isolated,
+Ruff, diff and development lock all passed. The isolated CI step starts
+with an empty inherited environment and rejects a mounted secrets path;
+driver and Python audit checks do not constitute OS containment.
+Coordinator exercised the step with a separate local network/mount
+namespace, no external services. Compare the six non-lock files ONLY
+against `/tmp/ntv4-a1-coverage.954yAusX`, apply that delta on the
+accepted first batch, regenerate lock entries; never copy a detached
+lock onto a different base. Rerun all gates after integration.
+
+```text
+c1ca82f669840a7357fc19869eb2015d0c3cdca1da162f3c92d0309bc23c39f4  .github/workflows/ci.yml
+d913827aa34c71790b273e3cb01d9f5059115c3291e01a349ab0af43b372f360  tests/v4/test_github_governance.py
+d62b7c4dc510a56b15754be17151f9277ab1be365e89ab7807b884f5ebdd27e8  tests/v4/test_ci_selection.py
+0cda94474bd1f641b9e2c3af848b83b8351765cfc42b3cbcd481ea7dc5cd1f47  tests/v4/fixtures/ci_required_cases.json
+8e5fd160fe70d0ace41d74e958a3162135b6a65f54ef2e2e437e347da59fa3c3  scripts/v4/check-ci-selection.py
+947de078f33280e3f111d4026f00904c7c7982fd01abcf3cb95b56d9d11ac5de  tests/test_force_exit_endpoint_nt_position_id.py
+a7cfb08b295aed610337c534298f3e8aea5485aa90467a5ef2c4192ad5b234e7  config/v4/fleet.lock.yaml
+```
+
+If both batches pass, 20 of 99 Required PR files still need coverage:
+014, 018, 034, 047, 048, 075, 077, 088, 089, 108, 109, 116, 117, 119, 149, 153, 160, 162, 163, 166.
+No signed omission, runtime or release decision follows. All conditional,
+historical, integration and release duties remain independently tracked.
+
+## 2027-01-01 08:04 UTC — GAP-01.1 push green · PR pending
+
+Unchanged shared `c88575f96b01317d22fe113065e32762b99b4eb8`; only
+coordinator session notes differ. Push [53106048570](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53106048570)
+terminal success on all five jobs. Both fixture jobs passed 1247 and
+819 tests separately. Push accounting (164449519630) reported 974 passed,
+200 skipped and 7 deselected, then 287 passed and 23 skipped, 7 separate
+passes and later 27, 5 and 1 repeated skips. Three filtered selections
+each passed 3 and deselected 101. Preserve per-node and prerequisite
+obligations; no database qualification. PR 53106052756 still pending.
+Operations-guide dry run against frozen first selection: 119 passed,
+333 passed and 57 passed. No product changes.
+
+Follow-up only: spec review (137 passed) blocked native PostgreSQL
+attempts escaping Python audit hooks. Inert driver doubles reproduced
+the gap (13 failed, 1 passed); revised guards and tests passed 99.
+All 253 real cases passed with guarded drivers in isolated namespaces.
+psycopg2 available locally; v3 tested with doubles only. New spec/quality
+review required. Keep follow-up separate from the combined 51 suites.
+
+## 2027-01-01 08:01 UTC — A1 selection follow-up and separate inventories
+
+Isolated group (not part of 51-file integration): missing CI step RED
+1 failed / 1 passed / 52 deselected, then 2 passed. Checker worker RED
+61 failed, 18 passed; 83 synthetic tests passed after repair. Workflow
+command in disposable namespaces: 253 passed across 29 fresh processes.
+Read-only mounted sources and packages, separate process/network, no
+host home, services, sockets or secrets. No hosted qualification. Six
+follow-up files in `/tmp/ntv4-a1-isolation.2BoIrLNM`, pending review.
+
+Separate inventories on `c88575f96b01317d22fe113065e32762b99b4eb8`
+and strategy `bb498649f9ecee152c397d2d7f8a731496609905`. File matches,
+not node counts, not disjoint, no execution or exclusions implied.
+Reproduce from the corresponding repo root:
+`git ls-tree -r COMMIT | rg '\tPATTERN' | LC_ALL=C sort | sha256sum`.
+
+```text
+group | files | sha256 | PATTERN
+browser | 6 | d14655c83d9850e77ddcf67b8433139dbb5fc2fa64c18875944bdb601dedec72 | tests/ui/.*\.spec\.(js|ts)$
+core modules | 511 | 8e59ebc39a14928685c69926b177db74553c2c8fdd3e6892e3a8cfa496827cf9 | nautilus_core/tests/.*\.py$
+core names | 381 | 097408c94ce93a75e951685e99b8c793b45cd9289481f9b748249f8cfc4a2efb | nautilus_core/(.*/)?(test_[^/]*|[^/]*_test)\.py$
+core Rust | 81 | da7faec14351734fa20df5b4d88c7730c4cc3e4e290d9ac053803a20337f10e2 | nautilus_core/crates/.*/tests/.*\.rs$
+strategy names | 150 | 3e28b79f12170b1a87a405eecfd355a6119f4657d1104d3cd1ebcf7465cf9809 | (.*/)?(test_[^/]*|[^/]*_test)\.py$
+```
+
+Core testpaths includes 377 named test modules under tests, plus other
+modules relevant to doctest discovery; 4 naming matches elsewhere.
+The 81 Rust paths do not include inline unit-test discovery. Strategy
+matches: 89 tests, 57 strategies, 3 retired, 1 research. No signed
+exclusion or retirement. Six browser specs have selectors in workflow
+or accounting script. Require separate per-target and per-event proof.
+
+## 2027-01-01 07:58 UTC — Inventory A · candidate delta, read only
+
+Remote heads SHA-256 `4b54ba14f76a6801eed80bb77e58b81acda0672d2d1f101ae904b27a44f586da`
+using the same sort and command as the snapshot below. 88 tips; only
+`codex/nt-v4-m2b1-validation` changed to
+`c88575f96b01317d22fe113065e32762b99b4eb8`.
+For the other tip SHAs, upstream and PR inventory see 07:08–09 below.
+60 tips reachable (including candidate). Of 26 other local objects, 7
+had patch matches for every non-merge commit, 19 had unmatched commits.
+Neither reachability nor patch IDs certify retention of behavior.
+
+Two December 24 checkpoint objects were absent locally. GitHub compare
+metadata (no fetch) puts both at merge base
+`e868c388dc0f279a0d5137026e2170bef2b0bea8`; recovery adds one commit to
+the first checkpoint. Of their 52 and 54 changed paths respectively, 5
+and 7 blobs matched candidate HEAD, 14 and 16 appeared at the same path
+in post-base history, and none of those paths was absent. Hold both:
+47 differences each, including risk/runtime and recovery/release paths.
+Protect recovery; review equivalence separately. Maintenance has 2 merges
+and 9 unmatched non-merge commits. CODEOWNERS and .github/governance
+match exactly; dependency manifest, CI and release workflows differ.
+V4 uses dependency schema v2, serial publication and no file overwrite.
+No archive, PR disposition, host inquiry, protection or ref mutation.
+Owner decisions, patch and final behavior review, restricted dirty-work
+preservation, archive and recovery proof remain open.
+
+<details>
+<summary>28 non-ancestor tips relative to c88575f9</summary>
+
+`git rev-list --left-right --count TIP...HEAD`, `git cherry HEAD TIP`;
+GitHub compare for absent checkpoints, dash = no local patch comparison.
+
+```text
+branch tip_only candidate_only unmatched matched
+cleanup-fleet-slot-operator-messages 1 797 0 1
+codex/binance-accounting-phase3 1 363 1 0
+codex/live-pnl-reporting-integrity-release 2 483 2 0
+codex/nt-v4-checkpoint-20261224 1 41 - -
+codex/nt-v4-checkpoint-20261224-recovery 2 41 - -
+codex/nt-v4-github-governance 8 163 8 0
+codex/recovery-nt-core-20261010 3 481 2 1
+codex/risk-engine-rate-utilization-20260809170424 1 484 1 0
+codex/subaccount-architecture-audit 56 212 56 0
+codex/windows-release-wheels 1 481 0 1
+feat/a3-t1-strategies-router 7 822 7 0
+feat/a3-t2-single-writer-scaffold 13 822 12 1
+feat/a3-t3-import-error-sweep 15 822 15 0
+feat/a3-t5-alpha-commands-schema-unification 2 822 2 0
+feat/a3-t5-beta1-claim-atomicity 6 822 6 0
+feat/nt-core-portfolio-integration 1 492 0 1
+fix-kill-switch-daemon-force-exit-payload 1 790 0 1
+fix/a3-t5-beta1-pr5-bootstrap-order 29 822 29 0
+layer2-recon-venue-truth 1 576 1 0
+maintenance/v3 11 163 9 0
+phase-g0-margin-safety-design 1 622 1 0
+recon-cache-verified-stamp 1 576 0 1
+revert-150-codex/subaccount-baseline-v2 1 172 1 0
+sch-010-funding-event-id 1 684 1 0
+sec-007-audit-hash-includes-id 1 702 0 1
+sec-007-schedule-verify 1 684 1 0
+t-p2-07-drop-order-attempts-cluster 2 536 2 0
+t-p2-07-reconcile 1 535 0 1
+```
+</details>
+
+## 2027-01-01 07:55 UTC — A1/GAP-01.2 follow-up group
+
+51-file pilot remains frozen in the combined clone. Both independent
+reviewers approved all 11 files, 99 checks each. Parent accounting jobs
+still pending. Maintain separate receipts and scoped integrations.
+
+Row 050: 1 failed/5 passed with audit assertion before replacing the
+connection, then 6 passed with zero denied lookups, Ruff and both reviews
+green (SHA-256 947de078f33280e3f111d4026f00904c7c7982fd01abcf3cb95b56d9d11ac5de).
+Isolation clone now includes the ten reviewed pilot files, byte-identical.
+Next batch only: row 050 plus changes to CI workflow, governance test,
+CI selection checker, its test and case manifest, coordinator records and
+development lock. 29 independent Python suites (253 cases) passed in
+separate no-network namespaces without DSN lookup. Keep 034/047/088
+separate (25 checks with stubbed commands / clean source discovery).
+No database, client, daemon, live data or production authority.
+
+## 2027-01-01 07:52 UTC — combined review and further isolation
+
+Case 001: 8/8 damage tests failed first, then passed. A generated trailing
+newline previously escaped frame comparison; the new SHA-256 check caught
+it. Frozen 11-path candidate in `/tmp/ntv4-a1-coverage.954yAusX`:
+132 governance/selection, 333 lightweight, 57 migration, 190 broader
+passed; Ruff/diff and development lock passed. Independent spec rerun
+99 passed and cleared the blocker. Quality review pending.
+
+Next isolated fixture on clean detached c88575f9 (no upstream or ignored
+files) in `/tmp/ntv4-a1-isolation.2BoIrLNM`: row 050 only,
+`tests/test_force_exit_endpoint_nt_position_id.py`. Bubblewrap isolated namespaces,
+read-only source/strategy, empty synthetic secret directory, no sockets
+or services. With a guard denying DSN lookup, all six assertions passed
+but the harness exited 79: one swallowed attempted lookup. Replace only
+the audit dependency in the rejection test and assert its call and commit.
+No change to routing, audit implementation or database. Not yet part of
+the 51-suite candidate. Recheck against the accepted base before promotion.
+
+## 2027-01-01 07:48 UTC — combined review blocker · case 001
+
+First combined batch passed 124 focused, 333 foundation, 57 migration,
+190 broader, Ruff, diff and development source checks in isolation.
+Independent spec review (91 passed) found catalog auto-repair before
+comparison. Do not promote those bytes. Require tracked BTC/ETH inputs
+and reviewed digests before pytest preflight; retain frame comparison
+plus regenerated byte digest in `tests/migration/test_catalog_matches_generator.py`.
+No changes to generator, CSVs, product or existing local regeneration.
+
+## 2027-01-01 07:45 UTC — GAP-01.2 combined coverage, isolated
+
+Integrate the pilot and follow-up together on clean detached
+`/tmp/ntv4-a1-coverage.954yAusX` at c88575f9; no other branch or upstream.
+Nine exact paths: the five pilot files plus 031, 039, 130 and 140 above
+and below, with separate development lock. 12 source-dependent cases
+fail when the pinned checkout is absent. Missing YAML previously skipped
+six; now it fails all six. With source and YAML, 23/23 passed. Duplicate
+dispatch now fails all four enqueue cases. Expand inventory by 14 files
+(90 lightweight + 29 Manager/strategy cases), rerun and review all bytes.
+These are selection checks; 49 further Required PR sets still need work.
+
+Row 039 quality approved with a low-severity single-call coverage gap:
+a duplicate-dispatch mutant passed all 4. Add a capture guard and review
+again. Include `tests/test_command_projection_vocab_sync.py`
+(031): all 4 skipped despite pinned strategy paths. Bind exactly like
+130/140. No change to command implementation, SQL or strategy source.
+
+## 2027-01-01 07:42 UTC — GAP-01.2 follow-up selection
+
+Still detached in the follow-up clone below, not the frozen pilot.
+Row 039: 3 original failures, 4 failures including new latch regression,
+then 4 passed. In-memory regressions to stripping, trusted grant and
+latch forwarding failed 3, 1 and 1 tests respectively. Spec approved
+SHA-256 `02c4e6d0e9c393ca917a05502c39b612376eda788b0f6ca03813254fac4c7359`.
+Next exact test paths: `tests/test_phase_i_safety_tag_contract.py`
+and `tests/test_risk_engine_source_contract.py` (130/140).
+RED: with NT_V3_NS_STRATEGIES_DIR and PYTHONPATH on the clean bb49864
+fixture, 8 failed and 7 passed; tests ignored that identity. Bind the
+selected paths and deny missing source; do not change the strategy,
+product risk settings or the safety tag.
+
+## 2027-01-01 07:40 UTC — A1 selection follow-up · isolated
+
+While the first pilot stays frozen, triage the 63 remaining Required PR
+files on the same parent in `/tmp/ntv4-a1-required.S1vIzaOA`
+(detached, no upstream or dirt). First exact test-only path
+`tests/test_enqueue_ensure_reducible_strip.py`; no Manager changes.
+GAP-01/FAIL-05–07 stopped on the unexpected latch keyword in all three
+cases, before the payload assertions. Preserve them and check the explicit
+latch interface. Require independent review and rerun on the next accepted
+base before transfer. No effect on pending CI or acceptance of the pilot.
+
+## 2027-01-01 07:35 UTC — isolated GAP-01.2 pilot candidate
+
+Same clone and five-file scope below, plus its development lock. No
+pilot bytes integrated or pushed. Additional 28 Required PR suites (201
+cases) passed without network, subprocess or SQLite access and with
+service libraries blocked. Expanded exact 271-case register covers
+001, 002, 003, 004, 005, 008, 017, 020, 027, 028, 033, 036, 038, 049, 055, 057, 058, 059, 063, 066, 068, 071, 080, 083, 090, 093, 107, 123, 128, 129, 133, 139, 142, 150, 156, 167, 168.
+35 Required PR files plus one release and one conditional file run early;
+this does not discharge release or exclusion requirements. The 312-file
+baseline plus one new test now has a membership check. Keep 63 other
+Required PR files open, plus all applicable later gates.
+
+RED: missing ordinary inventory, then 4 permissive workflow mutations,
+three file-set changes and missing 28-suite coverage. Moving runs discarded.
+Frozen pilot: 124 passed across selection, both governance and M2B CI
+contracts. Actual workflow scripts with isolated environment:
+243 foundation/static and 28 migration passed. First review approved,
+expanded spec and quality each passed 53 with no findings. Broader
+regression passed 190 on frozen bytes. Direct verifier and portable
+source lock passed after five pilot pins; no release. Detached lock hash
+`e9eb0cb8829f728403ff7ece0273fc61bc7c4a9c96e8cdfa1116b5b2cfa520e6`.
+On both parent receipts, transfer the five exact files below from
+`/tmp/ntv4-a1-01.dOq97ssd` (no branch changes);
+reconcile documents and regenerate the development lock on the primary
+worktree. Verify frozen governance, pilot, coverage and source checks
+again, review integration and push separately.
+
+```text
+a81a132055b363d8365fddcc42d2fee813d47e6238e032a60e32a705fb3b02c4  .github/workflows/ci.yml
+abe53d56f8caa4f3654ecf19dc816a3938510e5e2c190d4907e9a68660f2c479  tests/v4/test_github_governance.py
+f36797e9cb2da8f47e5aa69473a07ef2ca119ff9c0d4c76a9da5aa66cb2fed1b  tests/v4/test_ci_selection.py
+7ea73a57167cc1158170b307905401060b17cb3bbf5dd874c2eda75b33046df4  tests/v4/fixtures/ci_required_cases.json
+d696d7c39761fcbe27329f63fb509fc95dd8f8702d4f065e4e9cbbd98f1ec85f  scripts/v4/check-ci-selection.py
+```
+
+GAP-01.1: push and PR migration jobs 164449519585 and 164449977193 each
+passed, including the new companion/fleet checks and governance group
+(6251 passed, 17 skipped). Lock digest matched on pushed HEAD and PR
+merge checkout below. Both events still require native and accounting
+results. Preserve exact bytes while waiting.
+
+## 2027-01-01 07:23 UTC — GAP-01.2 selection pilot · isolated only
+
+While both GAP-01.1 events run, prepare ordinary-route coverage in
+`/tmp/ntv4-a1-01.dOq97ssd` detached at `c88575f96b01317d22fe113065e32762b99b4eb8`.
+Clean start, no ignored files, local clone tracking snapshot one commit
+behind; live branch equals candidate. No promotion until GAP-01.1 passes.
+Exact pilot paths: `.github/workflows/ci.yml`, `tests/v4/test_github_governance.py`, `tests/v4/test_ci_selection.py`, `tests/v4/fixtures/ci_required_cases.json`, `scripts/v4/check-ci-selection.py`.
+Coordinator owns both memories, canonical plan, operations guide and
+development lock. First nine suites: files 001–005, 133, 167–168 and
+build provenance. Inventory/negative tests first; no service effects.
+
+## 2027-01-01 07:22 UTC — A1 / GAP-01.1 pushed · implemented-candidate
+
+Local and remote `codex/nt-v4-m2b1-validation` at
+`c88575f96b01317d22fe113065e32762b99b4eb8` (tree `7be0fca47530b4a1f1e429f3261b381cbb13a526`),
+upstream 0/0, main 0/163, maintenance/v3 11/163, clean before this
+coordinator entry. No other worktree edits. Eight frozen files below,
+seven overlay hashes and plan digest repinned. Frozen checks: governance
+68 passed, broader 190 passed, three CI routing checks passed (seven
+others deselected), Ruff, scoped credential-pattern and diff checks clean.
+Final integration review: approved, 10 passed. Clean detached commit:
+78 passed (both governance files, portable artifact, traceability and
+README checks); direct verifier DEVELOPMENT_CHECK_OK, release_eligible=false,
+images=not_built. No files moved during frozen checks. Explicit push:
+`git push origin refs/heads/codex/nt-v4-m2b1-validation:refs/heads/codex/nt-v4-m2b1-validation`.
+Draft #156, push [53106048570](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53106048570)
+and PR [53106052756](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53106052756)
+both pending at this checkpoint. PR merge ref `a77c94c200d4c06d96056f0b8799f306bbee77d8`.
+Require terminal success and five required jobs on each, plus actual
+checkout evidence. No merge, signing, settings, builds/publication, DB,
+service, account, cutover or cleanup action by coordinator.
+
+GAP-01.2 discovery on detached commit: ordinary direct file selection
+145/312 (157 now targeted; 167 still lack direct selection). Both import
+roots required for the five synthetic migration files. With only the
+strategies directory two imports fail. Corrected command: 28 passed;
+foundation selection 35 passed with daemon access disabled. No skips.
+M2B CI contract: 13 passed. No qualification of real strategies.
+
+```sh
+PYTHONPATH=/tmp/ntv4-pf81-lock0.hz0dxvaG NT_V3_NS_STRATEGIES_DIR=/tmp/ntv4-pf81-lock0.hz0dxvaG/strategies PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/migration/test_catalog_matches_generator.py tests/migration/test_demo_strategy_parity.py tests/migration/test_parity_artifact.py tests/migration/test_parity_harness_failure_modes.py tests/migration/test_template_placeholders.py
+DOCKER_HOST=unix:///dev/null PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_compose_safety.py tests/v4/test_nautilus_patch_audit.py tests/test_build_provenance.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/m2b/test_ci_contract.py
+```
+
 ## 2027-01-01 07:08 UTC — A1 / GAP-01.1 · approved; in progress
 
 User resumed A1 governance and coverage remediation, starting with R13 /

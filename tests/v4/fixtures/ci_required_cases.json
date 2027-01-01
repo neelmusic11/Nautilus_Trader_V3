@@ -1,0 +1,498 @@
+{
+  "foundation": {
+    "tests/v4/test_compose_safety.py": [
+      "test_validation_env_is_explicit_checked_in_and_non_secret",
+      "test_compose_is_standalone_validation_only_model",
+      "test_bind_mounts_are_read_only_repository_schema_sources",
+      "test_postgres_readiness_proves_all_v3_init_ledger_rows",
+      "test_upgrade_is_one_shot_alembic_only_with_passwordless_validation_dsn",
+      "test_resolved_compose_is_project_scoped_and_has_no_execution_capability",
+      "test_capability_scan_ignores_only_environment_specific_bind_sources",
+      "test_ci_does_not_route_later_v4_wildcard_branch_as_m2a",
+      "test_ci_does_not_route_foundation_pr_from_fork_as_m2a",
+      "test_ci_routes_m2a_to_only_focused_validation_checks"
+    ],
+    "tests/v4/test_nautilus_patch_audit.py": [
+      "test_hermetic_checked_register_matches_exact_delta",
+      "test_generate_with_explicit_pristine_identity_matches_register",
+      "test_register_tampering_is_detected",
+      "test_invalid_utf8_register_has_stable_exit_4",
+      "test_missing_pristine_evidence_is_unavailable",
+      "test_pristine_remote_with_port_is_rejected",
+      "test_declared_pristine_identity_tamper_has_stable_exit_4[tag-v9.9.9-missing-pristine_tag]",
+      "test_declared_pristine_identity_tamper_has_stable_exit_4[commit-0000000000000000000000000000000000000000-pristine_commit]",
+      "test_declared_pristine_identity_tamper_has_stable_exit_4[tree-1111111111111111111111111111111111111111-pristine_tree]",
+      "test_fixture_inventory_covers_hashes_modes_and_substantive_metadata",
+      "test_unreviewed_fork_addition_has_stable_exit_4",
+      "test_unreviewed_fork_removal_has_stable_exit_4",
+      "test_checked_real_register_is_structurally_complete_without_pristine_checkout",
+      "test_checked_real_register_binds_lock_header_and_exact_row_identities",
+      "test_checked_register_rejects_row_identity_tamper_even_when_file_hash_is_resealed",
+      "test_checked_register_rejects_contradictory_resealed_header",
+      "test_delta_digest_is_deterministic",
+      "test_historical_count_reconciliation_requires_exact_reviewed_digest"
+    ],
+    "tests/test_build_provenance.py": [
+      "test_manager_and_runner_images_bake_build_provenance_labels",
+      "test_manager_and_runner_compose_build_args_are_wired",
+      "test_runner_start_script_build_args_are_wired",
+      "test_runner_build_context_excludes_branch_local_compiled_artifacts",
+      "test_runner_numpy_and_pyarrow_runtime_are_compatibly_pinned",
+      "test_admin_build_info_route_is_registered",
+      "test_collect_build_info_reads_runtime_env"
+    ],
+    "tests/test_pytest_baseline_health.py": [
+      "test_pyproject_exists",
+      "test_pyproject_pins_testpaths_to_tests",
+      "test_pyproject_declares_strict_markers",
+      "test_pyproject_registers_live_server_marker",
+      "test_test_manager_boot_has_module_level_reachability_skip",
+      "test_test_manager_boot_calls_ping_in_reachability_probe",
+      "test_test_sdk_smoke_is_module_level_skipped"
+    ],
+    "tests/test_a3_t2_3_operator_marker_lock.py": [
+      "test_operator_orphan_cleanup_marker_count",
+      "test_operator_venue_verified_close_marker_count",
+      "test_closure_memo_exists",
+      "test_total_operator_marker_count_locked",
+      "test_a3_t2_0_gate_docs_name_operator_markers"
+    ],
+    "tests/test_alembic_baseline_exists.py": [
+      "test_baseline_file_exists",
+      "test_baseline_revision_metadata",
+      "test_baseline_has_upgrade_downgrade"
+    ],
+    "tests/test_auto_remediation_restart_baselines.py": [
+      "test_success_persists_pending_then_actuated_inside_locked_restart_transaction",
+      "test_untrusted_targets_never_create_event_or_restart[None-NOT_KILLED]",
+      "test_untrusted_targets_never_create_event_or_restart[mapping1-NOT_KILLED]",
+      "test_untrusted_targets_never_create_event_or_restart[mapping2-NOT_KILLED]",
+      "test_untrusted_targets_never_create_event_or_restart[mapping3-NOT_KILLED]",
+      "test_untrusted_targets_never_create_event_or_restart[mapping4-KILLED]",
+      "test_untrusted_targets_never_create_event_or_restart[mapping5-UNKNOWN]",
+      "test_docker_failure_persists_failed_before_transaction_commit",
+      "test_post_restart_transition_failure_is_fail_closed_and_operator_visible",
+      "test_kill_switch_rule_remains_notify_only",
+      "test_restart_baseline_service_has_no_docker_dependency"
+    ],
+    "tests/test_command_lifecycle_proof_tool.py": [
+      "test_command_lifecycle_proof_tool_exists_and_is_executable",
+      "test_command_lifecycle_proof_tool_has_safe_modes"
+    ],
+    "tests/test_data_updater_funding_schedule.py": [
+      "test_binance_data_updater_fetches_funding_on_8h_cadence",
+      "test_binance_data_updater_healthcheck_comment_matches_hourly_loop"
+    ],
+    "tests/test_dsn_resolver_drift.py": [
+      "test_canonical_dsn_resolver_exists",
+      "test_deployment_copy_matches_canonical[nui/manager/dsn.py]",
+      "test_deployment_copy_matches_canonical[ops/telegram-relay/dsn.py]",
+      "test_deployment_copy_matches_canonical[ops/health-monitor/dsn.py]",
+      "test_deployment_copy_matches_canonical[ops/binance-data-updater/scripts/dsn.py]",
+      "test_deployment_copy_count_is_4"
+    ],
+    "tests/test_enqueue_durable_command_nui_commands.py": [
+      "test_zero_legacy_commands_table_writes",
+      "test_insert_targets_nui_commands_with_expected_columns",
+      "test_enqueue_command_dedupes_via_idempotency_key",
+      "test_durable_command_delegates_to_enqueue_command",
+      "test_return_shape_preserves_public_api_vocabulary",
+      "test_payload_serialized_as_json_text"
+    ],
+    "tests/test_force_exit_command_routing.py": [
+      "test_sdk_check_commands_excludes_force_exit",
+      "test_reaper_fails_stale_pending_rows",
+      "test_stale_pending_threshold_exceeds_bridge_poll_interval",
+      "test_reaper_no_consumer_sweep_present",
+      "test_no_consumer_threshold_exceeds_inflight_close_window",
+      "test_every_generic_reaper_path_excludes_identity_repair_commands",
+      "test_generic_sdk_and_manager_share_identity_repair_ownership_boundary",
+      "test_close_order_builder_tags_cmd_id"
+    ],
+    "tests/test_individual_strategy_pause_contract.py": [
+      "test_user_systemwide_commands_remain_explicit_telegram_commands",
+      "test_stop_entries_requires_strategy_target_not_implicit_all",
+      "test_resume_requires_strategy_target_not_fleet_fanout",
+      "test_automated_pause_guard_only_uses_per_strategy_command_writer",
+      "test_all_runnable_overlays_are_pause_capable_by_contract",
+      "test_relay_paused_status_reads_universal_pause_metadata",
+      "test_nui_systemwide_disarm_requires_confirmation",
+      "test_kill_switch_threshold_alert_escapes_resume_placeholder"
+    ],
+    "tests/test_init_file_count.py": [
+      "test_init_file_count_matches_expected"
+    ],
+    "tests/test_initdb_bootstrap_invariants.py": [
+      "test_first_init_file_bootstraps_the_ledger",
+      "test_bootstrap_and_canonical_create_blocks_have_identical_columns"
+    ],
+    "tests/test_kill_switch_terminal_state.py": [
+      "test_terminal_kill_state_recognizes_killed_and_not_killed",
+      "test_terminal_kill_state_fails_closed_for_blank_id_db_and_malformed_rows",
+      "test_terminal_kill_state_fails_closed_when_dependencies_cannot_import"
+    ],
+    "tests/test_no_stub_downgrades.py": [
+      "test_migration_downgrade_not_stub[001_baseline.py]",
+      "test_migration_downgrade_not_stub[002_drop_dead_tables.py]",
+      "test_migration_downgrade_not_stub[003_live_trades_numeric.py]",
+      "test_migration_downgrade_not_stub[004_operational_money_numeric.py]",
+      "test_migration_downgrade_not_stub[005_timestamp_convention.py]",
+      "test_migration_downgrade_not_stub[006_drop_queue_fill_alerts.py]",
+      "test_migration_downgrade_not_stub[007_drop_order_book_snapshots.py]",
+      "test_migration_downgrade_not_stub[008_drop_command_log.py]",
+      "test_migration_downgrade_not_stub[009_drop_commands.py]",
+      "test_migration_downgrade_not_stub[010_drop_order_attempts_cluster.py]",
+      "test_migration_downgrade_not_stub[011_accounting_observation.py]",
+      "test_migration_downgrade_not_stub[012_accounting_journal.py]",
+      "test_migration_downgrade_not_stub[013_accounting_transfer_event_type.py]",
+      "test_migration_downgrade_not_stub[014_extend_strategy_accounting.py]",
+      "test_migration_downgrade_not_stub[015_fix_nui_pnl_misattribution.py]",
+      "test_migration_downgrade_not_stub[016_fixed_capital_reservations.py]",
+      "test_migration_downgrade_not_stub[017_epoch_scoped_accounting_ingestion.py]",
+      "test_migration_downgrade_not_stub[018_epoch_owned_accounting_progress.py]"
+    ],
+    "tests/test_nt_core_portfolio_projection_schema.py": [
+      "test_projection_migration_contains_core_tables",
+      "test_projection_migration_grants_strategy_writer_access",
+      "test_projection_rollback_is_idempotent_and_mentions_forward_migration"
+    ],
+    "tests/test_nui_recovery_ui_static.py": [
+      "test_ntbus_recovery_methods_exist",
+      "test_recovery_store_tracks_targets_and_active_op",
+      "test_health_page_manual_recovery_panel",
+      "test_health_page_uses_backend_recovery_targets_not_name_heuristic",
+      "test_recovery_ui_has_no_arbitrary_command_input"
+    ],
+    "tests/test_p2_data_domain_conformance.py": [
+      "test_funding_adjustments_schema_ready",
+      "test_live_trades_money_columns_are_numeric",
+      "test_operational_money_columns_are_numeric",
+      "test_timestamp_convention_preserves_nt_ns_epoch",
+      "test_command_history_complete_post_legacy_drop",
+      "test_data_domains_register_present_and_complete",
+      "test_manual_pnl_adjustment_deferral_documented"
+    ],
+    "tests/test_restart_drawdown_baseline_schema.py": [
+      "test_restart_baseline_migration_owns_one_typed_event_table",
+      "test_restart_baseline_migration_has_safety_invariants_and_active_uniqueness",
+      "test_newest_event_queries_have_an_owned_non_partial_covering_index",
+      "test_snapshot_finalizer_is_atomic_and_preserves_lifetime_peak",
+      "test_registration_handoff_is_captured_from_the_replacement_runtime",
+      "test_timestamp_migration_temporarily_removes_and_restores_registration_trigger",
+      "test_restart_baseline_mutations_are_trusted_only_and_ledgered",
+      "test_forward_migration_refuses_unowned_lookalikes_before_replacing_objects",
+      "test_rollback_requires_explicit_record_deletion_consent_and_migration_ownership"
+    ],
+    "tests/test_schema_migrations_drift.py": [
+      "test_schema_migrations_drift[00_cluster_config.sql]",
+      "test_schema_migrations_drift[00a_schema_migrations.sql]",
+      "test_schema_migrations_drift[01_schema.sql]",
+      "test_schema_migrations_drift[02_permissions.sql]",
+      "test_schema_migrations_drift[02a_pgbackrest_role.sql]",
+      "test_schema_migrations_drift[02b_schema_migrations_grants.sql]",
+      "test_schema_migrations_drift[02c_alembic_baseline_stamp.sql]",
+      "test_schema_migrations_drift[06_ml_tables.sql]",
+      "test_schema_migrations_drift[10_marketdata_schema.sql]",
+      "test_schema_migrations_drift[11_trading_ops_schema.sql]",
+      "test_schema_migrations_drift[12_migration_log.sql]",
+      "test_schema_migrations_drift[13_nui_consolidation.sql]",
+      "test_schema_migrations_drift[14_event_system.sql]",
+      "test_schema_migrations_drift[15_event_triggers.sql]",
+      "test_schema_migrations_drift[16_venue_order_ids.sql]",
+      "test_schema_migrations_drift[17_order_events.sql]",
+      "test_schema_migrations_drift[18_funding_adjustments.sql]",
+      "test_schema_migrations_drift[19_precision_and_position_fields.sql]",
+      "test_schema_migrations_drift[20_sprint6_component_state_and_quotes.sql]",
+      "test_schema_migrations_drift[21_sprint7_schema.sql]",
+      "test_schema_migrations_drift[22_reconciliation_log.sql]",
+      "test_schema_migrations_drift[23_strategy_events_permissions.sql]",
+      "test_schema_migrations_drift[24_funding_rates_sym_ts_index.sql]",
+      "test_schema_migrations_drift[25_opening_closing_order_ids.sql]",
+      "test_schema_migrations_drift[26_entry_exit_ts_ns.sql]",
+      "test_schema_migrations_drift[27_manager_tables.sql]",
+      "test_schema_migrations_drift[28_telegram_relay_tables.sql]",
+      "test_schema_migrations_drift[29_nui_audit_log_notify.sql]",
+      "test_schema_migrations_drift[30_order_events_dismissal.sql]",
+      "test_schema_migrations_drift[31_cold_archive_log.sql]",
+      "test_schema_migrations_drift[32_retention_policy.sql]",
+      "test_schema_migrations_drift[34_initial_backfill_log.sql]",
+      "test_schema_migrations_drift[35_audit_log_immutability.sql]",
+      "test_schema_migrations_drift[36_nui_commands_status_check.sql]",
+      "test_schema_migrations_drift[38_live_trades_unique_open.sql]",
+      "test_schema_migrations_drift[39_aud009_backfill_strategy_config_metadata.sql]",
+      "test_schema_migrations_drift[40_portfolio_stats_covering_indexes.sql]",
+      "test_schema_migrations_drift[41_f005_query_indexes.sql]",
+      "test_schema_migrations_drift[42_operational_log_retention.sql]",
+      "test_schema_migrations_drift[43_events_unified.sql]",
+      "test_schema_migrations_drift[44_funding_adjustments_unique.sql]",
+      "test_schema_migrations_drift[45_live_trades_status_check.sql]",
+      "test_schema_migrations_drift[46_strategy_id_foreign_keys.sql]",
+      "test_schema_migrations_drift[47_audit_hash_includes_id.sql]",
+      "test_schema_migrations_drift[48_nui_commands_lifecycle.sql]",
+      "test_schema_migrations_drift[49_nui_commands_target_positions.sql]",
+      "test_schema_migrations_drift[50_nui_commands_command_lowercase_check.sql]",
+      "test_schema_migrations_drift[50_strategy_instrument_claims.sql]",
+      "test_schema_migrations_drift[51_order_events_tags.sql]",
+      "test_schema_migrations_drift[52_drop_trade_notify_triggers.sql]",
+      "test_schema_migrations_drift[53_nt_core_portfolio_projection.sql]",
+      "test_schema_migrations_drift[54_verified_realized_pnl_function.sql]",
+      "test_schema_migrations_drift[55_strategy_capital_pnl_summary.sql]",
+      "test_schema_migrations_drift[55a_strategy_capital_pnl_summary_checksum_repair.sql]",
+      "test_schema_migrations_drift[56_terminal_kill_latch.sql]",
+      "test_schema_migrations_drift[57_restart_drawdown_baselines.sql]",
+      "test_schema_migrations_drift[58_reconciliation_identity_repair.sql]",
+      "test_tail_parser_accepts_schema_qualified_public_ledger"
+    ],
+    "tests/test_sdk_pre_session_pnl_source.py": [
+      "test_sdk_register_uses_shared_schema_aware_pnl_carryover_helper"
+    ],
+    "tests/test_identity_repair_manager_ui.py": [
+      "test_ui_store_and_bus_use_only_identity_repair_api",
+      "test_health_page_renders_review_panel_and_dispatches_only_manual_intent",
+      "test_ui_has_unavailable_empty_blocked_pending_verification_and_terminal_copy"
+    ],
+    "tests/test_int006_no_mock_logs.py": [
+      "test_log_lines_const_is_gone",
+      "test_logstable_uses_buffer_only",
+      "test_compiled_bundle_no_mock_log_fingerprints"
+    ],
+    "tests/test_int009_metadata_schema_wired.py": [
+      "test_no_index_based_runtime_safe_fakery",
+      "test_nt_data_fetches_metadata_schema_per_strategy",
+      "test_strategyconfig_reads_configmeta",
+      "test_strategyconfig_has_em_dash_fallback"
+    ],
+    "tests/test_int012_error_boundary.py": [
+      "test_error_boundary_class_defined",
+      "test_error_boundary_logs_to_NTStore_alerts",
+      "test_error_boundary_renders_fallback_marker",
+      "test_app_root_wrapped_in_boundary",
+      "test_each_route_wrapped",
+      "test_strategy_subtabs_wrapped",
+      "test_perftab_execquality_panel_removed",
+      "test_perftab_no_unguarded_eq_member_access",
+      "test_compiled_bundles_have_boundary_and_defensive_reads"
+    ],
+    "tests/test_int015_promise_allsettled.py": [
+      "test_fetch_all_data_uses_allsettled_for_top_jobs",
+      "test_fetch_all_data_uses_allsettled_for_perstrat_jobs",
+      "test_fetch_all_data_no_promise_all_at_chain_boundaries",
+      "test_lastfetchts_is_in_finally_block",
+      "test_only_one_lastfetchts_assignment_in_fetchalldata",
+      "test_apifetch_uses_abortcontroller_with_timeout",
+      "test_apifetch_handles_abort_error_clearly",
+      "test_apifetch_clears_timer_on_resolve_and_reject",
+      "test_nt_data_js_served_unmodified"
+    ],
+    "tests/test_manager_image_structure.py": [
+      "test_dockerfile_copies_nui_package_tree",
+      "test_dockerfile_does_not_use_flat_per_file_copy",
+      "test_dockerfile_cmd_uses_package_entrypoint",
+      "test_compose_manager_context_is_project_root",
+      "test_compose_manager_mounts_core_log_sources_readonly",
+      "test_dockerignore_allows_nui_through",
+      "test_manager_main_uses_package_uvicorn_target",
+      "test_routers_directory_is_in_package_tree"
+    ],
+    "tests/test_phase_i2_caseinsensitive_claim.py": [
+      "test_sdk_daemon_exclusion_is_case_insensitive",
+      "test_inflight_dedup_is_case_insensitive"
+    ],
+    "tests/test_phase_i3_force_exit_404_guard.py": [
+      "test_backend_per_position_404_string_unchanged",
+      "test_frontend_regex_present_and_narrow",
+      "test_regex_matches_only_the_per_position_404"
+    ],
+    "tests/test_single_writer_live_trades.py": [
+      "test_single_writer_live_trades_grep_gate",
+      "test_single_writer_gate_finds_expected_writers"
+    ],
+    "tests/test_auto_remediation_killed_guard.py": [
+      "test_auto_restart_only_runs_for_explicit_not_killed_state",
+      "test_auto_restart_blocks_unknown_mapping_and_notifies_operator",
+      "test_resume_commands_and_execution_time_recheck_fail_closed"
+    ],
+    "tests/test_b003_gate_truth.py": [
+      "test_states_are_classified_correctly",
+      "test_comment_string_and_dict_mentions_are_not_reads",
+      "test_gate_without_enabled_suffix_is_caught",
+      "test_nested_key_uses_dotted_path_and_leaf_lookup",
+      "test_dynamic_getattr_access_yields_indeterminate_not_failure",
+      "test_attribute_collision_on_unrelated_object_is_not_a_read",
+      "test_non_config_dynamic_access_does_not_neuter_detection",
+      "test_bare_local_named_cfg_is_not_assumed_to_be_the_config",
+      "test_config_param_read_counts",
+      "test_config_alias_read_counts",
+      "test_genuine_dynamic_config_access_is_indeterminate",
+      "test_only_misleading_is_a_failure",
+      "test_documented_no_op_marker_suppresses_failure",
+      "test_quoted_hash_in_value_is_not_split_as_comment",
+      "test_analyze_source_reads_ast_truth",
+      "test_extract_dataclass_fields_is_ast_based_no_import",
+      "test_report_from_paths_roundtrip"
+    ],
+    "tests/test_dsn_provisioning.py": [
+      "test_service_has_dsn_env_and_secret[manager0]",
+      "test_service_has_dsn_env_and_secret[manager1]",
+      "test_service_has_dsn_env_and_secret[telegram-relay]",
+      "test_service_has_dsn_env_and_secret[health-monitor]",
+      "test_service_has_dsn_env_and_secret[binance-data-updater]",
+      "test_service_has_dsn_env_and_secret[accounting-coordinator]",
+      "test_service_has_dsn_env_and_secret[spot-accounting-coordinator]",
+      "test_pg_dsn_secret_defined_at_top_level",
+      "test_role_provisioning_uses_configured_database_bootstrap_superuser",
+      "test_accounting_role_has_dedicated_provisioning_slot"
+    ],
+    "tests/test_order_reconciler_classification.py": [
+      "test_owned_protective_order_with_active_position_is_kept",
+      "test_owned_protective_order_with_core_position_evidence_is_kept",
+      "test_owned_protective_order_without_active_position_is_cancel_candidate",
+      "test_foreign_strategy_order_is_never_cancelled_for_current_strategy",
+      "test_unknown_owner_is_manual_review",
+      "test_conflicting_owner_evidence_is_manual_review",
+      "test_entry_order_is_not_treated_as_orphan_protection",
+      "test_cancel_execution_is_disabled_until_explicitly_enabled",
+      "test_cancel_execution_only_cancels_owned_orphan_conditionals",
+      "test_algo_order_uses_client_algo_id_and_algo_id_for_owner_and_cancel",
+      "test_active_position_keeps_newest_protection_and_cancels_older_duplicates",
+      "test_broker_position_does_not_protect_cross_owner_order_when_pg_has_owner",
+      "test_reconciliation_log_persists_core_position_evidence_in_nt_state",
+      "test_fetch_latest_core_position_rows_is_schema_guarded"
+    ],
+    "tests/test_pg_healer_portfolio_drift.py": [
+      "test_pg_healer_accepts_core_position_evidence_without_changing_close_semantics",
+      "test_pg_healer_does_not_close_from_core_projection_absence_alone"
+    ],
+    "tests/test_pg_trade_writer.py": [
+      "test_update_open_upnl_does_not_mutate_qty",
+      "test_update_open_upnl_rejects_legacy_incomplete_tuple",
+      "test_log_trade_open_incomplete_identity_does_not_adopt_by_bare_position_id",
+      "test_log_trade_open_never_backfills_opening_order_identity_on_retry",
+      "test_log_trade_open_inserts_the_complete_identity_tuple_initially",
+      "test_log_trade_open_complete_conflict_requeries_exact_identity_scope",
+      "test_log_trade_open_quarantines_unapproved_declared_modes[]",
+      "test_log_trade_open_quarantines_unapproved_declared_modes[UNKNOWN]",
+      "test_log_trade_open_quarantines_unapproved_declared_modes[hedging]",
+      "test_log_trade_open_normalises_venue_form_symbol_to_bare_form",
+      "test_log_trade_open_normalises_bare_form_symbol_idempotently",
+      "test_log_trade_open_normalises_1000_prefix_venue_symbol",
+      "test_log_trade_open_normalises_1m_prefix_venue_symbol",
+      "test_log_trade_open_normalises_dotted_instrument_id_form",
+      "test_log_trade_open_race_recovery_rejects_null_pid_row",
+      "test_log_trade_open_race_recovery_returns_null_when_pid_mismatch",
+      "test_log_trade_open_race_recovery_legacy_caller_rejects_bridge_pid",
+      "test_log_trade_open_race_recovery_never_attempts_identity_update",
+      "test_log_trade_open_race_recovery_has_no_identity_update_failure_path",
+      "test_log_trade_open_empty_symbol_rejected_after_normalisation",
+      "test_log_trade_close_never_uses_null_pid_fallback",
+      "test_log_trade_close_refuses_incomplete_legacy_scope",
+      "test_log_trade_close_uses_only_the_complete_immutable_route_tuple",
+      "test_update_open_upnl_never_backfills_identity_after_pid_miss",
+      "test_ensure_open_row_completeness_never_backfills_identity_after_pid_miss",
+      "test_ensure_open_row_completeness_rejects_legacy_incomplete_tuple",
+      "test_ensure_open_row_completeness_refreshes_aggregate_truth_fields"
+    ],
+    "tests/test_pnl_graph_truth_contract.py": [
+      "test_pnl_period_rows_use_backend_bucket_keys_without_now_fallback",
+      "test_performance_tab_uses_backend_weekly_monthly_buckets",
+      "test_equity_fetch_sends_backend_range_and_ui_labels_realized_vs_live_mtm",
+      "test_portfolio_sparkline_uses_same_realized_equity_history_as_strategy_chart",
+      "test_realized_period_queries_use_numeric_primary_closed_states",
+      "test_realized_period_graph_loader_preserves_unknown_bucket_counts",
+      "test_portfolio_realized_chart_does_not_render_unknown_buckets_as_zero",
+      "test_all_portfolio_consumers_treat_degraded_coverage_as_unknown",
+      "test_portfolio_realized_report_tracks_per_bucket_unknown_counts",
+      "test_unknown_pnl_candidates_classify_non_usdt_currency_explicitly",
+      "test_closed_row_adapter_treats_non_usdt_pnl_currency_as_unknown",
+      "test_fallback_pnl_pct_uses_fractional_units_like_native_rows"
+    ],
+    "tests/test_sync_schema_migrations_stability.py": [
+      "test_sync_script_check_mode_exits_zero",
+      "test_sync_script_idempotency_md5_logic",
+      "test_stability_parser_accepts_schema_qualified_public_ledger_tail"
+    ],
+    "tests/test_trade_utils_live_truth.py": [
+      "test_filter_keeps_authoritative_open_row_when_mark_price_is_stale",
+      "test_filter_still_drops_stale_unowned_rows"
+    ]
+  },
+  "migration": {
+    "tests/migration/test_catalog_matches_generator.py": [
+      "test_committed_catalog_matches_generator"
+    ],
+    "tests/migration/test_demo_strategy_parity.py": [
+      "test_demo_self_parity_zero_drift"
+    ],
+    "tests/migration/test_parity_artifact.py": [
+      "test_identical_traces_pass_ld22_and_artifact_records_pass",
+      "test_pnl_drift_beyond_1bp_fails_and_is_recorded",
+      "test_gate_decision_mismatch_is_detected",
+      "test_starting_balance_disagreement_is_loud",
+      "test_write_parity_artifact_emits_json_and_markdown"
+    ],
+    "tests/migration/test_parity_harness_failure_modes.py": [
+      "test_missing_strategy_cls_raises_with_template_pointer",
+      "test_missing_strategy_config_raises",
+      "test_missing_catalog_dir_raises",
+      "test_unknown_dangling_policy_raises",
+      "test_nonexistent_catalog_dir_raises",
+      "test_duplicate_symbols_raises",
+      "test_unknown_symbol_factory_raises",
+      "test_universe_mismatch_raises",
+      "test_trace_consistency_zero_pnl_returns_quietly",
+      "test_trace_consistency_both_empty_with_pnl_raises",
+      "test_trace_consistency_half_wired_raises_on_raise_policy",
+      "test_trace_consistency_half_wired_tolerated_under_include_policy",
+      "test_ld22_equality_rejects_non_parity_trace_args",
+      "test_ld22_equality_detects_gate_drift",
+      "test_ld22_equality_detects_entry_drift",
+      "test_ld22_equality_detects_pnl_drift_above_1bp",
+      "test_ld22_equality_tolerates_pnl_drift_under_1bp",
+      "test_ld22_equality_detects_starting_balance_disagreement",
+      "test_template_4_of_5_populated_still_loud_fails"
+    ],
+    "tests/migration/test_template_placeholders.py": [
+      "test_template_file_exists",
+      "test_template_placeholders_loud_fail"
+    ],
+    "tests/test_command_projection_vocab_sync.py": [
+      "test_projection_states_are_all_valid_check_states",
+      "test_status_mirror_values_are_valid_coarse_statuses",
+      "test_manager_terminal_set_subset_of_projection_terminal",
+      "test_soft_terminals_are_terminal"
+    ],
+    "tests/test_enqueue_ensure_reducible_strip.py": [
+      "test_external_payload_flag_is_stripped",
+      "test_trusted_latch_reset_does_not_grant_reduce_authority",
+      "test_kwarg_sets_the_flag",
+      "test_external_flag_stripped_even_when_kwarg_false"
+    ],
+    "tests/test_phase_i_safety_tag_contract.py": [
+      "test_ntv3_sdk_safety_tag_matches_contract",
+      "test_ns_hard_floor_safety_tag_matches_contract_if_present"
+    ],
+    "tests/test_risk_engine_source_contract.py": [
+      "test_risk_engine_source_uses_command_id_available_on_trading_commands",
+      "test_submit_order_list_safety_lane_requires_every_leg_to_qualify",
+      "test_non_safety_backlog_block_runs_before_safety_lane_enqueue",
+      "test_safety_backlog_thresholds_are_checked_after_safety_enqueue",
+      "test_config_pxd_and_engine_share_safety_backlog_contract",
+      "test_local_config_preserves_documented_upstream_risk_engine_surface",
+      "test_runner_live_contract_requires_all_active_safety_risk_keys",
+      "test_active_strategy_yaml_declares_full_safety_risk_contract[S3_MacheteV8b_Binance]",
+      "test_active_strategy_yaml_declares_full_safety_risk_contract[S4_RalliV1_Binance]",
+      "test_active_strategy_yaml_declares_full_safety_risk_contract[S5_ElliotV5HO_30m_Binance]",
+      "test_active_strategy_yaml_declares_full_safety_risk_contract[S6_AdaptiveTrend_V11_HO_Binance]",
+      "test_active_strategy_yaml_declares_full_safety_risk_contract[S8_ElliotV5HO_5m_Binance]",
+      "test_active_strategy_yaml_declares_full_safety_risk_contract[S11_ns4dca_Binance]"
+    ],
+    "tests/test_http_errors.py": [
+      "test_http_error_response_is_sanitized_and_logs_full",
+      "test_http_error_preserves_status_code",
+      "test_error_payload_is_sanitized",
+      "test_sanitized_returns_public_and_logs",
+      "test_logs_include_exception_type",
+      "test_custom_logger_is_used"
+    ]
+  }
+}

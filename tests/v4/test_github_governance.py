@@ -1315,6 +1315,121 @@ def test_checkout_is_verified_before_use(job, checkout, root, commit, tree):
     ]
 
 
+def _platform_test_files(root, *git_args):
+    paths = subprocess.check_output(
+        ["git", *git_args, "--", "tests"], cwd=root
+    ).decode("utf-8").split("\0")
+    return {p for p in paths if Path(p).match("test_*.py")}
+
+
+def _require_platform_files(root, expected):
+    current = _platform_test_files(
+        root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"
+    )
+    assert current == expected
+    for path in sorted(expected):
+        source = root / path
+        assert source.is_file() and source.resolve() == source, path
+
+
+def test_platform_test_file_inventory_requires_disposition():
+    # GAP-01.7: membership is not qualification. No implicit retirement or
+    # unassigned addition, even when a workflow condition tests for existence.
+    baseline = _platform_test_files(
+        REPO, "ls-tree", "-r", "--name-only", "-z",
+        "2d0725c63cd4ec8061fd1da66ba37a95bbb4261e",
+    )
+    assert len(baseline) == 312
+    _require_platform_files(REPO, baseline | {"tests/v4/test_ci_selection.py"})
+
+
+@pytest.mark.parametrize("drift", ["missing", "rename", "new"])
+def test_file_inventory_rejects_undispositioned_changes(tmp_path, drift):
+    expected = {"tests/test_required.py", "tests/test_other.py"}
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "tests").mkdir()
+    actual = expected.copy()
+    if drift != "new":
+        actual.remove("tests/test_required.py")
+    if drift != "missing":
+        actual.add("tests/test_other_name.py")
+    for path in actual:
+        (tmp_path / path).touch()
+    with pytest.raises(AssertionError):
+        _require_platform_files(tmp_path, expected)
+
+
+def test_ordinary_ci_requires_foundation_and_migration_cases():
+    jobs = _workflow(CI)["jobs"]
+    ordinary = (
+        "${{ needs.baseline-route.result == 'success' && "
+        "needs.lint.result == 'success' && "
+        "needs.baseline-route.outputs.static_route == 'false' && "
+        "needs.baseline-route.outputs.m2a_route != 'true' }}"
+    )
+    governance = next(
+        s for s in jobs["test"]["steps"]
+        if s.get("name") == "Run V4 governance and fleet source-lock contracts"
+    )
+    assert "\n  tests/v4/test_ci_selection.py\n" in governance["run"]
+    inventory = REPO / "tests/v4/fixtures/ci_required_cases.json"
+    assert len(_json(inventory)["foundation"]) == 41
+    assert sum(map(len, _json(inventory)["foundation"].values())) == 333
+    assert len(_json(inventory)["migration"]) == 10
+    assert sum(map(len, _json(inventory)["migration"].values())) == 57
+    assert hashlib.sha256(inventory.read_bytes()).hexdigest() == (
+        "ddb334f410c67b6e4b9764f6c160f9a025fd3ba17790c04223760935240e3d53"
+    )
+    for job, group in (("test", "foundation"), ("accounting-contract", "migration")):
+        steps = jobs[job]["steps"]
+        checks = [s for s in steps if s.get("name") == f"Require {group} case inventory"]
+        assert len(checks) == 1
+        check = checks[0]
+        assert set(check) == {"name", "if", "shell", "env", "run"}
+        assert "continue-on-error" not in jobs[job]
+        assert check["if"] == ordinary
+        assert check["shell"] == "bash"
+        assert check["env"] == {
+            "PYTEST_ADDOPTS": "",
+            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        if group == "foundation":
+            assert check["run"].splitlines() == [
+                "set -euo pipefail",
+                "DOCKER_HOST=unix:///dev/null python3 -B scripts/v4/check-ci-selection.py foundation",
+            ]
+            continue
+
+        checkout = steps[steps.index(check) - 1]
+        assert checkout == {
+            "name": "Checkout pinned strategy for synthetic migration cases",
+            "if": ordinary,
+            "uses": f"actions/checkout@{ACTION_PINS['actions/checkout']}",
+            "with": {
+                "repository": "neelmusic11/Nautilus_Strategies",
+                "ref": RUNTIME_STRATEGY_COMMIT,
+                "path": "_ci_migration/strategy",
+                "persist-credentials": "false",
+            },
+        }
+        assert check["run"].splitlines() == [
+            "set -euo pipefail",
+            'root="$GITHUB_WORKSPACE/_ci_migration/strategy"',
+            '[[ -d "$root/.git" && -d "$root/strategies" ]]',
+            f'[[ "$(git -C "$root" rev-parse HEAD)" == "{RUNTIME_STRATEGY_COMMIT}" ]]',
+            f"""[[ "$(git -C "$root" rev-parse 'HEAD^{{tree}}')" == "{RUNTIME_STRATEGY_TREE}" ]]""",
+            'git -C "$root" diff --quiet',
+            'git -C "$root" diff --cached --quiet',
+            'untracked="$(git -C "$root" ls-files --others)"',
+            '[[ -z "$untracked" ]]',
+            'git ls-files --error-unmatch tests/migration/data/{BTC,ETH}USDT-PERP_5m.csv >/dev/null',
+            'git diff --quiet HEAD -- tests/migration/data/{BTC,ETH}USDT-PERP_5m.csv',
+            'PYTHONPATH="$root" NT_V3_NS_STRATEGIES_DIR="$root/strategies" \\',
+            '  python3 -B scripts/v4/check-ci-selection.py migration',
+        ]
+
+
 def test_ci_protected_routes_separate_legacy_baseline_and_v4_fleet_provenance() -> None:
     workflow = _workflow(CI)
     fleet_lock = yaml.safe_load(FLEET_LOCK.read_text(encoding="utf-8"))

@@ -1846,7 +1846,7 @@ but alone cannot detect removal.
 
 **Mandatory acceptance**
 
-- [ ] **GAP-01.1 · A1 governance.** On ordinary pushes and PRs run both
+- [x] **GAP-01.1 · A1 governance.** On ordinary pushes and PRs run both
   governance suites with full history and independently test the static,
   foundation, ordinary and blocked route decisions. Retain the frozen
   historical workflow with `dabda68f268b997dcb3030ca798c12eb4735370b`.
@@ -1859,7 +1859,7 @@ but alone cannot detect removal.
   environment keys and simultaneous unapproved workflow and lock edits.
   Never weaken the assertion or roll back the fleet to clear CI.
 
-  **2027-01-01 · implemented-candidate · GIT-01 / SEC-01 / GOV-01 / R13.**
+  **2027-01-01 · GIT-01 / SEC-01 / GOV-01 / R13.**
   Restore file 157 (GAP-01/FAIL-22) on ordinary full-history CI alongside
   `tests/v4/test_github_governance.py`. Check the historical workflow and
   lock at `43769b2203286a7dd00a0370a486e575aaaf96f7` independently of the
@@ -1868,6 +1868,13 @@ but alone cannot detect removal.
   files. Require review and both exact-head events before acceptance.
   Revert only this governance change and corresponding documentation and
   overlay hashes if needed; keep runtime pins unchanged. No gate waiver.
+
+  **Implemented-verified (governance only)** at `c88575f96b01317d22fe113065e32762b99b4eb8`.
+  [push 53106048570](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53106048570) and
+  [pull_request 53106052756](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53106052756) both passed all five jobs.
+  The PR ran on merge checkout `a77c94c200d4c06d96056f0b8799f306bbee77d8`.
+  GAP-01 overall remains open, including 223 mandatory database cases. No
+  service, release, deployment or branch-retirement decision.
 
 - [ ] **GAP-01.2 · A1 selection.** Classify every tracked test file and
   every required case by event, target and owner. Record required,
@@ -1882,6 +1889,29 @@ but alone cannot detect removal.
   hash-chain and legacy governance tests. Inventory native, companion and
   browser suites separately. Require zero unexplained omissions. Removing
   a required file must fail even when the workflow checks for its existence.
+
+  **2027-01-01 · implemented-candidate, first selection only · GIT-01,
+  SEC-01, DOC-01 / GOV-01 / R13.** Requires accepted GAP-01.1. Ordinary
+  push and PR jobs now enforce 390 exact node IDs from 51 files in
+  `tests/v4/fixtures/ci_required_cases.json` via
+  `scripts/v4/check-ci-selection.py`. Test all 333 foundation cases and
+  all 57 migration and Manager cases; fail on missing, filtered, extra,
+  duplicate, skipped, xfailed or non-passing cases. Check committed catalog
+  inputs before auto-repair and require regenerated SHA-256 equality.
+  Require the reviewed strategy checkout for projection, safety tag and
+  risk checks. Restore 039 (FAIL-05–07) through the explicit latch
+  interface, including a single enqueue and no implicit reduction grant.
+  Re-run the [operator checks](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md)
+  and require independent review and both exact-head events. Roll back
+  only these CI, fixture, test and coordinator changes and their lock
+  entries together. No product, service, schema or credential changes.
+
+  Count 49 Required PR files here plus file 157 from GAP-01.1. Running 002
+  and 005 early does not waive later gates. The 312-file baseline and
+  new selection test have a membership guard. Keep the original registers
+  unchanged; 49 Required PR files and the broader dispositions, separate
+  target inventories, database and per-node receipts remain open.
+
 - [ ] **GAP-01.3 · A1 reporting.** Retain redacted pytest `-ra` summaries
   and JUnit XML per invocation with collected and deselected node lists,
   skip reasons, job and attempt, event, route, head, actual checkout,

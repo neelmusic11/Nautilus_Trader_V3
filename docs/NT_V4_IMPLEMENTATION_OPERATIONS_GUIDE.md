@@ -11,6 +11,49 @@ Compare current checkout commits and trees to reviewed pins, not just to each ot
 Retain head and actual checkout SHA separately. Earlier receipts apply only to their named scope.
 Operational decisions, publication, production transfer and branch retirement require separate authority.
 
+**A1 · ordinary CI selection (first 51 suites).** Run from the repository
+root on a full-history checkout. The selection manifest is
+`tests/v4/fixtures/ci_required_cases.json`. Changes to paths, IDs or
+inputs require disposition, test-first review and updated governance
+and development-lock pins. Do not regenerate inputs to clear a failure.
+Compare case additions and removals against the GAP-01 registers.
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider tests/v4/test_ci_selection.py tests/v4/test_github_governance.py tests/test_subaccount_baseline_v2_governance.py
+DOCKER_HOST=unix:///dev/null PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B scripts/v4/check-ci-selection.py foundation
+```
+
+The first group requires all 333 cases. Only offline Compose rendering
+is needed. For the other 57, use the ordinary accounting job's isolated
+Python environment and the clean, pinned strategy tree. Set
+`GITHUB_WORKSPACE` to the disposable workspace containing that checkout.
+The following Bash block reads synthetic fixtures only; it does not
+apply a database migration.
+
+```bash
+(
+  set -euo pipefail
+  root="${GITHUB_WORKSPACE:?}/_ci_migration/strategy"
+  [[ -d "$root/.git" && -d "$root/strategies" ]]
+  [[ "$(git -C "$root" rev-parse HEAD)" == bb498649f9ecee152c397d2d7f8a731496609905 ]]
+  [[ "$(git -C "$root" rev-parse 'HEAD^{tree}')" == d852a6f088b948f7a81fe723c66f95c962cf7f85 ]]
+  git -C "$root" diff --quiet
+  git -C "$root" diff --cached --quiet
+  untracked="$(git -C "$root" ls-files --others)"
+  [[ -z "$untracked" ]]
+  git ls-files --error-unmatch tests/migration/data/{BTC,ETH}USDT-PERP_5m.csv >/dev/null
+  git diff --quiet HEAD -- tests/migration/data/{BTC,ETH}USDT-PERP_5m.csv
+  PYTHONPATH="$root" NT_V3_NS_STRATEGIES_DIR="$root/strategies" \
+    PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+    python3 -B scripts/v4/check-ci-selection.py migration
+)
+```
+
+Require matching collection and passing IDs, no skips, no duplicate
+execution or filter losses. Keep both exact-head event receipts and
+the actual checkout SHA for each. These counts describe the selection,
+not the full required suite or deployment evidence.
+
 PF3.3 is implemented-verified as a static/non-live batch at
 `d5714031d3fca85c7ba75f09aaccb18e852f264b`; exact-head push run `48900788908`
 and pull-request run `48900797619` are terminal-success across all five

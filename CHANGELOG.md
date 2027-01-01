@@ -5,6 +5,17 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## 2027-01-01 — NT V4 full-history governance
+
+Restored both legacy and V4 governance checks to ordinary CI and
+verified the historical, runtime and CI dependency pins separately.
+**Implemented-verified (governance only)** at `c88575f96b01317d22fe113065e32762b99b4eb8`.
+[push 53106048570](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53106048570) and
+[pull_request 53106052756](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53106052756) both passed all five jobs.
+The PR ran on merge checkout `a77c94c200d4c06d96056f0b8799f306bbee77d8`.
+GAP-01 overall remains open, including 223 mandatory database cases. No
+service, release, deployment or branch-retirement decision.
+
 ## 2027-01-01 — NT V4 canonical roadmap
 
 The [development roadmap](docs/NT_V4_V3_MODERNISATION_PLAN.md#development-roadmap)

@@ -14,23 +14,24 @@ silent-no-op class Phase 15 exists to kill. M-CL1 added the same kind of gate fo
 the telegram vendored normalizer (test_command_norm_vendor_sync.py); this is its
 projection counterpart.
 
-Loud-skips ONLY when the sibling Nautilus_Strategies repo is not present.
+Require the verified strategy checkout in CI, or its local sibling for development.
 """
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 from pathlib import Path
-
-import pytest
 
 from nui.manager import commands as manager
 
 _INIT48 = Path(__file__).resolve().parents[1] / "postgres" / "init" / "48_nui_commands_lifecycle.sql"
-_NS_MODULE = (
-    Path(__file__).resolve().parents[2]
-    / "Nautilus_Strategies" / "strategies" / "shared" / "command_projection.py"
-)
+_STRATEGIES = Path(os.environ.get(
+    "NT_V3_NS_STRATEGIES_DIR",
+    Path(__file__).resolve().parents[2] / "Nautilus_Strategies" / "strategies",
+))
+assert _STRATEGIES.is_absolute()
+_NS_MODULE = _STRATEGIES / "shared" / "command_projection.py"
 # the 4-state coarse mirror (postgres/init/36 chk_nui_commands_status_valid)
 _VALID_STATUS = {"pending", "processing", "done", "failed"}
 
@@ -46,8 +47,7 @@ def _check_vocabulary() -> set:
 
 
 def _load_projection():
-    if not _NS_MODULE.exists():
-        pytest.skip(f"Nautilus_Strategies command_projection not found at {_NS_MODULE}")
+    assert _NS_MODULE.is_file(), _NS_MODULE
     spec = importlib.util.spec_from_file_location("ns_command_projection_vocab", _NS_MODULE)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

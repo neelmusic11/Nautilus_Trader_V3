@@ -11,8 +11,12 @@ from nui.manager import commands
 def _capture(monkeypatch):
     captured = {}
 
-    def fake_enqueue_command(sid, command, payload, *, source="web_ui", actor=""):
+    def fake_enqueue_command(
+        sid, command, payload, *, source="web_ui", actor="", require_terminal_latch_reset=False,
+    ):
+        assert not captured, "single durable request enqueued more than once"
         captured["payload"] = dict(payload)
+        captured["require_terminal_latch_reset"] = require_terminal_latch_reset
         return {"command_id": 1, "correlation_id": "c", "deduped": False, "command": command}
 
     monkeypatch.setattr(commands, "enqueue_command", fake_enqueue_command)
@@ -26,6 +30,16 @@ def test_external_payload_flag_is_stripped(monkeypatch):
         "s8", "CLOSE_ALL", {"ordertype": "market", "ensure_reducible": True}, actor_sub="op",
     )
     assert "ensure_reducible" not in captured["payload"], "external flag must be stripped"
+    assert captured["require_terminal_latch_reset"] is False
+
+
+def test_trusted_latch_reset_does_not_grant_reduce_authority(monkeypatch):
+    captured = _capture(monkeypatch)
+    commands.enqueue_durable_command(
+        "s8", "CLOSE_ALL", {"ensure_reducible": True}, require_terminal_latch_reset=True,
+    )
+    assert captured["require_terminal_latch_reset"] is True
+    assert "ensure_reducible" not in captured["payload"]
 
 
 def test_kwarg_sets_the_flag(monkeypatch):
