@@ -212,6 +212,67 @@ Start from the manager deployed state above. Do not restart strategy containers 
 3. Keep the phase manager-only unless missing telemetry requires runner changes.
 4. Verify with focused pytest, `npm run build`, Playwright screenshots, manager rebuild/recreate, and `/api/v1/healthz`.
 
+## Deployable Follow-Up Phase - 2026-08-09
+
+**Phase completed:** Manager-only RiskEngine rate-utilization Health-page surface. This phase did not change NT-core, strategy YAML, SDK submitters, or strategy containers.
+
+**Scope shipped:**
+
+- Extended `/api/v1/risk/rate-utilization` to keep the legacy keyed `strategies` object and add a flat `utilization` array for frontend consumption.
+- Enriched rate-utilization rows with published safety-lane metadata from `metadata`: `config_risk_max_order_submit_safety_rate` and `config_risk_safety_backlog_*`.
+- Fixed the frontend data layer to consume both object-shaped and array-shaped `strategies` responses instead of silently dropping object-shaped endpoint results.
+- Added a compact Health-page table for submit queue, modify queue, limiter state, safety backlog thresholds, and safety-lane rate.
+- Rebuilt `nui/manager/static/v3/dist/v3_app.js`.
+
+**Verification evidence:**
+
+- Red test before patch: `pytest -q tests/test_risk_rate_utilization_contract.py` returned `3 failed`, covering missing safety backlog metadata, missing frontend object handling, and missing Health-page display.
+- Focused green suite after patch: `pytest -q tests/test_risk_rate_utilization_contract.py tests/test_i4_h1_order_events_tags.py tests/test_frontend_build.py tests/test_a3_t1_7_chunks_2_5_router_carves.py::test_risk_router_owns_all_five tests/test_a3_t1_7_chunks_2_5_router_carves.py::test_manager_includes_risk_router` returned `36 passed, 1 skipped`.
+- Frontend build: `npm run build` in `nui/manager/static/v3` compiled 2 files successfully.
+- Known unrelated test gap: full `tests/test_a3_t1_7_chunks_2_5_router_carves.py` still fails `test_manager_loc_below_canonical_target` because `manager.py` is 971 LoC versus the historical 800 LoC gate; this patch did not touch `manager.py`.
+- Deployment: `docker compose build manager && docker compose up -d --no-deps --force-recreate manager`.
+- Deployed image: `nt-v3-manager:latest sha256:c15f5a45770ada51903da2fd6f78983ebb5f8f3db0ad7c184f9c50fb6af311f2`.
+- Deployed health: `curl -fsS http://127.0.0.1:8096/api/v1/healthz` returned `{"ok":true,"pg_poll_age_s":1.2}` after recreate.
+- Authenticated `/api/v1/risk/rate-utilization` returned both `strategies` and `utilization`, with `max_order_submit_safety_rate: "50/00:00:01"` and backlog thresholds `50 / 100 / 250` for active strategies. Submit/modify buckets were empty in the live API response because current live telemetry had safety metadata but no fresh `submit_rate_*` / `modify_rate_*` `portfolio_stats` rows at verification time.
+- UI verification screenshots: `/home/neelesh/NT-V3/tmp/screenshots/RiskEnginePhase/rate_utilization_health_page/001_error_missing_screenshot_dir.png` through `/home/neelesh/NT-V3/tmp/screenshots/RiskEnginePhase/rate_utilization_health_page/005_fullpage_health_rate_utilization.png`; snapshot evidence in `/home/neelesh/NT-V3/tmp/screenshots/RiskEnginePhase/rate_utilization_health_page/006_health_snapshot.md`.
+- UI verification note: the Health page rendered `Risk engine · rate utilization` with rows showing strategy, limiter, submit queue, modify queue, safety backlog, and safety lane. Browser console had one pre-existing/auth-flow 401 for `/api/v1/strategies` during auto-login; the authenticated page and API rendered successfully.
+
+**Next session pickup:**
+
+If live submit/modify queue values are still empty, investigate why NUIBridgeActor is not publishing fresh `submit_rate_*` / `modify_rate_*` rows to `portfolio_stats`. Keep that investigation strategy-side/runtime-only unless the manager reader contract is proven wrong.
+
+## Runtime Telemetry Follow-Up Phase - 2026-08-09
+
+**Phase completed:** Strategy-side RiskEngine rate-stat publisher fix and S8 canary. This phase did not change NT-core, risk YAML, SDK submitters, manager code, or non-canary strategy containers.
+
+**Root cause fixed:**
+
+- `strategies.shared.circuit_breaker.get_rate_stats()` converted NT rate intervals with `float(interval)`, but NT returns `datetime.timedelta` from `RiskEngine.max_order_submit_rate()` and `max_order_modify_rate()`. That raised, was caught at debug level, returned `{}`, and prevented `NUIBridgeActor._publish_rate_stats()` from writing `submit_rate_*` / `modify_rate_*` rows.
+- `NUIBridgeActor` only published rate stats on the portfolio-stats timer, default 15 minutes, so even a fixed publisher could leave the Health page empty after restart until the first timer tick.
+
+**Scope shipped in `/home/neelesh/Nautilus_Strategies`:**
+
+- Added `_interval_seconds()` to normalize NT `timedelta` intervals and numeric intervals before publishing rate utilization.
+- Added an immediate `self._publish_rate_stats()` seed in `NUIBridgeActor.on_start()` after the periodic `nui_bridge_calc_stats` timer is registered.
+- Added focused tests:
+  - `tests/test_circuit_breaker_rate_stats.py`
+  - `tests/test_nui_bridge_rate_stats_startup.py`
+
+**Verification evidence:**
+
+- Red test before patch: `pytest -q tests/test_circuit_breaker_rate_stats.py` returned `1 failed` because `get_rate_stats()` returned `{}` instead of a `submit` bucket.
+- Red startup guard before patch: `pytest -q tests/test_nui_bridge_rate_stats_startup.py` returned `1 failed` because `on_start()` did not seed rate stats.
+- Focused green suite after patch: `pytest -q tests/test_circuit_breaker_rate_stats.py tests/test_nui_bridge_rate_stats_startup.py tests/test_f001_portfolio_stats_writer_upsert.py tests/test_tp205_timestamptz_writers.py` returned `5 passed, 1 skipped`.
+- Deployment/canary: restarted only `nt-v3-s8-elliotv5ho-5m`; source is bind-mounted from `/home/neelesh/Nautilus_Strategies/strategies` into `/app/strategies`, so no runner image rebuild was required.
+- Canary health: `nt-v3-s8-elliotv5ho-5m` returned to `Up ... (healthy)`.
+- Canary logs: RiskEngine bound, NUIBridge PG connected, `NUIBridgeActor started`, and `TradingNode: RUNNING`; no `Traceback`, `ERROR`, `rate stats publish failed`, or circuit-breaker binding failure appeared in the post-restart log window.
+- PostgreSQL proof for `s8_elliotv5ho_5m_binance_nt`: all 12 rate-stat rows appeared immediately after startup: `submit_rate_limit`, `submit_rate_interval_secs`, `submit_rate_recv_count`, `submit_rate_sent_count`, `submit_rate_qsize`, `submit_rate_is_limiting`, and the matching `modify_rate_*` rows. Observed values included submit/modify limits `30`, interval seconds `1`, queue sizes `0`, and limiter flags `0`.
+- Direct unauthenticated API probe to `/api/v1/risk/rate-utilization` correctly returned `401 Missing token`; manager endpoint verification should be done with an authenticated browser/API session if a screenshot refresh is needed.
+
+**Next session pickup:**
+
+Roll this strategy-side bind-mounted telemetry fix through the remaining active strategy containers with the same one-at-a-time restart discipline, then refresh the authenticated Health page screenshot to confirm submit/modify columns no longer show empty values fleet-wide.
+
 ## Adversarial Audit Round 1 - Design And Safety
 
 **Audit question:** Can this plan accidentally let entries bypass rate limits or make live risk worse while trying to protect exits?

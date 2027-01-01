@@ -50,6 +50,13 @@ _RATE_STAT_NAMES = frozenset({
     "modify_rate_sent_count", "modify_rate_qsize", "modify_rate_is_limiting",
 })
 _RATE_INT_FIELDS = frozenset({"limit", "recv_count", "sent_count", "qsize"})
+_RATE_METADATA_KEYS = frozenset({
+    "config_risk_max_order_submit_safety_rate",
+    "config_risk_safety_backlog_warning_threshold",
+    "config_risk_safety_backlog_critical_threshold",
+    "config_risk_safety_backlog_max_threshold",
+    "config_risk_safety_backlog_block_non_safety_at_max",
+})
 
 
 def _coerce_rate_field(field: str, value: float):
@@ -57,6 +64,19 @@ def _coerce_rate_field(field: str, value: float):
         return bool(value)
     if field in _RATE_INT_FIELDS:
         return int(value)
+    return value
+
+
+def _coerce_rate_metadata(key: str, value):
+    if value is None:
+        return None
+    if key == "config_risk_safety_backlog_block_non_safety_at_max":
+        return str(value).strip().lower() in {"1", "true", "yes", "on"}
+    if key.startswith("config_risk_safety_backlog_") and key.endswith("_threshold"):
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return value
     return value
 
 
@@ -350,6 +370,18 @@ def get_rate_utilization(
                 cur.execute(sql, params)
                 rows = cur.fetchall()
 
+                meta_sql = """
+                    SELECT strategy_id, key, value, updated_at
+                    FROM metadata
+                    WHERE key = ANY(%s)
+                """
+                meta_params: list = [list(_RATE_METADATA_KEYS)]
+                if strategy:
+                    meta_sql += " AND strategy_id = %s"
+                    meta_params.append(strategy)
+                cur.execute(meta_sql, meta_params)
+                meta_rows = cur.fetchall()
+
         result: dict = {}
         for r in rows:
             sid = r["strategy_id"]
@@ -364,7 +396,28 @@ def get_rate_utilization(
             if r["ts_calculated"] > result[sid]["ts_calculated"]:
                 result[sid]["ts_calculated"] = r["ts_calculated"]
 
-        return {"strategies": result, "count": len(result)}
+        for r in meta_rows:
+            sid = r["strategy_id"]
+            if sid not in result:
+                result[sid] = {"submit": {}, "modify": {}, "ts_calculated": r.get("updated_at")}
+            key = r["key"]
+            value = _coerce_rate_metadata(key, r.get("value"))
+            if key == "config_risk_max_order_submit_safety_rate":
+                result[sid]["max_order_submit_safety_rate"] = value
+            elif key == "config_risk_safety_backlog_warning_threshold":
+                result[sid].setdefault("safety_backlog", {})["warning_threshold"] = value
+            elif key == "config_risk_safety_backlog_critical_threshold":
+                result[sid].setdefault("safety_backlog", {})["critical_threshold"] = value
+            elif key == "config_risk_safety_backlog_max_threshold":
+                result[sid].setdefault("safety_backlog", {})["max_threshold"] = value
+            elif key == "config_risk_safety_backlog_block_non_safety_at_max":
+                result[sid].setdefault("safety_backlog", {})["block_non_safety_at_max"] = value
+
+        utilization = [
+            {"strategy_id": sid, **payload}
+            for sid, payload in sorted(result.items())
+        ]
+        return {"strategies": result, "utilization": utilization, "count": len(result)}
     except Exception as exc:
         _mgr.log.error(f"[RISK] rate utilization query failed: {exc}")
         raise HTTPException(status_code=500, detail="Rate utilization query failed")
