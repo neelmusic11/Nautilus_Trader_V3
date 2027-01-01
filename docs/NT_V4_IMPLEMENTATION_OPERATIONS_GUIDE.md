@@ -2,7 +2,9 @@
 
 **Status:** controlled workflow; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1 and PF4.2 static/non-live contracts are implemented-verified. PF3.1 is accepted at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` by exact-head push run `48777190720`; coordinator receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is exact-head green in push run `48788405456`, across all five required jobs. PF3.2 is accepted at `29c99d1d9ac859836c972ff9c5363fb0e1634f1d` by exact-head push run `48830169276` and pull-request run `48830182428`, both green across all five required jobs. PF3.3 is accepted at `d5714031d3fca85c7ba75f09aaccb18e852f264b` by exact-head push run `48900788908` and pull-request run `48900797619`, both green across all five required jobs. PF4.2 is accepted at `9f77c02f5992fab99be78b34261daf6edae8bc20` by exact-head push run `49689420380` and pull-request run `49689427750`, both green across all five required jobs. The coordinator closeout remains documentation/lock-only and has no schema adoption, database write, process-control, venue, credential or production-runtime effect.
 **Canonical design:** `NT_V4_V3_MODERNISATION_PLAN.md` in this planning workspace  
-**Implementation authority:** standing development approval in canonical plan §20.23. Operational and production decisions remain separate. Earlier milestone summaries are historical.
+**Implementation paused.** Follow the [canonical roadmap](NT_V4_V3_MODERNISATION_PLAN.md#development-roadmap).
+The later documentation hold pauses §20.23. Earlier receipts apply only to their named scope.
+Operational decisions, publication, production transfer and branch retirement require separate authority.
 
 PF3.3 is implemented-verified as a static/non-live batch at
 `d5714031d3fca85c7ba75f09aaccb18e852f264b`; exact-head push run `48900788908`
@@ -130,7 +132,10 @@ Trust contract:
 Distribution boundary:
 
 - Git contains source, Docker/Compose, schema/migration, dependency locks, tests, installer code and non-secret examples—not wheels, image archives, databases, runtime data, caches, logs or secrets;
-- GitHub Releases contain the exact compiled wheels, signed `release-manifest.json`, checksums, SPDX SBOMs, online bundle and optional split offline bundle;
+- GitHub Releases contain the exact compiled wheels, signed `release-manifest.json`, checksums, SPDX SBOMs, one operator archive and its mandatory online and indexed split offline payloads.
+  Require both online and preloaded offline qualification on Ubuntu 24.04 AMD64 and ARM64
+  with the same signed installer and precompiled wheels before release. Verify stable installation
+  before shadow comparison. No target compilation is permitted.
 - GHCR contains `nt-v4-*` runtime images; release/deployment uses `image@sha256:<digest>` only;
 - the runner image bakes the exact patched wheel, platform SDK and locked strategy tree/configs. Production has no `${STRATEGIES_DIR}`, SDK or other product-source bind mount;
 - one release manifest binds platform commit/tree, strategy commit/tree/files/variant, upstream+patchset, wheel, images, Compose/config/schema, installer, CI evidence and rollback predecessor.
@@ -704,8 +709,10 @@ The installer verifies signature/checksum/schema/OS/arch/free space before mutat
 Milestone B builds the candidate. Freeze fleet bytes at G-STRATEGY and
 obtain separate SC1.5 qualification before CO1.1 scope approval. Complete
 A5 and C candidate checks before G-RELEASE. Promote unchanged bytes only
-with explicit release approval. C signs stable verification. A6 consumes
-that receipt and CO1.2 evidence, then records CO1.3 rehearsals separately.
+with explicit release approval. C signs stable verification. Require the matching C stable receipt,
+CO1.1 and current V4-0.4 runtime attestation before CO1.2 read-only shadow.
+Reject missing or mismatched release identity. A6 consumes that receipt and
+CO1.2 evidence, then records CO1.3 rehearsals separately.
 G-CUTOVER and explicit CO1.4 authorization must precede live action.
 
 Cutover is per account after one global shared-account quiescence. Stop entries, reconcile/classify open state, disable V3 restart, revoke/rotate V3 credential, bind V4 credential, start V4 fail-closed, attest/reconcile, then explicitly authorize RUNNING.

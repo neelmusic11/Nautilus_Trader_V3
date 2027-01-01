@@ -5,6 +5,14 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## 2027-01-01 — NT V4 canonical roadmap
+
+The [development roadmap](docs/NT_V4_V3_MODERNISATION_PLAN.md#development-roadmap)
+consolidates sequencing and resolves seven documentation findings. Implementation
+remains paused. G-CORE and GAP-01 remain open. Require C stable before shadow.
+Use GAP-01/FAIL IDs for isolated test failures and reserve F01–F11 for original
+audit findings. No runtime, tests, workflow or release permissions changed.
+
 ## 2027-01-01 — NT V4 GAP-01 evidence and acceptance
 
 Extended [GAP-01](docs/NT_V4_V3_MODERNISATION_PLAN.md#gap-01-follow-up-acceptance)
