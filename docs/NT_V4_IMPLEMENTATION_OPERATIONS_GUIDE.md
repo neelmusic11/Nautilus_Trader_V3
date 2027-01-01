@@ -2,8 +2,13 @@
 
 **Status:** controlled workflow; PF0, PF1.1, PF1.2, PF1.3, PF2.1, PF2.2, PF3.1, PF3.2, PF3.3, PF4.1 and PF4.2 static/non-live contracts are implemented-verified. PF3.1 is accepted at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78` by exact-head push run `48777190720`; coordinator receipt `fdb32acbfaf1d6f807ab79181f6bf04b94e7f901` is exact-head green in push run `48788405456`, across all five required jobs. PF3.2 is accepted at `29c99d1d9ac859836c972ff9c5363fb0e1634f1d` by exact-head push run `48830169276` and pull-request run `48830182428`, both green across all five required jobs. PF3.3 is accepted at `d5714031d3fca85c7ba75f09aaccb18e852f264b` by exact-head push run `48900788908` and pull-request run `48900797619`, both green across all five required jobs. PF4.2 is accepted at `9f77c02f5992fab99be78b34261daf6edae8bc20` by exact-head push run `49689420380` and pull-request run `49689427750`, both green across all five required jobs. The coordinator closeout remains documentation/lock-only and has no schema adoption, database write, process-control, venue, credential or production-runtime effect.
 **Canonical design:** `NT_V4_V3_MODERNISATION_PLAN.md` in this planning workspace  
-**Implementation paused.** Follow the [canonical roadmap](NT_V4_V3_MODERNISATION_PLAN.md#development-roadmap).
-The later documentation hold pauses §20.23. Earlier receipts apply only to their named scope.
+**A1 governance and coverage remediation resumed.** Follow the [canonical roadmap](NT_V4_V3_MODERNISATION_PLAN.md#development-roadmap).
+The January 1 approval starts with GAP-01.1 and read-only inventory A. Keep §20.23 exclusions.
+On ordinary pushes and PRs require full platform history and run both governance files:
+`PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider tests/test_subaccount_baseline_v2_governance.py tests/v4/test_github_governance.py`.
+Preserve the historical workflow/lock at `43769b2203286a7dd00a0370a486e575aaaf96f7`.
+Compare current checkout commits and trees to reviewed pins, not just to each other.
+Retain head and actual checkout SHA separately. Earlier receipts apply only to their named scope.
 Operational decisions, publication, production transfer and branch retirement require separate authority.
 
 PF3.3 is implemented-verified as a static/non-live batch at

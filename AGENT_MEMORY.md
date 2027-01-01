@@ -1,10 +1,22 @@
 # AGENT_MEMORY
 
+## 2027-01-01 — A1 development resumed
+
+User resumed governance and coverage remediation at GAP-01.1 (GOV-01,
+R13, GAP-01/FAIL-22) with read-only branch inventory A and 24 working
+hours of structural decisions from 07:07 UTC under the canonical order.
+Preserve scoped commits, pushes, exact-SHA push and PR evidence and §20.23
+exclusions. No operational, release, production or cleanup authority.
+The historical pair is frozen at platform `43769b2203286a7dd00a0370a486e575aaaf96f7`;
+never use its `dabda68` strategy as current authority. Reviewed `bb49864`
+runtime, `6459d02` companion and `69db9b6` test dependencies remain distinct.
+Next after GAP-01.1 acceptance: GAP-01.2 selection and case ownership.
+
 ## 2027-01-01 — NT V4 canonical roadmap
 
 The [development roadmap](docs/NT_V4_V3_MODERNISATION_PLAN.md#development-roadmap)
-consolidates sequencing and resolves seven documentation findings. Implementation
-remains paused. G-CORE and GAP-01 remain open. Require C stable before shadow.
+consolidates sequencing and resolves seven documentation findings. Its initial
+pause preceded the A1 approval above. G-CORE and GAP-01 remain open. Require C stable before shadow.
 Use GAP-01/FAIL IDs for isolated test failures and reserve F01–F11 for original
 audit findings. No runtime, tests, workflow or release permissions changed.
 

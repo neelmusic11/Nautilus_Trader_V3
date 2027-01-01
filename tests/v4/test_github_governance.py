@@ -54,7 +54,9 @@ CURRENT_STRATEGY_EVIDENCE = (
 FLEET_LOCK = REPO / "config/v4/fleet.lock.yaml"
 
 LEGACY_BASELINE_COMMIT = "6459d02e87c91940a77d3e11556e36595e1b28d8"
+LEGACY_BASELINE_TREE = "2ce59d12ecb54960e3cfef664e4eaab9933386b0"
 RUNTIME_STRATEGY_COMMIT = "bb498649f9ecee152c397d2d7f8a731496609905"
+RUNTIME_STRATEGY_TREE = "d852a6f088b948f7a81fe723c66f95c962cf7f85"
 CI_REQUIREMENTS_COMMIT = "69db9b679cea0276ddbf13fb6698cf4cd9ca93fa"
 CI_REQUIREMENTS_TREE = "0ebbf73b986cea75a1b0ce65f458b1af63641dc8"
 CI_REQUIREMENTS_ROLE = "ci_only_test_dependency"
@@ -1197,6 +1199,122 @@ def test_workflow_dependency_lock_exactly_matches_all_external_action_uses() -> 
     assert seen == {repository: {commit} for repository, commit in ACTION_PINS.items()}
 
 
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize(
+    "branch, same_repo, expected",
+    [
+        ("codex/nt-v4-foundation", True, "true"),
+        ("codex/nt-v4-foundation", False, "false"),
+        ("codex/nt-v4-m2b1-validation", True, "false"),
+        ("codex/subaccount-baseline-v2", True, "false"),
+    ],
+)
+def test_foundation_route_is_exclusive(event, branch, same_repo, expected):
+    steps = _workflow(CI)["jobs"]["baseline-route"]["steps"]
+    route, = [s for s in steps if s.get("id") == "m2a-route"]
+    assert route["env"] == {
+        "EVENT_NAME": "${{ github.event_name }}",
+        "EVENT_REF": "${{ github.ref }}",
+        "EVENT_REPOSITORY": "${{ github.repository }}",
+        "PR_HEAD_REF": "${{ github.event.pull_request.head.ref }}",
+        "PR_HEAD_REPOSITORY": "${{ github.event.pull_request.head.repo.full_name }}",
+    }
+    origin = "neelmusic11/Nautilus_Trader_V3"
+    source = origin if same_repo else "other/Nautilus_Trader_V3"
+    result = subprocess.run(
+        ["bash", "-c", route["run"]],
+        cwd=REPO,
+        env={
+            "EVENT_NAME": event,
+            "EVENT_REPOSITORY": origin if event == "pull_request" else source,
+            "EVENT_REF": f"refs/heads/{branch}" if event == "push" else "refs/pull/1/merge",
+            "PR_HEAD_REF": branch if event == "pull_request" else "",
+            "PR_HEAD_REPOSITORY": source if event == "pull_request" else "",
+            "GITHUB_OUTPUT": "/dev/stdout",
+        },
+        check=True, capture_output=True, text=True,
+    )
+    assert result.stdout == f"m2a_route={expected}\n"
+
+
+def _assert_runtime_policy(job, strategy):
+    # Neither the lock nor a coordinated workflow edit can authorize a new pin.
+    assert strategy["commit"] == RUNTIME_STRATEGY_COMMIT
+    assert strategy["tree"] == RUNTIME_STRATEGY_TREE
+    assert strategy["remote"] == "https://github.com/neelmusic11/Nautilus_Strategies"
+    assert set(job["env"]) == {
+        "NTV3_BASELINE_STATIC_ROUTE", "NTV4_M2A_ROUTE",
+        "LEGACY_BASELINE_STRATEGIES_COMMIT", "LEGACY_BASELINE_STRATEGIES_REPO",
+        "NTV4_FLEET_STRATEGY_COMMIT", "NTV4_FLEET_STRATEGY_REPO",
+    }
+    assert job["env"]["NTV4_FLEET_STRATEGY_COMMIT"] == RUNTIME_STRATEGY_COMMIT
+    checkouts = [
+        s for s in job["steps"]
+        if s.get("name") == "Checkout fleet-locked strategy-main V4 provenance"
+    ]
+    assert len(checkouts) == 1
+    assert checkouts[0]["uses"] == f"actions/checkout@{ACTION_PINS['actions/checkout']}"
+    assert checkouts[0]["with"]["ref"] == RUNTIME_STRATEGY_COMMIT
+
+
+@pytest.mark.parametrize("drift", ["tree", "checkout", "missing", "env", "coordinated"])
+def test_runtime_policy_rejects_drift(drift):
+    job = _workflow(CI)["jobs"]["test"]
+    strategy = yaml.safe_load(FLEET_LOCK.read_text())["sources"]["strategy"]
+    _assert_runtime_policy(job, strategy)
+    checkout = next(
+        s for s in job["steps"]
+        if s.get("name") == "Checkout fleet-locked strategy-main V4 provenance"
+    )
+    if drift == "missing":
+        job["steps"].remove(checkout)
+    elif drift == "env":
+        job["env"]["STRATEGIES_COMMIT"] = CI_REQUIREMENTS_COMMIT
+    elif drift == "tree":
+        strategy["tree"] = CI_REQUIREMENTS_TREE
+    else:
+        checkout["with"]["ref"] = CI_REQUIREMENTS_COMMIT
+        if drift == "coordinated":
+            job["env"]["NTV4_FLEET_STRATEGY_COMMIT"] = CI_REQUIREMENTS_COMMIT
+            strategy.update(commit=CI_REQUIREMENTS_COMMIT, tree=CI_REQUIREMENTS_TREE)
+    with pytest.raises(AssertionError):
+        _assert_runtime_policy(job, strategy)
+
+
+@pytest.mark.parametrize(
+    "job,checkout,root,commit,tree",
+    [
+        ("test", "Checkout fleet-locked strategy-main V4 provenance",
+         "$NTV4_FLEET_STRATEGY_REPO", "$NTV4_FLEET_STRATEGY_COMMIT", RUNTIME_STRATEGY_TREE),
+        *[
+            (job, "Checkout pinned legacy baseline authority companion source",
+             "$LEGACY_BASELINE_STRATEGIES_REPO", "$LEGACY_BASELINE_STRATEGIES_COMMIT",
+             LEGACY_BASELINE_TREE)
+            for job in ("test", "accounting-contract")
+        ],
+        ("accounting-contract", "Checkout pinned legacy baseline authority companion source (static route)",
+         "${GITHUB_WORKSPACE}/_companion/Nautilus_Strategies", LEGACY_BASELINE_COMMIT,
+         LEGACY_BASELINE_TREE),
+    ],
+)
+def test_checkout_is_verified_before_use(job, checkout, root, commit, tree):
+    steps = _workflow(CI)["jobs"][job]["steps"]
+    index, = [i for i, step in enumerate(steps) if step.get("name") == checkout]
+    check = steps[index + 1]
+    assert check["if"] == steps[index]["if"]
+    assert check["shell"] == "bash"
+    assert set(check) == {"name", "if", "shell", "run"}
+    assert check["run"].splitlines() == [
+        "set -euo pipefail",
+        f'root="{root}"',
+        '[[ -d "$root/.git" ]]',
+        f'[[ "$(git -C "$root" rev-parse HEAD)" == "{commit}" ]]',
+        f"""[[ "$(git -C "$root" rev-parse 'HEAD^{{tree}}')" == "{tree}" ]]""",
+        'git -C "$root" diff --quiet',
+        'git -C "$root" diff --cached --quiet',
+    ]
+
+
 def test_ci_protected_routes_separate_legacy_baseline_and_v4_fleet_provenance() -> None:
     workflow = _workflow(CI)
     fleet_lock = yaml.safe_load(FLEET_LOCK.read_text(encoding="utf-8"))
@@ -1235,6 +1353,12 @@ def test_ci_protected_routes_separate_legacy_baseline_and_v4_fleet_provenance() 
             == "Checkout pinned legacy baseline authority companion source"
         ]
         assert len(companion) == 1
+        assert companion[0]["if"] == (
+            "${{ needs.baseline-route.result == 'success' && "
+            "needs.lint.result == 'success' && "
+            "needs.baseline-route.outputs.static_route == 'false' && "
+            "needs.baseline-route.outputs.m2a_route != 'true' }}"
+        )
         assert companion[0]["uses"] == f"actions/checkout@{ACTION_PINS['actions/checkout']}"
         assert companion[0]["with"] == {
             "path": "_legacy_baseline/Nautilus_Strategies",
@@ -1263,7 +1387,7 @@ def test_ci_protected_routes_separate_legacy_baseline_and_v4_fleet_provenance() 
         assert '${secure_root}/tmp' not in script
 
     migration = workflow["jobs"]["test"]
-    assert fleet_strategy["commit"] == RUNTIME_STRATEGY_COMMIT
+    _assert_runtime_policy(migration, fleet_strategy)
     assert ci_dependency == {
         "commit": CI_REQUIREMENTS_COMMIT,
         "path": CI_REQUIREMENTS_PATH,
@@ -1379,7 +1503,15 @@ def test_ci_protected_routes_separate_legacy_baseline_and_v4_fleet_provenance() 
         for step in migration["steps"]
         if step.get("name") == "Run V4 governance and fleet source-lock contracts"
     )
-    assert "tests/v4/test_github_governance.py" in contracts["run"]
+    assert contracts["if"] == relocate["if"] == fleet_checkout["if"]
+    assert "continue-on-error" not in migration
+    assert "continue-on-error" not in contracts
+    assert '[[ "$(git rev-parse --is-shallow-repository)" == false ]]' in contracts["run"]
+    assert (
+        "governance_contracts=(\n"
+        "  tests/test_subaccount_baseline_v2_governance.py\n"
+        "  tests/v4/test_github_governance.py\n"
+    ) in contracts["run"]
     assert "tests/v4/test_source_lock.py" in contracts["run"]
     assert 'plan_traceability_test="tests/v4/test_plan_traceability.py"' in contracts[
         "run"

@@ -2,12 +2,12 @@
 
 ## Development roadmap
 
-**On hold after documentation.** No implementation, release, transfer or cleanup is authorized by this revision.
-The next decision is whether to resume a named development scope with the evidence owners below.
-The December 23 standing approval in §20.23 remains paused. Earlier requests in §§17–18 and approvals
-in §§20.6 onward establish history only. No CI result changes that decision.
+**Development resumed · 2027-01-01 07:07 UTC.** The user approved A1 governance and test
+coverage remediation beginning with GAP-01.1, read-only branch inventory A and structural
+decisions for the next 24 working hours following this sequence. Apply §20.23 exclusions.
+No status, CI result or structural decision authorizes operational intervention or branch cleanup.
 
-**Current decision:** [Mandatory security phases before deployment](#mandatory-security-phases-before-deployment) approved; pause after documentation. PF11.1 synthetic minute actor and Spot account comparisons are accepted offline on `codex/nt-v4-m2b1-validation`. Neither fixture authenticates a deployed strategy or a venue account. G-CORE remains open. The PF8.1 baseline `08ca383d03e19d4b710f3f3239252a8264655343` passed [push run 51222974960](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51222974960) across all five required jobs. Independent review then identified gaps outside the original test coverage. Historical receipts cover only the named revisions.
+**Current decision:** [Mandatory security phases before deployment](#mandatory-security-phases-before-deployment) approved; documentation pause superseded for the development scope above. PF11.1 synthetic minute actor and Spot account comparisons are accepted offline on `codex/nt-v4-m2b1-validation`. Neither fixture authenticates a deployed strategy or a venue account. G-CORE remains open. The PF8.1 baseline `08ca383d03e19d4b710f3f3239252a8264655343` passed [push run 51222974960](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/51222974960) across all five required jobs. Independent review then identified gaps outside the original test coverage. Historical receipts cover only the named revisions.
 
 **Design boundary.** Preserve one immutable strategy deployment per isolated account and credential scope.
 Manager records durable commands and reads projections. Only the owning LiveNode routes authorized actions
@@ -123,7 +123,7 @@ This addendum supersedes the implementation-status claims in the historical 2026
 | PF2.1/PF2.2 current evidence | PF2.1 is accepted at `d6de36952eb6fd902c56c6434bfc86abcc6369a6` with exact-head push/PR runs `48542314267`/`48542323756`; PF2.2 is accepted at `1ac2d420af8baa9c06c5a16f2ff0844fbdddbf96` only after its exact-head push/PR runs are terminal success across `m2b-fixture-contract`, `Classify baseline v2 CI route`, `Lint scripts + compose`, `Accounting release contract` and `Migration test suite`. Local PF2.2 focused `30`, M2B/PF2.1/PF2.2 `1123`, source-lock/plan/PF2 `204`, and independent review are green. | PF2.1/PF2.2 prove disabled native-host and offline data-readiness seams only; they do not prove liveness, venue connectivity, TradingNode deployment, external qualification, release eligibility or cutover. |
 | PF3.1 current evidence | PF3.1 is implemented-verified at `4ca57a2149c9d22ad5ba67c3b5144867edd20e78`; exact-head push run `48777190720` completed `success` across all five required jobs. Local focused platform/writer tests pass `55`, strategy safety/isolation tests pass `24`, the final bounded governance/traceability/docs suite passes `212`, and the complete local `tests/v4/m2b` fixture suite passes `1083`. Independent adversarial review approved the frozen bytes. | PF3.1 proves a static native execution-event identity/journal seam only; database-level uniqueness, admission/recovery/restore, runtime deployment, external qualification, release and cutover remain unproved and unapproved. |
 | Runtime/deployment | At `2026-12-08T06:27:46+04:00`, the only accessible Docker context (`default`, local socket on `neelesh-mini`) had zero containers, zero images, no Compose projects and no listeners on the inspected manager/database/Redis ports. Only stale networks/volumes remained. | No deployed revision, service health, command consumption, authentication behavior or browser behavior can be attributed to any checkout. Static evidence only. A separately configured remote host is neither proved nor disproved. |
-| Authorization boundary | The December 23 development approval in §20.23 superseded earlier development limits and is now paused by the [current decision](#development-roadmap). Preserve task-level path ownership, isolated verification, scoped commits/pushes and exact-SHA CI. | Operational actions, authority transfers, releases, credentials, venue access and production decisions are not approved by development authority. |
+| Authorization boundary | The December 23 development approval in §20.23 superseded earlier development limits and is bounded by the [current decision](#development-roadmap). Preserve task-level path ownership, isolated verification, scoped commits/pushes and exact-SHA CI. | Operational actions, authority transfers, releases, credentials, venue access and production decisions are not approved by development authority. |
 
 The approved 2026-12-07 storage work explicitly excluded the six-month pilot and Task 13 acquisition. `development_complete`, `external_qualification_complete` and `release_eligible` remain distinct gates under the approved 2026-12-06 amendment.
 
@@ -1218,7 +1218,7 @@ Historical status correction: choice A initially approved architecture only, but
 
 ## 18. Review questions and approval gate
 
-Historical decision record. Preserve unresolved evidence requirements. No earlier approval overrides the current hold.
+Historical decision record. Preserve unresolved evidence requirements. No earlier approval overrides the current scope.
 
 Please answer these together; each recommendation permits useful work without inventing production facts.
 
@@ -1283,7 +1283,7 @@ An unsuccessful source search is recorded as “not found in inspected scope,”
 
 ### 20.1 Authority, scope and execution rules
 
-The [development roadmap](#development-roadmap) orders the tasks and gates below. Read all historical status and approval statements subject to its current hold.
+The [development roadmap](#development-roadmap) orders the tasks and gates below. Read all historical status and approval statements subject to its current scope.
 
 Decision `DEC-2026-12-08-PLATFORM-FIRST` establishes this ordering:
 
@@ -1462,7 +1462,7 @@ Legacy phase mapping is explicit: `V4-0.1–0.3` and `2A.*` close through `PF0`,
 The user approved a single shared read-only reconciliation evaluator and
 native PostgreSQL and Redis lifecycles with independent consumer checks.
 These phases are mandatory acceptance criteria for the existing tasks,
-not new deployment authority. The user requested a pause after documentation.
+not new deployment authority. See the roadmap for the subsequent development resumption.
 
 Apply phases 1–4 during development. Phase 5 verifies them on the exact
 candidate in a separately authorized isolated environment. No production
@@ -1858,6 +1858,17 @@ but alone cannot detect removal.
   to pass. Reject a wrong pin, missing checkout, wrong tree, changed
   environment keys and simultaneous unapproved workflow and lock edits.
   Never weaken the assertion or roll back the fleet to clear CI.
+
+  **2027-01-01 · implemented-candidate · GIT-01 / SEC-01 / GOV-01 / R13.**
+  Restore file 157 (GAP-01/FAIL-22) on ordinary full-history CI alongside
+  `tests/v4/test_github_governance.py`. Check the historical workflow and
+  lock at `43769b2203286a7dd00a0370a486e575aaaf96f7` independently of the
+  candidate; verify companion and fleet commit/tree before consumption.
+  The [operator check](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md) runs both
+  files. Require review and both exact-head events before acceptance.
+  Revert only this governance change and corresponding documentation and
+  overlay hashes if needed; keep runtime pins unchanged. No gate waiver.
+
 - [ ] **GAP-01.2 · A1 selection.** Classify every tracked test file and
   every required case by event, target and owner. Record required,
   environment-specific, historical or retired status, justification,
@@ -3460,7 +3471,7 @@ correction, not runtime, signing, release or deployment.
 
 ### 20.23 Standing development approval and PF9 work plan
 
-**Paused by the later documentation decision.** The following December 23 record preserves the prior scope. Follow the [current hold](#development-roadmap) until explicit resumption.
+**Historical scope; see the [current decision](#development-roadmap).** The documentation hold was lifted for the development work specified there. Retain all exclusions below.
 
 On 2026-12-23 the user approved development through the end of NT-V4
 cutover and requested input only on important decisions. This supersedes

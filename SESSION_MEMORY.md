@@ -1,5 +1,182 @@
 # SESSION_MEMORY
 
+## 2027-01-01 07:08 UTC — A1 / GAP-01.1 · approved; in progress
+
+User resumed A1 governance and coverage remediation, starting with R13 /
+GOV-01 / GAP-01/FAIL-22, plus read-only branch inventory A. Structural
+development discretion for 24 working hours from 07:07 UTC; §20.23
+effect exclusions remain. No A0 intervention or branch cleanup.
+
+Worktree `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`,
+`codex/nt-v4-m2b1-validation`, start `d28a96024b91067fd1e1901477db90d1ce82231e`,
+origin equal (0/0), main 0/162, maintenance/v3 11/162. Clean, 28 worktrees;
+1,584 ignored inventory entries unchanged. Push 53092024764 and PR
+53092029154 each passed five jobs but omitted ordinary legacy governance.
+Owned: `.github/workflows/ci.yml`, `tests/test_subaccount_baseline_v2_governance.py`,
+`tests/v4/test_github_governance.py`; coordinator: canonical plan, operations
+guide, both memories, `config/v4/fleet.lock.yaml`. No concurrent dirt at start.
+RED: `PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/test_subaccount_baseline_v2_governance.py::test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked`
+failed once at line 2312 (historical dabda68 vs runtime bb49864). Separate
+historical and current assertions, bind checkouts and include both suites
+on ordinary CI; independent review, freeze, commit, push and CI pending.
+
+### 2027-01-01 07:17 UTC · GAP-01.1 implemented-candidate · freeze
+
+Base tree `4bb58818e46f04f6e8915c2bf2a69b8b881177bc`; coordinator owns
+the validation branch. Runtime strategy `bb498649f9ecee152c397d2d7f8a731496609905`
+tree `d852a6f088b948f7a81fe723c66f95c962cf7f85`; no source selection change.
+Disposable verification clone `/tmp/ntv4-a1-01.dOq97ssd`; 28 GiB free
+at setup. Both governance files: 50 passed / 1 failed before changes,
+68 passed after separating policy and checking PF9/PF10 successors.
+Initial moving-state regression: 189 passed, 1 stale overlay digest;
+portable lock and documentation 10 passed after provisional repin.
+Spec and quality approved. The two review observations led to exact
+foundation event bindings and assertions against job or step failure
+suppression. Three in-memory mutations changed from accepted to rejected;
+positive control passed. Both reviewers rechecked the delta on unchanged
+files (49 focused passing). Implementation SHA-256:
+
+```text
+12bf296d2cd09c14ebb55af545f37b83b2e0e9ee7ea259021fadfd4c9ca3012a  .github/workflows/ci.yml
+f895f2e691235c26568c813b6b0eb28906eb992301745246f03aa02a68a4b76a  tests/test_subaccount_baseline_v2_governance.py
+a809af58f936f0b1e13bd4ab97e80fd3bf40d08355778647978fbaf13d666877  tests/v4/test_github_governance.py
+```
+
+Recompute seven overlay hashes and candidate plan digest, then require
+all frozen checks below. Commit/push and both CI events pending at freeze.
+Record the resulting SHA and CI outcomes in the following handover without
+a self-referential digest. GAP-01.2 is next, not an operational action.
+No release, merge, settings, images, service, DB, credential, venue,
+deployment, transfer or deletion actions.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/test_subaccount_baseline_v2_governance.py tests/v4/test_github_governance.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme tests/test_build_provenance.py tests/v4/test_nautilus_patch_audit.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_compose_safety.py -k test_ci_
+ruff check --no-cache tests/test_subaccount_baseline_v2_governance.py tests/v4/test_github_governance.py
+git diff --check
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+```
+
+### Inventory A · 2027-01-01 07:08–07:09 UTC · read only
+
+`neelmusic11/Nautilus_Trader_V3`, default main. All 88 GitHub branch
+tips matched Git transport. Reproduce the pre-push digest with
+`git ls-remote --heads origin | LC_ALL=C sort -k2,2 | sha256sum`:
+`b37710f5178dfd7e50a4e0628dbc4de67708f33b65c36602dbbe697e4e857457`.
+Priority: protected (3), open PR dependency (6), main ancestry (55),
+maintenance-only (1), hold for review (23). These are inventory labels,
+not deletion approvals or attestations of behavioral equivalence.
+147 local heads: 29 without upstream, 38 gone, 68 equal, 12 differing.
+28 worktrees (25 attached, 3 detached); preserve all changes. GitHub
+reported zero deployments; host and external dependencies unknown.
+Per-tip ownership, archive/restore, current A0 and refreshed A before
+freeze remain outstanding. Update the candidate tip after push.
+
+<details>
+<summary>Remote tips, local tracking and PR endpoints at capture</summary>
+
+```text
+commit branch class same-name-local-upstream worktree
+6b05f231e1e220ca46ddc9f1db11c2d6db7f1354 b006-s6-composed-service main origin/b006-s6-composed-service -
+5ac8a6ce76673928d11580bf6ef20092f7ba479a b007-s8-elliot-5m-parity main - -
+640514ef986e2169e8127d252f32db92a7f75ab5 cleanup-fleet-slot-operator-messages review origin/cleanup-fleet-slot-operator-messages -
+56e44336c6a9553c887bc27ec0135c19ad4b98ec codex/binance-accounting-phase1 main origin/codex/binance-accounting-phase1 attached
+9d123768111c7e866d8ceaece5cafc9eb0d3b51a codex/binance-accounting-phase2 main origin/codex/binance-accounting-phase2 attached
+f23cd89e3799103656213135973b1678d28c8ef2 codex/binance-accounting-phase3 review origin/codex/binance-accounting-phase3 attached
+4fca13c48e84dd311e6f43211db026aeda33d8cf codex/integrate-nui-pnl-misattribution PR origin/codex/integrate-nui-pnl-misattribution attached
+f1457074c1e5ee3c3e47baa8890da4c4a68b821a codex/live-pnl-reporting-integrity-release review origin/codex/live-pnl-reporting-integrity-release -
+5bbf494b46299f84dc1aa7243e786300fbfac121 codex/nt-v4-checkpoint-20261224 review - -
+dca4a8c934f0c85ef3c05a20cc0f9773d2b5800d codex/nt-v4-checkpoint-20261224-recovery review - -
+bf7460a6d1f9adc00cde29478a1a86d526e3bdb7 codex/nt-v4-github-governance maintenance origin/codex/nt-v4-github-governance attached
+d28a96024b91067fd1e1901477db90d1ce82231e codex/nt-v4-m2b1-validation PR origin/codex/nt-v4-m2b1-validation attached
+8b10a798f1de5addcfc09beb93ac26f513c914dd codex/p1-p2-remediation-20260927 main origin/codex/p1-p2-remediation-20260927 -
+44affa95664e3b30550ce6d439606f1c0e3e9846 codex/recovery-nt-core-20261010 PR origin/codex/recovery-nt-core-20261010 -
+101bdc405cab7e15d4ef54d48300a69ec3bcd9a8 codex/redis-aof-recovery-20261006 main origin/codex/redis-aof-recovery-20261006 -
+6f2635a018c16559eb61055ebcc730c9366cec4b codex/risk-engine-rate-utilization-20260809170424 PR origin/codex/risk-engine-rate-utilization-20260809170424 -
+964fa955bed25995c0f820ac4dfae73fdf0ad632 codex/subaccount-architecture-audit review origin/codex/subaccount-architecture-audit attached
+4c0bc7809756d486b5ccebe0b27f1e18ff838519 codex/subaccount-authority-reconciliation main origin/codex/subaccount-authority-reconciliation attached
+c4ab52d696129501704fe1f3f395d5acfcab5636 codex/subaccount-baseline-v2 main origin/codex/subaccount-baseline-v2 attached
+a6c07458d96478906a03e8b7a667f3e54fb0dcb9 codex/universal-reconciliation-identity-repair-integration PR origin/codex/universal-reconciliation-identity-repair-integration attached
+4a26223bc3500dc3a773ea5844faea2a1880c407 codex/windows-release-wheels review origin/codex/windows-release-wheels attached
+f58444a678c42c88cedc7ef5509ce7f06aa9a5b8 f-007-sec-003-notify-payload main origin/f-007-sec-003-notify-payload -
+9b552c7fe6448ca823945f6d70cf4a0113af5882 f-007-sec-005-exception-sanitization main origin/f-007-sec-005-exception-sanitization -
+f5b91aaa96fa55f47eea12e0614908f64a918fb8 f-008-sch-008-status-check main origin/f-008-sch-008-status-check -
+a58433e87ca933a3c200e4947c00a79f4d5e3696 f-008-sch-009-strategy-fks main origin/f-008-sch-009-strategy-fks -
+a8c4d5d990a227f0244e38b14e05d5f7b4c92701 f-008-sch-010-funding-unique main origin/f-008-sch-010-funding-unique -
+082e7138957f38743bf7b4031b7fa06934beaf95 feat/a3-t1-strategies-router review origin/feat/a3-t1-strategies-router -
+45801533ffc50462050a513d04cce7383f930d7c feat/a3-t2-single-writer-scaffold review origin/feat/a3-t2-single-writer-scaffold -
+9de3af1cefbb619325decc78123ce9beda8f38a8 feat/a3-t3-import-error-sweep review origin/feat/a3-t3-import-error-sweep -
+504d5c7bad29349d158bec2736d128038f35008b feat/a3-t5-alpha-commands-schema-unification review origin/feat/a3-t5-alpha-commands-schema-unification -
+ec35c729e6f400cc95ca390078c313d13560e77a feat/a3-t5-beta1-claim-atomicity review origin/feat/a3-t5-beta1-claim-atomicity -
+66df66bb0db32396a8d1e5f397592f626141e80c feat/nt-core-portfolio-integration review origin/feat/nt-core-portfolio-integration -
+4a9ca3a952201054b2038e1ee220f70cc7036295 feature/individual-strategy-pause main origin/feature/individual-strategy-pause -
+a9669ce1d6ff21ae618b8e14a851d8d6c5336f80 fix-kill-switch-daemon-force-exit-payload review origin/fix-kill-switch-daemon-force-exit-payload -
+41323361cea59c869f9efad35535744432783e77 fix/a3-t5-beta1-pr5-bootstrap-order review origin/fix/a3-t5-beta1-pr5-bootstrap-order -
+e04f04833d54271317b87fde927d65d7550c3d52 fix/binance-futures-trading-halt-enum main - -
+e16dc8c1d4f4fcfc8bdc236f0866ebed10ed5c5b fix/data-updater-startup-catchup main origin/fix/data-updater-startup-catchup -
+192a0669b8baa90ecdbbfb0caf87a9af8895f784 fix/killswitch-daily-loss-and-autonomous-close main origin/fix/killswitch-daily-loss-and-autonomous-close -
+9c572097956dfba9d5d9f84124f68bcbbd20dffc fix/killswitch-exclude-recon-cleanup-closes main origin/fix/killswitch-exclude-recon-cleanup-closes -
+58bc1252eaeb36f630b631bf78d166cd35ba7635 fix/orphan-close-venue-flat main origin/fix/orphan-close-venue-flat -
+236996c0acabb7b149323880118d6272b3f3e42d fix/rx6-false-positive-threshold main origin/fix/rx6-false-positive-threshold -
+2a5cab18434827e99edc77ef203c2535d75267fa fix/universal-forceexit-cache-id main origin/fix/universal-forceexit-cache-id -
+4876d3f13f401fc566cf9f69a96a35157adabd21 hardening/t-p2-02a-funding-idempotent main origin/hardening/t-p2-02a-funding-idempotent -
+cedd28900200610ee5e9f1f27db06b1903ff2ef6 hardening/t-p2-03 main origin/hardening/t-p2-03 -
+f815f11d882ccd868524f0dc2d671fc9a25dbebc hardening/t-p2-04 main origin/hardening/t-p2-04 -
+d87c83db3f3877b99f3cf20bff595f9e1c0f5b4c hardening/t-p2-05-v2 main origin/hardening/t-p2-05-v2 -
+6c4fd8d606581a30b5df1a337e01d02170913696 hardening/t-p2-08 main origin/hardening/t-p2-08 -
+b53e733674e18427a091456f79ce128cccc15ac4 hardening/t-p2-09 main origin/hardening/t-p2-09 -
+e2a5642e2ca442a3ee777bd01b015818c933fb5e hardening/t-p2-10 main origin/hardening/t-p2-10 -
+ec174409b412a20c519f335c0aa6d1724b636012 hardening/t-p2-11 main origin/hardening/t-p2-11 -
+93bd40446cb73006a1bf676940e186bf315f7cb1 hardening/universe-recency-lastbar-loaders main origin/hardening/universe-recency-lastbar-loaders -
+8c936b6b7fe5cbe3db5e438b992b74b48b51c559 hardening/wave1 main origin/hardening/wave1 -
+cf47c1404e45b197c250e04cf04326b72c75c0b3 hardening/wave2 main origin/hardening/wave2 -
+fe9255495dcbfc47f8f9d42379f06096b4ac7e09 i4-h1-order-events-safety-tags main origin/i4-h1-order-events-safety-tags -
+84001857fd6c190852a28d6598fc7f437a352c9f layer2-recon-venue-truth review origin/layer2-recon-venue-truth -
+7f4db4c2f406af03ae90e44171281bfd9e8956be layer2-venue-present main origin/layer2-venue-present -
+31176d2b5eba2296f90227227a68d0dce847a92f main protected origin/main -
+e16afce4d9010f7a17404e0555cfd38a9bf7d486 maintenance/v3 protected - -
+a232524aa74fc3ded8b3ed5f4ffe9e3f6d63e735 nt-v3-telegram-trade-dedup main origin/nt-v3-telegram-trade-dedup -
+05ee8e9ab5f5ee8b86c480102e6556f52a3d2c9d phase-15-command-lifecycle main origin/phase-15-command-lifecycle -
+7e442504b483bb797fa72fb0874fb5265a867164 phase-g0-margin-safety-design review origin/phase-g0-margin-safety-design -
+4d7ce7fbcbc0fd4a61f8297ddb4e24005625fcf3 phase-g0-margin-safety-impl main origin/phase-g0-margin-safety-impl -
+0af1b25d824ea116ed0cd6ea69d1624d70da8387 phase-i-1b-safety-lane main origin/phase-i-1b-safety-lane -
+05fa3d8734d62d4fbd70cbe374a5f0e6ac71a137 phase-i-2-caseinsensitive-claims main origin/phase-i-2-caseinsensitive-claims -
+0cb3f306fb99e917d2d4cfe06139e79c84c4feae phase-i-345-dashboard-ux main origin/phase-i-345-dashboard-ux -
+37941e6fe9514866d10b97d194811064d747bcd7 phase-i-discriminator main origin/phase-i-discriminator -
+c1bfc17d4315fd8c4e1c68c066205f212a449db1 phase15-3g-doc-land main origin/phase15-3g-doc-land -
+296d862996a3a5f0c5d48f9dae37ed9543ff93cc phase15-3ga-dashboard main origin/phase15-3ga-dashboard -
+59ea2eef5a94492be6a0843666a335321732a31e phase15-3gb-resolver main origin/phase15-3gb-resolver -
+b948fd3819698f82041e5bd44dd8b4a71fb7d4ab plan/final-p1-p2-audited main origin/plan/final-p1-p2-audited -
+3b19967ac16c8f4578b065e2435795f4339d9f5a plan/phase1-security-secrets main origin/plan/phase1-security-secrets -
+bf7f1f9b36b01681a6620ddaa013c0afcb40c309 plan/phase2-db-integrity main origin/plan/phase2-db-integrity -
+12a07bd259424e98f8c83b4018a67632f0f95766 recon-cache-verified-stamp PR origin/recon-cache-verified-stamp -
+975db5c57b837708f51cee344216b35c03341a1d redesign-bp001-readonly-cli main origin/redesign-bp001-readonly-cli -
+d37d8114d6381c6835ec645b78423c9a6d8c433a redesign-db-cleanup-plan13-14 main origin/redesign-db-cleanup-plan13-14 -
+ba8f9c51677933d487e5e6c1d2f2da774a019a51 redesign-m2-f001-portfolio-stats main origin/redesign-m2-f001-portfolio-stats -
+eaba185f01ebedf64cd735d6c3adb611c14136f5 release/v3.1.16 protected - -
+ab257673ce8a1e9d59b5617430ba4cd96fd82145 revert-150-codex/subaccount-baseline-v2 review origin/revert-150-codex/subaccount-baseline-v2 attached
+c6b32062909eb5583ddf3a2596aea519632b15cd s11-composed-service main - -
+4c5b51df27889127d4bfc847b969b572991a27f7 s1v1-composed-service main origin/s1v1-composed-service -
+5006bc11823a427b9faceff57f8749ebfd66a76e s1v12-composed-service main - -
+8f558f93d32c5189876d46fb9422262ecea62d11 s4-composed-service main - -
+fb3bc18f71c1566bd8dce64b74e06379c3f05828 s5-composed-service main - -
+2a747ab82f72aae56a2604887fc41c1014ed554c sch-010-funding-event-id review origin/main -
+395eed18ac1498fc37a1b30c4063bb10d129655d sec-007-audit-hash-includes-id review origin/sec-007-audit-hash-includes-id -
+c91194bc176ce1bdb55ef8b5374cc325dc9f972e sec-007-schedule-verify review origin/main -
+c133de10fbdb2433ea1aea4031d39cfba1b33778 t-p2-07-drop-order-attempts-cluster review origin/t-p2-07-drop-order-attempts-cluster -
+a89eb89082d2d1e602603bcb464696dd742288a4 t-p2-07-reconcile review origin/t-p2-07-reconcile -
+
+PR head head-sha base API-base-sha
+156 codex/nt-v4-m2b1-validation d28a96024b91067fd1e1901477db90d1ce82231e main 31176d2b5eba2296f90227227a68d0dce847a92f
+148 codex/integrate-nui-pnl-misattribution 4fca13c48e84dd311e6f43211db026aeda33d8cf codex/universal-reconciliation-identity-repair-integration a6c07458d96478906a03e8b7a667f3e54fb0dcb9
+147 codex/recovery-nt-core-20261010 44affa95664e3b30550ce6d439606f1c0e3e9846 main 82c903c940788573a5a4fbfd79d31b1a532bffe2
+142 codex/risk-engine-rate-utilization-20260809170424 6f2635a018c16559eb61055ebcc730c9366cec4b main 5975aa3448722371bcc2ec8cc544733648e0025e
+116 recon-cache-verified-stamp 12a07bd259424e98f8c83b4018a67632f0f95766 main b8103ea3551a5f95f996c9fea34a7247d3b0c9c2
+```
+
+</details>
+
 ## 2027-01-01 — NT V4 canonical roadmap
 
 The [development roadmap](docs/NT_V4_V3_MODERNISATION_PLAN.md#development-roadmap)

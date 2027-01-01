@@ -611,6 +611,18 @@ jobs:
           path: _legacy_baseline/Nautilus_Strategies
           persist-credentials: false
 
+      - name: Verify legacy baseline checkout identity
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$LEGACY_BASELINE_STRATEGIES_REPO"
+          [[ -d "$root/.git" ]]
+          [[ "$(git -C "$root" rev-parse HEAD)" == "$LEGACY_BASELINE_STRATEGIES_COMMIT" ]]
+          [[ "$(git -C "$root" rev-parse 'HEAD^{tree}')" == "2ce59d12ecb54960e3cfef664e4eaab9933386b0" ]]
+          git -C "$root" diff --quiet
+          git -C "$root" diff --cached --quiet
+
       - name: Checkout fleet-locked strategy-main V4 provenance
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -619,6 +631,18 @@ jobs:
           ref: bb498649f9ecee152c397d2d7f8a731496609905
           path: _v4_provenance/Nautilus_Strategies
           persist-credentials: false
+
+      - name: Verify V4 fleet checkout identity
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$NTV4_FLEET_STRATEGY_REPO"
+          [[ -d "$root/.git" ]]
+          [[ "$(git -C "$root" rev-parse HEAD)" == "$NTV4_FLEET_STRATEGY_COMMIT" ]]
+          [[ "$(git -C "$root" rev-parse 'HEAD^{tree}')" == "d852a6f088b948f7a81fe723c66f95c962cf7f85" ]]
+          git -C "$root" diff --quiet
+          git -C "$root" diff --cached --quiet
 
       - name: Checkout fleet-locked validation strategy overlay
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
@@ -780,6 +804,7 @@ jobs:
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         run: |
           set -euo pipefail
+          [[ "$(git rev-parse --is-shallow-repository)" == false ]]
           plan_traceability_test="tests/v4/test_plan_traceability.py"
           schema_adoption_test="tests/v4/test_schema_adoption_contract.py"
           execution_authority_test="tests/v4/test_execution_authority.py"
@@ -808,6 +833,7 @@ jobs:
           pf8_cli_lifecycle_test="tests/v4/platform/test_cli_lifecycle.py"
           pf8_onboarding_test="tests/v4/platform/test_onboarding.py"
           governance_contracts=(
+            tests/test_subaccount_baseline_v2_governance.py
             tests/v4/test_github_governance.py
             tests/v4/test_source_lock.py
           )
@@ -1043,6 +1069,18 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Verify legacy baseline checkout identity (static route)
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="${GITHUB_WORKSPACE}/_companion/Nautilus_Strategies"
+          [[ -d "$root/.git" ]]
+          [[ "$(git -C "$root" rev-parse HEAD)" == "6459d02e87c91940a77d3e11556e36595e1b28d8" ]]
+          [[ "$(git -C "$root" rev-parse 'HEAD^{tree}')" == "2ce59d12ecb54960e3cfef664e4eaab9933386b0" ]]
+          git -C "$root" diff --quiet
+          git -C "$root" diff --cached --quiet
+
       - name: Checkout pinned legacy baseline authority companion source
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -1051,6 +1089,18 @@ jobs:
           ref: 6459d02e87c91940a77d3e11556e36595e1b28d8
           path: _legacy_baseline/Nautilus_Strategies
           persist-credentials: false
+
+      - name: Verify legacy baseline checkout identity
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$LEGACY_BASELINE_STRATEGIES_REPO"
+          [[ -d "$root/.git" ]]
+          [[ "$(git -C "$root" rev-parse HEAD)" == "$LEGACY_BASELINE_STRATEGIES_COMMIT" ]]
+          [[ "$(git -C "$root" rev-parse 'HEAD^{tree}')" == "2ce59d12ecb54960e3cfef664e4eaab9933386b0" ]]
+          git -C "$root" diff --quiet
+          git -C "$root" diff --cached --quiet
 
       - name: Prepare ordinary-route secure pytest root
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}

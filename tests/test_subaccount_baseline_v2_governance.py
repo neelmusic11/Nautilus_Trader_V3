@@ -2270,6 +2270,21 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
         "needs.lint.result == 'success' && "
         "needs.baseline-route.outputs.m2a_route == 'true' }}"
     )
+
+    # Reviewed strategy pins are independent of both the workflow and fleet lock.
+    historical_revision = "43769b2203286a7dd00a0370a486e575aaaf96f7"
+    historical_commit = "dabda68f268b997dcb3030ca798c12eb4735370b"
+    candidate_commit = "bb498649f9ecee152c397d2d7f8a731496609905"
+    historical_workflow = yaml.safe_load(
+        _git_bytes("show", f"{historical_revision}:.github/workflows/ci.yml")
+    )
+    historical_job = historical_workflow["jobs"]["test"]
+    fleet_path = "config/v4/fleet.lock.yaml"
+    historical_lock = yaml.safe_load(
+        _git_bytes("show", f"{historical_revision}:{fleet_path}")
+    )
+    candidate_lock = yaml.safe_load((ROOT / fleet_path).read_bytes())
+
     for job_name, expected_needs in {
         "lint": {"baseline-route"},
         "test": {"baseline-route", "lint"},
@@ -2300,15 +2315,17 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
         if job_name == "test":
             expected_env.update(
                 {
-                    "NTV4_FLEET_STRATEGY_COMMIT": (
-                        "dabda68f268b997dcb3030ca798c12eb4735370b"
-                    ),
+                    "NTV4_FLEET_STRATEGY_COMMIT": candidate_commit,
                     "NTV4_FLEET_STRATEGY_REPO": (
                         "${{ github.workspace }}/_v4_provenance/"
                         "Nautilus_Strategies"
                     ),
                 }
             )
+            assert historical_job["env"] == {
+                **expected_env,
+                "NTV4_FLEET_STRATEGY_COMMIT": historical_commit,
+            }
         assert job["env"] == expected_env
         assert job["steps"][0]["name"] == "Validate baseline route dependency"
         gate = job["steps"][0]["run"]
@@ -2317,6 +2334,39 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
         assert "M2A route output" in gate
         if job_name != "lint":
             assert "lint" in gate
+
+    for test_job, fleet_lock, commit, tree in (
+        (
+            historical_job,
+            historical_lock,
+            historical_commit,
+            "9ca210fad5f876f314a84600bb3aed5dab64a85e",
+        ),
+        (
+            jobs["test"],
+            candidate_lock,
+            candidate_commit,
+            "d852a6f088b948f7a81fe723c66f95c962cf7f85",
+        ),
+    ):
+        checkouts = [
+            step
+            for step in test_job["steps"]
+            if step.get("name") == "Checkout fleet-locked strategy-main V4 provenance"
+        ]
+        assert len(checkouts) == 1
+        assert checkouts[0]["if"] == dependent_ordinary
+        assert checkouts[0]["uses"] == CHECKOUT_ACTION
+        assert checkouts[0]["with"] == {
+            "repository": "neelmusic11/Nautilus_Strategies",
+            "ref": commit,
+            "path": "_v4_provenance/Nautilus_Strategies",
+            "persist-credentials": False,
+        }
+        strategy = fleet_lock["sources"]["strategy"]
+        assert strategy["commit"] == commit
+        assert strategy["tree"] == tree
+        assert strategy["remote"] == "https://github.com/neelmusic11/Nautilus_Strategies"
 
     ci_dependency_checkout = next(
         step
@@ -2343,6 +2393,18 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
         "actions/checkout": CHECKOUT_ACTION,
         "actions/setup-python": SETUP_PYTHON_ACTION,
         "actions/upload-artifact": UPLOAD_ARTIFACT_ACTION,
+    }
+    # Exact candidate commands after PF10 (5fbf267) and PF9 (3395da4).
+    candidate_installs = {
+        ("test", "Install pytest"): (
+            "python -m pip install --upgrade pip\n"
+            "pip install pytest pytest-timeout pyyaml "
+            "jsonschema==4.10.3 cryptography==50.0.2\n"
+        ),
+        ("accounting-contract", "Install Playwright test dependencies"): (
+            "npm install --no-save --ignore-scripts @playwright/test@1.65.0\n"
+            "npx playwright install --with-deps chrome\n"
+        ),
     }
     for job_name in ("lint", "test", "accounting-contract"):
         original_steps = original_workflow["jobs"][job_name]["steps"]
@@ -2390,6 +2452,16 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
             current_step = matching[0]
             for field in ("run", "continue-on-error"):
                 if field in original_step:
+                    step_key = (job_name, original_step["name"])
+                    if field == "run" and step_key in candidate_installs:
+                        historical_runs = [
+                            step["run"]
+                            for step in historical_workflow["jobs"][job_name]["steps"]
+                            if step.get("name") == original_step["name"]
+                        ]
+                        assert historical_runs == [original_step[field]]
+                        assert current_step[field] == candidate_installs[step_key]
+                        continue
                     if (
                         job_name == "accounting-contract"
                         and original_step["name"] == "Run the accounting release lane"
@@ -2447,6 +2519,32 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
                 else:
                     assert "with" not in current_step
 
+    accounting_steps = jobs["accounting-contract"]["steps"]
+    pf9 = [step for step in accounting_steps if step.get("id") == "pf9"]
+    assert len(pf9) == 1
+    assert pf9[0]["name"] == "Verify V4 read-only dashboard on isolated loopback"
+    assert pf9[0]["if"] == dependent_ordinary
+    pf9_uploads = [
+        step
+        for step in accounting_steps
+        if step.get("name") == "Retain V4 dashboard synthetic evidence"
+    ]
+    assert len(pf9_uploads) == 1
+    assert accounting_steps.index(pf9[0]) < accounting_steps.index(pf9_uploads[0])
+    assert pf9_uploads[0] == {
+        "name": "Retain V4 dashboard synthetic evidence",
+        "if": (
+            "${{ always() && (steps.pf9.outcome == 'success' || "
+            "steps.pf9.outcome == 'failure') }}"
+        ),
+        "uses": UPLOAD_ARTIFACT_ACTION,
+        "with": {
+            "name": "pf9-dashboard-${{ github.sha }}",
+            "path": "tmp/screenshots/NTV4Dashboard/**/*.png\ntmp/pf9-results/**/trace.zip\n",
+            "if-no-files-found": "error",
+        },
+    }
+
     for job_name, static_condition, nonstatic_condition, ordinary_condition, m2a_condition, extra_conditions in (
         ("lint", lint_static, lint_nonstatic, lint_ordinary, lint_m2a, set()),
         (
@@ -2498,6 +2596,8 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
         for step in steps[1:]:
             if step.get("name") == "Retain revision-labelled accounting evidence":
                 continue
+            if job_name == "accounting-contract" and step is pf9_uploads[0]:
+                continue  # Exact step and ordinary-route producer checked above.
             assert step.get("if") in allowed_conditions
 
         preflight = next(
@@ -2521,7 +2621,6 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
             )
             assert "NTV3_BASELINE_STATIC_ROUTE=" not in run
 
-    accounting_steps = jobs["accounting-contract"]["steps"]
     full = [
         step
         for step in accounting_steps
