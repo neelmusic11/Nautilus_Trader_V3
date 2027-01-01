@@ -1,0 +1,335 @@
+{
+  "schema_version": "nt-v4-pf4-risk-stop-protection/v1",
+  "task": "V4-PF4.2",
+  "status": "offline_adversarial_fixture_only",
+  "base_request": {
+    "action": "entry",
+    "observed_state": "running",
+    "desired_state": "RUNNING",
+    "stop_snapshot": {
+      "state": "ACTIVE",
+      "operator_stop": false,
+      "risk_stop": false,
+      "terminal_latch": false,
+      "persistent": true,
+      "version": 7,
+      "generation": 12,
+      "evidence_id": "stop-evidence-12"
+    },
+    "requested_quantity": "1.00",
+    "maximum_quantity": "2.00",
+    "native_risk_ready": true,
+    "native_authority": "nautilus_trader",
+    "supervisor_owned": true
+  },
+  "cases": [
+    {
+      "id": "active_entry_under_limit",
+      "request_patch": {},
+      "expected": {
+        "outcome": "admitted_to_native_risk",
+        "reason": "entry_admitted",
+        "entry_admitted": true
+      }
+    },
+    {
+      "id": "oversize_entry_denied_before_native",
+      "request_patch": {
+        "requested_quantity": "2.01"
+      },
+      "expected": {
+        "outcome": "blocked",
+        "reason": "order_size_exceeds_limit",
+        "entry_admitted": false
+      }
+    },
+    {
+      "id": "operator_stop_blocks_entry",
+      "request_patch": {
+        "observed_state": "stopped",
+        "desired_state": "STOPPED",
+        "stop_snapshot": {
+          "state": "STOPPED",
+          "operator_stop": true
+        }
+      },
+      "expected": {
+        "outcome": "blocked",
+        "reason": "entry_blocked_by_persisted_stop",
+        "desired_state": "STOPPED",
+        "entry_admitted": false
+      }
+    },
+    {
+      "id": "operator_stop_allows_reduce_only_exit",
+      "request_patch": {
+        "action": "exit",
+        "observed_state": "stopped",
+        "desired_state": "STOPPED",
+        "stop_snapshot": {
+          "state": "STOPPED",
+          "operator_stop": true
+        }
+      },
+      "expected": {
+        "outcome": "allowed",
+        "reason": "reduce_only_allowed_under_persisted_stop",
+        "reduce_only_admitted": true,
+        "entry_admitted": false
+      }
+    },
+    {
+      "id": "risk_stop_blocks_entry",
+      "request_patch": {
+        "observed_state": "reducing",
+        "desired_state": "REDUCING",
+        "stop_snapshot": {
+          "state": "REDUCING",
+          "risk_stop": true
+        }
+      },
+      "expected": {
+        "outcome": "blocked",
+        "reason": "entry_blocked_by_persisted_stop",
+        "desired_state": "REDUCING",
+        "entry_admitted": false
+      }
+    },
+    {
+      "id": "risk_stop_requires_protection_evidence",
+      "request_patch": {
+        "action": "protection",
+        "observed_state": "reducing",
+        "desired_state": "REDUCING",
+        "stop_snapshot": {
+          "state": "REDUCING",
+          "risk_stop": true
+        }
+      },
+      "expected": {
+        "outcome": "blocked",
+        "reason": "protection_not_attested",
+        "protection_admitted": false,
+        "entry_admitted": false
+      }
+    },
+    {
+      "id": "killed_latch_survives_restart",
+      "request_patch": {
+        "action": "restart",
+        "observed_state": "killed",
+        "desired_state": "RUNNING",
+        "stop_snapshot": {
+          "state": "KILLED",
+          "risk_stop": true,
+          "terminal_latch": true
+        }
+      },
+      "expected": {
+        "outcome": "blocked",
+        "reason": "terminal_killed_latch_persisted",
+        "desired_state": "KILLED",
+        "restart_fenced": true,
+        "entry_admitted": false
+      }
+    },
+    {
+      "id": "killed_reset_requires_authorization",
+      "request_patch": {
+        "action": "reset",
+        "observed_state": "killed",
+        "desired_state": "KILLED",
+        "stop_snapshot": {
+          "state": "KILLED",
+          "risk_stop": true,
+          "terminal_latch": true
+        },
+        "reset_authorized": false
+      },
+      "expected": {
+        "outcome": "blocked",
+        "reason": "authorized_reset_required",
+        "desired_state": "KILLED",
+        "entry_admitted": false
+      }
+    },
+    {
+      "id": "authorized_reset_is_only_a_pure_approval",
+      "request_patch": {
+        "action": "reset",
+        "observed_state": "killed",
+        "desired_state": "KILLED",
+        "stop_snapshot": {
+          "state": "KILLED",
+          "risk_stop": true,
+          "terminal_latch": true
+        },
+        "reset_authorized": true
+      },
+      "expected": {
+        "outcome": "reset_authorized",
+        "reason": "explicit_reset_authorized",
+        "desired_state": "ACTIVE",
+        "latch_cleared": false,
+        "entry_admitted": false
+      }
+    },
+    {
+      "id": "missing_persistent_stop_state_fails_closed",
+      "request_patch": {
+        "stop_snapshot": null
+      },
+      "expected": {
+        "outcome": "blocked",
+        "reason": "stop_state_unavailable",
+        "desired_state": "STOPPED_OR_REDUCING",
+        "entry_admitted": false
+      }
+    },
+    {
+      "id": "malformed_persistent_stop_state_fails_closed",
+      "request_patch": {
+        "stop_snapshot": {
+          "state": "KILLED",
+          "persistent": false,
+          "version": 0
+        }
+      },
+      "expected": {
+        "outcome": "blocked",
+        "reason": "invalid_persisted_stop_state",
+        "desired_state": "STOPPED_OR_REDUCING",
+        "entry_admitted": false
+      }
+    },
+    {
+      "id": "native_risk_unready_blocks_entry",
+      "request_patch": {
+        "native_risk_ready": false
+      },
+      "expected": {
+        "outcome": "blocked",
+        "reason": "native_risk_not_ready",
+        "entry_admitted": false
+      }
+    },
+    {
+      "id": "invalid_order_size_fails_closed",
+      "request_patch": {
+        "requested_quantity": "not-a-decimal"
+      },
+      "expected": {
+        "outcome": "blocked",
+        "reason": "invalid_order_size",
+        "entry_admitted": false
+      }
+    },
+    {
+      "id": "restart_requires_supervisor",
+      "request_patch": {
+        "action": "restart",
+        "supervisor_owned": false
+      },
+      "expected": {
+        "outcome": "blocked",
+        "reason": "supervisor_required",
+        "entry_admitted": false
+      }
+    }
+  ],
+  "protection_cases": [
+    {
+      "id": "all_native_legs_protected",
+      "inputs": {
+        "native_positions": [
+          {"native_id": "position-long", "status": "OPEN"},
+          {"native_id": "position-short", "status": "OPEN"}
+        ],
+        "native_protection": [
+          {"native_id": "stop-long", "status": "ACTIVE", "position_native_id": "position-long"},
+          {"native_id": "stop-short", "status": "WORKING", "position_native_id": "position-short"}
+        ],
+        "reconciliation_complete": true,
+        "generation": "12"
+      },
+      "expected": {
+        "outcome": "attested",
+        "complete": true,
+        "all_legs_qualified": true,
+        "missing_position_ids": []
+      }
+    },
+    {
+      "id": "one_native_leg_unprotected",
+      "inputs": {
+        "native_positions": [
+          {"native_id": "position-long", "status": "OPEN"},
+          {"native_id": "position-short", "status": "OPEN"}
+        ],
+        "native_protection": [
+          {"native_id": "stop-long", "status": "ACTIVE", "position_native_id": "position-long"}
+        ],
+        "reconciliation_complete": true,
+        "generation": "12"
+      },
+      "expected": {
+        "outcome": "blocked",
+        "reason": "protection_missing_for_native_leg",
+        "complete": false,
+        "all_legs_qualified": false,
+        "missing_position_ids": ["position-short"]
+      }
+    },
+    {
+      "id": "unrelated_protection_does_not_qualify",
+      "inputs": {
+        "native_positions": [
+          {"native_id": "position-owned", "status": "OPEN"}
+        ],
+        "native_protection": [
+          {"native_id": "stop-other", "status": "ACTIVE", "position_native_id": "position-other"}
+        ],
+        "reconciliation_complete": true,
+        "generation": "12"
+      },
+      "expected": {
+        "outcome": "blocked",
+        "reason": "protection_missing_for_native_leg",
+        "complete": false,
+        "all_legs_qualified": false,
+        "missing_position_ids": ["position-owned"]
+      }
+    },
+    {
+      "id": "incomplete_reconciliation_fails_closed",
+      "inputs": {
+        "native_positions": [],
+        "native_protection": [],
+        "reconciliation_complete": false,
+        "generation": "12"
+      },
+      "expected": {
+        "outcome": "blocked",
+        "reason": "reconciliation_incomplete",
+        "complete": false,
+        "all_legs_qualified": false
+      }
+    },
+    {
+      "id": "wrong_protection_authority_fails_closed",
+      "inputs": {
+        "native_positions": [],
+        "native_protection": [],
+        "reconciliation_complete": true,
+        "generation": "12",
+        "authority": "parallel_engine"
+      },
+      "expected": {
+        "outcome": "blocked",
+        "reason": "native_authority_required",
+        "complete": false,
+        "all_legs_qualified": false
+      }
+    }
+  ]
+}

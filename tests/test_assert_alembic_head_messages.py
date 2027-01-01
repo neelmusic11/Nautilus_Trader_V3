@@ -5,193 +5,94 @@ nui/manager/db.py distinguishes 3 boot-time states for the operator:
 
   - db_head is None → alembic_version table empty (first-run state after
     A2.T3 deploy WITHOUT 02c_alembic_baseline_stamp.sql having applied).
-    Error tells operator to run `alembic stamp 001_baseline`.
+    The legacy error describes initialization and the resulting stamp.
   - db_head is a revision NOT in the manager's bundled alembic/versions/
     → manager image rolled back past a migration the DB already applied.
-    Error tells operator to roll the image FORWARD or downgrade the DB.
+    The legacy error describes rolling forward and warns against downgrade.
   - db_head differs from expected_head but is a known revision → DB is
     on a different head than the manager's bundled code expects.
     Error tells operator to `alembic upgrade head`.
 
-This test mocks psycopg2 + alembic ScriptDirectory so the 3 branches
-are exercised WITHOUT a live PG. Verifies each error message contains
-the actionable command operators need at 3am.
-
-Always-on (no PG dependency; uses unittest.mock).
-
-Skip-clean if `alembic` package isn't installed (defensive — manager's
-requirements.txt installs it, but the test venv may not).
+The revision graph is real and temporary. Only the engine factory,
+DSN provider and revision read are synthetic. Missing dependencies
+must fail this required suite, not turn diagnostics into skips.
 """
 from __future__ import annotations
 
-import pathlib
-import sys
 from unittest import mock
 
 import pytest
+import sqlalchemy
+from alembic.runtime.migration import MigrationContext
+from sqlalchemy.pool import NullPool
 
-# Make `nui` importable so `from nui.manager.db import assert_alembic_at_head`
-# resolves the same way the manager container does at boot.
-REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
-
-alembic = pytest.importorskip(
-    "alembic",
-    reason="alembic package not installed in test venv (added to "
-    "nui/manager/requirements.txt; install it locally to run these tests).",
-)
+from nui.manager import db
 
 
 @pytest.fixture
-def fake_alembic_environment(tmp_path, monkeypatch):
-    """Build a minimal alembic/ directory + versions/ + a fake migration
-    pair so ScriptDirectory.from_config can resolve a head."""
-    alembic_dir = tmp_path / "alembic"
-    versions_dir = alembic_dir / "versions"
-    versions_dir.mkdir(parents=True)
-    (alembic_dir / "alembic.ini").write_text(
-        "[alembic]\n"
-        f"script_location = {alembic_dir}\n"
-        "sqlalchemy.url = postgresql://placeholder/\n"
-    )
-    # A fake baseline revision so ScriptDirectory has something to walk.
-    (versions_dir / "001_baseline.py").write_text(
-        '"""baseline"""\n'
-        'revision = "001_baseline"\n'
-        "down_revision = None\n"
-        "branch_labels = None\n"
-        "depends_on = None\n"
-        "def upgrade(): pass\n"
-        "def downgrade(): pass\n"
-    )
-    monkeypatch.setenv("ALEMBIC_CONFIG_PATH", str(alembic_dir / "alembic.ini"))
-    return alembic_dir / "alembic.ini"
-
-
-def _import_assert():
-    """Import `assert_alembic_at_head` lazily so the importorskip above runs
-    first. Returns the function (or raises ImportError if the manager
-    module isn't reachable, which is fine during early A2.T3 development
-    before nui/manager/db.py has been wired)."""
-    from nui.manager.db import assert_alembic_at_head  # type: ignore
-    return assert_alembic_at_head
-
-
-@pytest.mark.skipif(
-    not (REPO_ROOT / "nui" / "manager" / "db.py").exists(),
-    reason="nui/manager/db.py not present yet (Commit 3 not landed).",
-)
-def test_case_a_db_head_none_says_run_stamp(fake_alembic_environment):
-    """Case A: alembic_version row missing → error mentions `stamp 001_baseline`."""
-    assert_at_head = _import_assert()
-    try:
-        from nui.manager import db as mgr_db
-    except ImportError:
-        pytest.skip("nui/manager/db.py not importable yet")
-
-    fake_ctx = mock.Mock()
-    fake_ctx.get_current_revision.return_value = None
-
-    with mock.patch.object(mgr_db, "psycopg2") as mock_pg:
-        mock_pg.connect.return_value.__enter__.return_value.cursor.return_value = (
-            mock.Mock()
+def head_probe(tmp_path, monkeypatch):
+    """Use actual Alembic script discovery, never a database or migration."""
+    versions = tmp_path / "versions"
+    versions.mkdir()
+    config = tmp_path / "alembic.ini"
+    config.write_text("[alembic]\nscript_location = %(here)s\n", encoding="utf-8")
+    for revision, parent in (
+        ("001_baseline", None),
+        ("002_some_future_migration", "001_baseline"),
+    ):
+        (versions / f"{revision}.py").write_text(
+            f"revision = {revision!r}\ndown_revision = {parent!r}\n",
+            encoding="utf-8",
         )
-        with mock.patch(
-            "alembic.runtime.migration.MigrationContext.configure",
-            return_value=fake_ctx,
-        ):
-            with pytest.raises(RuntimeError) as exc_info:
-                assert_at_head()
-
-    msg = str(exc_info.value)
-    assert "stamp" in msg.lower() and "001_baseline" in msg, (
-        f"Case A error message must tell operator to run "
-        f"`alembic stamp 001_baseline`. Got: {msg!r}"
-    )
-
-
-@pytest.mark.skipif(
-    not (REPO_ROOT / "nui" / "manager" / "db.py").exists(),
-    reason="nui/manager/db.py not present yet (Commit 3 not landed).",
-)
-def test_case_b_db_head_unknown_says_rolled_back(fake_alembic_environment):
-    """Case B: db_head is a revision unknown to manager image → error
-    mentions rollback / roll forward instruction."""
-    assert_at_head = _import_assert()
-    try:
-        from nui.manager import db as mgr_db
-    except ImportError:
-        pytest.skip("nui/manager/db.py not importable yet")
-
-    fake_ctx = mock.Mock()
-    fake_ctx.get_current_revision.return_value = "999_not_in_our_versions"
-
-    with mock.patch.object(mgr_db, "psycopg2") as mock_pg:
-        mock_pg.connect.return_value.__enter__.return_value.cursor.return_value = (
-            mock.Mock()
-        )
-        with mock.patch(
-            "alembic.runtime.migration.MigrationContext.configure",
-            return_value=fake_ctx,
-        ):
-            with pytest.raises(RuntimeError) as exc_info:
-                assert_at_head()
-
-    msg = str(exc_info.value).lower()
-    assert (
-        "unknown" in msg or "rolled back" in msg or "roll" in msg
-    ), (
-        f"Case B error message must tell operator the DB head is unknown "
-        f"(image rolled back past it). Got: {exc_info.value!r}"
-    )
+    monkeypatch.setenv("ALEMBIC_CONFIG_PATH", str(config))
+    dsn = "postgresql+synthetic://offline.invalid/diagnostics"
+    with (
+        mock.patch.object(db, "get_db_dsn", return_value=dsn) as get_dsn,
+        mock.patch.object(sqlalchemy, "create_engine") as create,
+        mock.patch.object(MigrationContext, "configure") as configure,
+    ):
+        yield configure.return_value.get_current_revision
+        get_dsn.assert_called_once_with()
+        create.assert_called_once_with(dsn, connect_args={"connect_timeout": 10}, poolclass=NullPool)
+        engine = create.return_value
+        engine.connect.assert_called_once_with()
+        connection = engine.connect.return_value.__enter__.return_value
+        configure.assert_called_once_with(connection)
+        configure.return_value.get_current_revision.assert_called_once_with()
+        engine.connect.return_value.__exit__.assert_called_once()
+        engine.dispose.assert_called_once_with()
 
 
-@pytest.mark.skipif(
-    not (REPO_ROOT / "nui" / "manager" / "db.py").exists(),
-    reason="nui/manager/db.py not present yet (Commit 3 not landed).",
-)
-def test_case_c_db_head_mismatch_says_upgrade(fake_alembic_environment):
-    """Case C: db_head is known but differs from expected_head → error
-    mentions `alembic upgrade head`. With our fake_alembic_environment we
-    only have one revision (001_baseline), so we can simulate Case C by
-    making the DB head 'older' than expected — but with a single-revision
-    setup the simplest contrast is db_head=None vs db_head=expected.
-    Practical Case C requires a multi-revision script; we exercise the
-    `db_head != expected_head` branch by mocking script.get_current_head
-    to return a different revision than db_head."""
-    assert_at_head = _import_assert()
-    try:
-        from nui.manager import db as mgr_db
-    except ImportError:
-        pytest.skip("nui/manager/db.py not importable yet")
+def test_case_a_db_head_none_says_run_stamp(head_probe):
+    head_probe.return_value = None
+    with pytest.raises(RuntimeError) as error:
+        db.assert_alembic_at_head()
+    message = str(error.value)
+    assert "stamp 001_baseline" in message
+    assert "./scripts/init-db.sh" in message
+    assert "expected_head='002_some_future_migration'" in message
 
-    fake_ctx = mock.Mock()
-    fake_ctx.get_current_revision.return_value = "001_baseline"
 
-    fake_script = mock.Mock()
-    fake_script.get_current_head.return_value = "002_some_future_migration"
-    # Make 001_baseline a "known revision" so we don't trip Case B.
-    fake_rev = mock.Mock()
-    fake_rev.revision = "001_baseline"
-    fake_script.walk_revisions.return_value = [fake_rev]
+def test_case_b_db_head_unknown_says_rolled_back(head_probe):
+    head_probe.return_value = "999_not_in_our_versions"
+    with pytest.raises(RuntimeError) as error:
+        db.assert_alembic_at_head()
+    message = str(error.value)
+    assert "'999_not_in_our_versions' is unknown" in message
+    assert "rolled back" in message and "roll the image FORWARD" in message
+    assert "DO NOT downgrade unless" in message
+    assert "expected_head='002_some_future_migration'" in message
 
-    with mock.patch.object(mgr_db, "psycopg2") as mock_pg:
-        mock_pg.connect.return_value.__enter__.return_value.cursor.return_value = (
-            mock.Mock()
-        )
-        with mock.patch(
-            "alembic.script.ScriptDirectory.from_config",
-            return_value=fake_script,
-        ), mock.patch(
-            "alembic.runtime.migration.MigrationContext.configure",
-            return_value=fake_ctx,
-        ):
-            with pytest.raises(RuntimeError) as exc_info:
-                assert_at_head()
 
-    msg = str(exc_info.value).lower()
-    assert "upgrade" in msg, (
-        f"Case C error message must tell operator to `alembic upgrade head`. "
-        f"Got: {exc_info.value!r}"
-    )
+def test_case_c_db_head_mismatch_says_upgrade(head_probe, tmp_path):
+    head_probe.return_value = "001_baseline"
+    with pytest.raises(RuntimeError) as error:
+        db.assert_alembic_at_head()
+    message = str(error.value)
+    assert "'001_baseline' != expected '002_some_future_migration'" in message
+    assert f"alembic -c {tmp_path / 'alembic.ini'} upgrade head" in message
+
+
+def test_matching_head_accepts_current_revision(head_probe):
+    head_probe.return_value = "002_some_future_migration"
+    assert db.assert_alembic_at_head() is None

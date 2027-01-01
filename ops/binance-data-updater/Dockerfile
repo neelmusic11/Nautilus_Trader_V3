@@ -8,11 +8,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 # ── Python deps ───────────────────────────────────────────────────────────────
-COPY requirements.txt requirements.txt
+COPY ops/binance-data-updater/requirements.txt requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
 # ── Data scripts (zero ccxt deps; fetch_data.py uses stdlib urllib) ──────────
-COPY scripts/ /app/scripts/
+COPY ops/binance-data-updater/scripts/ /app/scripts/
+COPY ntv4/__init__.py /app/ntv4/__init__.py
+COPY ntv4/marketdata/ /app/ntv4/marketdata/
 RUN chmod +x /app/scripts/binance_data_refresh_loop.sh
 
 # ── Non-root user ─────────────────────────────────────────────────────────────
@@ -21,7 +23,7 @@ RUN useradd -m -u 1000 strategy \
     && chown -R strategy:strategy /app
 USER strategy
 
-ENV PYTHONPATH=/app/scripts
+ENV PYTHONPATH=/app:/app/scripts
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 

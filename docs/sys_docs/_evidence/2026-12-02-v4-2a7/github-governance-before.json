@@ -1,0 +1,129 @@
+{
+  "api_version": "2026-03-10",
+  "captured_at": "2026-12-02T20:51:52+04:00",
+  "evidence_constraints": {
+    "credential_values_read": false,
+    "production_or_exchange_access": false,
+    "secret_names_exported": false
+  },
+  "phase": "before",
+  "repositories": {
+    "platform": {
+      "actions": {
+        "allowed_actions": "all",
+        "can_approve_pull_request_reviews": false,
+        "default_workflow_permissions": "write",
+        "enabled": true,
+        "sha_pinning_required": false,
+        "workflows": [
+          ".github/workflows/ci.yml",
+          ".github/workflows/release.yml"
+        ]
+      },
+      "branch_protection": {
+        "main": {
+          "configured": false,
+          "http_status": 404,
+          "message": "Branch not protected"
+        }
+      },
+      "collaborators": [
+        {
+          "login": "neelmusic11",
+          "role": "admin"
+        },
+        {
+          "login": "msaineelesh",
+          "role": "write"
+        }
+      ],
+      "environments": [],
+      "immutable_releases": {
+        "enabled": false,
+        "enforced_by_owner": false
+      },
+      "latest_main_ci": {
+        "conclusion": "failure",
+        "head_sha": "31176d2b5eba2296f90227227a68d0dce847a92f",
+        "run_id": 46923364673,
+        "url": "https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/46923364673"
+      },
+      "repository": {
+        "allow_merge_commit": true,
+        "allow_rebase_merge": true,
+        "allow_squash_merge": true,
+        "default_branch": "main",
+        "delete_branch_on_merge": false,
+        "full_name": "neelmusic11/Nautilus_Trader_V3",
+        "id": 1220550993,
+        "node_id": "R_kgDOSMAhUQ",
+        "visibility": "public"
+      },
+      "rulesets": [],
+      "security_and_analysis": {
+        "dependabot_security_updates": "disabled",
+        "secret_scanning": "disabled",
+        "secret_scanning_non_provider_patterns": "disabled",
+        "secret_scanning_push_protection": "disabled",
+        "secret_scanning_validity_checks": "disabled"
+      },
+      "target_refs": {
+        "main": "31176d2b5eba2296f90227227a68d0dce847a92f",
+        "maintenance/v3": null,
+        "release/v3.1.16": "eaba185f01ebedf64cd735d6c3adb611c14136f5"
+      }
+    },
+    "strategy": {
+      "actions": {
+        "allowed_actions": "all",
+        "can_approve_pull_request_reviews": false,
+        "default_workflow_permissions": "read",
+        "enabled": true,
+        "sha_pinning_required": false,
+        "workflows": []
+      },
+      "branch_protection": {
+        "main": {
+          "configured": false,
+          "http_status": 404,
+          "message": "Branch not protected"
+        }
+      },
+      "collaborators": [
+        {
+          "login": "neelmusic11",
+          "role": "admin"
+        }
+      ],
+      "environments": [],
+      "immutable_releases": {
+        "enabled": false,
+        "enforced_by_owner": false
+      },
+      "repository": {
+        "allow_merge_commit": true,
+        "allow_rebase_merge": true,
+        "allow_squash_merge": true,
+        "default_branch": "main",
+        "delete_branch_on_merge": false,
+        "full_name": "neelmusic11/Nautilus_Strategies",
+        "id": 1207710335,
+        "node_id": "R_kgDOR_wyfw",
+        "visibility": "public"
+      },
+      "rulesets": [],
+      "security_and_analysis": {
+        "dependabot_security_updates": "disabled",
+        "secret_scanning": "disabled",
+        "secret_scanning_non_provider_patterns": "disabled",
+        "secret_scanning_push_protection": "disabled",
+        "secret_scanning_validity_checks": "disabled"
+      },
+      "target_refs": {
+        "main": "dabda68f268b997dcb3030ca798c12eb4735370b",
+        "maintenance/v3": null
+      }
+    }
+  },
+  "schema_version": "nt-v4-github-governance-evidence/v1"
+}

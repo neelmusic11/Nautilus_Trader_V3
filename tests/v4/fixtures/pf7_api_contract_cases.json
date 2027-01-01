@@ -1,0 +1,463 @@
+{
+  "schema_version": "nt-v4-pf7-api-cases/v1",
+  "task": "V4-PF7.1",
+  "status": "offline_fixture_only",
+  "contract": {
+    "runtime_effect": false,
+    "db_access": false,
+    "venue_access": false,
+    "required_projection_fields": [
+      "resource",
+      "method",
+      "method_version",
+      "as_of_ms",
+      "state",
+      "source",
+      "payload",
+      "reason"
+    ],
+    "projection_states": ["fresh", "stale", "unknown", "error"],
+    "required_command_identity": [
+      "command_id",
+      "correlation_id",
+      "idempotency_key",
+      "command"
+    ],
+    "required_recovery_identity": [
+      "episode_id",
+      "operation_id",
+      "correlation_id",
+      "idempotency_key"
+    ],
+    "command_states": ["queued", "claimed", "dispatched", "uncertain", "verified", "failed"],
+    "recovery_outcomes": ["RECONCILE_ONLY", "VERIFIED", "UNCERTAIN", "FAILED"]
+  },
+  "projection_cases": [
+    {
+      "id": "fresh_projection",
+      "input": {
+        "resource": "pnl",
+        "method": "nt-v4-pnl",
+        "method_version": "1.0.0",
+        "as_of_ms": 1700000000000,
+        "state": "fresh",
+        "source": {
+          "kind": "pf5.1_journal_projection",
+          "journal_watermark": "journal:42",
+          "source_generation": "epoch:7",
+          "read_only": true
+        },
+        "payload": {
+          "metrics": {
+            "gross_pnl": {"value": "1.25", "state": "KNOWN"},
+            "net_pnl": {"value": "0.75", "state": "KNOWN"}
+          }
+        },
+        "reason": null
+      },
+      "expected": {
+        "contract": "V4-PF7.1",
+        "schema_version": "1.0.0",
+        "resource": "pnl",
+        "method": "nt-v4-pnl",
+        "method_version": "1.0.0",
+        "as_of_ms": 1700000000000,
+        "state": "fresh",
+        "source": {
+          "kind": "pf5.1_journal_projection",
+          "journal_watermark": "journal:42",
+          "source_generation": "epoch:7",
+          "read_only": true
+        },
+        "payload": {
+          "metrics": {
+            "gross_pnl": {"value": "1.25", "state": "KNOWN"},
+            "net_pnl": {"value": "0.75", "state": "KNOWN"}
+          }
+        },
+        "reason": null
+      },
+      "expected_export_rows": [
+        {
+          "contract": "V4-PF7.1",
+          "resource": "pnl",
+          "method": "nt-v4-pnl",
+          "method_version": "1.0.0",
+          "as_of_ms": 1700000000000,
+          "state": "fresh",
+          "metric": "gross_pnl",
+          "value": "1.25",
+          "metric_state": "KNOWN",
+          "source_generation": "epoch:7",
+          "journal_watermark": "journal:42",
+          "source": {
+            "kind": "pf5.1_journal_projection",
+            "journal_watermark": "journal:42",
+            "source_generation": "epoch:7",
+            "read_only": true
+          },
+          "reason": null
+        },
+        {
+          "contract": "V4-PF7.1",
+          "resource": "pnl",
+          "method": "nt-v4-pnl",
+          "method_version": "1.0.0",
+          "as_of_ms": 1700000000000,
+          "state": "fresh",
+          "metric": "net_pnl",
+          "value": "0.75",
+          "metric_state": "KNOWN",
+          "source_generation": "epoch:7",
+          "journal_watermark": "journal:42",
+          "source": {
+            "kind": "pf5.1_journal_projection",
+            "journal_watermark": "journal:42",
+            "source_generation": "epoch:7",
+            "read_only": true
+          },
+          "reason": null
+        }
+      ]
+    },
+    {
+      "id": "stale_projection",
+      "input": {
+        "resource": "pnl",
+        "method": "nt-v4-pnl",
+        "method_version": "1.0.0",
+        "as_of_ms": 1700000000000,
+        "state": "stale",
+        "source": {"kind": "pf5.1_journal_projection", "read_only": true},
+        "payload": null,
+        "reason": "valuation evidence is stale"
+      },
+      "expected": {
+        "contract": "V4-PF7.1",
+        "schema_version": "1.0.0",
+        "resource": "pnl",
+        "method": "nt-v4-pnl",
+        "method_version": "1.0.0",
+        "as_of_ms": 1700000000000,
+        "state": "stale",
+        "source": {"kind": "pf5.1_journal_projection", "read_only": true},
+        "payload": null,
+        "reason": "valuation evidence is stale"
+      }
+    },
+    {
+      "id": "unknown_projection",
+      "input": {
+        "resource": "pnl",
+        "method": "nt-v4-pnl",
+        "method_version": "1.0.0",
+        "as_of_ms": null,
+        "state": "unknown",
+        "source": {"kind": "pf5.1_journal_projection", "read_only": true},
+        "payload": null,
+        "reason": "journal generation is incomplete"
+      },
+      "expected": {
+        "contract": "V4-PF7.1",
+        "schema_version": "1.0.0",
+        "resource": "pnl",
+        "method": "nt-v4-pnl",
+        "method_version": "1.0.0",
+        "as_of_ms": null,
+        "state": "unknown",
+        "source": {"kind": "pf5.1_journal_projection", "read_only": true},
+        "payload": null,
+        "reason": "journal generation is incomplete"
+      }
+    },
+    {
+      "id": "error_projection",
+      "input": {
+        "resource": "pnl",
+        "method": "nt-v4-pnl",
+        "method_version": "1.0.0",
+        "as_of_ms": 1700000000000,
+        "state": "error",
+        "source": {"kind": "pf5.1_journal_projection", "read_only": true},
+        "payload": null,
+        "reason": "projection query failed"
+      },
+      "expected": {
+        "contract": "V4-PF7.1",
+        "schema_version": "1.0.0",
+        "resource": "pnl",
+        "method": "nt-v4-pnl",
+        "method_version": "1.0.0",
+        "as_of_ms": 1700000000000,
+        "state": "error",
+        "source": {"kind": "pf5.1_journal_projection", "read_only": true},
+        "payload": null,
+        "reason": "projection query failed"
+      }
+    }
+  ],
+  "command_cases": [
+    {
+      "id": "queued_command",
+      "input": {
+        "command_id": "command:1",
+        "correlation_id": "correlation:1",
+        "idempotency_key": "idempotency:1",
+        "command": "pause",
+        "state": "queued",
+        "outcome_type": "QUEUED",
+        "outcome_known": true,
+        "as_of_ms": 1700000000000,
+        "reason": null
+      },
+      "expected": {
+        "contract": "V4-PF7.1",
+        "receipt_type": "command",
+        "command_id": "command:1",
+        "correlation_id": "correlation:1",
+        "idempotency_key": "idempotency:1",
+        "command": "pause",
+        "state": "queued",
+        "outcome": {"type": "QUEUED", "known": true},
+        "as_of_ms": 1700000000000,
+        "reason": null
+      }
+    },
+    {
+      "id": "claimed_command",
+      "input": {
+        "command_id": "command:claimed",
+        "correlation_id": "correlation:claimed",
+        "idempotency_key": "idempotency:claimed",
+        "command": "pause",
+        "state": "claimed",
+        "outcome_type": "CLAIMED",
+        "outcome_known": true,
+        "as_of_ms": 1700000000500,
+        "reason": null
+      },
+      "expected": {
+        "contract": "V4-PF7.1",
+        "receipt_type": "command",
+        "command_id": "command:claimed",
+        "correlation_id": "correlation:claimed",
+        "idempotency_key": "idempotency:claimed",
+        "command": "pause",
+        "state": "claimed",
+        "outcome": {"type": "CLAIMED", "known": true},
+        "as_of_ms": 1700000000500,
+        "reason": null
+      }
+    },
+    {
+      "id": "dispatched_command",
+      "input": {
+        "command_id": "command:dispatched",
+        "correlation_id": "correlation:dispatched",
+        "idempotency_key": "idempotency:dispatched",
+        "command": "pause",
+        "state": "dispatched",
+        "outcome_type": "DISPATCHED",
+        "outcome_known": true,
+        "as_of_ms": 1700000000750,
+        "reason": null
+      },
+      "expected": {
+        "contract": "V4-PF7.1",
+        "receipt_type": "command",
+        "command_id": "command:dispatched",
+        "correlation_id": "correlation:dispatched",
+        "idempotency_key": "idempotency:dispatched",
+        "command": "pause",
+        "state": "dispatched",
+        "outcome": {"type": "DISPATCHED", "known": true},
+        "as_of_ms": 1700000000750,
+        "reason": null
+      }
+    },
+    {
+      "id": "verified_command",
+      "input": {
+        "command_id": "command:2",
+        "correlation_id": "correlation:2",
+        "idempotency_key": "idempotency:2",
+        "command": "resume",
+        "state": "verified",
+        "outcome_type": "VERIFIED",
+        "outcome_known": true,
+        "as_of_ms": 1700000001000,
+        "reason": null
+      },
+      "expected": {
+        "contract": "V4-PF7.1",
+        "receipt_type": "command",
+        "command_id": "command:2",
+        "correlation_id": "correlation:2",
+        "idempotency_key": "idempotency:2",
+        "command": "resume",
+        "state": "verified",
+        "outcome": {"type": "VERIFIED", "known": true},
+        "as_of_ms": 1700000001000,
+        "reason": null
+      }
+    },
+    {
+      "id": "uncertain_command",
+      "input": {
+        "command_id": "command:3",
+        "correlation_id": "correlation:3",
+        "idempotency_key": "idempotency:3",
+        "command": "force_exit",
+        "state": "uncertain",
+        "outcome_type": "UNCERTAIN",
+        "outcome_known": false,
+        "as_of_ms": 1700000002000,
+        "reason": "dispatch acknowledgement is missing"
+      },
+      "expected": {
+        "contract": "V4-PF7.1",
+        "receipt_type": "command",
+        "command_id": "command:3",
+        "correlation_id": "correlation:3",
+        "idempotency_key": "idempotency:3",
+        "command": "force_exit",
+        "state": "uncertain",
+        "outcome": {"type": "UNCERTAIN", "known": false},
+        "as_of_ms": 1700000002000,
+        "reason": "dispatch acknowledgement is missing"
+      }
+    },
+    {
+      "id": "failed_command",
+      "input": {
+        "command_id": "command:4",
+        "correlation_id": "correlation:4",
+        "idempotency_key": "idempotency:4",
+        "command": "start",
+        "state": "failed",
+        "outcome_type": "FAILED",
+        "outcome_known": true,
+        "as_of_ms": 1700000003000,
+        "reason": "reconciliation gate denied"
+      },
+      "expected": {
+        "contract": "V4-PF7.1",
+        "receipt_type": "command",
+        "command_id": "command:4",
+        "correlation_id": "correlation:4",
+        "idempotency_key": "idempotency:4",
+        "command": "start",
+        "state": "failed",
+        "outcome": {"type": "FAILED", "known": true},
+        "as_of_ms": 1700000003000,
+        "reason": "reconciliation gate denied"
+      }
+    }
+  ],
+  "recovery_cases": [
+    {
+      "id": "reconcile_only",
+      "input": {
+        "episode_id": "episode:1",
+        "operation_id": "operation:1",
+        "correlation_id": "correlation:r1",
+        "idempotency_key": "idempotency:r1",
+        "outcome_type": "RECONCILE_ONLY",
+        "outcome_known": true,
+        "verification_state": "observed",
+        "as_of_ms": 1700000000000,
+        "reason": null
+      },
+      "expected": {
+        "contract": "V4-PF7.1",
+        "receipt_type": "recovery",
+        "episode_id": "episode:1",
+        "operation_id": "operation:1",
+        "correlation_id": "correlation:r1",
+        "idempotency_key": "idempotency:r1",
+        "outcome": {"type": "RECONCILE_ONLY", "known": true},
+        "verification": {"state": "observed"},
+        "as_of_ms": 1700000000000,
+        "reason": null
+      }
+    },
+    {
+      "id": "verified_recovery",
+      "input": {
+        "episode_id": "episode:2",
+        "operation_id": "operation:2",
+        "correlation_id": "correlation:r2",
+        "idempotency_key": "idempotency:r2",
+        "outcome_type": "VERIFIED",
+        "outcome_known": true,
+        "verification_state": "verified",
+        "as_of_ms": 1700000001000,
+        "reason": null
+      },
+      "expected": {
+        "contract": "V4-PF7.1",
+        "receipt_type": "recovery",
+        "episode_id": "episode:2",
+        "operation_id": "operation:2",
+        "correlation_id": "correlation:r2",
+        "idempotency_key": "idempotency:r2",
+        "outcome": {"type": "VERIFIED", "known": true},
+        "verification": {"state": "verified"},
+        "as_of_ms": 1700000001000,
+        "reason": null
+      }
+    },
+    {
+      "id": "uncertain_recovery",
+      "input": {
+        "episode_id": "episode:3",
+        "operation_id": "operation:3",
+        "correlation_id": "correlation:r3",
+        "idempotency_key": "idempotency:r3",
+        "outcome_type": "UNCERTAIN",
+        "outcome_known": false,
+        "verification_state": "unknown",
+        "as_of_ms": 1700000002000,
+        "reason": "venue result and local persistence diverged"
+      },
+      "expected": {
+        "contract": "V4-PF7.1",
+        "receipt_type": "recovery",
+        "episode_id": "episode:3",
+        "operation_id": "operation:3",
+        "correlation_id": "correlation:r3",
+        "idempotency_key": "idempotency:r3",
+        "outcome": {"type": "UNCERTAIN", "known": false},
+        "verification": {"state": "unknown"},
+        "as_of_ms": 1700000002000,
+        "reason": "venue result and local persistence diverged"
+      }
+    },
+    {
+      "id": "failed_recovery",
+      "input": {
+        "episode_id": "episode:4",
+        "operation_id": "operation:4",
+        "correlation_id": "correlation:r4",
+        "idempotency_key": "idempotency:r4",
+        "outcome_type": "FAILED",
+        "outcome_known": true,
+        "verification_state": "failed",
+        "as_of_ms": 1700000003000,
+        "reason": "policy validation failed"
+      },
+      "expected": {
+        "contract": "V4-PF7.1",
+        "receipt_type": "recovery",
+        "episode_id": "episode:4",
+        "operation_id": "operation:4",
+        "correlation_id": "correlation:r4",
+        "idempotency_key": "idempotency:r4",
+        "outcome": {"type": "FAILED", "known": true},
+        "verification": {"state": "failed"},
+        "as_of_ms": 1700000003000,
+        "reason": "policy validation failed"
+      }
+    }
+  ]
+}

@@ -10,10 +10,6 @@ RELAY_DIR = ROOT / "ops" / "telegram-relay"
 if str(RELAY_DIR) not in sys.path:
     sys.path.insert(0, str(RELAY_DIR))
 
-import bot_handler
-import formatter
-from nui.manager.routers.risk import _drawdown_bases_from_row
-
 
 def _statement():
     return {
@@ -44,6 +40,8 @@ def _evidence(restart):
 
 
 def test_telegram_pnl_names_all_bases_and_pending_is_never_zero():
+    import bot_handler
+
     text = bot_handler._build_pnl_statement_message(
         _statement(),
         n_days=1,
@@ -62,6 +60,8 @@ def test_telegram_pnl_names_all_bases_and_pending_is_never_zero():
 
 
 def test_telegram_pnl_established_restart_includes_source_event_and_age():
+    import bot_handler
+
     text = bot_handler._build_pnl_statement_message(
         _statement(),
         n_days=1,
@@ -101,7 +101,12 @@ def test_manager_risk_payload_and_ui_render_explicit_bases():
     assert "Number.isFinite(s.mdd)" in ui
 
 
-def test_circuit_breaker_missing_drawdown_is_unavailable_not_zero():
+def test_circuit_breaker_missing_drawdown_is_unavailable_not_zero(monkeypatch):
+    import formatter
+    import queries
+
+    monkeypatch.setattr(queries, "_RESOLVER", None)
+    monkeypatch.setattr(queries, "_resolve_pg_dsn", lambda: "")
     text = formatter._fmt_circuit_breaker({
         "strategy_id": "strategy_1",
         "equity": 750.0,
@@ -111,6 +116,8 @@ def test_circuit_breaker_missing_drawdown_is_unavailable_not_zero():
 
 
 def test_manager_server_calculates_established_and_pending_restart_states():
+    from nui.manager.routers.risk import _drawdown_bases_from_row
+
     base = {
         "equity": 750.0,
         "equity_peak": 1200.0,

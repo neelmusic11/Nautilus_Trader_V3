@@ -1054,3 +1054,54 @@ def _has_schema_accounting_command(name: str, definition: str) -> bool:
         for token in tokens
     )
     return has_command_discriminator and has_accounting_only_value
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus):
+    """Emit only redacted pytest diagnostics; never change the selection or verdict."""
+    if exitstatus:
+        return
+    try:
+        _report_lane(terminalreporter)
+    except Exception:
+        # Unrecognized plugin data must withhold evidence, not change
+        # the pytest exit code. The external comparator requires all five.
+        return
+
+
+def _report_lane(terminalreporter):
+    import hashlib
+    import os
+
+    env = os.environ
+    action = env.get("NT_V4_LANE_STEP")
+    if (env.get("GITHUB_JOB") != "accounting-contract"
+            or action not in ("reuse", "phase1", "isolated", "phase2")):
+        return
+
+    prefix = "tests/accounting/test_release_lane.py::"
+    phases = {key: [] for key in ("setup", "call", "teardown", "deselected")}
+    for category, entries in terminalreporter.stats.items():
+        for entry in entries:
+            node = getattr(entry, "nodeid", None)
+            if not node or not node.startswith(prefix):
+                continue
+            if category == "deselected":
+                phases[category].append(node)
+            elif hasattr(entry, "when"):
+                if entry.when not in phases or not entry.passed or hasattr(entry, "wasxfail"):
+                    return
+                phases[entry.when].append(node)
+    passed = sorted(phases["call"])
+    if not passed or sorted(phases["setup"]) != passed or sorted(phases["teardown"]) != passed:
+        return
+
+    def digest(data):
+        return hashlib.sha256(data.encode()).hexdigest()
+
+    fields = ("GITHUB_EVENT_NAME", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_SHA")
+    if not all(env.get(k) for k in fields):
+        return
+    context = digest("\0".join(env[k] for k in fields))
+    ids = [digest("".join(item + "\n" for item in sorted(group)))
+           for group in (passed, phases["deselected"])]
+    terminalreporter.write_line(" ".join(["NTV4_LANE", context, digest(action), *ids]))

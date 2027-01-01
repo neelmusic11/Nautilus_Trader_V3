@@ -1,0 +1,183 @@
+{
+  "schema_version": "nt-v4-reconciliation-cases/v1",
+  "task": "V4-PF6.1",
+  "status": "offline_fixture_only",
+  "cases": [
+    {
+      "id": "complete_attested",
+      "input": {
+        "account_uid": "BINANCE-FUTURES-S3",
+        "account_mode": "HEDGING",
+        "generation": "gen-001",
+        "required_streams": ["account", "orders", "fills", "positions", "protection"],
+        "retry_counts": {"account": 0, "orders": 0, "fills": 0, "positions": 0, "protection": 0},
+        "pages": [
+          {"stream": "account", "page_index": 0, "page_count": 1, "generation": "gen-001", "watermark": "account:10", "account_uid": "BINANCE-FUTURES-S3", "account_mode": "HEDGING", "authority": "nautilus_trader", "records": [{"identity": "account-1", "status": "SNAPSHOT"}]},
+          {"stream": "orders", "page_index": 0, "page_count": 1, "generation": "gen-001", "watermark": "orders:10", "account_uid": "BINANCE-FUTURES-S3", "account_mode": "HEDGING", "authority": "nautilus_trader", "records": [{"identity": "order-1", "status": "OPEN"}]},
+          {"stream": "fills", "page_index": 0, "page_count": 1, "generation": "gen-001", "watermark": "fills:10", "account_uid": "BINANCE-FUTURES-S3", "account_mode": "HEDGING", "authority": "nautilus_trader", "records": [{"identity": "fill-1", "status": "FILLED"}]},
+          {"stream": "positions", "page_index": 0, "page_count": 1, "generation": "gen-001", "watermark": "positions:10", "account_uid": "BINANCE-FUTURES-S3", "account_mode": "HEDGING", "authority": "nautilus_trader", "records": [{"identity": "position-1", "status": "OPEN"}]},
+          {"stream": "protection", "page_index": 0, "page_count": 1, "generation": "gen-001", "watermark": "protection:10", "account_uid": "BINANCE-FUTURES-S3", "account_mode": "HEDGING", "authority": "nautilus_trader", "records": [{"identity": "protection-1", "status": "ACTIVE"}]}
+        ]
+      },
+      "expected": {"outcome": "attested", "complete": true, "equals": {"deduplicated_identities": [], "stale_streams": []}}
+    },
+    {
+      "id": "pagination_gap",
+      "input": {
+        "account_uid": "BINANCE-FUTURES-S3",
+        "account_mode": "HEDGING",
+        "generation": "gen-001",
+        "required_streams": ["orders"],
+        "retry_counts": {"orders": 1},
+        "pages": [
+          {"stream": "orders", "page_index": 0, "page_count": 3, "generation": "gen-001", "watermark": "orders:10", "account_uid": "BINANCE-FUTURES-S3", "account_mode": "HEDGING", "authority": "nautilus_trader", "records": []},
+          {"stream": "orders", "page_index": 2, "page_count": 3, "generation": "gen-001", "watermark": "orders:12", "account_uid": "BINANCE-FUTURES-S3", "account_mode": "HEDGING", "authority": "nautilus_trader", "records": []}
+        ]
+      },
+      "expected": {"outcome": "unknown", "complete": false, "reasons": ["pagination_incomplete"], "equals": {"missing_pages": [{"stream": "orders", "page_index": 1}]}}
+    },
+    {
+      "id": "crossed_generation",
+      "input": {
+        "account_uid": "BINANCE-FUTURES-S3",
+        "account_mode": "HEDGING",
+        "generation": "gen-001",
+        "required_streams": ["orders"],
+        "retry_counts": {"orders": 0},
+        "pages": [{"stream": "orders", "page_index": 0, "page_count": 1, "generation": "gen-002", "watermark": "orders:10", "account_uid": "BINANCE-FUTURES-S3", "account_mode": "HEDGING", "authority": "nautilus_trader", "records": []}]
+      },
+      "expected": {"outcome": "unknown", "complete": false, "reasons": ["crossed_generation"]}
+    },
+    {
+      "id": "stale_and_missing_watermark",
+      "input": {
+        "account_uid": "BINANCE-FUTURES-S3",
+        "account_mode": "HEDGING",
+        "generation": "gen-001",
+        "required_streams": ["orders"],
+        "retry_counts": {"orders": 0},
+        "pages": [{"stream": "orders", "page_index": 0, "page_count": 1, "generation": "gen-001", "watermark": "", "stale": true, "account_uid": "BINANCE-FUTURES-S3", "account_mode": "HEDGING", "authority": "nautilus_trader", "records": []}]
+      },
+      "expected": {"outcome": "unknown", "complete": false, "reasons": ["watermark_required", "stale_evidence"]}
+    },
+    {
+      "id": "missing_stream_and_context",
+      "input": {
+        "account_uid": "BINANCE-FUTURES-S3",
+        "account_mode": "HEDGING",
+        "generation": "gen-001",
+        "required_streams": ["orders", "positions"],
+        "retry_counts": {"orders": 0, "positions": 0},
+        "pages": [{"stream": "orders", "page_index": 0, "page_count": 1, "generation": "gen-001", "watermark": "orders:10", "account_uid": "BINANCE-FUTURES-S3", "account_mode": "NETTING", "authority": "nautilus_trader", "records": []}]
+      },
+      "expected": {"outcome": "unknown", "complete": false, "reasons": ["context_mismatch", "missing_stream"]}
+    },
+    {
+      "id": "duplicate_replay_is_deduped",
+      "input": {
+        "account_uid": "BINANCE-FUTURES-S3",
+        "account_mode": "HEDGING",
+        "generation": "gen-001",
+        "required_streams": ["orders"],
+        "retry_counts": {"orders": 0},
+        "pages": [
+          {"stream": "orders", "page_index": 0, "page_count": 2, "generation": "gen-001", "watermark": "orders:10", "account_uid": "BINANCE-FUTURES-S3", "account_mode": "HEDGING", "authority": "nautilus_trader", "records": [{"identity": "order-1", "status": "OPEN"}]},
+          {"stream": "orders", "page_index": 1, "page_count": 2, "generation": "gen-001", "watermark": "orders:11", "account_uid": "BINANCE-FUTURES-S3", "account_mode": "HEDGING", "authority": "nautilus_trader", "records": [{"identity": "order-1", "status": "OPEN"}]}
+        ]
+      },
+      "expected": {"outcome": "attested", "complete": true, "equals": {"deduplicated_identities": ["order-1"]}}
+    },
+    {
+      "id": "duplicate_conflict_is_unknown",
+      "input": {
+        "account_uid": "BINANCE-FUTURES-S3",
+        "account_mode": "HEDGING",
+        "generation": "gen-001",
+        "required_streams": ["orders"],
+        "retry_counts": {"orders": 0},
+        "pages": [
+          {"stream": "orders", "page_index": 0, "page_count": 2, "generation": "gen-001", "watermark": "orders:10", "account_uid": "BINANCE-FUTURES-S3", "account_mode": "HEDGING", "authority": "nautilus_trader", "records": [{"identity": "order-1", "status": "OPEN"}]},
+          {"stream": "orders", "page_index": 1, "page_count": 2, "generation": "gen-001", "watermark": "orders:11", "account_uid": "BINANCE-FUTURES-S3", "account_mode": "HEDGING", "authority": "nautilus_trader", "records": [{"identity": "order-1", "status": "CANCELLED"}]}
+        ]
+      },
+      "expected": {"outcome": "unknown", "complete": false, "reasons": ["dedupe_conflict"]}
+    },
+    {
+      "id": "retry_and_activity_visible",
+      "input": {
+        "account_uid": "BINANCE-FUTURES-S3",
+        "account_mode": "HEDGING",
+        "generation": "gen-001",
+        "required_streams": ["orders"],
+        "retry_counts": {"orders": 2},
+        "manual_activity": [{"identity": "manual-order-1", "status": "OPEN"}],
+        "external_activity": [{"identity": "external-fill-1", "status": "FILLED"}],
+        "pages": [{"stream": "orders", "page_index": 0, "page_count": 1, "generation": "gen-001", "watermark": "orders:10", "account_uid": "BINANCE-FUTURES-S3", "account_mode": "HEDGING", "authority": "nautilus_trader", "records": [{"identity": "order-1", "status": "OPEN"}, {"identity": "protection-1", "status": "ACTIVE"}]}]
+      },
+      "expected": {"outcome": "attested", "complete": true, "equals": {"retry_counts": {"orders": 2}, "manual_activity": [{"identity": "manual-order-1", "status": "OPEN"}], "external_activity": [{"identity": "external-fill-1", "status": "FILLED"}]}}
+    },
+    {
+      "id": "uncertain_item_blocks",
+      "input": {
+        "account_uid": "BINANCE-FUTURES-S3",
+        "account_mode": "HEDGING",
+        "generation": "gen-001",
+        "required_streams": ["orders"],
+        "retry_counts": {"orders": 0},
+        "uncertain_items": ["command-1"],
+        "pages": [{"stream": "orders", "page_index": 0, "page_count": 1, "generation": "gen-001", "watermark": "orders:10", "account_uid": "BINANCE-FUTURES-S3", "account_mode": "HEDGING", "authority": "nautilus_trader", "records": []}]
+      },
+      "expected": {"outcome": "unknown", "complete": false, "reasons": ["uncertain_command_or_order"]}
+    },
+    {
+      "id": "observe_only_is_mandatory",
+      "input": {
+        "account_uid": "BINANCE-FUTURES-S3",
+        "account_mode": "HEDGING",
+        "generation": "gen-001",
+        "required_streams": ["orders"],
+        "retry_counts": {"orders": 0},
+        "observe_only": false,
+        "pages": [{"stream": "orders", "page_index": 0, "page_count": 1, "generation": "gen-001", "watermark": "orders:10", "account_uid": "BINANCE-FUTURES-S3", "account_mode": "HEDGING", "authority": "nautilus_trader", "records": []}]
+      },
+      "expected": {"outcome": "unknown", "complete": false, "reasons": ["observe_only_required"], "equals": {"venue_mutation": false}}
+    },
+    {
+      "id": "wrong_authority",
+      "input": {
+        "account_uid": "BINANCE-FUTURES-S3",
+        "account_mode": "HEDGING",
+        "generation": "gen-001",
+        "required_streams": ["orders"],
+        "authority": "parallel_book",
+        "retry_counts": {"orders": 0},
+        "pages": [{"stream": "orders", "page_index": 0, "page_count": 1, "generation": "gen-001", "watermark": "orders:10", "account_uid": "BINANCE-FUTURES-S3", "account_mode": "HEDGING", "authority": "parallel_book", "records": []}]
+      },
+      "expected": {"outcome": "unknown", "complete": false, "reasons": ["authority_mismatch", "context_mismatch"]}
+    },
+    {
+      "id": "observed_generation_is_stale",
+      "input": {
+        "account_uid": "BINANCE-FUTURES-S3",
+        "account_mode": "HEDGING",
+        "generation": "gen-001",
+        "observed_generation": "gen-000",
+        "required_streams": ["orders"],
+        "retry_counts": {"orders": 0},
+        "pages": [{"stream": "orders", "page_index": 0, "page_count": 1, "generation": "gen-001", "watermark": "orders:10", "account_uid": "BINANCE-FUTURES-S3", "account_mode": "HEDGING", "authority": "nautilus_trader", "records": []}]
+      },
+      "expected": {"outcome": "unknown", "complete": false, "reasons": ["crossed_generation"]}
+    },
+    {
+      "id": "retry_evidence_missing",
+      "input": {
+        "account_uid": "BINANCE-FUTURES-S3",
+        "account_mode": "HEDGING",
+        "generation": "gen-001",
+        "required_streams": ["orders"],
+        "pages": [{"stream": "orders", "page_index": 0, "page_count": 1, "generation": "gen-001", "watermark": "orders:10", "account_uid": "BINANCE-FUTURES-S3", "account_mode": "HEDGING", "authority": "nautilus_trader", "records": []}]
+      },
+      "expected": {"outcome": "unknown", "complete": false, "reasons": ["retry_evidence_missing"]}
+    }
+  ]
+}

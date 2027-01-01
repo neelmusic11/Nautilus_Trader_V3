@@ -12,8 +12,6 @@ from __future__ import annotations
 import ast
 import os
 
-import pytest
-
 _HERE = os.path.dirname(__file__)
 _REPO = os.path.abspath(os.path.join(_HERE, ".."))
 CONTRACT_VALUE = "safety"
@@ -40,17 +38,11 @@ def test_ntv3_sdk_safety_tag_matches_contract():
 
 
 def test_ns_hard_floor_safety_tag_matches_contract_if_present():
-    # NS lives in a sibling repo; only enforce when reachable (local dev / mono-checkout).
-    candidates = [
-        os.path.join(_REPO, "..", "Nautilus_Strategies", "strategies", "shared", "hard_floor_stop.py"),
-        "/home/neelesh/Nautilus_Strategies/strategies/shared/hard_floor_stop.py",
-    ]
-    path = next((p for p in candidates if os.path.exists(p)), None)
-    if path is None:
-        pytest.skip("NS hard_floor_stop.py not reachable from this checkout")
+    strategies = os.environ.get(
+        "NT_V3_NS_STRATEGIES_DIR",
+        os.path.join(_REPO, "..", "Nautilus_Strategies", "strategies"),
+    )
+    assert strategies and os.path.isabs(strategies)
+    path = os.path.join(strategies, "shared", "hard_floor_stop.py")
     val = _extract_const(path, "SAFETY_ORDER_TAG")
-    if val is None:
-        # Transitional: the reachable NS checkout predates the I-1 constant.
-        # Skip rather than false-fail; once NS carries it, this enforces equality.
-        pytest.skip("reachable NS checkout does not yet define SAFETY_ORDER_TAG")
     assert val == CONTRACT_VALUE, f"NS SAFETY_ORDER_TAG={val!r} != {CONTRACT_VALUE!r}"

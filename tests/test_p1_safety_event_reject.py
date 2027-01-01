@@ -16,7 +16,6 @@ accept/quarantine decision — not source strings.
 from __future__ import annotations
 
 import asyncio
-import os
 import sys
 from pathlib import Path
 
@@ -34,10 +33,20 @@ import commands_writer                          # noqa: E402
 
 @pytest.fixture()
 def router(monkeypatch):
+    import dsn
+
+    # Resolve neither host credentials nor a durable PG offset during construction.
+    monkeypatch.setattr(relay_mod, "_read_secret", lambda *args: "")
+    monkeypatch.setattr(dsn, "resolve_dsn_or_none", lambda role: None)
+    monkeypatch.setattr(commands_writer, "read_update_offset", lambda: 0)
     r = relay_mod.Relay()
     # Forward sentinel: real forwarding runs format_event → send. If it is
     # called, the event was NOT quarantined.
-    calls = {"format": [], "quarantine": [], "sent": []}
+    calls = {"format": [], "quarantine": [], "sent": [], "delivery": [], "evaluate": []}
+    monkeypatch.setattr(commands_writer, "write_notification_log",
+                        lambda **kw: calls["delivery"].append(kw))
+    monkeypatch.setattr(relay_mod.auto_remediation, "evaluate_event",
+                        lambda event, data, send: calls["evaluate"].append(event))
     monkeypatch.setattr(formatter_mod, "format_event",
                         lambda et, data: calls["format"].append((et, dict(data))) or "MSG")
     monkeypatch.setattr(commands_writer, "write_quarantined_event",
@@ -46,7 +55,10 @@ def router(monkeypatch):
     monkeypatch.setattr(r._store, "load", lambda: 123456)
     monkeypatch.setattr(relay_mod.sender, "send_message",
                         lambda tok, cid, msg: calls["sent"].append(msg) or True)
-    return r, calls
+    try:
+        yield r, calls
+    finally:
+        r._executor.shutdown(wait=True)
 
 
 def _run(coro):
@@ -84,6 +96,7 @@ def test_kill_event_missing_key_quarantined_not_forwarded(router):
     assert set(q["missing_keys"]) == {"reason", "cooldown_s"}
     # format_event is the TRUE forward sentinel — it must not run.
     assert not calls["format"], "quarantined event must NOT be formatted/forwarded"
+    assert not calls["delivery"] and not calls["evaluate"]
     # The operator IS alerted (a distinct quarantine alert, not the normal fmt).
     assert len(calls["sent"]) == 1
     alert = calls["sent"][0]
@@ -97,6 +110,8 @@ def test_well_formed_kill_event_is_forwarded(router):
                     {"strategy_id": "system", "reason": "dd", "cooldown_s": 600}))
     assert not calls["quarantine"], "well-formed safety event must not be quarantined"
     assert calls["format"], "well-formed event must be formatted/forwarded"
+    assert [entry["state"] for entry in calls["delivery"]] == ["sent"]
+    assert calls["evaluate"] == ["KILL_SWITCH_TRIGGERED"]
 
 
 def test_margin_critical_missing_key_quarantined(router):

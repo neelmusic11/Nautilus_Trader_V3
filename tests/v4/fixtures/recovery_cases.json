@@ -1,0 +1,568 @@
+{
+  "schema_version": "nt-v4-pf6-recovery-cases/v1",
+  "task": "V4-PF6.2",
+  "status": "offline_adversarial_fixture_only",
+  "contract": {
+    "runtime_effect": false,
+    "venue_mutation": false,
+    "required_identity_fields": [
+      "episode_id",
+      "operation_id",
+      "account_uid",
+      "account_mode",
+      "strategy_id",
+      "config_identity",
+      "source_identity",
+      "accounting_epoch"
+    ],
+    "required_evidence": [
+      "episode_operation_binding",
+      "pre_dispatch_intent",
+      "durable_restart_record",
+      "lease_generation",
+      "expected_version_cas",
+      "idempotency_key",
+      "bounded_retry",
+      "policy_and_risk_admission",
+      "typed_outcome"
+    ],
+    "postcondition_identifiers": [
+      "flat_or_verified",
+      "positionless_or_protected",
+      "no_uncertain_commands",
+      "fresh_reconciliation",
+      "accounting_tied_out",
+      "rollback_delta_preserved"
+    ],
+    "outcomes": [
+      "reconcile_only",
+      "ready_for_scoped_dispatch",
+      "terminal_no_op",
+      "terminal_success",
+      "terminal_failure",
+      "uncertain",
+      "denied"
+    ]
+  },
+  "base_episode": {
+    "schema_version": "nt-v4-pf6-recovery/v1",
+    "episode_id": "episode:base",
+    "operation_id": "operation:base",
+    "action": "reconcile_only",
+    "account_uid": "BINANCE-FUTURES-S3",
+    "account_mode": "HEDGING",
+    "strategy_id": "S3",
+    "config_identity": "config:s3:v1",
+    "source_identity": "source:s3:v1",
+    "accounting_epoch": "epoch:1",
+    "expected_version": 4,
+    "observed_version": 4,
+    "lease": {
+      "owner": "manager-1",
+      "expected_owner": "manager-1",
+      "operation_id": "operation:base",
+      "generation": 7,
+      "expected_generation": 7,
+      "state": "HELD"
+    },
+    "intent": {
+      "id": "intent:base",
+      "episode_id": "episode:base",
+      "operation_id": "operation:base",
+      "persisted": true,
+      "pre_dispatch": true
+    },
+    "durable": {
+      "episode_id": "episode:base",
+      "operation_id": "operation:base",
+      "persisted": true,
+      "survives_restart": true
+    },
+    "restart": {
+      "episode_id": "episode:base",
+      "operation_id": "operation:base",
+      "recovered": true
+    },
+    "idempotency": {
+      "key": "idempotency:base",
+      "episode_id": "episode:base",
+      "operation_id": "operation:base",
+      "prior_terminal": false,
+      "duplicate_conflict": false
+    },
+    "retry": {
+      "attempt": 0,
+      "max_attempts": 3
+    },
+    "policy": {
+      "allowed": true,
+      "scope": "account:BINANCE-FUTURES-S3",
+      "scope_approved": false,
+      "identity": {
+        "account_uid": "BINANCE-FUTURES-S3",
+        "account_mode": "HEDGING",
+        "strategy_id": "S3",
+        "config_identity": "config:s3:v1",
+        "source_identity": "source:s3:v1",
+        "accounting_epoch": "epoch:1"
+      }
+    },
+    "risk": {
+      "episode_id": "episode:base",
+      "operation_id": "operation:base",
+      "allowed": true
+    },
+    "postconditions": {
+      "episode_id": "episode:base",
+      "operation_id": "operation:base",
+      "required": [],
+      "satisfied": true
+    },
+    "outcome": {
+      "type": "RECONCILED",
+      "known": true
+    }
+  },
+  "cases": [
+    {
+      "id": "schema_version_mismatch",
+      "operations": [
+        {"op": "replace", "path": "/schema_version", "value": "nt-v4-pf6-recovery/v0"}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["schema_version_mismatch"]
+      }
+    },
+    {
+      "id": "episode_identity_missing",
+      "operations": [
+        {"op": "replace", "path": "/episode_id", "value": ""},
+        {"op": "replace", "path": "/operation_id", "value": ""}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["episode_identity_missing"]
+      }
+    },
+    {
+      "id": "operation_id_type",
+      "operations": [
+        {"op": "replace", "path": "/operation_id", "value": 7}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["episode_identity_invalid"]
+      }
+    },
+    {
+      "id": "whitespace_episode_id",
+      "operations": [
+        {"op": "replace", "path": "/episode_id", "value": "   "}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["episode_identity_invalid"]
+      }
+    },
+    {
+      "id": "intent_id_type",
+      "operations": [
+        {"op": "replace", "path": "/intent/id", "value": 7}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["intent_identity_invalid"]
+      }
+    },
+    {
+      "id": "idempotency_key_type",
+      "operations": [
+        {"op": "replace", "path": "/idempotency/key", "value": 7}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["idempotency_identity_invalid"]
+      }
+    },
+    {
+      "id": "idempotency_state_type",
+      "operations": [
+        {"op": "replace", "path": "/idempotency/prior_terminal", "value": "true"}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["idempotency_state_invalid"]
+      }
+    },
+    {
+      "id": "intent_operation_binding",
+      "operations": [
+        {"op": "replace", "path": "/intent/operation_id", "value": "operation:other"}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["intent_operation_binding_mismatch"]
+      }
+    },
+    {
+      "id": "idempotency_episode_binding",
+      "operations": [
+        {"op": "replace", "path": "/idempotency/episode_id", "value": "episode:other"}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["idempotency_episode_binding_mismatch"]
+      }
+    },
+    {
+      "id": "boolean_lease_generation",
+      "operations": [
+        {"op": "replace", "path": "/lease/generation", "value": true},
+        {"op": "replace", "path": "/lease/expected_generation", "value": true}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["lease_generation_invalid"]
+      }
+    },
+    {
+      "id": "lease_owner_binding",
+      "operations": [
+        {"op": "replace", "path": "/lease/owner", "value": "manager-other"}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["lease_owner_binding_mismatch"]
+      }
+    },
+    {
+      "id": "durable_episode_binding",
+      "operations": [
+        {"op": "replace", "path": "/durable/episode_id", "value": "episode:other"}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["durable_episode_binding_mismatch"]
+      }
+    },
+    {
+      "id": "restart_operation_binding",
+      "operations": [
+        {"op": "replace", "path": "/restart/operation_id", "value": "operation:other"}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["restart_operation_binding_mismatch"]
+      }
+    },
+    {
+      "id": "risk_episode_binding",
+      "operations": [
+        {"op": "replace", "path": "/risk/episode_id", "value": "episode:other"}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["risk_episode_binding_mismatch"]
+      }
+    },
+    {
+      "id": "postconditions_operation_binding",
+      "operations": [
+        {"op": "replace", "path": "/postconditions/operation_id", "value": "operation:other"}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["postconditions_operation_binding_mismatch"]
+      }
+    },
+    {
+      "id": "reconcile_only_no_mutation",
+      "operations": [],
+      "expected": {
+        "outcome": "reconcile_only",
+        "reasons": [],
+        "equals": {
+          "dispatch_allowed": false,
+          "venue_mutation": false,
+          "observe_only": true
+        }
+      }
+    },
+    {
+      "id": "pre_dispatch_intent_missing",
+      "operations": [
+        {"op": "replace", "path": "/intent/pre_dispatch", "value": false}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["pre_dispatch_intent_missing"]
+      }
+    },
+    {
+      "id": "restart_durability_missing",
+      "operations": [
+        {"op": "replace", "path": "/durable/survives_restart", "value": false}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["restart_durability_missing"]
+      }
+    },
+    {
+      "id": "restart_reconciliation_missing",
+      "operations": [
+        {"op": "replace", "path": "/restart/recovered", "value": false}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["restart_reconciliation_missing"]
+      }
+    },
+    {
+      "id": "stale_expected_version",
+      "operations": [
+        {"op": "replace", "path": "/observed_version", "value": 3}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["cas_version_mismatch"]
+      }
+    },
+    {
+      "id": "stale_lease_generation",
+      "operations": [
+        {"op": "replace", "path": "/lease/generation", "value": 6}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["stale_lease_generation"]
+      }
+    },
+    {
+      "id": "duplicate_terminal_is_no_op",
+      "operations": [
+        {"op": "replace", "path": "/idempotency/prior_terminal", "value": true},
+        {"op": "replace", "path": "/outcome/type", "value": "NO_OP"}
+      ],
+      "expected": {
+        "outcome": "terminal_no_op",
+        "reasons": [],
+        "equals": {
+          "terminal": true,
+          "dispatch_allowed": false
+        }
+      }
+    },
+    {
+      "id": "duplicate_pending_conflict",
+      "operations": [
+        {"op": "replace", "path": "/action", "value": "exchange_mutation"},
+        {"op": "replace", "path": "/policy/scope_approved", "value": true},
+        {"op": "replace", "path": "/postconditions/required", "value": ["flat_or_verified"]},
+        {"op": "replace", "path": "/idempotency/prior_terminal", "value": true},
+        {"op": "replace", "path": "/outcome/type", "value": "DISPATCH_PENDING"}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["idempotency_outcome_mismatch"]
+      }
+    },
+    {
+      "id": "duplicate_conflict_uncertain",
+      "operations": [
+        {"op": "replace", "path": "/idempotency/duplicate_conflict", "value": true},
+        {"op": "replace", "path": "/outcome/type", "value": "UNCERTAIN"},
+        {"op": "replace", "path": "/outcome/known", "value": false}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["idempotency_conflict"]
+      }
+    },
+    {
+      "id": "duplicate_conflict_is_denied",
+      "operations": [
+        {"op": "replace", "path": "/idempotency/duplicate_conflict", "value": true}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["idempotency_conflict"]
+      }
+    },
+    {
+      "id": "uncertain_outcome_stays_uncertain",
+      "operations": [
+        {"op": "replace", "path": "/outcome/type", "value": "UNCERTAIN"},
+        {"op": "replace", "path": "/outcome/known", "value": false}
+      ],
+      "expected": {
+        "outcome": "uncertain",
+        "reasons": ["uncertain_outcome"],
+        "equals": {
+          "dispatch_allowed": false
+        }
+      }
+    },
+    {
+      "id": "retry_budget_exhausted",
+      "operations": [
+        {"op": "replace", "path": "/action", "value": "exchange_mutation"},
+        {"op": "replace", "path": "/policy/scope_approved", "value": true},
+        {"op": "replace", "path": "/postconditions/required", "value": ["flat_or_verified"]},
+        {"op": "replace", "path": "/retry/attempt", "value": 3},
+        {"op": "replace", "path": "/outcome/type", "value": "DISPATCH_PENDING"}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["retry_budget_exhausted"]
+      }
+    },
+    {
+      "id": "mutation_requires_explicit_scope",
+      "operations": [
+        {"op": "replace", "path": "/action", "value": "exchange_mutation"},
+        {"op": "replace", "path": "/postconditions/required", "value": ["flat_or_verified"]},
+        {"op": "replace", "path": "/outcome/type", "value": "DISPATCH_PENDING"}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["explicit_scope_approval_required"]
+      }
+    },
+    {
+      "id": "mutation_requires_postconditions",
+      "operations": [
+        {"op": "replace", "path": "/action", "value": "exchange_mutation"},
+        {"op": "replace", "path": "/policy/scope_approved", "value": true},
+        {"op": "replace", "path": "/outcome/type", "value": "DISPATCH_PENDING"}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["postconditions_required"]
+      }
+    },
+    {
+      "id": "mutation_postconditions_incomplete",
+      "operations": [
+        {"op": "replace", "path": "/action", "value": "exchange_mutation"},
+        {"op": "replace", "path": "/policy/scope_approved", "value": true},
+        {"op": "replace", "path": "/postconditions/required", "value": ["flat_or_verified"]},
+        {"op": "replace", "path": "/postconditions/satisfied", "value": false},
+        {"op": "replace", "path": "/outcome/type", "value": "DISPATCH_PENDING"}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["postconditions_incomplete"]
+      }
+    },
+    {
+      "id": "mutation_reconciled_conflict",
+      "operations": [
+        {"op": "replace", "path": "/action", "value": "exchange_mutation"},
+        {"op": "replace", "path": "/policy/scope_approved", "value": true},
+        {"op": "replace", "path": "/postconditions/required", "value": ["flat_or_verified"]},
+        {"op": "replace", "path": "/outcome/type", "value": "RECONCILED"}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["action_outcome_mismatch"]
+      }
+    },
+    {
+      "id": "postcondition_type",
+      "operations": [
+        {"op": "replace", "path": "/action", "value": "exchange_mutation"},
+        {"op": "replace", "path": "/policy/scope_approved", "value": true},
+        {"op": "replace", "path": "/postconditions/required", "value": [null]},
+        {"op": "replace", "path": "/outcome/type", "value": "DISPATCH_PENDING"}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["postconditions_invalid"]
+      }
+    },
+    {
+      "id": "policy_identity_mismatch",
+      "operations": [
+        {"op": "replace", "path": "/policy/identity/accounting_epoch", "value": "epoch:wrong"}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["policy_identity_mismatch"]
+      }
+    },
+    {
+      "id": "policy_denied",
+      "operations": [
+        {"op": "replace", "path": "/policy/allowed", "value": false}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["policy_denied"]
+      }
+    },
+    {
+      "id": "risk_denied",
+      "operations": [
+        {"op": "replace", "path": "/risk/allowed", "value": false}
+      ],
+      "expected": {
+        "outcome": "denied",
+        "reasons": ["risk_denied"]
+      }
+    },
+    {
+      "id": "scoped_mutation_is_only_dispatch_eligible",
+      "operations": [
+        {"op": "replace", "path": "/action", "value": "exchange_mutation"},
+        {"op": "replace", "path": "/policy/scope_approved", "value": true},
+        {"op": "replace", "path": "/postconditions/required", "value": ["flat_or_verified"]},
+        {"op": "replace", "path": "/outcome/type", "value": "DISPATCH_PENDING"}
+      ],
+      "expected": {
+        "outcome": "ready_for_scoped_dispatch",
+        "reasons": [],
+        "equals": {
+          "dispatch_allowed": true,
+          "venue_mutation": false,
+          "observe_only": false
+        }
+      }
+    },
+    {
+      "id": "terminal_success_is_typed",
+      "operations": [
+        {"op": "replace", "path": "/action", "value": "exchange_mutation"},
+        {"op": "replace", "path": "/policy/scope_approved", "value": true},
+        {"op": "replace", "path": "/postconditions/required", "value": ["flat_or_verified"]},
+        {"op": "replace", "path": "/outcome/type", "value": "TERMINAL_SUCCESS"}
+      ],
+      "expected": {
+        "outcome": "terminal_success",
+        "reasons": [],
+        "equals": {
+          "terminal": true,
+          "dispatch_allowed": false
+        }
+      }
+    },
+    {
+      "id": "terminal_failure_is_typed",
+      "operations": [
+        {"op": "replace", "path": "/action", "value": "exchange_mutation"},
+        {"op": "replace", "path": "/policy/scope_approved", "value": true},
+        {"op": "replace", "path": "/postconditions/required", "value": ["flat_or_verified"]},
+        {"op": "replace", "path": "/outcome/type", "value": "FAILED"}
+      ],
+      "expected": {
+        "outcome": "terminal_failure",
+        "reasons": [],
+        "equals": {
+          "terminal": true,
+          "dispatch_allowed": false
+        }
+      }
+    }
+  ]
+}

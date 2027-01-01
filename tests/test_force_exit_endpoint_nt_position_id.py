@@ -8,6 +8,9 @@ command enqueue stubbed.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
+from unittest.mock import MagicMock
+
 import pytest
 from fastapi import HTTPException
 
@@ -57,6 +60,10 @@ def test_non_int_tradeid_resolves_nt_position_id_to_pk(captured, monkeypatch):
 
 
 def test_unresolvable_non_int_tradeid_is_404_no_enqueue(captured, monkeypatch):
+    audit = MagicMock()
+    connection = MagicMock()
+    monkeypatch.setattr(manager, "get_db", lambda: nullcontext(connection))
+    monkeypatch.setattr(trades, "_write_audit_log", audit)
     monkeypatch.setattr(manager.pg_trades, "fetch_trade", lambda sid, tid: None)
     monkeypatch.setattr(manager.pg_trades, "fetch_trade_by_nt_position_id",
                         lambda sid, ref: None)
@@ -65,6 +72,11 @@ def test_unresolvable_non_int_tradeid_is_404_no_enqueue(captured, monkeypatch):
         _call({"tradeid": "NOPE-DOES-NOT-EXIST-1-LONG", "ordertype": "market"})
     assert ei.value.status_code == 404
     assert captured == {}, "must NOT enqueue an unresolvable close"
+    audit.assert_called_once()
+    assert audit.call_args.args[0] is connection
+    assert audit.call_args.args[5] == "force_exit"
+    assert audit.call_args.kwargs["result"] == "failed"
+    connection.commit.assert_called_once_with()
 
 
 def test_integer_pk_forwards_numeric_tradeid(captured, monkeypatch):

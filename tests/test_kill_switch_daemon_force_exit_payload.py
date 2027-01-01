@@ -300,6 +300,8 @@ def _import_daemon(monkeypatch=None):
         for mod_name in ("queries", "kill_switch_daemon",
                          "commands_writer", "dsn"):
             monkeypatch.delitem(sys.modules, mod_name, raising=False)
+        # Keep threshold and watermark logic real, without discovering a host DSN.
+        monkeypatch.setattr(importlib.import_module("dsn"), "resolve_dsn_or_none", lambda role: None)
     return importlib.import_module("kill_switch_daemon")
 
 

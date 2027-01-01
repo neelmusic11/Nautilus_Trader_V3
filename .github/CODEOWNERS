@@ -1,0 +1,26 @@
+# V4-2A.7 governance ownership.
+# The designated independent reviewer is a distinct GitHub User with verified
+# write access to this repository.
+/.github/ @msaineelesh
+/MIGRATION/ @msaineelesh
+/alembic/ @msaineelesh
+/config/ @msaineelesh
+/deploy/ @msaineelesh
+/docker-compose*.yml @msaineelesh
+/installer/ @msaineelesh
+/nautilus_core/ @msaineelesh
+/ntv3/ @msaineelesh
+/nui/db/ @msaineelesh
+/nui/manager/ @msaineelesh
+/nui/manager/routers/ @msaineelesh
+/nui/manager/static/ @msaineelesh
+/nui/sdk/ @msaineelesh
+/ops/ @msaineelesh
+/postgres/ @msaineelesh
+/runner/ @msaineelesh
+/scripts/ @msaineelesh
+/strategies.d/ @msaineelesh
+/tests/ @msaineelesh
+/tests/accounting/ @msaineelesh
+/tests/ui/ @msaineelesh
+/tests/v4/ @msaineelesh

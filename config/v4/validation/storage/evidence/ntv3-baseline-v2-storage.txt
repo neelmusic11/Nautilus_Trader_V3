@@ -1,0 +1,19 @@
+command_id=storage
+exit_status=0
+Filesystem     Type    1B-blocks         Used       Avail Use% Mounted on
+/dev/nvme0n1p6 ext4 344860647424 267976368128 59291271168  82% /
+/dev/nvme0n1p6 ext4 344860647424 267976368128 59291271168  82% /
+/dev/nvme0n1p6 ext4 344860647424 267976368128 59291271168  82% /
+/dev/nvme0n1p6 ext4 344860647424 267976368128 59291271168  82% /
+count: 2651
+size: 24.38 MiB
+in-pack: 14825
+packs: 2
+size-pack: 473.01 MiB
+prune-packable: 0
+garbage: 0
+size-garbage: 0 bytes
+{"Active":"11","Reclaimable":"16.77GB (77%)","Size":"21.52GB","TotalCount":"56","Type":"Images"}
+{"Active":"18","Reclaimable":"0B (0%)","Size":"942.1kB","TotalCount":"18","Type":"Containers"}
+{"Active":"0","Reclaimable":"101.9MB (100%)","Size":"101.9MB","TotalCount":"3","Type":"Local Volumes"}
+{"Active":"0","Reclaimable":"0B","Size":"0B","TotalCount":"0","Type":"Build Cache"}

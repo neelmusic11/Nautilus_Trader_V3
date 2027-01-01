@@ -1387,18 +1387,26 @@ window.NTDecimal = (function () {
         });
     },
 
-    previewAccountingReset: function (poolId, reason) {
+    previewAccountingReset: function (poolId, reason, targets) {
+      if (!poolId || typeof reason !== "string" || !Array.isArray(targets) || !targets.length) {
+        return Promise.reject(new Error("Accounting reset reason and targets are missing"));
+      }
       return apiFetch("/api/v1/accounting/pools/" + encodeURIComponent(poolId) + "/reset/preview", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({reason: reason}),
+        body: JSON.stringify({reason: reason, targets: targets}),
       }).then(function (r) { return r.json(); });
     },
 
     executeAccountingReset: function (action) {
       var poolId = action && action._accountingPoolId;
       var preview = action && action._accountingPreview;
-      if (!poolId || !preview) return Promise.reject(new Error("Accounting reset preview is missing"));
+      var reason = action && action._accountingReason;
+      var targets = action && action._accountingTargets;
+      if (!poolId || !preview || typeof reason !== "string" || !Array.isArray(targets) || !targets.length) {
+        return Promise.reject(new Error("Accounting reset preview, reason, or targets are missing"));
+      }
+      _invalidateCapitalSummary("Accounting reset is refreshing capital authority");
       return apiFetch("/api/v1/accounting/pools/" + encodeURIComponent(poolId) + "/reset", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
@@ -1407,6 +1415,8 @@ window.NTDecimal = (function () {
           preview_token: preview.preview_token,
           payload_hash: preview.payload_hash,
           source_hash: preview.source_hash,
+          reason: action._accountingReason,
+          targets: action._accountingTargets,
         }),
       }).then(function (r) { return r.json(); }).then(function (result) {
         _toast("Accounting reset complete", "New epoch is active with entries blocked", "info", 30000);
@@ -1417,6 +1427,7 @@ window.NTDecimal = (function () {
         return Promise.all([
           window.NTBus.refreshAccountState().catch(tolerateRefreshFailure),
           window.NTBus.refreshAccountingReconciliation(poolId).catch(tolerateRefreshFailure),
+          _fetchCapitalSummary(),
         ]).then(function () { return result; });
       });
     },
@@ -2293,6 +2304,11 @@ window.NTDecimal = (function () {
     window.NTStore.capitalSummaryUnavailableReason = reason;
     NTData._capitalSummaryByStrategy = [];
     if (window._ntForceUpdate) window._ntForceUpdate();
+  }
+
+  function _invalidateCapitalSummary(reason) {
+    var requestGeneration = ++_capitalSummaryRequestGeneration;
+    _markCapitalSummaryUnavailable(reason, requestGeneration);
   }
 
   function _fetchCapitalSummaryPayload(timeoutMs) {

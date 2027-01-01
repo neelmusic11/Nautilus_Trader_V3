@@ -43,8 +43,6 @@ import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 ROOT = Path(__file__).resolve().parents[1]
 RELAY_DIR = ROOT / "ops" / "telegram-relay"
 if str(RELAY_DIR) not in sys.path:
@@ -452,6 +450,9 @@ def _make_daemon(monkeypatch, *, pnl_usdt_map, capital):
     fake_queries.get_nui_equity_with_peak = MagicMock(return_value={})
 
     monkeypatch.setitem(sys.modules, "queries", fake_queries)
+    # Empty watermark reads with no DSN select the supplied query fixtures.
+    monkeypatch.setattr(daemon, "_pg_query", lambda sql, params=(): [])
+    monkeypatch.setattr(daemon, "_pg_dsn_configured", lambda: False)
     monkeypatch.setattr(daemon, "DAILY_LOSS_THRESHOLD", -0.05, raising=True)
     monkeypatch.setattr(daemon, "MAX_DRAWDOWN_THRESHOLD", -0.15, raising=True)
     monkeypatch.setattr(daemon, "CONSEC_LOSSES", 5, raising=True)
@@ -486,7 +487,7 @@ def test_kill_switch_trips_on_minus_6pct_day(monkeypatch):
     assert "s4_ralli_v1_binance_nt" in reason, reason
 
 
-def test_daily_loss_no_false_trip_on_recon_artifacts(monkeypatch):
+def test_daily_loss_no_false_trip_on_recon_artifacts(monkeypatch, caplog):
     """THE 2026-06-21 INCIDENT, locked as a regression. After a restart S8 had
     15 closed rows today, 9 with NULL pnl (recon artifacts), real realized loss
     −2.77 USDT on ~5000 equity (−0.055%). The OLD metric Σ(pnl/stake) read
@@ -494,17 +495,26 @@ def test_daily_loss_no_false_trip_on_recon_artifacts(monkeypatch):
     NULL-guard must NOT trip."""
     daemon = _make_daemon(
         monkeypatch,
-        # 6 of 15 rows non-NULL → NOT majority-NULL (passes the guard); real loss
-        # −2.77 USDT / 5000 = −0.055% — nowhere near −5%.
+        # Nine NULL rows out of 15 require a visible skip, not a safe-loss verdict.
         pnl_usdt_map={"s8_elliotv5ho_5m_binance_nt": (-2.77, 6, 15)},
         capital={"s8_elliotv5ho_5m_binance_nt": dict(_EQ)},
     )
     reason = daemon._check_thresholds()
     assert reason is None, (
         f"The 2026-06-21 recon-artifact day (real −0.055%) must NOT trip the "
-        f"−5% breaker; got {reason!r}. If this fires, the per-trade-fraction "
-        f"metric regressed."
+        f"−5% breaker; got {reason!r}."
     )
+    assert "9 of 15 closed rows today have NULL pnl_usdt" in caplog.text
+
+
+def test_daily_loss_evaluates_exactly_half_known_rows(monkeypatch):
+    """The sparse-data skip is strict: exactly half known is still evaluable."""
+    sid = "s8_elliotv5ho_5m_binance_nt"
+    daemon = _make_daemon(
+        monkeypatch, pnl_usdt_map={sid: (-400.0, 5, 10)}, capital={sid: dict(_EQ)},
+    )
+    reason = daemon._check_thresholds()
+    assert reason is not None and "daily_loss" in reason and sid in reason
 
 
 def test_daily_loss_skips_when_mostly_null_pnl(monkeypatch):

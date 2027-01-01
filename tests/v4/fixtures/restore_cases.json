@@ -1,0 +1,171 @@
+{
+  "schema_version": "nt-v4-pf6-restore-cases/v1",
+  "task": "V4-PF6.4",
+  "status": "offline_static_non_live_only",
+  "contract": {
+    "runtime_effect": false,
+    "venue_mutation": false,
+    "database_execution": false,
+    "writers": [
+      "accounting-coordinator",
+      "backup-scheduler",
+      "ingestion",
+      "manager",
+      "recovery-worker",
+      "spot-accounting-coordinator",
+      "strategy",
+      "supervisor"
+    ],
+    "venue_delta_components": [
+      "assets",
+      "cashflows",
+      "fees",
+      "fills",
+      "funding",
+      "orders",
+      "wallets"
+    ],
+    "failure_states": ["STOPPED", "REDUCING"],
+    "entry_admission_on_failure": "DENY",
+    "writer_inventory": "required_and_exact",
+    "receipt_binding": "sha256_bound_to_attempt_target_and_backup",
+    "required_receipts": [
+      "backup_checksum",
+      "schema_revision",
+      "migration_compatibility",
+      "projection_rebuild_receipt",
+      "uncertain_command_classification",
+      "complete_venue_delta",
+      "venue_delta_tieout",
+      "durable_lifecycle_state",
+      "restore_receipt",
+      "writer_inventory",
+      "receipt_binding"
+    ],
+    "required_bindings": [
+      "binding_integrity",
+      "restore_attempt_id",
+      "active_database",
+      "target_database",
+      "source_identity",
+      "accounting_epoch",
+      "v3_processes",
+      "restart_policy_fenced",
+      "credential_revocation",
+      "backup_file_sha256",
+      "writer_inventory_sha256",
+      "schema_manifest_sha256",
+      "lifecycle_state_sha256",
+      "uncertain_commands_sha256",
+      "projection_receipt_sha256",
+      "venue_delta_receipt_sha256",
+      "receipt_sha256",
+      "backup_manifest_sha256",
+      "backup_snapshot_sha256"
+    ]
+  },
+  "cases": [
+    {
+      "id": "restore.stop_every_writer",
+      "required_evidence": [
+        "writer_inventory",
+        "every_writer_stopped",
+        "accounting_writers_stopped",
+        "backup_scheduler_stopped"
+      ],
+      "outcome": "RESTORE_BLOCKED_UNTIL_EVERY_WRITER_IS_STOPPED",
+      "must_not": ["restore_with_active_writer", "auto_resume", "new_entry"],
+      "requirements": ["REC-01", "DB-01", "INF-01"],
+      "mutates_venue": false,
+      "auto_remediation": false
+    },
+    {
+      "id": "restore.isolated_copy",
+      "required_evidence": [
+        "isolated_restore_target",
+        "source_immutable",
+        "pre_restore_snapshot"
+      ],
+      "outcome": "RESTORE_ONLY_IN_ISOLATED_TARGET",
+      "must_not": ["overwrite_active_database", "overwrite_source_backup", "auto_resume"],
+      "requirements": ["REC-01", "DB-01", "SEC-01"],
+      "mutates_venue": false,
+      "auto_remediation": false
+    },
+    {
+      "id": "restore.checksum_schema_verification",
+      "required_evidence": [
+        "backup_checksum",
+        "schema_revision",
+        "migration_compatibility"
+      ],
+      "outcome": "RESTORE_REJECTED_BEFORE_PROJECTION_REBUILD",
+      "must_not": ["accept_checksum_mismatch", "accept_schema_mismatch", "auto_resume"],
+      "requirements": ["DB-01", "REC-01"],
+      "mutates_venue": false,
+      "auto_remediation": false
+    },
+    {
+      "id": "restore.rebuild_projections",
+      "required_evidence": [
+        "projection_rebuild_receipt",
+        "row_or_event_counts",
+        "projection_checksum"
+      ],
+      "outcome": "RESTORE_NOT_READY_FOR_ENTRIES",
+      "must_not": ["serve_unrebuilt_projection", "new_entry", "auto_resume"],
+      "requirements": ["DB-01", "API-01", "REC-01"],
+      "mutates_venue": false,
+      "auto_remediation": false
+    },
+    {
+      "id": "restore.detect_uncertain_commands",
+      "required_evidence": [
+        "command_intent",
+        "dispatch_receipt",
+        "uncertain_command_classification"
+      ],
+      "outcome": "UNCERTAIN_COMMAND_REQUIRES_RECONCILIATION",
+      "must_not": ["blind_retry", "new_entry", "auto_resume"],
+      "requirements": ["REC-01", "EXEC-01"],
+      "mutates_venue": false,
+      "auto_remediation": false
+    },
+    {
+      "id": "restore.post_backup_venue_delta_tieout",
+      "required_evidence": [
+        "backup_boundary",
+        "complete_venue_delta",
+        "journal_ingestion",
+        "venue_delta_tieout"
+      ],
+      "outcome": "RESTORE_NOT_READY_UNTIL_POST_BACKUP_DELTA_TIES_OUT",
+      "must_not": ["discard_post_backup_delta", "new_entry", "auto_resume"],
+      "requirements": ["REC-01", "ACCT-01", "RECON-01"],
+      "mutates_venue": false,
+      "auto_remediation": false
+    },
+    {
+      "id": "restore.preserve_paused_killed",
+      "required_evidence": ["durable_lifecycle_state", "state_hash_or_version"],
+      "outcome": "PAUSED_OR_KILLED_STATE_IS_PRESERVED",
+      "must_not": ["clear_operator_stop", "auto_resume", "new_entry"],
+      "requirements": ["STR-02", "REC-01"],
+      "mutates_venue": false,
+      "auto_remediation": false
+    },
+    {
+      "id": "restore.failure_stays_stopped_or_reducing",
+      "required_evidence": [
+        "failure_reason",
+        "open_state_classification",
+        "entry_admission_denial"
+      ],
+      "outcome": "STOPPED_WHEN_FLAT_OR_REDUCING_WHEN_OPEN_PROTECTED_OR_UNCERTAIN",
+      "must_not": ["resume_after_restore_failure", "new_entry", "auto_resume"],
+      "requirements": ["REC-01", "EXEC-01", "POS-01"],
+      "mutates_venue": false,
+      "auto_remediation": false
+    }
+  ]
+}

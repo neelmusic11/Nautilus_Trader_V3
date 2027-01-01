@@ -58,7 +58,14 @@ test.beforeAll(async () => {
   base = `http://127.0.0.1:${port}`;
   server = spawn("python3", [path.join(repo, "tests/ui/manager_db_fixture_server.py"), String(port)], {
     cwd: repo,
-    env: {...process.env, MANAGER_UI_FIXTURE_TOKEN: fixtureToken, ACCOUNTING_MODE: "display"},
+    env: {
+      ...process.env,
+      MANAGER_UI_FIXTURE_TOKEN: fixtureToken,
+      ACCOUNTING_MODE: "display",
+      STRATEGY_ACCOUNTING_MODE: "display",
+      CAPITAL_RESERVATION_MODE: "enforce",
+      STRATEGY_ACCOUNTING_DISPLAY_MAX_AGE_SECONDS: "30",
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   server.stdout.on("data", chunk => { serverOutput += chunk.toString(); });
@@ -108,27 +115,55 @@ test("operator previews exact Binance baseline then executes one explicit reset"
     await controls.getByRole("button", {name:"Preview accounting reset"}).click();
     await shot("after_click_button_preview_accounting_reset");
     await expect(page.getByText("Fetch signed reset preview", {exact:true})).toBeVisible();
+    const resetTarget = page.getByTestId("accounting-reset-target-RESET-COMPAT");
+    await expect(resetTarget).toHaveValue("100.000");
+    await resetTarget.fill("125.000");
+    await shot("after_fill_changed_reset_target");
 
     await shot("before_click_button_fetch_signed_preview");
+    const previewRequestPromise = page.waitForRequest(request =>
+      request.method() === "POST" &&
+      /\/api\/v1\/accounting\/pools\/[^/]+\/reset\/preview$/.test(new URL(request.url()).pathname)
+    );
     await page.getByRole("button", {name:"Fetch signed preview"}).click();
     await shot("after_click_button_fetch_signed_preview");
+    const previewRequest = await previewRequestPromise;
+    expect(previewRequest.postDataJSON()).toEqual({
+      reason: "operator-requested reset",
+      targets: [{strategy_id: "RESET-COMPAT", target_realized_wallet: "125.000"}],
+    });
     await expect(page.getByText("Execute accounting reset", {exact:true})).toBeVisible();
     await expect(page.getByText(/421\.123456789012345678 USDT/)).toBeVisible();
 
     await page.getByPlaceholder("RESET").fill("RESET");
     await shot("after_fill_reset_confirmation");
     await shot("before_click_button_execute_reset");
+    const resetRequestPromise = page.waitForRequest(request =>
+      request.method() === "POST" &&
+      /\/api\/v1\/accounting\/pools\/[^/]+\/reset$/.test(new URL(request.url()).pathname)
+    );
     const resetResponsePromise = page.waitForResponse(response =>
       response.request().method() === "POST" &&
       /\/api\/v1\/accounting\/pools\/[^/]+\/reset$/.test(new URL(response.url()).pathname)
     );
     await page.getByRole("button", {name:"Execute reset"}).click();
     await shot("after_click_button_execute_reset");
+    const resetRequest = await resetRequestPromise;
+    expect(resetRequest.postDataJSON()).toMatchObject({
+      reason: "operator-requested reset",
+      targets: [{strategy_id: "RESET-COMPAT", target_realized_wallet: "125.000"}],
+    });
     const resetResponse = await resetResponsePromise;
     expect(resetResponse.ok(), await resetResponse.text()).toBeTruthy();
     await expect(page.getByText("Accounting reset complete", {exact:true})).toBeVisible({timeout:20000});
     await expect(controls.getByText("ACTIVE", {exact:true})).toBeVisible();
     await shot("after_reset_completed");
+
+    await expect(controls.getByRole("button", {name:"Preview accounting reset"})).toBeEnabled();
+    await shot("before_click_button_preview_refreshed_accounting_reset");
+    await controls.getByRole("button", {name:"Preview accounting reset"}).click();
+    await shot("after_click_button_preview_refreshed_accounting_reset");
+    await expect(page.getByTestId("accounting-reset-target-RESET-COMPAT")).toHaveValue("125.000");
 
     const state = await request.get(`${base}/__fixture/accounting-reset-state`);
     expect(await state.json()).toMatchObject({

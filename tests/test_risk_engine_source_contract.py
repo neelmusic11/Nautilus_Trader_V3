@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import sys
 from pathlib import Path
@@ -9,7 +10,11 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-STRATEGIES_ROOT = ROOT.parent / "Nautilus_Strategies"
+STRATEGIES_DIR = Path(os.environ.get(
+    "NT_V3_NS_STRATEGIES_DIR", ROOT.parent / "Nautilus_Strategies" / "strategies",
+))
+assert STRATEGIES_DIR.is_absolute() and STRATEGIES_DIR.name == "strategies"
+STRATEGIES_ROOT = STRATEGIES_DIR.parent
 RUNNER_PATH = STRATEGIES_ROOT / "strategies" / "run.py"
 
 RISK_ENGINE_KEYS = {
@@ -138,7 +143,8 @@ def test_runner_live_contract_requires_all_active_safety_risk_keys():
 
 @pytest.mark.parametrize("config_path", ACTIVE_STRATEGY_CONFIGS, ids=lambda p: p.parent.name)
 def test_active_strategy_yaml_declares_full_safety_risk_contract(config_path):
-    yaml = pytest.importorskip("yaml")
+    import yaml
+
     raw = yaml.safe_load(config_path.read_text())
     risk_engine = raw["nt"]["risk_engine"]
 

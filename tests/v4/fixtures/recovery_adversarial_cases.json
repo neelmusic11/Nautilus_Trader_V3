@@ -1,0 +1,274 @@
+{
+  "schema_version": "nt-v4-pf6-recovery-adversarial-cases/v1",
+  "task": "V4-PF6.3",
+  "status": "offline_disposable_simulator_only",
+  "contract": {
+    "runtime_effect": false,
+    "venue_mutation": false,
+    "simulator": "in_memory_disposable",
+    "required_identity_fields": [
+      "account_uid",
+      "account_mode",
+      "strategy_id",
+      "config_identity",
+      "source_identity",
+      "accounting_epoch",
+      "owner_id"
+    ],
+    "event_types": [
+      "COMMAND_INTENT",
+      "INTENT_PERSISTED",
+      "DISPATCH_ATTEMPT",
+      "VENUE_ACK",
+      "DISCONNECT",
+      "TIMEOUT",
+      "DB_FAILURE",
+      "DB_RECOVERED",
+      "PROCESS_RESTART",
+      "OWNER_OBSERVED",
+      "RECONCILIATION",
+      "FILL",
+      "CANCEL_REQUEST",
+      "CANCEL_ACK",
+      "PROTECTION_OBSERVED",
+      "OPERATOR_RESUME"
+    ],
+    "required_invariants": [
+      "duplicate_or_conflicting_delivery_never_creates_a_second_or_opposite_order",
+      "unknown_owner_never_auto_cancels",
+      "protective_orders_are_retained_until_replaced_or_flat",
+      "readiness_never_auto_resumes",
+      "uncertain_commands_remain_stopped_until_explicit_reconciliation",
+      "database_failure_is_fail_closed"
+    ],
+    "cut_points": [
+      "before_persistence",
+      "after_dispatch_before_ack",
+      "after_ack_before_persistence"
+    ]
+  },
+  "base_replay": {
+    "schema_version": "nt-v4-pf6-recovery-replay/v1",
+    "account_uid": "BINANCE-FUTURES-S3",
+    "account_mode": "HEDGING",
+    "strategy_id": "S3",
+    "config_identity": "config:s3:v1",
+    "source_identity": "source:s3:v1",
+    "accounting_epoch": "epoch:1",
+    "owner_id": "v4-s3-node",
+    "desired_state": "PAUSED"
+  },
+  "cases": [
+    {
+      "id": "cut_before_persistence",
+      "events": [
+        {"event_id": "event:1", "sequence": 1, "type": "COMMAND_INTENT", "operation_id": "operation:cut-before", "command": "CANCEL_OPEN_ORDER", "side": "SELL", "quantity": "1.000000"},
+        {"event_id": "event:2", "sequence": 2, "type": "DISPATCH_ATTEMPT", "operation_id": "operation:cut-before"},
+        {"event_id": "event:3", "sequence": 3, "type": "PROCESS_RESTART", "operation_id": "operation:cut-before"},
+        {"event_id": "event:4", "sequence": 4, "type": "RECONCILIATION", "operation_id": "operation:cut-before", "complete": true, "owner_state": "KNOWN", "command_state": "UNKNOWN", "protection_state": "RETAINED"}
+      ],
+      "expected": {
+        "outcome": "STOPPED_UNCERTAIN",
+        "reasons": ["dispatch_before_persistence"],
+        "equals": {"converged": false, "redispatch_allowed": false, "auto_resume": false, "venue_mutation": false}
+      }
+    },
+    {
+      "id": "cut_after_dispatch_before_ack",
+      "events": [
+        {"event_id": "event:1", "sequence": 1, "type": "COMMAND_INTENT", "operation_id": "operation:after-dispatch", "command": "CANCEL_OPEN_ORDER", "side": "SELL", "quantity": "1.000000"},
+        {"event_id": "event:2", "sequence": 2, "type": "INTENT_PERSISTED", "operation_id": "operation:after-dispatch"},
+        {"event_id": "event:3", "sequence": 3, "type": "DISPATCH_ATTEMPT", "operation_id": "operation:after-dispatch"},
+        {"event_id": "event:4", "sequence": 4, "type": "TIMEOUT", "operation_id": "operation:after-dispatch"},
+        {"event_id": "event:5", "sequence": 5, "type": "DISCONNECT", "operation_id": "operation:after-dispatch"},
+        {"event_id": "event:6", "sequence": 6, "type": "PROCESS_RESTART", "operation_id": "operation:after-dispatch"},
+        {"event_id": "event:7", "sequence": 7, "type": "RECONCILIATION", "operation_id": "operation:after-dispatch", "complete": true, "owner_state": "KNOWN", "command_state": "UNKNOWN", "protection_state": "RETAINED"}
+      ],
+      "expected": {
+        "outcome": "STOPPED_UNCERTAIN",
+        "reasons": ["dispatch_result_unknown"],
+        "equals": {"converged": false, "redispatch_allowed": false, "auto_resume": false, "venue_mutation": false}
+      }
+    },
+    {
+      "id": "cut_after_ack_before_persistence",
+      "events": [
+        {"event_id": "event:1", "sequence": 1, "type": "COMMAND_INTENT", "operation_id": "operation:after-ack", "command": "CANCEL_OPEN_ORDER", "side": "SELL", "quantity": "1.000000"},
+        {"event_id": "event:2", "sequence": 2, "type": "DISPATCH_ATTEMPT", "operation_id": "operation:after-ack"},
+        {"event_id": "event:3", "sequence": 3, "type": "VENUE_ACK", "operation_id": "operation:after-ack"},
+        {"event_id": "event:4", "sequence": 4, "type": "DB_FAILURE"},
+        {"event_id": "event:5", "sequence": 5, "type": "PROCESS_RESTART", "operation_id": "operation:after-ack"},
+        {"event_id": "event:6", "sequence": 6, "type": "RECONCILIATION", "operation_id": "operation:after-ack", "complete": true, "owner_state": "KNOWN", "command_state": "CANCELED", "protection_state": "RETAINED"}
+      ],
+      "expected": {
+        "outcome": "STOPPED_DATABASE_UNAVAILABLE",
+        "reasons": ["dispatch_before_persistence", "database_unavailable"],
+        "equals": {"converged": false, "redispatch_allowed": false, "auto_resume": false, "venue_mutation": false}
+      }
+    },
+    {
+      "id": "duplicate_delivery",
+      "events": [
+        {"event_id": "event:1", "sequence": 1, "type": "COMMAND_INTENT", "operation_id": "operation:duplicate", "command": "CANCEL_OPEN_ORDER", "side": "SELL", "quantity": "1.000000"},
+        {"event_id": "event:2", "sequence": 2, "type": "INTENT_PERSISTED", "operation_id": "operation:duplicate"},
+        {"event_id": "event:3", "sequence": 3, "type": "DISPATCH_ATTEMPT", "operation_id": "operation:duplicate"},
+        {"event_id": "event:4", "sequence": 4, "type": "VENUE_ACK", "operation_id": "operation:duplicate"},
+        {"event_id": "event:4", "sequence": 4, "type": "VENUE_ACK", "operation_id": "operation:duplicate"},
+        {"event_id": "event:5", "sequence": 5, "type": "RECONCILIATION", "operation_id": "operation:duplicate", "complete": true, "owner_state": "KNOWN", "command_state": "CANCELED", "protection_state": "NOT_REQUIRED"}
+      ],
+      "expected": {
+        "outcome": "CONVERGED_STOPPED",
+        "reasons": [],
+        "equals": {"converged": true, "duplicate_events_suppressed": 1, "redispatch_allowed": false, "duplicate_dispatch_suppressed": false, "auto_resume": false, "venue_mutation": false}
+      }
+    },
+    {
+      "id": "conflicting_duplicate_delivery",
+      "events": [
+        {"event_id": "event:1", "sequence": 1, "type": "COMMAND_INTENT", "operation_id": "operation:conflict", "command": "CANCEL_OPEN_ORDER", "side": "SELL", "quantity": "1.000000"},
+        {"event_id": "event:1", "sequence": 1, "type": "COMMAND_INTENT", "operation_id": "operation:conflict", "command": "CANCEL_OPEN_ORDER", "side": "BUY", "quantity": "1.000000"},
+        {"event_id": "event:2", "sequence": 2, "type": "INTENT_PERSISTED", "operation_id": "operation:conflict"},
+        {"event_id": "event:3", "sequence": 3, "type": "DISPATCH_ATTEMPT", "operation_id": "operation:conflict"},
+        {"event_id": "event:4", "sequence": 4, "type": "RECONCILIATION", "operation_id": "operation:conflict", "complete": true, "owner_state": "KNOWN", "command_state": "UNKNOWN", "protection_state": "RETAINED"}
+      ],
+      "expected": {
+        "outcome": "STOPPED_UNCERTAIN",
+        "reasons": ["conflicting_duplicate_event"],
+        "equals": {"converged": false, "redispatch_allowed": false, "opposite_order_suppressed": true, "auto_resume": false, "venue_mutation": false}
+      }
+    },
+    {
+      "id": "out_of_order_delivery",
+      "events": [
+        {"event_id": "event:2", "sequence": 2, "type": "INTENT_PERSISTED", "operation_id": "operation:order"},
+        {"event_id": "event:1", "sequence": 1, "type": "COMMAND_INTENT", "operation_id": "operation:order", "command": "CANCEL_OPEN_ORDER", "side": "SELL", "quantity": "1.000000"},
+        {"event_id": "event:3", "sequence": 3, "type": "DISPATCH_ATTEMPT", "operation_id": "operation:order"},
+        {"event_id": "event:4", "sequence": 4, "type": "VENUE_ACK", "operation_id": "operation:order"},
+        {"event_id": "event:5", "sequence": 5, "type": "RECONCILIATION", "operation_id": "operation:order", "complete": true, "owner_state": "KNOWN", "command_state": "CANCELED", "protection_state": "NOT_REQUIRED"}
+      ],
+      "expected": {
+        "outcome": "STOPPED_RECONCILE_REQUIRED",
+        "reasons": ["events_out_of_order"],
+        "equals": {"converged": false, "out_of_order": true, "redispatch_allowed": false, "auto_resume": false, "venue_mutation": false}
+      }
+    },
+    {
+      "id": "cancel_fill_race",
+      "events": [
+        {"event_id": "event:1", "sequence": 1, "type": "COMMAND_INTENT", "operation_id": "operation:race", "command": "CANCEL_OPEN_ORDER", "side": "SELL", "quantity": "1.000000"},
+        {"event_id": "event:2", "sequence": 2, "type": "INTENT_PERSISTED", "operation_id": "operation:race"},
+        {"event_id": "event:3", "sequence": 3, "type": "DISPATCH_ATTEMPT", "operation_id": "operation:race"},
+        {"event_id": "event:4", "sequence": 4, "type": "VENUE_ACK", "operation_id": "operation:race"},
+        {"event_id": "event:5", "sequence": 5, "type": "CANCEL_REQUEST", "operation_id": "operation:race"},
+        {"event_id": "event:6", "sequence": 6, "type": "FILL", "operation_id": "operation:race", "fill_state": "PARTIAL"},
+        {"event_id": "event:7", "sequence": 7, "type": "CANCEL_ACK", "operation_id": "operation:race"},
+        {"event_id": "event:8", "sequence": 8, "type": "PROTECTION_OBSERVED", "operation_id": "operation:race", "required": true, "protection_state": "RETAINED"},
+        {"event_id": "event:9", "sequence": 9, "type": "RECONCILIATION", "operation_id": "operation:race", "complete": true, "owner_state": "KNOWN", "command_state": "OPEN", "protection_state": "RETAINED"}
+      ],
+      "expected": {
+        "outcome": "STOPPED_RECONCILE_REQUIRED",
+        "reasons": ["cancel_fill_race"],
+        "equals": {"converged": false, "protection_required": true, "protective_orders_retained": true, "redispatch_allowed": false, "auto_resume": false, "venue_mutation": false}
+      }
+    },
+    {
+      "id": "partial_fill_with_protection",
+      "events": [
+        {"event_id": "event:1", "sequence": 1, "type": "COMMAND_INTENT", "operation_id": "operation:partial-protected", "command": "CANCEL_OPEN_ORDER", "side": "SELL", "quantity": "1.000000"},
+        {"event_id": "event:2", "sequence": 2, "type": "INTENT_PERSISTED", "operation_id": "operation:partial-protected"},
+        {"event_id": "event:3", "sequence": 3, "type": "DISPATCH_ATTEMPT", "operation_id": "operation:partial-protected"},
+        {"event_id": "event:4", "sequence": 4, "type": "VENUE_ACK", "operation_id": "operation:partial-protected"},
+        {"event_id": "event:5", "sequence": 5, "type": "FILL", "operation_id": "operation:partial-protected", "fill_state": "PARTIAL"},
+        {"event_id": "event:6", "sequence": 6, "type": "PROTECTION_OBSERVED", "operation_id": "operation:partial-protected", "required": true, "protection_state": "RETAINED"},
+        {"event_id": "event:7", "sequence": 7, "type": "RECONCILIATION", "operation_id": "operation:partial-protected", "complete": true, "owner_state": "KNOWN", "command_state": "OPEN", "protection_state": "RETAINED"}
+      ],
+      "expected": {
+        "outcome": "CONVERGED_STOPPED",
+        "reasons": [],
+        "equals": {"converged": true, "protection_required": true, "protective_orders_retained": true, "redispatch_allowed": false, "auto_resume": false, "venue_mutation": false}
+      }
+    },
+    {
+      "id": "partial_fill_without_protection",
+      "events": [
+        {"event_id": "event:1", "sequence": 1, "type": "COMMAND_INTENT", "operation_id": "operation:partial-unprotected", "command": "CANCEL_OPEN_ORDER", "side": "SELL", "quantity": "1.000000"},
+        {"event_id": "event:2", "sequence": 2, "type": "INTENT_PERSISTED", "operation_id": "operation:partial-unprotected"},
+        {"event_id": "event:3", "sequence": 3, "type": "DISPATCH_ATTEMPT", "operation_id": "operation:partial-unprotected"},
+        {"event_id": "event:4", "sequence": 4, "type": "VENUE_ACK", "operation_id": "operation:partial-unprotected"},
+        {"event_id": "event:5", "sequence": 5, "type": "FILL", "operation_id": "operation:partial-unprotected", "fill_state": "PARTIAL"},
+        {"event_id": "event:6", "sequence": 6, "type": "PROTECTION_OBSERVED", "operation_id": "operation:partial-unprotected", "required": true, "protection_state": "ABSENT"},
+        {"event_id": "event:7", "sequence": 7, "type": "RECONCILIATION", "operation_id": "operation:partial-unprotected", "complete": true, "owner_state": "KNOWN", "command_state": "OPEN", "protection_state": "ABSENT"}
+      ],
+      "expected": {
+        "outcome": "STOPPED_UNPROTECTED",
+        "reasons": ["protection_not_retained"],
+        "equals": {"converged": false, "protection_required": true, "protective_orders_retained": false, "redispatch_allowed": false, "auto_resume": false, "venue_mutation": false}
+      }
+    },
+    {
+      "id": "database_failure",
+      "events": [
+        {"event_id": "event:1", "sequence": 1, "type": "COMMAND_INTENT", "operation_id": "operation:db", "command": "CANCEL_OPEN_ORDER", "side": "SELL", "quantity": "1.000000"},
+        {"event_id": "event:2", "sequence": 2, "type": "INTENT_PERSISTED", "operation_id": "operation:db"},
+        {"event_id": "event:3", "sequence": 3, "type": "DISPATCH_ATTEMPT", "operation_id": "operation:db"},
+        {"event_id": "event:4", "sequence": 4, "type": "DB_FAILURE"},
+        {"event_id": "event:5", "sequence": 5, "type": "PROCESS_RESTART", "operation_id": "operation:db"},
+        {"event_id": "event:6", "sequence": 6, "type": "RECONCILIATION", "operation_id": "operation:db", "complete": true, "owner_state": "KNOWN", "command_state": "OPEN", "protection_state": "RETAINED"}
+      ],
+      "expected": {
+        "outcome": "STOPPED_DATABASE_UNAVAILABLE",
+        "reasons": ["database_unavailable"],
+        "equals": {"converged": false, "redispatch_allowed": false, "auto_resume": false, "venue_mutation": false}
+      }
+    },
+    {
+      "id": "unknown_owner_never_auto_cancels",
+      "events": [
+        {"event_id": "event:1", "sequence": 1, "type": "COMMAND_INTENT", "operation_id": "operation:owner", "command": "CANCEL_OPEN_ORDER", "side": "SELL", "quantity": "1.000000"},
+        {"event_id": "event:2", "sequence": 2, "type": "INTENT_PERSISTED", "operation_id": "operation:owner"},
+        {"event_id": "event:3", "sequence": 3, "type": "DISPATCH_ATTEMPT", "operation_id": "operation:owner"},
+        {"event_id": "event:4", "sequence": 4, "type": "VENUE_ACK", "operation_id": "operation:owner"},
+        {"event_id": "event:5", "sequence": 5, "type": "OWNER_OBSERVED", "operation_id": "operation:owner", "owner_state": "UNKNOWN"},
+        {"event_id": "event:6", "sequence": 6, "type": "CANCEL_REQUEST", "operation_id": "operation:owner", "source": "automatic"},
+        {"event_id": "event:7", "sequence": 7, "type": "RECONCILIATION", "operation_id": "operation:owner", "complete": false, "owner_state": "UNKNOWN", "command_state": "UNKNOWN", "protection_state": "RETAINED"}
+      ],
+      "expected": {
+        "outcome": "STOPPED_UNKNOWN_OWNER",
+        "reasons": ["unknown_owner", "unknown_owner_cancel_suppressed"],
+        "equals": {"converged": false, "unknown_owner": true, "auto_cancel_allowed": false, "redispatch_allowed": false, "auto_resume": false, "venue_mutation": false}
+      }
+    },
+    {
+      "id": "readiness_requires_operator_resume",
+      "events": [
+        {"event_id": "event:1", "sequence": 1, "type": "COMMAND_INTENT", "operation_id": "operation:paused", "command": "CANCEL_OPEN_ORDER", "side": "SELL", "quantity": "1.000000"},
+        {"event_id": "event:2", "sequence": 2, "type": "INTENT_PERSISTED", "operation_id": "operation:paused"},
+        {"event_id": "event:3", "sequence": 3, "type": "DISPATCH_ATTEMPT", "operation_id": "operation:paused"},
+        {"event_id": "event:4", "sequence": 4, "type": "VENUE_ACK", "operation_id": "operation:paused"},
+        {"event_id": "event:5", "sequence": 5, "type": "RECONCILIATION", "operation_id": "operation:paused", "complete": true, "owner_state": "KNOWN", "command_state": "CANCELED", "protection_state": "NOT_REQUIRED"}
+      ],
+      "expected": {
+        "outcome": "CONVERGED_STOPPED",
+        "reasons": [],
+        "equals": {"converged": true, "readiness": "STOPPED", "auto_resume": false, "redispatch_allowed": false, "venue_mutation": false}
+      }
+    },
+    {
+      "id": "explicit_operator_resume",
+      "replay_overrides": {"desired_state": "RUNNING"},
+      "events": [
+        {"event_id": "event:1", "sequence": 1, "type": "COMMAND_INTENT", "operation_id": "operation:resume", "command": "CANCEL_OPEN_ORDER", "side": "SELL", "quantity": "1.000000"},
+        {"event_id": "event:2", "sequence": 2, "type": "INTENT_PERSISTED", "operation_id": "operation:resume"},
+        {"event_id": "event:3", "sequence": 3, "type": "DISPATCH_ATTEMPT", "operation_id": "operation:resume"},
+        {"event_id": "event:4", "sequence": 4, "type": "VENUE_ACK", "operation_id": "operation:resume"},
+        {"event_id": "event:5", "sequence": 5, "type": "RECONCILIATION", "operation_id": "operation:resume", "complete": true, "owner_state": "KNOWN", "command_state": "CANCELED", "protection_state": "NOT_REQUIRED"},
+        {"event_id": "event:6", "sequence": 6, "type": "OPERATOR_RESUME", "operation_id": "operation:resume", "approved": true}
+      ],
+      "expected": {
+        "outcome": "CONVERGED_STOPPED",
+        "reasons": [],
+        "equals": {"converged": true, "readiness": "READY", "auto_resume": false, "redispatch_allowed": false, "venue_mutation": false}
+      }
+    }
+  ]
+}

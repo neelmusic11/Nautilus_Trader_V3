@@ -11,14 +11,13 @@ feedback_test_gates_must_be_behavioral.md.
 """
 from __future__ import annotations
 
-import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OPS_DIR = REPO_ROOT / "ops"
@@ -35,6 +34,32 @@ SIDECAR_DIR = REPO_ROOT / "secrets" / "sidecar"
 # ─────────────────────────────────────────────────────────────────────────────
 # B1 — Python package importability
 # ─────────────────────────────────────────────────────────────────────────────
+
+# Limit the fixture to import and TLS policy. The legacy main currently
+# requests refresh before it validates TLS; it must never do real work here.
+_CHILD_GUARD = """
+import os, socket, sys, threading
+
+def forbid_io(event, args):
+    if event in {"socket.bind", "socket.connect", "socket.getaddrinfo",
+                 "subprocess.Popen", "os.system", "sqlite3.connect"}:
+        os._exit(91)
+
+sys.addaudithook(forbid_io)
+socket.has_ipv6 = False  # no urllib3 capability probe
+def skip_refresh(thread):
+    if thread.name != "instr-refresh":
+        os._exit(93)
+
+threading.Thread.start = skip_refresh
+"""
+_CHILD_ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1"}
+
+
+@pytest.fixture(autouse=True)
+def _no_ipv6_import_probe(monkeypatch):
+    monkeypatch.setattr("socket.has_ipv6", False)
+
 
 def test_b1_ops_package_directory_uses_underscore():
     """The Python-importable directory must use an underscore, not a
@@ -69,8 +94,10 @@ def test_b1_sidecar_client_runtime_importable():
     cannot mask the failure.
     """
     result = subprocess.run(
-        [sys.executable, "-c", "from ops.instrument_provider.client import get_default_client; print('OK')"],
+        [sys.executable, "-B", "-c", _CHILD_GUARD +
+         "from ops.instrument_provider.client import get_default_client; print('OK')"],
         cwd=REPO_ROOT,
+        env=_CHILD_ENV,
         capture_output=True,
         text=True,
         timeout=10,
@@ -145,20 +172,38 @@ def test_b2_template_mounts_only_safe_cert_files():
 def test_b2_sidecar_service_does_not_mount_ca_private_key():
     """Even the sidecar service should not have the CA key — only the
     cert-rotation operator should hold it."""
+    _assert_sidecar_mounts(COMPOSE_YML.read_text())
+
+
+def _assert_sidecar_mounts(text):
+    # Parse the complete service; comments may legitimately name the
+    # forbidden key. Only these individual read-only binds are reviewed.
+    service = yaml.safe_load(text)["services"]["instrument-provider"]
+    assert "sidecar_ca.key" not in str(service)
+    assert not {"volumes_from", "secrets", "configs", "extends"}.intersection(service)
+    names = (
+        "sidecar_ca.crt", "sidecar_server.crt", "sidecar_server.key",
+        "sidecar_healthcheck.crt", "sidecar_healthcheck.key",
+    )
+    expected = [f"./secrets/sidecar/{name}:/secrets/sidecar/{name}:ro" for name in names]
+    mounts = service["volumes"]
+    assert isinstance(mounts, list) and all(isinstance(m, str) for m in mounts)
+    assert sorted(mounts) == sorted(expected)
+
+
+@pytest.mark.parametrize("mount", [
+    "./secrets/sidecar/sidecar_ca.key:/unsafe:ro",
+    "./secrets/sidecar:/unsafe:ro",
+    "{type: bind, source: ./secrets/sidecar/sidecar_ca.key, target: /unsafe}",
+], ids=["ca-key", "whole-directory", "long-bind"])
+def test_b2_rejects_unreviewed_sidecar_mounts(mount):
     text = COMPOSE_YML.read_text()
-    # Locate the instrument-provider service block
-    m = re.search(
-        r"^\s+instrument-provider:\s*\n(.+?)(?=^\s+\w[^:]*:\s*$|\Z)",
-        text,
-        re.MULTILINE | re.DOTALL,
-    )
-    assert m, "Couldn't locate instrument-provider service block"
-    block = m.group(1)
-    assert "sidecar_ca.key" not in block, (
-        "Sidecar service block mounts sidecar_ca.key. Even the sidecar "
-        "container should not hold the CA private key — only the cert "
-        "rotation operator should have it."
-    )
+    marker = "  instrument-provider:\n"
+    before, after = text.split(marker)
+    changed = after.replace("    volumes:\n", f"    volumes:\n      - {mount}\n", 1)
+    assert changed != after
+    with pytest.raises(AssertionError):
+        _assert_sidecar_mounts(before + marker + changed)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -168,23 +213,28 @@ def test_b2_sidecar_service_does_not_mount_ca_private_key():
 def test_c3_sidecar_main_raises_systemexit_on_empty_env(tmp_path):
     """**Behavioural gate**: spawn the sidecar with empty SSL env vars
     + no SIDECAR_ALLOW_PLAINTEXT — must exit non-zero."""
-    env = dict(os.environ)
-    env.update({
+    env = {
+        **_CHILD_ENV,
         "SIDECAR_SSL_CERTFILE": "",
         "SIDECAR_SSL_KEYFILE": "",
         "SIDECAR_SSL_CA_CERTS": "",
         "SIDECAR_ALLOW_PLAINTEXT": "",
-    })
+    }
+    probe = _CHILD_GUARD + """
+import uvicorn
+uvicorn.run = lambda *a, **kw: os._exit(92)
+from ops.instrument_provider import server
+server.main()
+"""
     result = subprocess.run(
-        [sys.executable, "-c", "import sys; sys.path.insert(0, '.'); "
-                              "from ops.instrument_provider import server; server.main()"],
+        [sys.executable, "-B", "-c", probe],
         cwd=REPO_ROOT,
         env=env,
         capture_output=True,
         text=True,
         timeout=10,
     )
-    assert result.returncode != 0, (
+    assert result.returncode == 2, (
         f"Sidecar must REFUSE to start without mTLS env vars (§9.6.2). "
         f"Got exit {result.returncode}.\nstderr: {result.stderr[:500]}"
     )

@@ -731,6 +731,16 @@
     const exactMaxDeployable = value => /^(0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(
       String(value == null ? "" : value)
     );
+    const canonicalStrategyId = value => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(
+      String(value == null ? "" : value)
+    );
+    const fixed3 = value => {
+      const match = /^(0|[1-9][0-9]*)(?:\.([0-9]+))?$/.exec(String(value == null ? "" : value));
+      if (!match) return "";
+      const fraction = (match[2] || "").padEnd(3, "0");
+      if (/[^0]/.test(fraction.slice(3))) return "";
+      return match[1]+"."+fraction.slice(0,3);
+    };
     const capitalRowsReady = capitalRows.length > 0 && capitalRows.every(row =>
       row && row.block_reason == null && exactMaxDeployable(row.max_deployable)
     );
@@ -739,19 +749,27 @@
       && reservationHealthFresh
       && !reservationHealth.block_reason
       && capitalRowsReady;
+    const resetStrategyIds = capitalRows.map(row=>row && row.strategy_id).sort();
+    const resetRowsReady = capitalRows.length > 0
+      && new Set(resetStrategyIds).size === capitalRows.length
+      && capitalRows.every(row => row && canonicalStrategyId(row.strategy_id)
+        && exactMaxDeployable(row.realized_wallet));
+    const accountingResetReady = String(strategyAccounting.mode || "").toLowerCase() === "display"
+      && reservationHealthFresh
+      && reservationHealth.epoch_state === "ACTIVE"
+      && reservationHealth.pool_eligibility === "ELIGIBLE"
+      && capitalPoolId === accountingResetPoolId
+      && !!accountingRecon
+      && typeof reservationHealth.epoch_id === "string"
+      && reservationHealth.epoch_id.length > 0
+      && reservationHealth.epoch_id === accountingRecon.epoch_id
+      && resetRowsReady;
     const recoveryActionsReady = capitalOperationsReady && reservationMode === "enforce";
     const reservationRows = capitalRows.reduce((rows, strategy) => rows.concat(
       (Array.isArray(strategy.reservations) ? strategy.reservations : []).map(reservation =>
         Object.assign({strategy_id:strategy.strategy_id}, reservation)
       )
     ), []);
-    const fixed3 = value => {
-      const match = /^(0|[1-9][0-9]*)(?:\.([0-9]+))?$/.exec(String(value == null ? "" : value));
-      if (!match) return "";
-      const fraction = (match[2] || "").padEnd(3, "0");
-      if (/[^0]/.test(fraction.slice(3))) return "";
-      return match[1]+"."+fraction.slice(0,3);
-    };
     useEffect(()=>{
       if (!accountingResetPoolId || !window.NTBus || !NTBus.refreshAccountingReconciliation) return;
       NTBus.refreshAccountingReconciliation(accountingResetPoolId).catch(function(error){
@@ -786,18 +804,28 @@
                 : "Entries remain blocked until an independent authorization step"}
             </div>
           </div>
-          <button className="btn danger" onClick={()=>onAction({
+          <button className="btn danger" disabled={!accountingResetReady} onClick={()=>onAction({
             title:"Fetch signed reset preview",
             scope:"Accounting pool · "+accountingResetPoolId,
             severity:"med",
-            description:"Fetch fresh signed Binance account, position, and open-order evidence. This step does not mutate an epoch.",
-            effects:["Require fresh, flat, orderless signed evidence","Create a short-lived immutable preview","Write an operator audit record"],
+            description:"Fetch fresh signed Binance evidence and bind one complete absolute target-realized-wallet vector. This step does not mutate an epoch.",
+            inputs:[{
+              key:"reason",kind:"text",label:"Required reason",default:"operator-requested reset",required:true,mono:false,
+              placeholder:"Operational reason for this accounting reset",
+            }].concat(capitalRows.map(row=>({
+              key:"target:"+row.strategy_id,kind:"text",label:row.strategy_id+" target realized wallet",
+              testId:"accounting-reset-target-"+row.strategy_id,
+              default:fixed3(row.realized_wallet),required:true,pattern:"^(?:0|[1-9][0-9]*)\\.[0-9]{3}$",
+              placeholder:"0.000",
+            }))),
+            effects:["Require fresh, flat, orderless signed evidence","Bind the complete sorted strategy target vector","Create a short-lived immutable preview","Write an operator audit record"],
             confirmLabel:"Fetch signed preview",
             _accountingAction:"preview",
             _accountingPoolId:accountingResetPoolId,
-            _accountingReason:"operator-requested reset",
+            _accountingStrategyIds:resetStrategyIds,
           })}>Preview accounting reset</button>
         </div>
+        {!accountingResetReady && <div className="chip neg" style={{marginTop:10}}>Reset target authority unavailable</div>}
       </div>}
 
       {capitalPanelPoolId && <div data-testid="capital-adjustment-controls" style={{border:"1px solid var(--line)",background:"var(--bg-2)",marginTop:14,padding:14}}>

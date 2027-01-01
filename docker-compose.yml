@@ -916,8 +916,8 @@ services:
   # ── Binance Data Updater — keeps PG candles/funding fresh on UTC schedule ──
   binance-data-updater:
     build:
-      context: ./ops/binance-data-updater
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: ops/binance-data-updater/Dockerfile
     image: nt-v3-binance-data-updater:latest
     container_name: nt-v3-binance-data-updater
     restart: unless-stopped

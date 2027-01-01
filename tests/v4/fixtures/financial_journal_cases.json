@@ -1,0 +1,778 @@
+{
+  "schema_version": "nt-v4-financial-journal-cases/v1",
+  "task": "V4-PF5.1",
+  "status": "offline_adversarial_fixture_only",
+  "method_version": "nt-v4-economic-root-method/v1",
+  "root_cases": [
+    {
+      "id": "futures_realized",
+      "root": {
+        "pool_id": "pool-futures",
+        "epoch_id": "epoch-1",
+        "source_endpoint": "binance_futures:income",
+        "venue_identity": "income:realized:1",
+        "fact_class": "FUTURES_REALIZED",
+        "event_type": "TRADE_REALIZED_PNL",
+        "currency": "USDT",
+        "asset": "USDT",
+        "amount": {"state": "known", "value": "12.5"},
+        "effective_time_ms": 1700000000000,
+        "ingested_at_ms": 1700000000100,
+        "source_payload_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "raw_payload_ref": "raw://income:realized:1",
+        "request_id": "request-1",
+        "page_identity": "page-1",
+        "method": "signed_futures_income",
+        "method_version": "nt-v4-economic-root-method/v1",
+        "settlement_state": "SETTLED",
+        "attribution_state": "UNATTRIBUTED"
+      },
+      "expected": {
+        "fact_class": "FUTURES_REALIZED",
+        "method": "signed_futures_income",
+        "amount": "12.5",
+        "amount_known": true,
+        "settlement_state": "SETTLED",
+        "attribution_state": "UNATTRIBUTED"
+      }
+    },
+    {
+      "id": "futures_fee",
+      "root": {
+        "pool_id": "pool-futures",
+        "epoch_id": "epoch-1",
+        "source_endpoint": "binance_futures:income",
+        "venue_identity": "income:commission:2",
+        "fact_class": "FUTURES_FEE",
+        "event_type": "COMMISSION",
+        "currency": "USDT",
+        "asset": "USDT",
+        "amount": {"state": "known", "value": "-0.25"},
+        "effective_time_ms": 1700000001000,
+        "ingested_at_ms": 1700000001100,
+        "source_payload_hash": "2222222222222222222222222222222222222222222222222222222222222222",
+        "raw_payload_ref": "raw://income:commission:2",
+        "request_id": "request-2",
+        "page_identity": "page-2",
+        "method": "signed_futures_income",
+        "method_version": "nt-v4-economic-root-method/v1",
+        "settlement_state": "SETTLED",
+        "attribution_state": "UNATTRIBUTED"
+      },
+      "expected": {
+        "fact_class": "FUTURES_FEE",
+        "method": "signed_futures_income",
+        "amount": "-0.25",
+        "amount_known": true,
+        "settlement_state": "SETTLED",
+        "attribution_state": "UNATTRIBUTED"
+      }
+    },
+    {
+      "id": "futures_funding",
+      "root": {
+        "pool_id": "pool-futures",
+        "epoch_id": "epoch-1",
+        "source_endpoint": "binance_futures:income",
+        "venue_identity": "income:funding:3",
+        "fact_class": "FUTURES_FUNDING",
+        "event_type": "FUNDING",
+        "currency": "USDT",
+        "asset": "USDT",
+        "amount": {"state": "known", "value": "-0.10"},
+        "effective_time_ms": 1700000002000,
+        "ingested_at_ms": 1700000002100,
+        "source_payload_hash": "3333333333333333333333333333333333333333333333333333333333333333",
+        "raw_payload_ref": "raw://income:funding:3",
+        "request_id": "request-3",
+        "page_identity": "page-3",
+        "method": "signed_futures_income",
+        "method_version": "nt-v4-economic-root-method/v1",
+        "settlement_state": "SETTLED",
+        "attribution_state": "UNATTRIBUTED"
+      },
+      "expected": {
+        "fact_class": "FUTURES_FUNDING",
+        "method": "signed_futures_income",
+        "amount": "-0.1",
+        "amount_known": true,
+        "settlement_state": "SETTLED",
+        "attribution_state": "UNATTRIBUTED"
+      }
+    },
+    {
+      "id": "futures_rebate",
+      "root": {
+        "pool_id": "pool-futures",
+        "epoch_id": "epoch-1",
+        "source_endpoint": "binance_futures:income",
+        "venue_identity": "income:rebate:4",
+        "fact_class": "FUTURES_REBATE",
+        "event_type": "REBATE",
+        "currency": "USDT",
+        "asset": "USDT",
+        "amount": {"state": "known", "value": "0.05"},
+        "effective_time_ms": 1700000003000,
+        "ingested_at_ms": 1700000003100,
+        "source_payload_hash": "4444444444444444444444444444444444444444444444444444444444444444",
+        "raw_payload_ref": "raw://income:rebate:4",
+        "request_id": "request-4",
+        "page_identity": "page-4",
+        "method": "signed_futures_income",
+        "method_version": "nt-v4-economic-root-method/v1",
+        "settlement_state": "SETTLED",
+        "attribution_state": "UNATTRIBUTED"
+      },
+      "expected": {
+        "fact_class": "FUTURES_REBATE",
+        "method": "signed_futures_income",
+        "amount": "0.05",
+        "amount_known": true,
+        "settlement_state": "SETTLED",
+        "attribution_state": "UNATTRIBUTED"
+      }
+    },
+    {
+      "id": "spot_trade",
+      "root": {
+        "pool_id": "pool-spot",
+        "epoch_id": "epoch-1",
+        "source_endpoint": "binance_spot:trades:BTCUSDT",
+        "venue_identity": "spot-trade:7",
+        "fact_class": "SPOT_TRADE",
+        "event_type": "SPOT_TRADE",
+        "currency": "USDT",
+        "asset": "BTC",
+        "amount": {"state": "known", "value": "1"},
+        "effective_time_ms": 1700000004000,
+        "ingested_at_ms": 1700000004100,
+        "source_payload_hash": "5555555555555555555555555555555555555555555555555555555555555555",
+        "raw_payload_ref": "raw://spot-trade:7",
+        "request_id": "request-5",
+        "page_identity": "page-5",
+        "method": "signed_spot_trade",
+        "method_version": "nt-v4-economic-root-method/v1",
+        "settlement_state": "SETTLED",
+        "attribution_state": "OWNED"
+      },
+      "expected": {
+        "fact_class": "SPOT_TRADE",
+        "method": "signed_spot_trade",
+        "amount": "1",
+        "amount_known": true,
+        "settlement_state": "SETTLED",
+        "attribution_state": "OWNED"
+      }
+    },
+    {
+      "id": "deposit",
+      "root": {
+        "pool_id": "pool-spot",
+        "epoch_id": "epoch-1",
+        "source_endpoint": "binance_spot:deposits",
+        "venue_identity": "deposit:8",
+        "fact_class": "DEPOSIT",
+        "event_type": "DEPOSIT",
+        "currency": "USDT",
+        "asset": "USDT",
+        "amount": {"state": "known", "value": "100"},
+        "effective_time_ms": 1700000005000,
+        "ingested_at_ms": 1700000005100,
+        "source_payload_hash": "6666666666666666666666666666666666666666666666666666666666666666",
+        "raw_payload_ref": "raw://deposit:8",
+        "request_id": "request-6",
+        "page_identity": "page-6",
+        "method": "signed_cash_movement",
+        "method_version": "nt-v4-economic-root-method/v1",
+        "settlement_state": "SETTLED",
+        "attribution_state": "UNATTRIBUTED"
+      },
+      "expected": {
+        "fact_class": "DEPOSIT",
+        "method": "signed_cash_movement",
+        "amount": "100",
+        "amount_known": true,
+        "settlement_state": "SETTLED",
+        "attribution_state": "UNATTRIBUTED"
+      }
+    },
+    {
+      "id": "withdrawal",
+      "root": {
+        "pool_id": "pool-spot",
+        "epoch_id": "epoch-1",
+        "source_endpoint": "binance_spot:withdrawals",
+        "venue_identity": "withdrawal:9",
+        "fact_class": "WITHDRAWAL",
+        "event_type": "WITHDRAWAL",
+        "currency": "USDT",
+        "asset": "USDT",
+        "amount": {"state": "known", "value": "-20"},
+        "effective_time_ms": 1700000006000,
+        "ingested_at_ms": 1700000006100,
+        "source_payload_hash": "7777777777777777777777777777777777777777777777777777777777777777",
+        "raw_payload_ref": "raw://withdrawal:9",
+        "request_id": "request-7",
+        "page_identity": "page-7",
+        "method": "signed_cash_movement",
+        "method_version": "nt-v4-economic-root-method/v1",
+        "settlement_state": "SETTLED",
+        "attribution_state": "UNATTRIBUTED"
+      },
+      "expected": {
+        "fact_class": "WITHDRAWAL",
+        "method": "signed_cash_movement",
+        "amount": "-20",
+        "amount_known": true,
+        "settlement_state": "SETTLED",
+        "attribution_state": "UNATTRIBUTED"
+      }
+    },
+    {
+      "id": "paired_transfer",
+      "root": {
+        "pool_id": "pool-fleet",
+        "epoch_id": "epoch-1",
+        "source_endpoint": "binance:internal-transfer",
+        "venue_identity": "transfer:10:debit",
+        "fact_class": "TRANSFER",
+        "event_type": "POOL_TRANSFER",
+        "currency": "USDT",
+        "asset": "USDT",
+        "amount": {"state": "known", "value": "-5"},
+        "effective_time_ms": 1700000007000,
+        "ingested_at_ms": 1700000007100,
+        "source_payload_hash": "8888888888888888888888888888888888888888888888888888888888888888",
+        "raw_payload_ref": "raw://transfer:10:debit",
+        "request_id": "request-8",
+        "page_identity": "page-8",
+        "method": "paired_transfer",
+        "method_version": "nt-v4-economic-root-method/v1",
+        "settlement_state": "SETTLED",
+        "attribution_state": "UNATTRIBUTED",
+        "transfer_group_id": "transfer-group-10"
+      },
+      "expected": {
+        "fact_class": "TRANSFER",
+        "method": "paired_transfer",
+        "amount": "-5",
+        "amount_known": true,
+        "settlement_state": "SETTLED",
+        "attribution_state": "UNATTRIBUTED"
+      }
+    },
+    {
+      "id": "manual_unmatched",
+      "root": {
+        "pool_id": "pool-futures",
+        "epoch_id": "epoch-1",
+        "source_endpoint": "binance_futures:income",
+        "venue_identity": "income:manual:11",
+        "fact_class": "MANUAL_UNMATCHED",
+        "event_type": "UNATTRIBUTED",
+        "currency": "USDT",
+        "asset": "USDT",
+        "amount": {"state": "known", "value": "3"},
+        "effective_time_ms": 1700000008000,
+        "ingested_at_ms": 1700000008100,
+        "source_payload_hash": "9999999999999999999999999999999999999999999999999999999999999999",
+        "raw_payload_ref": "raw://income:manual:11",
+        "request_id": "request-9",
+        "page_identity": "page-9",
+        "method": "venue_root_suspense",
+        "method_version": "nt-v4-economic-root-method/v1",
+        "settlement_state": "SUSPENSE",
+        "attribution_state": "UNATTRIBUTED"
+      },
+      "expected": {
+        "fact_class": "MANUAL_UNMATCHED",
+        "method": "venue_root_suspense",
+        "amount": "3",
+        "amount_known": true,
+        "settlement_state": "SUSPENSE",
+        "attribution_state": "UNATTRIBUTED"
+      }
+    },
+    {
+      "id": "known_zero",
+      "root": {
+        "pool_id": "pool-futures",
+        "epoch_id": "epoch-1",
+        "source_endpoint": "binance_futures:income",
+        "venue_identity": "income:zero:12",
+        "fact_class": "FUTURES_REBATE",
+        "event_type": "REBATE",
+        "currency": "USDT",
+        "asset": "USDT",
+        "amount": {"state": "known", "value": "0.0000"},
+        "effective_time_ms": 1700000009000,
+        "ingested_at_ms": 1700000009100,
+        "source_payload_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "raw_payload_ref": "raw://income:zero:12",
+        "request_id": "request-10",
+        "page_identity": "page-10",
+        "method": "signed_futures_income",
+        "method_version": "nt-v4-economic-root-method/v1",
+        "settlement_state": "SETTLED",
+        "attribution_state": "UNATTRIBUTED"
+      },
+      "expected": {
+        "fact_class": "FUTURES_REBATE",
+        "method": "signed_futures_income",
+        "amount": "0",
+        "amount_known": true,
+        "settlement_state": "SETTLED",
+        "attribution_state": "UNATTRIBUTED"
+      }
+    },
+    {
+      "id": "unknown_valuation",
+      "root": {
+        "pool_id": "pool-spot",
+        "epoch_id": "epoch-1",
+        "source_endpoint": "binance_spot:trades:ETHBTC",
+        "venue_identity": "spot-trade:13",
+        "fact_class": "SPOT_TRADE",
+        "event_type": "SPOT_TRADE",
+        "currency": "USDT",
+        "asset": "ETH",
+        "amount": {"state": "unknown"},
+        "effective_time_ms": 1700000010000,
+        "ingested_at_ms": 1700000010100,
+        "source_payload_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "raw_payload_ref": "raw://spot-trade:13",
+        "request_id": "request-11",
+        "page_identity": "page-11",
+        "method": "signed_spot_trade",
+        "method_version": "nt-v4-economic-root-method/v1",
+        "settlement_state": "UNSETTLED",
+        "attribution_state": "UNKNOWN"
+      },
+      "expected": {
+        "fact_class": "SPOT_TRADE",
+        "method": "signed_spot_trade",
+        "amount": null,
+        "amount_known": false,
+        "settlement_state": "UNSETTLED",
+        "attribution_state": "UNKNOWN"
+      }
+    }
+  ],
+  "transfer_cases": [
+    {
+      "id": "paired_transfer_is_balanced",
+      "base_root_case": "paired_transfer",
+      "counterpart": {
+        "venue_identity": "transfer:10:credit",
+        "amount": {"state": "known", "value": "5"},
+        "effective_time_ms": 1700000007001,
+        "ingested_at_ms": 1700000007101,
+        "source_payload_hash": "2020202020202020202020202020202020202020202020202020202020202020",
+        "raw_payload_ref": "raw://transfer:10:credit",
+        "request_id": "request-8b",
+        "page_identity": "page-8b"
+      },
+      "expected": {"outcome": "valid"}
+    },
+    {
+      "id": "unpaired_transfer_is_invalid",
+      "base_root_case": "paired_transfer",
+      "expected": {"outcome": "invalid"}
+    }
+  ],
+  "invalid_cases": [
+    {
+      "id": "manual_unmatched_cannot_settle_or_own",
+      "base_root_case": "manual_unmatched",
+      "mutations": {
+        "settlement_state": "SETTLED",
+        "attribution_state": "OWNED"
+      },
+      "stage": "construct"
+    },
+    {
+      "id": "futures_realized_event_type_mismatch",
+      "base_root_case": "futures_realized",
+      "mutations": {"event_type": "DEPOSIT"},
+      "stage": "construct"
+    },
+    {
+      "id": "invalid_source_payload_hash",
+      "base_root_case": "futures_realized",
+      "mutations": {"source_payload_hash": "not-a-sha256"},
+      "stage": "construct"
+    }
+  ],
+  "dedupe_cases": [
+    {
+      "id": "overlap_replay_noop",
+      "roots": [
+        {
+          "pool_id": "pool-futures",
+          "epoch_id": "epoch-1",
+          "source_endpoint": "binance_futures:income",
+          "venue_identity": "income:overlap:1",
+          "fact_class": "FUTURES_REALIZED",
+          "event_type": "TRADE_REALIZED_PNL",
+          "currency": "USDT",
+          "asset": "USDT",
+          "amount": {"state": "known", "value": "1.00"},
+          "effective_time_ms": 1700000100000,
+          "ingested_at_ms": 1700000100100,
+          "source_payload_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "raw_payload_ref": "raw://overlap:1:a",
+          "request_id": "request-a",
+          "page_identity": "page-a",
+          "method": "signed_futures_income",
+          "method_version": "nt-v4-economic-root-method/v1",
+          "settlement_state": "SETTLED",
+          "attribution_state": "UNATTRIBUTED"
+        },
+        {
+          "pool_id": "pool-futures",
+          "epoch_id": "epoch-1",
+          "source_endpoint": "binance_futures:income",
+          "venue_identity": "income:overlap:1",
+          "fact_class": "FUTURES_REALIZED",
+          "event_type": "TRADE_REALIZED_PNL",
+          "currency": "USDT",
+          "asset": "USDT",
+          "amount": {"state": "known", "value": "1.000"},
+          "effective_time_ms": 1700000100000,
+          "ingested_at_ms": 1700000100200,
+          "source_payload_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "raw_payload_ref": "raw://overlap:1:b",
+          "request_id": "request-b",
+          "page_identity": "page-b",
+          "method": "signed_futures_income",
+          "method_version": "nt-v4-economic-root-method/v1",
+          "settlement_state": "SETTLED",
+          "attribution_state": "UNATTRIBUTED"
+        }
+      ],
+      "expected": {"outcome": "deduped", "count": 1, "retained_request_id": "request-a"}
+    },
+    {
+      "id": "changed_payload_conflict",
+      "roots": [
+        {
+          "pool_id": "pool-futures",
+          "epoch_id": "epoch-1",
+          "source_endpoint": "binance_futures:income",
+          "venue_identity": "income:conflict:2",
+          "fact_class": "FUTURES_FEE",
+          "event_type": "COMMISSION",
+          "currency": "USDT",
+          "asset": "USDT",
+          "amount": {"state": "known", "value": "-1"},
+          "effective_time_ms": 1700000101000,
+          "ingested_at_ms": 1700000101100,
+          "source_payload_hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "raw_payload_ref": "raw://conflict:2:a",
+          "request_id": "request-c",
+          "page_identity": "page-c",
+          "method": "signed_futures_income",
+          "method_version": "nt-v4-economic-root-method/v1",
+          "settlement_state": "SETTLED",
+          "attribution_state": "UNATTRIBUTED"
+        },
+        {
+          "pool_id": "pool-futures",
+          "epoch_id": "epoch-1",
+          "source_endpoint": "binance_futures:income",
+          "venue_identity": "income:conflict:2",
+          "fact_class": "FUTURES_FEE",
+          "event_type": "COMMISSION",
+          "currency": "USDT",
+          "asset": "USDT",
+          "amount": {"state": "known", "value": "-2"},
+          "effective_time_ms": 1700000101000,
+          "ingested_at_ms": 1700000101200,
+          "source_payload_hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "raw_payload_ref": "raw://conflict:2:b",
+          "request_id": "request-d",
+          "page_identity": "page-d",
+          "method": "signed_futures_income",
+          "method_version": "nt-v4-economic-root-method/v1",
+          "settlement_state": "SETTLED",
+          "attribution_state": "UNATTRIBUTED"
+        }
+      ],
+      "expected": {"outcome": "conflict"}
+    },
+    {
+      "id": "different_endpoint_is_distinct",
+      "roots": [
+        {
+          "pool_id": "pool-fleet",
+          "epoch_id": "epoch-1",
+          "source_endpoint": "binance_spot:deposits",
+          "venue_identity": "same-id",
+          "fact_class": "DEPOSIT",
+          "event_type": "DEPOSIT",
+          "currency": "USDT",
+          "asset": "USDT",
+          "amount": {"state": "known", "value": "5"},
+          "effective_time_ms": 1700000102000,
+          "ingested_at_ms": 1700000102100,
+          "source_payload_hash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "raw_payload_ref": "raw://endpoint:a",
+          "request_id": "request-e",
+          "page_identity": "page-e",
+          "method": "signed_cash_movement",
+          "method_version": "nt-v4-economic-root-method/v1",
+          "settlement_state": "SETTLED",
+          "attribution_state": "UNATTRIBUTED"
+        },
+        {
+          "pool_id": "pool-fleet",
+          "epoch_id": "epoch-1",
+          "source_endpoint": "binance_spot:withdrawals",
+          "venue_identity": "same-id",
+          "fact_class": "WITHDRAWAL",
+          "event_type": "WITHDRAWAL",
+          "currency": "USDT",
+          "asset": "USDT",
+          "amount": {"state": "known", "value": "-5"},
+          "effective_time_ms": 1700000102000,
+          "ingested_at_ms": 1700000102100,
+          "source_payload_hash": "1010101010101010101010101010101010101010101010101010101010101010",
+          "raw_payload_ref": "raw://endpoint:b",
+          "request_id": "request-f",
+          "page_identity": "page-f",
+          "method": "signed_cash_movement",
+          "method_version": "nt-v4-economic-root-method/v1",
+          "settlement_state": "SETTLED",
+          "attribution_state": "UNATTRIBUTED"
+        }
+      ],
+      "expected": {"outcome": "deduped", "count": 2, "retained_request_id": "request-e"}
+    },
+    {
+      "id": "same_venue_identity_new_epoch_is_distinct",
+      "roots": [
+        {
+          "pool_id": "pool-futures",
+          "epoch_id": "epoch-old",
+          "source_endpoint": "binance_futures:income",
+          "venue_identity": "same-id",
+          "fact_class": "FUTURES_REALIZED",
+          "event_type": "TRADE_REALIZED_PNL",
+          "currency": "USDT",
+          "asset": "USDT",
+          "amount": {"state": "known", "value": "2"},
+          "effective_time_ms": 1700000103000,
+          "ingested_at_ms": 1700000103100,
+          "source_payload_hash": "1212121212121212121212121212121212121212121212121212121212121212",
+          "raw_payload_ref": "raw://epoch:old",
+          "request_id": "request-g",
+          "page_identity": "page-g",
+          "method": "signed_futures_income",
+          "method_version": "nt-v4-economic-root-method/v1",
+          "settlement_state": "SETTLED",
+          "attribution_state": "UNATTRIBUTED"
+        },
+        {
+          "pool_id": "pool-futures",
+          "epoch_id": "epoch-new",
+          "source_endpoint": "binance_futures:income",
+          "venue_identity": "same-id",
+          "fact_class": "FUTURES_REALIZED",
+          "event_type": "TRADE_REALIZED_PNL",
+          "currency": "USDT",
+          "asset": "USDT",
+          "amount": {"state": "known", "value": "2"},
+          "effective_time_ms": 1700000103000,
+          "ingested_at_ms": 1700000103100,
+          "source_payload_hash": "1212121212121212121212121212121212121212121212121212121212121212",
+          "raw_payload_ref": "raw://epoch:new",
+          "request_id": "request-h",
+          "page_identity": "page-h",
+          "method": "signed_futures_income",
+          "method_version": "nt-v4-economic-root-method/v1",
+          "settlement_state": "SETTLED",
+          "attribution_state": "UNATTRIBUTED"
+        }
+      ],
+      "expected": {"outcome": "deduped", "count": 2, "retained_request_id": "request-g"}
+    }
+  ],
+  "lineage_cases": [
+    {
+      "id": "exact_compensation",
+      "roots": [
+        {
+          "pool_id": "pool-futures",
+          "epoch_id": "epoch-1",
+          "source_endpoint": "binance_futures:income",
+          "venue_identity": "root:compensated",
+          "fact_class": "FUTURES_REALIZED",
+          "event_type": "TRADE_REALIZED_PNL",
+          "currency": "USDT",
+          "asset": "USDT",
+          "amount": {"state": "known", "value": "4"},
+          "effective_time_ms": 1700000200000,
+          "ingested_at_ms": 1700000200100,
+          "source_payload_hash": "1313131313131313131313131313131313131313131313131313131313131313",
+          "raw_payload_ref": "raw://lineage:root",
+          "request_id": "request-i",
+          "page_identity": "page-i",
+          "method": "signed_futures_income",
+          "method_version": "nt-v4-economic-root-method/v1",
+          "settlement_state": "SETTLED",
+          "attribution_state": "UNATTRIBUTED"
+        },
+        {
+          "pool_id": "pool-futures",
+          "epoch_id": "epoch-1",
+          "source_endpoint": "binance_futures:income",
+          "venue_identity": "root:compensation",
+          "fact_class": "CORRECTION",
+          "event_type": "CORRECTION",
+          "currency": "USDT",
+          "asset": "USDT",
+          "amount": {"state": "known", "value": "-4"},
+          "effective_time_ms": 1700000201000,
+          "ingested_at_ms": 1700000201100,
+          "source_payload_hash": "1414141414141414141414141414141414141414141414141414141414141414",
+          "raw_payload_ref": "raw://lineage:correction",
+          "request_id": "request-j",
+          "page_identity": "page-j",
+          "method": "append_compensation",
+          "method_version": "nt-v4-economic-root-method/v1",
+          "settlement_state": "SETTLED",
+          "attribution_state": "UNATTRIBUTED",
+          "compensates_root": "[\"pool-futures\",\"epoch-1\",\"binance_futures:income\",\"root:compensated\"]"
+        }
+      ],
+      "expected": {"outcome": "valid"}
+    },
+    {
+      "id": "zero_net_reclassification",
+      "roots": [
+        {
+          "pool_id": "pool-futures",
+          "epoch_id": "epoch-1",
+          "source_endpoint": "binance_futures:income",
+          "venue_identity": "root:attributed",
+          "fact_class": "FUTURES_FEE",
+          "event_type": "COMMISSION",
+          "currency": "USDT",
+          "asset": "USDT",
+          "amount": {"state": "known", "value": "-1"},
+          "effective_time_ms": 1700000202000,
+          "ingested_at_ms": 1700000202100,
+          "source_payload_hash": "1515151515151515151515151515151515151515151515151515151515151515",
+          "raw_payload_ref": "raw://lineage:attributed",
+          "request_id": "request-k",
+          "page_identity": "page-k",
+          "method": "signed_futures_income",
+          "method_version": "nt-v4-economic-root-method/v1",
+          "settlement_state": "SETTLED",
+          "attribution_state": "UNATTRIBUTED"
+        },
+        {
+          "pool_id": "pool-futures",
+          "epoch_id": "epoch-1",
+          "source_endpoint": "binance_futures:income",
+          "venue_identity": "root:reclassification",
+          "fact_class": "RECLASSIFICATION",
+          "event_type": "COMMISSION",
+          "currency": "USDT",
+          "asset": "USDT",
+          "amount": {"state": "known", "value": "0"},
+          "effective_time_ms": 1700000203000,
+          "ingested_at_ms": 1700000203100,
+          "source_payload_hash": "1616161616161616161616161616161616161616161616161616161616161616",
+          "raw_payload_ref": "raw://lineage:reclassification",
+          "request_id": "request-l",
+          "page_identity": "page-l",
+          "method": "append_reclassification",
+          "method_version": "nt-v4-economic-root-method/v1",
+          "settlement_state": "SETTLED",
+          "attribution_state": "OWNED",
+          "reclassifies_root": "[\"pool-futures\",\"epoch-1\",\"binance_futures:income\",\"root:attributed\"]"
+        }
+      ],
+      "expected": {"outcome": "valid"}
+    },
+    {
+      "id": "missing_lineage_is_invalid",
+      "roots": [
+        {
+          "pool_id": "pool-futures",
+          "epoch_id": "epoch-1",
+          "source_endpoint": "binance_futures:income",
+          "venue_identity": "root:orphan-correction",
+          "fact_class": "CORRECTION",
+          "event_type": "CORRECTION",
+          "currency": "USDT",
+          "asset": "USDT",
+          "amount": {"state": "known", "value": "-4"},
+          "effective_time_ms": 1700000204000,
+          "ingested_at_ms": 1700000204100,
+          "source_payload_hash": "1717171717171717171717171717171717171717171717171717171717171717",
+          "raw_payload_ref": "raw://lineage:orphan",
+          "request_id": "request-m",
+          "page_identity": "page-m",
+          "method": "append_compensation",
+          "method_version": "nt-v4-economic-root-method/v1",
+          "settlement_state": "SETTLED",
+          "attribution_state": "UNATTRIBUTED",
+          "compensates_root": "missing-root"
+        }
+      ],
+      "expected": {"outcome": "invalid"}
+    },
+    {
+      "id": "cyclic_compensation_is_invalid",
+      "roots": [
+        {
+          "pool_id": "pool-futures",
+          "epoch_id": "epoch-1",
+          "source_endpoint": "binance_futures:income",
+          "venue_identity": "root:cycle-a",
+          "fact_class": "CORRECTION",
+          "event_type": "CORRECTION",
+          "currency": "USDT",
+          "asset": "USDT",
+          "amount": {"state": "known", "value": "4"},
+          "effective_time_ms": 1700000205000,
+          "ingested_at_ms": 1700000205100,
+          "source_payload_hash": "1818181818181818181818181818181818181818181818181818181818181818",
+          "raw_payload_ref": "raw://lineage:cycle-a",
+          "request_id": "request-n",
+          "page_identity": "page-n",
+          "method": "append_compensation",
+          "method_version": "nt-v4-economic-root-method/v1",
+          "settlement_state": "SETTLED",
+          "attribution_state": "UNATTRIBUTED",
+          "compensates_root": "[\"pool-futures\",\"epoch-1\",\"binance_futures:income\",\"root:cycle-b\"]"
+        },
+        {
+          "pool_id": "pool-futures",
+          "epoch_id": "epoch-1",
+          "source_endpoint": "binance_futures:income",
+          "venue_identity": "root:cycle-b",
+          "fact_class": "CORRECTION",
+          "event_type": "CORRECTION",
+          "currency": "USDT",
+          "asset": "USDT",
+          "amount": {"state": "known", "value": "-4"},
+          "effective_time_ms": 1700000206000,
+          "ingested_at_ms": 1700000206100,
+          "source_payload_hash": "1919191919191919191919191919191919191919191919191919191919191919",
+          "raw_payload_ref": "raw://lineage:cycle-b",
+          "request_id": "request-o",
+          "page_identity": "page-o",
+          "method": "append_compensation",
+          "method_version": "nt-v4-economic-root-method/v1",
+          "settlement_state": "SETTLED",
+          "attribution_state": "UNATTRIBUTED",
+          "compensates_root": "[\"pool-futures\",\"epoch-1\",\"binance_futures:income\",\"root:cycle-a\"]"
+        }
+      ],
+      "expected": {"outcome": "invalid"}
+    }
+  ]
+}
