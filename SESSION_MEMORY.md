@@ -1,5 +1,64 @@
 # SESSION_MEMORY
 
+## 2027-01-01 12:47 UTC — A1 GAP-01.4 · both Migration jobs denied, correction candidate
+
+Same worktree, branch, parent, merge tree, run links and upstream counts
+as below; 28 worktrees, 1,584 ignored paths preserved. Only this session
+record dirty before integration. No unrelated changes. Job IDs (Classify,
+M2B, Lint, Migration, Accounting respectively): push 164552597545,
+164552597887, 164552651062, 164552760484, 164552760553; PR 164552614522,
+164552614784, 164552686977, 164552832380, 164552832512. Both Migration
+jobs: 138 static passes then 2 failed, 6755 passed, 17 skipped. Both
+swapped-node children unexpectedly paired. Other job outcomes cannot
+override these denials. Retain 94c16d83 as the last accepted A1 slice.
+
+Hosted pytest 9.2.0 / pluggy 1.7.0; local 9.0.2 / 1.6.0. Reproduced
+both failures by isolating public ID lookup from private storage in a
+detached disposable child. Corrected only tests/v4/test_ci_selection.py:
+public ID swap plus two exact observed rejections. With
+`PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_ci_selection.py`,
+`-k 'pf2_observed_counterpart and swapped-node'` 2 failed then 2 passed
+(461 deselected); `-k 'pf2_ or native_identity'` 159 passed, 304 deselected.
+Independent review repeated 2 passes and Ruff on stable test bytes.
+Coordinator: canonical plan, this record and config/v4/fleet.lock.yaml.
+Freeze after development repin; require stable broader checks, final review,
+scoped commit, clean detached verification, push and both new exact events.
+A1 remains open. No runtime effects or changes to operational authority.
+
+## 2027-01-01 12:35 UTC — A1 · counterpart candidate pushed, both checks pending
+
+Worktree `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`,
+`codex/nt-v4-m2b1-validation`. Local = upstream
+`2922e464e03024b3c99e9d1f9f361e9e63193d14` (0/0). Main 0/168;
+maintenance/v3 11/168. Open draft PR 156, merge
+`458f5e342cfb0b6e34bc31dd77444db2058a2869`, expected parents
+(main, head) and same tree `40c32b4964c1ae48ff86aebb9dc63e9c8b899e1c`.
+[Push 53139118151](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53139118151)
+and [PR 53139123637](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53139123637)
+started on this head. No acceptance until both exact events pass.
+
+The 13 paths below matched the independent mirror. Frozen shared
+589 focused and 190 broader passed; Ruff, diff, secret-pattern,
+conflict and scope checks clean. Mirror 17 slot passes, 105 passed /
+17 skips paired to 819 native passes and five malformed pairs denied.
+Independent final review approved. Low limitation: installer source
+`scripts/init-secrets.sh` has no individual overlay pin; unchanged
+tracked blob `92da432ccbd08dda901f50586a2a553ffeb3fa5a`. No execution.
+Twelve overlay entries checked, three additions and no removals.
+Exact-path staging, full cached review and diff SHA-256
+`9c73c0f17793ac1bfe4709374f2cee2785fbbe81514605577553a3b7d6ba774c`.
+Clean detached commit passed 589 focused and nine docs tests; command:
+```sh
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+```
+DEVELOPMENT_CHECK_OK `5af976d8bc915e4383f1e70421bd63d7b9a883306655ce9e8bfbde6cbfdc3a3b`,
+release_eligible=false, images=not_built. Explicit
+`git push origin HEAD:refs/heads/codex/nt-v4-m2b1-validation`.
+Shared clean at push; only this subsequent coordinator handover.
+No other gate advances. Require both step sets, exact 17 slot passes,
+PF2 counterpart IDs, source and package identities, checkout proof and
+all three inventory uploads on each event before the next integration.
+
 ## 2027-01-01 12:29 UTC — A1 · reporting accepted, counterpart candidate
 
 Shared worktree `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`,

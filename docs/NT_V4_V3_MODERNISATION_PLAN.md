@@ -2156,6 +2156,19 @@ but alone cannot detect removal.
   other skips, independent aggregation and actual package qualification
   remain open.
 
+  **GAP-01.4 · identity-swap correction (candidate).** At
+  `2922e464e03024b3c99e9d1f9f361e9e63193d14` both
+  [push](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53139118151)
+  and [PR](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53139123637)
+  failed Migration (2 failed, 6,755 passed, 17 skipped each). Both
+  swapped-node negatives reported success from the child under pytest
+  9.2.0. Writing a private attribute did not prove an identity swap.
+  In the disposable child only, swap public IDs and require the real
+  observer's argument rejection for both reversed parameter/ID pairs.
+  Run `pytest tests/v4/test_ci_selection.py -k 'pf2_observed_counterpart and swapped-node'`
+  and both exact events. No observer, selection, skip or runner change.
+  Roll back only this test correction, notes and development pins together.
+
 - [ ] **GAP-01.5 · A2 PostgreSQL assurance.** Reproduce the CI skip reasons
   on isolated runners. Before any Python database group, build and verify
   one revision-tagged disposable PostgreSQL image and the matching Manager

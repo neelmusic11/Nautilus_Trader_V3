@@ -1460,9 +1460,19 @@ def test_pf2_observed_counterpart(tmp_path, role, fault):
     )
     hooks = {
         "swapped-node": (
+            # Override the public lookup in this disposable process. Pytest
+            # need not store the ID in any particular private attribute.
             "def pytest_collection_modifyitems(items):\n"
             "    a, b = items[:2]\n"
-            "    a._nodeid, b._nodeid = b.nodeid, a.nodeid"
+            "    ids = {id(item): item.nodeid for item in items}\n"
+            "    ids[id(a)], ids[id(b)] = b.nodeid, a.nodeid\n"
+            "    type(a).nodeid = property(lambda item: ids[id(item)])\n"
+            "def pytest_runtest_makereport(item, call):\n"
+            "    if (call.when == 'call' and call.excinfo is not None\n"
+            "            and call.excinfo.type is ValueError\n"
+            "            and str(call.excinfo.value) == 'unexpected PF2 arguments'):\n"
+            "        with open('rejected-swaps', 'a', encoding='utf-8') as out:\n"
+            "            print(item.callspec.params['x'], item.nodeid, file=out)\n"
         ),
         "swapped-report": (
             "import pytest\n@pytest.hookimpl(wrapper=True)\n"
@@ -1565,6 +1575,11 @@ print("PAIRED", json.dumps(result))
     else:
         assert child.returncode and "PAIRED " not in child.stdout
         assert "pair rejected" in child.stderr
+        if fault == "swapped-node":
+            # A collection or plugin error must not satisfy the negative.
+            assert sorted((tmp_path / "rejected-swaps").read_text().splitlines()) == [
+                "a " + wanted[1], "b " + wanted[0],
+            ]
 
 
 def test_pf2_missing_native_dependency_cannot_reach_collection(tmp_path):

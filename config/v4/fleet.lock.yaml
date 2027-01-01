@@ -209,7 +209,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: f434e26bf972b156563db77f2bee5d69cba4ae812790a7afa1f68957a3a97e33
+  candidate_plan_sha256: 30f3a55b17a0bdf542676adcfbb52275660ea9df68081c57cfe1bc8a7a2e3bd2
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -283,7 +283,7 @@ sources:
       - path: README.md
         sha256: 5107556a2ce37d485a801dcbce64d93bb42e0bc35d9eb44c98aeb47edf3b177c
       - path: SESSION_MEMORY.md
-        sha256: e17b62c7a97d2cf40e26b58e935a1e717c07eaeabda47c13c29b9de6d7cf69b3
+        sha256: 2d70092a2c0484946fda1527216062c40c38a5be329918ce3c6c75214bf8e3d7
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -303,7 +303,7 @@ sources:
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
         sha256: 15489b55374419f44d1d8f31bcd5157da1cf2a3ddc129d3722b4e7bf748932a7
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: f434e26bf972b156563db77f2bee5d69cba4ae812790a7afa1f68957a3a97e33
+        sha256: 30f3a55b17a0bdf542676adcfbb52275660ea9df68081c57cfe1bc8a7a2e3bd2
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -747,7 +747,7 @@ sources:
       - path: tests/v4/test_alert_contract.py
         sha256: 008ecf2639ff72fe79d12ff362c2d5c14158ce553e61f60e6534e6adcad3fbc0
       - path: tests/v4/test_ci_selection.py
-        sha256: f628276956c28c0a5b1d14539133782943d634ac73e1b548d55b30f7ad243501
+        sha256: e55e65e07271c5d223541c9f7c080d69548f4ceebb1ad7c669b80683f94111ac
       - path: tests/v4/test_compose_safety.py
         sha256: 257e465586030b69b97ddecc12e73b3e2da6ac5179043dbff0f5afa5527862f2
       - path: tests/v4/test_dashboard_assets.py
