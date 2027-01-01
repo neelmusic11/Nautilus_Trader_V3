@@ -2118,6 +2118,95 @@ def test_baseline_route_classifier_event_matrix() -> None:
     )
 
 
+def _require_case_retention(jobs, ordinary):
+    retained = []
+    for job, producer, groups in (
+        ("test", "foundation", ("foundation", "commands")),
+        ("accounting-contract", "isolated", ("isolated",)),
+        ("accounting-contract", "migration", ("strategy", "migration")),
+    ):
+        steps = jobs[job]["steps"]
+        producer_id = f"cases_{producer}"
+        matches = [i for i, step in enumerate(steps) if step.get("id") == producer_id]
+        assert len(matches) == 1
+        index = matches[0]
+        assert steps[index]["name"] == f"Require {producer} case inventory"
+        assert steps[index]["if"] == ordinary
+        assert "continue-on-error" not in steps[index]
+        assert index + 1 < len(steps)
+        upload = steps[index + 1]
+        block = "-".join(groups)
+        artifact = (
+            "nt-v4-${{ github.run_id }}-${{ github.run_attempt }}-"
+            "${{ github.job }}-" + block
+        )
+        assert upload == {
+            "name": f"Retain V4 {block} case reports",
+            "if": ordinary.removesuffix(" }}") + f" && steps.{producer_id}.outcome == 'success' " + "}}",
+            "uses": UPLOAD_ARTIFACT_ACTION,
+            "with": {
+                "name": artifact,
+                "path": "".join(
+                    "${{ runner.temp }}/" + artifact + f"/{group}\n" for group in groups
+                ),
+                "if-no-files-found": "error",
+                "retention-days": 1,
+            },
+        }
+        retained.append(upload)
+
+    uploads = [
+        step for job in jobs.values() for step in job["steps"]
+        if step.get("uses", "").startswith("actions/upload-artifact@")
+    ]
+    assert len(uploads) == len(retained) + 2  # Existing accounting and PF9 evidence.
+    return retained
+
+
+def test_case_retention_rejects_drift():
+    # The route classifier imports this file with an empty pytest stub.
+    for drift in (
+        "always", "failure", "other_producer", "parent", "workspace", "missing_ok",
+        "mutable_action", "duplicate", "late", "no_attempt", "continue",
+    ):
+        _check_retention_drift(drift)
+
+
+def _check_retention_drift(drift):
+    import yaml
+
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_bytes())["jobs"]
+    steps = jobs["accounting-contract"]["steps"]
+    producer = next(s for s in steps if s.get("name") == "Require migration case inventory")
+    ordinary = producer["if"]
+    upload = _require_case_retention(jobs, ordinary)[-1]
+    options = upload["with"]
+    if drift == "always":
+        upload["if"] = "${{ always() }}"
+    elif drift == "failure":
+        upload["if"] = upload["if"].replace("outcome == 'success'", "outcome == 'failure'")
+    elif drift == "other_producer":
+        upload["if"] = upload["if"].replace("cases_migration", "cases_isolated")
+    elif drift == "parent":
+        options["path"] = options["path"].splitlines()[0].rsplit("/", 1)[0]
+    elif drift == "workspace":
+        options["path"] += "${{ github.workspace }}/**\n"
+    elif drift == "missing_ok":
+        options["if-no-files-found"] = "warn"
+    elif drift == "mutable_action":
+        upload["uses"] = "actions/upload-artifact@v4"
+    elif drift == "duplicate":
+        steps.append(copy.deepcopy(upload))
+    elif drift == "late":
+        steps.insert(steps.index(upload), {"run": "true", "if": ordinary})
+    elif drift == "no_attempt":
+        options["name"] = options["name"].replace("-${{ github.run_attempt }}", "")
+    else:
+        upload["continue-on-error"] = True
+    with pytest.raises(AssertionError):
+        _require_case_retention(jobs, ordinary)
+
+
 def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> None:
     import yaml
 
@@ -2545,6 +2634,7 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
         },
     }
 
+    case_uploads = _require_case_retention(jobs, dependent_ordinary)
     for job_name, static_condition, nonstatic_condition, ordinary_condition, m2a_condition, extra_conditions in (
         ("lint", lint_static, lint_nonstatic, lint_ordinary, lint_m2a, set()),
         (
@@ -2598,6 +2688,8 @@ def test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked() -> Non
                 continue
             if job_name == "accounting-contract" and step is pf9_uploads[0]:
                 continue  # Exact step and ordinary-route producer checked above.
+            if any(step is upload for upload in case_uploads):
+                continue  # Only the three exact, adjacent successful-producer uploads.
             assert step.get("if") in allowed_conditions
 
         preflight = next(

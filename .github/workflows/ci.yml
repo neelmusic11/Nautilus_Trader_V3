@@ -960,20 +960,55 @@ jobs:
 
       - name: Require foundation case inventory
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        id: cases_foundation
         shell: bash
         env:
+          REPORT_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           PYTEST_ADDOPTS: ""
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           set -euo pipefail
-          DOCKER_HOST=unix:///dev/null python3 -B scripts/v4/check-ci-selection.py foundation
+          report_context="$(python3 -I -S -B - <<'PY'
+          import json
+          from os import environ as env
+          print(json.dumps({
+              "event": env["GITHUB_EVENT_NAME"], "route": "ordinary", "job": env["GITHUB_JOB"],
+              "head": env["REPORT_HEAD"], "event_sha": env["GITHUB_SHA"],
+              "run_id": env["GITHUB_RUN_ID"], "attempt": env["GITHUB_RUN_ATTEMPT"],
+              "runner_os": env["RUNNER_OS"], "arch": env["RUNNER_ARCH"],
+              "image_os": env["ImageOS"], "image_version": env["ImageVersion"],
+          }))
+          PY
+          )"
+          reports="$RUNNER_TEMP/nt-v4-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-foundation-commands"
+          mkdir -m 0700 -- "$reports" "$reports/foundation" "$reports/commands"
+          NT_V4_REPORT_ROOT="$reports/foundation" NT_V4_REPORT_CONTEXT="$report_context" \
+            DOCKER_HOST=unix:///dev/null python3 -B scripts/v4/check-ci-selection.py foundation
           [[ ! -e /run/secrets && ! -L /run/secrets ]]
           [[ ! -e _legacy_baseline && ! -L _legacy_baseline ]]
           [[ ! -e _v4_provenance && ! -L _v4_provenance ]]
           env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
             PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null \
+            NT_V4_REPORT_ROOT="$reports/commands" NT_V4_REPORT_CONTEXT="$report_context" \
             DOCKER_HOST=unix:///dev/null "$(command -v python3)" -B scripts/v4/check-ci-selection.py commands
+          NT_V4_REPORT_ROOT="$reports/foundation" NT_V4_REPORT_CONTEXT="$report_context" \
+            python3 -B scripts/v4/check-ci-selection.py --verify-reports foundation
+          env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+            PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+            NT_V4_REPORT_ROOT="$reports/commands" NT_V4_REPORT_CONTEXT="$report_context" \
+            "$(command -v python3)" -B scripts/v4/check-ci-selection.py --verify-reports commands
+
+      - name: Retain V4 foundation-commands case reports
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' && steps.cases_foundation.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nt-v4-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-foundation-commands
+          path: |
+            ${{ runner.temp }}/nt-v4-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-foundation-commands/foundation
+            ${{ runner.temp }}/nt-v4-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-foundation-commands/commands
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Run M2A foundation tests
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route == 'true' }}
@@ -1223,16 +1258,48 @@ jobs:
 
       - name: Require isolated case inventory
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        id: cases_isolated
         shell: bash
+        env:
+          REPORT_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           [[ ! -e /run/secrets && ! -L /run/secrets ]]
           python_bin="$(command -v python3)"
           [[ "$python_bin" == /* && -x "$python_bin" ]]
           env -i PATH=/usr/bin:/bin "$python_bin" -I -B -c 'import psycopg2, nautilus_trader; assert nautilus_trader.__version__ == "1.224.0"'
+          report_context="$(python3 -I -S -B - <<'PY'
+          import json
+          from os import environ as env
+          print(json.dumps({
+              "event": env["GITHUB_EVENT_NAME"], "route": "ordinary", "job": env["GITHUB_JOB"],
+              "head": env["REPORT_HEAD"], "event_sha": env["GITHUB_SHA"],
+              "run_id": env["GITHUB_RUN_ID"], "attempt": env["GITHUB_RUN_ATTEMPT"],
+              "runner_os": env["RUNNER_OS"], "arch": env["RUNNER_ARCH"],
+              "image_os": env["ImageOS"], "image_version": env["ImageVersion"],
+          }))
+          PY
+          )"
+          reports="$RUNNER_TEMP/nt-v4-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-isolated"
+          mkdir -m 0700 -- "$reports" "$reports/isolated"
           env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
             PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null \
+            NT_V4_REPORT_ROOT="$reports/isolated" NT_V4_REPORT_CONTEXT="$report_context" \
             "$python_bin" -B scripts/v4/check-ci-selection.py isolated
+          env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+            PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+            NT_V4_REPORT_ROOT="$reports/isolated" NT_V4_REPORT_CONTEXT="$report_context" \
+            "$python_bin" -B scripts/v4/check-ci-selection.py --verify-reports isolated
+
+      - name: Retain V4 isolated case reports
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' && steps.cases_isolated.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nt-v4-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-isolated
+          path: |
+            ${{ runner.temp }}/nt-v4-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-isolated/isolated
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Install Playwright test dependencies
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
@@ -1366,8 +1433,10 @@ jobs:
 
       - name: Require migration case inventory
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        id: cases_migration
         shell: bash
         env:
+          REPORT_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           PYTEST_ADDOPTS: ""
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
           PYTHONDONTWRITEBYTECODE: "1"
@@ -1384,11 +1453,44 @@ jobs:
           git ls-files --error-unmatch tests/migration/data/{BTC,ETH}USDT-PERP_5m.csv >/dev/null
           git diff --quiet HEAD -- tests/migration/data/{BTC,ETH}USDT-PERP_5m.csv
           [[ ! -e /run/secrets && ! -L /run/secrets ]]
+          report_context="$(python3 -I -S -B - <<'PY'
+          import json
+          from os import environ as env
+          print(json.dumps({
+              "event": env["GITHUB_EVENT_NAME"], "route": "ordinary", "job": env["GITHUB_JOB"],
+              "head": env["REPORT_HEAD"], "event_sha": env["GITHUB_SHA"],
+              "run_id": env["GITHUB_RUN_ID"], "attempt": env["GITHUB_RUN_ATTEMPT"],
+              "runner_os": env["RUNNER_OS"], "arch": env["RUNNER_ARCH"],
+              "image_os": env["ImageOS"], "image_version": env["ImageVersion"],
+          }))
+          PY
+          )"
+          reports="$RUNNER_TEMP/nt-v4-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-strategy-migration"
+          mkdir -m 0700 -- "$reports" "$reports/strategy" "$reports/migration"
           env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
             PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR="$root/strategies" \
+            NT_V4_REPORT_ROOT="$reports/strategy" NT_V4_REPORT_CONTEXT="$report_context" \
             "$(command -v python3)" -B scripts/v4/check-ci-selection.py strategy
+          NT_V4_REPORT_ROOT="$reports/migration" NT_V4_REPORT_CONTEXT="$report_context" \
           PYTHONPATH="$root" NT_V3_NS_STRATEGIES_DIR="$root/strategies" \
             python3 -B scripts/v4/check-ci-selection.py migration
+          env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+            PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+            NT_V4_REPORT_ROOT="$reports/strategy" NT_V4_REPORT_CONTEXT="$report_context" \
+            "$(command -v python3)" -B scripts/v4/check-ci-selection.py --verify-reports strategy
+          NT_V4_REPORT_ROOT="$reports/migration" NT_V4_REPORT_CONTEXT="$report_context" \
+            python3 -B scripts/v4/check-ci-selection.py --verify-reports migration
+
+      - name: Retain V4 strategy-migration case reports
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' && steps.cases_migration.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nt-v4-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-strategy-migration
+          path: |
+            ${{ runner.temp }}/nt-v4-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-strategy-migration/strategy
+            ${{ runner.temp }}/nt-v4-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-strategy-migration/migration
+          if-no-files-found: error
+          retention-days: 1
 
   m2b-fixture-contract:
     name: m2b-fixture-contract

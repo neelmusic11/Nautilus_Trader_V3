@@ -1,17 +1,21 @@
 """Require an exact, individually passing pytest inventory from the repo root."""
 
+import atexit
 import hashlib
 import inspect
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tomllib
+import xml.etree.ElementTree as ET
 from collections import Counter
-from contextlib import nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from functools import wraps
 from importlib import import_module
+from importlib import metadata
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
@@ -21,6 +25,9 @@ from iniconfig import IniConfig
 
 
 INVENTORY = Path("tests/v4/fixtures/ci_required_cases.json")
+# Accounting and Migration can run concurrently. Neither producer nor
+# verifier may depend on the other job rejecting unreviewed parameter IDs.
+REVIEWED_INVENTORY = "05d7f6158d65c4226af65fb9e31a48cabc6a443e9b6e2ef333b8d4d6e0d9fe49"
 GROUPS = {"foundation", "migration", "isolated", "strategy", "commands"}
 CHILD_TIMEOUT = 120
 BLOCKED_EVENTS = {
@@ -45,11 +52,12 @@ def require_file(path):
         raise ValueError("missing or redirected input")
 
 
-def load_cases(group):
+def load_cases(group, *, hosted=False):
     require_file(INVENTORY)
-    inventory = json.loads(
-        INVENTORY.read_text(encoding="utf-8"), object_pairs_hook=unique_object
-    )
+    payload = INVENTORY.read_bytes()
+    if hosted and hashlib.sha256(payload).hexdigest() != REVIEWED_INVENTORY:
+        raise ValueError("unreviewed inventory")
+    inventory = json.loads(payload.decode("utf-8"), object_pairs_hook=unique_object)
     if not isinstance(inventory, dict) or inventory.keys() != GROUPS:
         raise ValueError("invalid groups")
     for suites in inventory.values():
@@ -63,6 +71,9 @@ def load_cases(group):
             for name in names:
                 if not isinstance(name, str) or not re.fullmatch(r"test_\w+(?:\[.*\])?", name):
                     raise ValueError("invalid case")
+                # ElementTree escapes markup but can serialize characters forbidden by XML 1.0.
+                if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", name):
+                    raise ValueError("invalid case")
             if len(set(names)) != len(names):
                 raise ValueError("duplicate case")
 
@@ -70,6 +81,499 @@ def load_cases(group):
     for path in suites:
         require_file(Path(path))
     return suites
+
+
+class Progress:
+    """Separate from gate evidence. Only event codes and inventory indices cross back."""
+
+    def __init__(self, fd, audit):
+        self.fd = fd
+        self.audit = audit
+        self.collection_error = False
+        self.clean_phase = None
+        with os.fdopen(fd, "rb", closefd=False) as source:
+            self.indices = {node: i for i, node in enumerate(json.loads(source.readline()))}
+
+    def emit(self, event, nodeid=""):
+        line = f"{event} {self.indices.get(nodeid, -1)}\n".encode("ascii")
+        if os.write(self.fd, line) != len(line):
+            raise OSError("short report write")
+
+    @pytest.hookimpl(wrapper=True, tryfirst=True)
+    def pytest_itemcollected(self, item):
+        # Capture the original before ordinary collection/setup hooks can
+        # replace it. A green call report alone does not prove execution.
+        node = item.nodeid
+        self.emit("collected", node)
+        original = item.obj
+
+        @wraps(original)
+        def observed(*args, **kwargs):
+            result = original(*args, **kwargs)
+            # Creating a coroutine is not evidence of synchronous completion.
+            # A custom conftest hook can retry a failed body, swallow a
+            # phase exception or terminate pytest with a zero status.
+            # Preserve reported failures, but withhold untrusted passes.
+            if result is None and not self.audit.unreviewed_hooks:
+                self.emit("body", node)
+            return result
+
+        item.obj = observed
+        return (yield)
+
+    def pytest_deselected(self, items):
+        for item in items:
+            self.emit("deselected", item.nodeid)
+
+    def pytest_collectreport(self, report):
+        if report.failed:
+            self.collection_error = True
+            self.emit("collection_failed", report.nodeid)
+        elif report.skipped:
+            self.emit("collection_skipped", report.nodeid)
+
+    def pytest_runtest_logstart(self, nodeid):
+        self.emit("started", nodeid)
+
+    @pytest.hookimpl(wrapper=True, tryfirst=True)
+    def pytest_runtest_makereport(self, item, call):
+        # Snapshot the phase before a replacement report can hide an exception.
+        self.clean_phase = (item.nodeid, call.when) if call.excinfo is None else None
+        return (yield)
+
+    def pytest_runtest_logreport(self, report):
+        phase, outcome = report.when, report.outcome
+        if phase not in ("setup", "call", "teardown") or outcome not in (
+            "passed", "failed", "skipped",
+        ):
+            raise ValueError("invalid diagnostic outcome")
+        # Strict XPASS is a clean call converted to a failure by pytest.
+        # Only the fixed classification crosses the diagnostic boundary.
+        if phase == "call" and self.clean_phase == (report.nodeid, phase) and (
+            (report.passed and hasattr(report, "wasxfail"))
+            or (
+                report.failed and isinstance(report.longrepr, str)
+                and report.longrepr.startswith("[XPASS(strict)]")
+            )
+        ):
+            outcome = "xpass"
+        elif hasattr(report, "wasxfail"):
+            outcome = "xfail" if report.skipped else "failed"
+        elif report.passed and self.clean_phase != (report.nodeid, phase):
+            outcome = "failed"
+        self.clean_phase = None
+        self.emit(f"{phase}_{outcome}", report.nodeid)
+
+
+class Invocation:
+    def __init__(self, log, suites):
+        self.log = log
+        self.nodes = [f"{path}::{name}" for path, names in suites.items() for name in names]
+        self.state = "not_run"
+
+    def start(self):
+        self.state = "incomplete"
+        self.log.write(json.dumps(self.nodes).encode("ascii") + b"\n")
+        self.log.seek(0)
+        return self.log.fileno()
+
+    def events(self):
+        self.log.seek(0)
+        if self.state == "not_run":
+            if self.log.read(1):
+                raise ValueError("unexpected diagnostic events")
+            return
+        if self.log.readline() != json.dumps(self.nodes).encode("ascii") + b"\n":
+            raise ValueError("invalid diagnostic inventory")
+        for line in self.log:
+            match = re.fullmatch(rb"([a-z_]+) (-1|0|[1-9][0-9]*)\n", line)
+            if not match:
+                raise ValueError("invalid diagnostic event")
+            event, index = match.groups()
+            i = int(index)
+            if i >= len(self.nodes) or (event == b"finished" and i != -1):
+                raise ValueError("invalid diagnostic index")
+            yield event.decode("ascii"), self.nodes[i] if i >= 0 else "<redacted>"
+
+    def summary(self):
+        data = {key: [] for key in (
+            "collected", "deselected", "passed", "failed", "xpass", "skipped", "errors", "interrupted",
+        )}
+        available = Counter()
+        untrusted = False
+        running = finished = False
+        active = None
+        phases = {}
+        for event, node in self.events():
+            if finished:
+                raise ValueError("events after finish")
+            if event == "untrusted":
+                untrusted = True
+            elif event == "finished":
+                # pytest.exit(returncode=1) can finish pytest mid-case.
+                if active is not None and self.state == "passed":
+                    raise ValueError("unfinished execution")
+                finished = True
+            elif event == "collected" and not running:
+                data["collected"].append(node)
+                available[node] += 1
+            elif event in ("collection_failed", "collection_skipped") and not running:
+                key = "errors" if event == "collection_failed" else "skipped"
+                data[key].append({"nodeid": node, "reason": "collection"})
+            elif event in ("started", "deselected"):
+                if active is not None or not available[node] or (running and event == "deselected"):
+                    raise ValueError("unexpected diagnostic selection")
+                available[node] -= 1
+                if event == "deselected":
+                    data["deselected"].append(node)
+                else:
+                    running = True
+                    active = node
+                    phases = {}
+            elif active != node:
+                raise ValueError("missing diagnostic start")
+            elif event == "body":
+                if phases != {"setup": "passed"}:
+                    raise ValueError("unexpected diagnostic body")
+                phases["body"] = "passed"
+            else:
+                phase, _, outcome = event.partition("_")
+                if not phases:
+                    expected = "setup"
+                elif phases["setup"] == "passed" and "call" not in phases:
+                    expected = "call"
+                else:
+                    expected = "teardown"
+                if phase != expected or not (
+                    outcome in ("passed", "failed", "skipped", "xfail")
+                    or (phase == "call" and outcome == "xpass")
+                ):
+                    raise ValueError("invalid diagnostic sequence")
+                phases[phase] = outcome
+                if phase == "teardown":
+                    self.reconcile(data, node, phases)
+                    active = None
+
+        if active is not None:
+            data["interrupted"].append(active)
+        if untrusted:
+            # Hooks may register after even the last body has returned.
+            data["errors"].extend(
+                {"nodeid": node, "reason": "unverified"} for node in data["passed"]
+            )
+            data["passed"].clear()
+        if self.state == "passed" and (
+            not finished or Counter(data["collected"]) != Counter(self.nodes)
+            or Counter(data["passed"]) != Counter(self.nodes)
+            or any(data[key] for key in ("errors", "skipped", "failed", "xpass", "deselected"))
+        ):
+            raise ValueError("inconsistent diagnostic results")
+        if self.state == "passed":
+            # Ordering is not an execution invariant. Canonicalize only
+            # after validating the observed multiplicities independently.
+            rank = {name: i for i, name in enumerate(self.nodes)}
+            data["passed"].sort(key=rank.__getitem__)
+            data["collected"].sort(key=rank.__getitem__)
+        data["state"] = self.state
+        if finished and active is None and self.state != "passed":
+            data["state"] = "failed"
+        missing = Counter(self.nodes) - Counter(data["collected"])
+        data["not_run"] = list((missing + available).elements())
+        return data
+
+    @staticmethod
+    def reconcile(data, node, phases):
+        # One result per execution. A late error outranks a failure, which
+        # outranks a skip. Successful teardown is required to credit a pass.
+        for phase in ("setup", "teardown"):
+            if phases[phase] == "failed":
+                data["errors"].append({"nodeid": node, "reason": phase})
+                return
+        if phases.get("call") in ("failed", "xpass"):
+            data[phases["call"]].append(node)
+            return
+        for phase, outcome in phases.items():
+            if outcome in ("skipped", "xfail"):
+                reason = "xfail" if outcome == "xfail" else phase
+                data["skipped"].append({"nodeid": node, "reason": reason})
+                return
+        if "body" not in phases:
+            data["errors"].append({"nodeid": node, "reason": "unverified"})
+        else:
+            data["passed"].append(node)
+
+    def render(self, name):
+        return self.format_summary(name, self.summary())
+
+    @staticmethod
+    def format_summary(name, data):
+        state = data["state"]
+        lines = [f"{name}: {state}"]
+        suite = ET.Element("testsuite", name=name)
+        counts = Counter()
+
+        def case(node, tag=None, reason=""):
+            test = ET.SubElement(suite, "testcase", name=node, classname=name)
+            if tag:
+                ET.SubElement(test, tag, message=reason)
+                counts[tag] += 1
+
+        for key in ("collected", "deselected", "failed", "xpass", "errors", "skipped", "passed",
+                    "interrupted", "not_run"):
+            for item in data[key]:
+                if isinstance(item, dict):
+                    node, reason = item["nodeid"], item["reason"]
+                    label = "ERROR" if key == "errors" else "SKIPPED"
+                    lines.append(f"{label} [{reason}] {node}")
+                    case(node, label.lower(), reason)
+                else:
+                    lines.append(f"{key.upper()} {item}")
+                    if key == "passed":
+                        case(item)
+                    elif key == "failed":
+                        case(item, "failure", "call")
+                    elif key == "xpass":
+                        case(item, "failure", "xpass")
+                    elif key == "interrupted":
+                        case(item, "error", key)
+                    elif key != "collected":
+                        case(item, "skipped", key)
+        if state == "incomplete" and not data["interrupted"]:
+            case("invocation", "error", state)
+        elif state == "failed" and not (
+            counts["failure"] or counts["error"] or data["skipped"]
+        ):
+            case("invocation", "error", state)
+        suite.attrib.update(
+            tests=str(len(suite)), failures=str(counts["failure"]),
+            errors=str(counts["error"]), skipped=str(counts["skipped"]),
+        )
+        return {
+            "json": json.dumps(data) + "\n",
+            "txt": "\n".join(lines) + "\n",
+            "xml": ET.tostring(suite, encoding="unicode"),
+        }
+
+
+def check_directory(root, directory):
+    info = os.fstat(directory)
+    if (
+        info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700
+        or root.resolve(strict=True) != root or not os.path.samestat(info, root.stat())
+    ):
+        raise ValueError("unsafe report root")
+
+
+def verify_outputs(root, directory, expected):
+    """Recheck the whole local batch, not just the last file written."""
+    for name, (original, payload) in expected.items():
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(name, flags, dir_fd=directory), "rb") as source:
+            current = os.fstat(source.fileno())
+            if (
+                not os.path.samestat(original, current)
+                or not stat.S_ISREG(current.st_mode)
+                or current.st_uid != os.getuid() or current.st_nlink != 1
+                or stat.S_IMODE(current.st_mode) != 0o600
+                or current.st_size != len(payload)
+                or source.read(len(payload) + 1) != payload
+            ):
+                raise ValueError("report output changed")
+    check_directory(root, directory)
+    if set(os.listdir(directory)) != expected.keys():
+        raise ValueError("report inventory changed")
+
+
+def checkout_revision():
+    # A shallow checkout hides parents from the revision walker, but
+    # the locally present commit header still binds the PR head.
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "--no-replace-objects", *args],
+            env={"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_NO_LAZY_FETCH": "1"},
+            timeout=10, stderr=subprocess.DEVNULL,
+        )
+
+    head = git("rev-parse", "--verify", "HEAD").strip().decode("ascii")
+    if not re.fullmatch("[a-f0-9]{40}", head):
+        raise ValueError("invalid checkout")
+    headers = git("cat-file", "commit", head).partition(b"\n\n")[0].split(b"\n")
+    if not headers[0].startswith(b"tree "):
+        raise ValueError("missing tree")
+    tree = headers[0][5:].decode("ascii")
+    parents = [line[7:].decode("ascii") for line in headers[1:] if line.startswith(b"parent ")]
+    return " ".join([head, tree, *parents])
+
+
+def dependency_identity(job):
+    """Descriptive input/version fingerprints, not installed-file attestation."""
+    paths = [".github/workflows/ci.yml"]
+    packages = ["pytest", "pluggy", "iniconfig", "pytest-timeout", "PyYAML"]
+    if job == "accounting-contract":
+        paths.extend([
+            "runner/requirements-runtime.lock", "runner/requirements-ntcore-build.lock",
+            "nui/manager/requirements.txt", "nautilus_core/pyproject.toml",
+        ])
+        packages.extend([
+            "numpy", "pandas", "nautilus_trader", "psycopg", "psycopg2-binary",
+            "alembic", "SQLAlchemy",
+        ])
+    else:
+        packages.extend(["jsonschema", "cryptography"])
+    inputs = {}
+    for name in paths:
+        path = Path(name)
+        require_file(path)
+        inputs[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    versions = {}
+    for name in packages:
+        try:
+            version = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            versions[name] = None
+        else:
+            if not isinstance(version, str) or not version:
+                raise ValueError("invalid package version")
+            versions[name] = hashlib.sha256(version.encode()).hexdigest()
+    return inputs, versions
+
+
+def receipt_context(raw, group, revision):
+    """Validate runner-provided identity against the observed Git checkout."""
+    fields = json.loads(raw, object_pairs_hook=unique_object)
+    job = "test" if group in ("foundation", "commands") else "accounting-contract"
+    patterns = {
+        "event": r"push|pull_request", "route": "ordinary", "job": job,
+        "head": r"[a-f0-9]{40}", "event_sha": r"[a-f0-9]{40}",
+        "run_id": r"[1-9][0-9]{0,19}", "attempt": r"[1-9][0-9]{0,9}",
+        "runner_os": "Linux", "arch": "X64|ARM64",
+        "image_os": r"ubuntu[0-9]{2}", "image_version": r"[0-9]{8}\.[0-9]{1,5}\.[0-9]{1,5}",
+    }
+    if not isinstance(fields, dict) or fields.keys() != patterns.keys() or any(
+        not isinstance(fields[k], str) or not re.fullmatch(v, fields[k])
+        for k, v in patterns.items()
+    ):
+        raise ValueError("invalid runner metadata")
+    objects = revision.split()
+    if not 2 <= len(objects) <= 4 or any(
+        not re.fullmatch(r"[a-f0-9]{40}", oid) or oid == "0" * 40 for oid in objects
+    ):
+        raise ValueError("invalid checkout")
+    checkout, tree, *parents = objects
+    if checkout != fields["event_sha"]:
+        raise ValueError("unexpected event checkout")
+    if fields["event"] == "push":
+        if fields["head"] != checkout:
+            raise ValueError("unbound push")
+    elif len(parents) != 2 or parents[1] != fields["head"] or len(set(parents + [checkout])) != 3:
+        raise ValueError("unbound pull request")
+    inputs, versions = dependency_identity(job)
+    if not isinstance(pytest.__version__, str) or not re.fullmatch(
+        r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}", pytest.__version__
+    ):
+        raise ValueError("invalid pytest version")
+    return {
+        "inputs": inputs, "distributions": versions,
+        **fields, "checkout": checkout, "tree": tree, "parents": parents, "group": group,
+        "pytest": pytest.__version__, "python": ".".join(map(str, sys.version_info[:3])),
+        "inventory": hashlib.sha256(INVENTORY.read_bytes()).hexdigest(),
+        "checker": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+    }
+
+
+@contextmanager
+def private_directory(root, base):
+    if root.anchor != "/" or ".." in root.parts:
+        raise ValueError("invalid report root")
+    for excluded in (Path.cwd(), base):
+        if excluded and (root.is_relative_to(excluded) or excluded.is_relative_to(root)):
+            raise ValueError("overlapping report root")
+
+    with ExitStack() as stack:
+        # Pin every path component without following links, including at creation.
+        directory = None
+        for part in root.parts:
+            directory = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+            stack.callback(os.close, directory)
+        check_directory(root, directory)
+        yield directory
+
+
+def batches_for(group, suites):
+    if group in {"isolated", "strategy"}:
+        return {path: {path: names} for path, names in suites.items()}
+    return {None: suites}
+
+
+def receipt(name, contents, context):
+    files = {
+        f"{name}.{ext}": hashlib.sha256(content.encode("utf-8")).hexdigest()
+        for ext, content in contents.items()
+    }
+    return json.dumps({
+        **context, "invocation": name, "files": files,
+    }, sort_keys=True) + "\n"
+
+
+@contextmanager
+def diagnostics(root, group, suites, base, context=None):
+    with private_directory(root, base) as directory, ExitStack() as stack:
+        if os.listdir(directory):
+            raise ValueError("nonempty report root")
+
+        reports = {
+            key: Invocation(stack.enter_context(TemporaryFile(dir=base)), batch)
+            for key, batch in batches_for(group, suites).items()
+        }
+        try:
+            yield reports
+        finally:
+            if os.listdir(directory):
+                raise ValueError("nonempty report root")
+            expected = {}
+            for number, report in enumerate(reports.values(), 1):
+                name = f"{group}-{number:03}"
+                contents = report.render(name)
+                if context is not None:
+                    contents["receipt.json"] = receipt(name, contents, context)
+                for ext, content in contents.items():
+                    check_directory(root, directory)
+                    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+                    filename = f"{name}.{ext}"
+                    payload = content.encode("utf-8")
+                    fd = os.open(filename, flags, 0o600, dir_fd=directory)
+                    with os.fdopen(fd, "wb") as output:
+                        expected[filename] = (os.fstat(fd), payload)
+                        output.write(payload)
+            verify_outputs(root, directory, expected)
+
+
+def verify_passing_batch(root, group, suites, base, context):
+    """Before retention, require the exact public bytes for a successful run.
+
+    A report's own hashes cannot authorize its contents. Reconstruct from
+    the ordered, reviewed inventory and independently observed checkout.
+    This is a disclosure and completeness check, not proof of execution.
+    """
+    expected = {}
+    with private_directory(root, base) as directory:
+        batches = batches_for(group, suites)
+        for number, batch in enumerate(batches.values(), 1):
+            name = f"{group}-{number:03}"
+            nodes = [f"{path}::{node}" for path, names in batch.items() for node in names]
+            contents = Invocation.format_summary(name, {
+                "collected": nodes, "deselected": [], "passed": nodes, "failed": [],
+                "xpass": [], "skipped": [], "errors": [], "interrupted": [],
+                "state": "passed", "not_run": [],
+            })
+            contents["receipt.json"] = receipt(name, contents, context)
+            for ext, content in contents.items():
+                filename = f"{name}.{ext}"
+                info = os.stat(filename, dir_fd=directory, follow_symlinks=False)
+                if not stat.S_ISREG(info.st_mode):
+                    raise ValueError("unexpected report type")
+                expected[filename] = (info, content.encode("utf-8"))
+        verify_outputs(root, directory, expected)
 
 
 class Selection:
@@ -138,6 +642,11 @@ class ExecutionAudit(Selection):
     def __init__(self):
         super().__init__()
         self.finished = False
+        self.finish_returned = False
+        self.interrupted = False
+        self.unreviewed_hooks = False
+        self.untrusted_finish = False
+        self.progress = None
         self.attempted = Counter()
         self.executed = Counter()
         self.setup = Counter()
@@ -151,21 +660,29 @@ class ExecutionAudit(Selection):
     def pytest_plugin_registered(self, plugin, manager):
         # Reviewed conftests provide fixtures only. A plugin module or an
         # instance registered by a fixture can swallow phase exceptions.
-        if plugin is self:
+        if plugin is self or type(plugin) is Progress:
             return
         module = plugin.__name__ if inspect.ismodule(plugin) else type(plugin).__module__
         if not module.startswith("_pytest.") and (
             manager.get_hookcallers(plugin) or getattr(plugin, "pytest_plugins", ())
         ):
+            self.unreviewed_hooks = True
+            self.untrusted_finish |= any(
+                hook.name == "pytest_sessionfinish" for hook in manager.get_hookcallers(plugin) or ()
+            )
+            if self.progress is not None:
+                self.progress.emit("untrusted")
             self.invalid = True
 
     def pytest_keyboard_interrupt(self, excinfo):
         # pytest.exit can request status zero, even after the last item.
+        self.interrupted = True
         self.invalid = True
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_sessionfinish(self, session, exitstatus):
         result = yield
+        self.finish_returned = True
         self.finished = exitstatus == pytest.ExitCode.OK
         return result
 
@@ -216,7 +733,7 @@ class ExecutionAudit(Selection):
             self.invalid = True
 
 
-def run_pytest(suites, base, audit):
+def run_pytest(suites, base, audit, progress_fd=None):
     args = [
         "-q", "-ra", "-p", "no:cacheprovider", "--rootdir=.",
         "-o", "addopts=", "--strict-markers",
@@ -225,7 +742,17 @@ def run_pytest(suites, base, audit):
     with TemporaryDirectory(dir=base) if base else nullcontext() as tmp:
         if tmp:
             args.append(f"--basetemp={tmp}/pytest")
-        return pytest.main([*args, *suites], plugins=[audit])
+        if progress_fd is None:
+            return pytest.main([*args, *suites], plugins=[audit])
+        progress = Progress(progress_fd, audit)
+        audit.progress = progress
+        status = pytest.main([*args, *suites], plugins=[audit, progress])
+        if (
+            audit.finish_returned and not audit.untrusted_finish
+            and (not audit.interrupted or progress.collection_error)
+        ):
+            progress.emit("finished")
+        return status
 
 
 def evidence(nodeids):
@@ -289,11 +816,7 @@ def guard_postgres(block):
     return None
 
 
-def isolated_child():
-    _, _, path, base, descriptor = sys.argv
-    fd = int(descriptor)
-    blocked = set()
-
+def guard_isolated(fd, blocked):
     def block(event):
         # Tripwire for accidental I/O, not a sandbox. Invalidate the record
         # even if the caller catches the exception or runs during shutdown.
@@ -307,36 +830,75 @@ def isolated_child():
             block(event)
 
     sys.addaudithook(guard)
-    error = guard_postgres(block)
-    if error:
-        return error
+    return guard_postgres(block)
+
+
+def selection_child(*, isolated):
+    _, script, group, base, descriptor, progress, *paths = sys.argv
+    sys.argv = [script, group]
+    fd = int(descriptor)
+    blocked = set()
+    proof = None
+
+    # Register before drivers or tests: their shutdown handlers run first (LIFO).
+    # An os._exit(0) there must leave the parent without proof.
+    @atexit.register
+    def publish():
+        if proof is not None and not blocked:
+            os.write(fd, proof)
+
+    if isolated:
+        error = guard_isolated(fd, blocked)
+        if error:
+            return error
     audit = ExecutionAudit()
-    status = run_pytest([path], base or None, audit)
+    status = run_pytest(paths, base or None, audit, int(progress) if progress else None)
     if blocked:
         return "CI selection: blocked " + ", ".join(sorted(blocked))
     if status or not audit.complete():
         return 1
-    os.write(fd, evidence(audit.passed.elements()))
+    proof = evidence(audit.passed.elements())
     return 0
 
 
-def run_isolated(suites, base):
+def run_child(suites, base, report, *, isolated):
     # Internal bootstrap only: the checker CLI never accepts a path or subset.
-    bootstrap = "import runpy, sys; sys.exit(runpy.run_path(sys.argv[1])['isolated_child']())"
+    bootstrap = "import os, sys\n"
+    if not isolated:
+        # Ordinary pytest previously ran in the script, not with -c's cwd entry.
+        bootstrap += (
+            "if not sys.flags.safe_path:\n"
+            "    sys.path[0] = os.path.dirname(os.path.realpath(sys.argv[1]))\n"
+        )
+    bootstrap += (
+        "import runpy\n"
+        "child = runpy.run_path(sys.argv[1])['selection_child']\n"
+        f"sys.exit(child(isolated={isolated}))"
+    )
+    expected = evidence(f"{path}::{name}" for path, names in suites.items() for name in names)
+    # A new private descriptor per child keeps pytest output separate.
+    # An exit code of zero alone (including os._exit(0)) proves nothing.
+    with TemporaryFile(dir=base) as record:
+        fd = record.fileno()
+        extra = (report.start(),) if report else ()
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", bootstrap, __file__, sys.argv[1], str(base or ""),
+             str(fd), str(extra[0]) if extra else "", *suites],
+            pass_fds=(fd, *extra), stdin=subprocess.DEVNULL, timeout=CHILD_TIMEOUT,
+        )
+        record.seek(0)
+        if result.returncode or record.read(len(expected) + 1) != expected:
+            return False
+    if report:
+        report.state = "passed"
+    return True
+
+
+def run_isolated(suites, base, reports):
     for path, names in suites.items():
-        expected = evidence(f"{path}::{name}" for name in names)
         try:
-            # A new private descriptor per child keeps pytest output separate.
-            # An exit code of zero alone (including os._exit(0)) proves nothing.
-            with TemporaryFile(dir=base) as record:
-                fd = record.fileno()
-                result = subprocess.run(
-                    [sys.executable, "-B", "-c", bootstrap, __file__, path, str(base or ""), str(fd)],
-                    pass_fds=(fd,), stdin=subprocess.DEVNULL, timeout=CHILD_TIMEOUT,
-                )
-                record.seek(0)
-                if result.returncode or record.read(len(expected) + 1) != expected:
-                    return f"CI selection: isolated execution failed for {path}"
+            if not run_child({path: names}, base, reports.get(path), isolated=True):
+                return f"CI selection: isolated execution failed for {path}"
         except subprocess.TimeoutExpired:
             return f"CI selection: isolated execution timed out for {path}"
         except OSError:
@@ -345,15 +907,17 @@ def run_isolated(suites, base):
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in GROUPS:
+    verify = len(sys.argv) == 3 and sys.argv[1] == "--verify-reports"
+    if (not verify and len(sys.argv) != 2) or sys.argv[-1] not in GROUPS:
         return "CI selection: usage: check-ci-selection.py " + "|".join(sorted(GROUPS))
+    group = sys.argv[-1]
     try:
-        suites = load_cases(sys.argv[1])
+        suites = load_cases(group, hosted=verify or "NT_V4_REPORT_CONTEXT" in os.environ)
     except (OSError, ValueError, RuntimeError):
         return "CI selection: invalid inventory or missing suite"
     # Migration fixtures can regenerate a missing or truncated CSV. Reject
     # drift before any collection hook or fixture can repair the evidence.
-    if sys.argv[1] == "migration":
+    if group == "migration":
         try:
             for source, digest in CATALOG.items():
                 path = Path(source)
@@ -370,15 +934,44 @@ def main():
         return "CI selection: unsupported PYTEST_PLUGINS"
     os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
 
-    if sys.argv[1] in {"isolated", "strategy"}:
-        return run_isolated(suites, base)
+    def execute(reports):
+        if group in {"isolated", "strategy"}:
+            return run_isolated(suites, base, reports)
+        return run_ordinary(suites, base, reports.get(None))
 
-    expected = Counter(f"{path}::{name}" for path, names in suites.items() for name in names)
-    audit = ExecutionAudit()
-    status = run_pytest(suites, base, audit)
-    if status or not audit.complete() or audit.collected != expected:
-        return "CI selection: required cases did not each collect and pass exactly once"
-    return 0
+    root = os.environ.pop("NT_V4_REPORT_ROOT", None)
+    raw = os.environ.pop("NT_V4_REPORT_CONTEXT", None)
+    if verify and (not root or not raw):
+        return "CI selection: report identity and directory required"
+    if root is None:
+        return execute({}) if raw is None else "CI selection: missing report directory"
+    context = None
+    if raw is not None:
+        try:
+            context = receipt_context(raw, group, checkout_revision())
+            if context["inventory"] != REVIEWED_INVENTORY:
+                raise ValueError("inventory changed")
+        except (OSError, subprocess.SubprocessError, ValueError, RecursionError):
+            return "CI selection: invalid report identity"
+    try:
+        if verify:
+            verify_passing_batch(Path(root), group, suites, base, context)
+            return 0
+        with diagnostics(Path(root), group, suites, base, context) as reports:
+            return execute(reports)
+    except (OSError, ValueError, RuntimeError):
+        return "CI selection: unsafe report root or report write failed"
+
+
+def run_ordinary(suites, base, report):
+    try:
+        if run_child(suites, base, report, isolated=False):
+            return 0
+    except subprocess.TimeoutExpired:
+        return "CI selection: ordinary execution timed out"
+    except OSError:
+        return "CI selection: ordinary child error"
+    return "CI selection: required cases did not each collect and pass exactly once"
 
 
 if __name__ == "__main__":

@@ -1941,7 +1941,7 @@ but alone cannot detect removal.
   Both recorded 333 foundation and 57 synthetic migration passes.
   No qualification of skipped database cases or later selection changes.
 
-  **2027-01-01 · implemented-candidate, expanded ordinary selection ·
+  **2027-01-01 · expanded ordinary selection ·
   GAP-01.2 / .7–.9, GOV-01, GIT-01, SEC-01, DOC-01, R13.** Requires the
   accepted 390-case selection above. For both ordinary push and PR, use
   the [operator checks](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md).
@@ -2034,16 +2034,68 @@ but alone cannot detect removal.
   (`scripts/kpi/kpi_b_fm_firing.py:48`). A warning is not delivery.
   No new allowlist, waiver or product change.
 
+  **Implemented-verified (875-case ordinary selection only)** at `3c8828b151f56be7e15d9d737df8f2ace0ed26f9`.
+  [push 53125993828](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53125993828) and
+  [pull_request 53125997375](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53125997375)
+  passed all five required jobs each. Push tested the head; PR used
+  merge `35805de80dc5a52c4544482fef37e8dff2e55510`.
+  Both recorded 333 foundation, 33 command, 422 isolated, 11 strategy
+  and 76 migration passes. This is not database or release evidence.
+
+  **GAP-01.2 / GAP-01.7 · static definition check (implemented-candidate).**
+  In `tests/v4/test_github_governance.py`, compare changed suites to
+  `3c8828b151f56be7e15d9d737df8f2ace0ed26f9`. Preserve all 4,536
+  file/class-qualified test functions, their sync/async kind and
+  decorators, and check class bases, static skip calls and collection
+  controls. Detect duplicate classes, direct module and test-class
+  rebinding/deletion and undispositioned names. This increment adds 30
+  selector-test functions, four governance functions including the
+  classifier's stub import and one baseline-governance function: 4,571 definitions,
+  still 313 files. The new functions test A1 controls on ordinary pushes
+  and PRs. The Python 3.12 fingerprints cover names, kinds and decorator
+  shapes, not test behavior, dynamic parameters or actual collection.
+  Preserve separate review of behavioral changes, per-node obligations
+  and the original three registers. This does not close any of the ten
+  outstanding Required PR sets.
+
 - [ ] **GAP-01.3 · A1 reporting.** Retain redacted pytest `-ra` summaries
   and JUnit XML per invocation with collected and deselected node lists,
   skip reasons, job and attempt, event, route, head, actual checkout,
   dependency and image identities, runner prerequisites and artifact hashes.
   Record conditional step decisions separately. Reconcile the seven
-  explicit Phase 1 deselections at workflow 1172–1180 with their seven
-  passing isolated cases at 1186–1196. Each of three focused reuse checks
+  explicit Phase 1 deselections in `Run the accounting release lane` with
+  their seven passing counterparts in `Run isolated accounting fixture
+  regressions`. Each of three focused reuse checks
   passed three and deselected 101 through the same filter. Verify every
   required counterpart in the broad or isolated run. Never count these
   303 filter occurrences as distinct missing tests.
+
+  **2027-01-01 · GIT-01, SEC-01, DOC-01 / GOV-01 / R13 · ordinary
+  inventory reports only (implemented-candidate).** Depends on the
+  875-case selection above.
+  Extend `scripts/v4/check-ci-selection.py` and
+  `tests/v4/test_ci_selection.py`. Require all five groups to return
+  exact completion evidence from child processes after test shutdown
+  handlers. An early zero exit, missing or conflicting evidence, or
+  malformed diagnostics must fail. Keep one process per isolated suite.
+  The parent checks the process result and private execution evidence
+  separately from report events. No change to the 875 IDs.
+
+  In `.github/workflows/ci.yml`, retain only previously verified successful
+  batches. Enforce exact producer and upload policies in both governance
+  suites. Require 38 invocations, 152 files and three distinct artifacts
+  per ordinary event. See the [operator checks](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md)
+  for the trust boundary, commands, identities, retention and stop rules.
+  Require separate review, independent exact-head event checks and
+  matching uploads. Roll back only this checker, CI, tests, documentation
+  and affected source-lock entries together; no runtime rollback.
+
+  **Still open:** failure retention, the other invocations including
+  reuse/Phase 1 counterparts, step decisions, full prerequisite and
+  dependency provenance, classified skip reasons, independent protected
+  reconciliation and signed retention. A candidate-controlled diagnostic
+  cannot independently qualify its own execution.
+
 - [ ] **GAP-01.4 · A1 environment coverage.** Use disposable synthetic
   secret files to check presence, absence and permissions without loading
   any live credentials. Require matching native-enabled passing node IDs

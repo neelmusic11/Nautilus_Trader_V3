@@ -78,8 +78,7 @@ the 34 child summaries individually and sum to 422. Require successful
 exit and matching IDs for collection, setup, actual test calls, passing
 reports and teardown in all groups. Reject phase exceptions and any
 non-None test result. These cases are synchronous. The child-process
-evidence uses temporary descriptors; it
-does not provide retained per-node receipts for GAP-01.3. Stop
+evidence uses private descriptors, separate from report events. Stop
 on any missing prerequisite, changed hash, guard denial, timeout or
 missing result. Never loosen the environment or substitute a green
 job total for a missing node. Review revised ordinary selectors
@@ -89,6 +88,43 @@ Migration governance command and its environment in
 `tests/v4/m2b/test_ci_contract.py`. Review changes before updating
 `GOVERNANCE_SHA256` and rerun that test file. The policy retains file 157 and
 the two intentional double targets (source lock and PF2 native host).
+
+Ordinary case reports (A1 / GAP-01.3). The local checker still runs
+without reporting when both report variables are absent. A local run
+does not satisfy the hosted evidence requirement. For the five hosted
+groups use the three exact producer blocks in `.github/workflows/ci.yml`.
+Pass only the group directory and JSON context through each scrubbed
+environment. Keep the checkout, pytest base and owner-only report roots
+separate. Require a fresh, empty, non-linked 0700 directory per group.
+Do not use artifact paths, report values or runner output as commands.
+
+After the tests, run `python3 -B scripts/v4/check-ci-selection.py --verify-reports GROUP`
+with the group's unchanged context, root and
+interpreter as in CI. This checks bytes; it does **not** execute tests.
+Before uploading, require only these files (0600 at source) per
+invocation: `GROUP-NNN.json`, `.txt`, `.xml` and `.receipt.json`.
+Require ordered inventory IDs, no omitted or duplicate outcomes, a
+redacted short summary and JUnit, and exact re-rendered bytes. A matching
+self-reported digest alone is insufficient.
+
+| Successful producer | Invocations | Files | Artifact suffix |
+|---|---:|---:|---|
+| Foundation, commands | 2 | 8 | test-foundation-commands |
+| Isolated | 34 | 136 | accounting-contract-isolated |
+| Strategy, migration | 2 | 8 | accounting-contract-strategy-migration |
+
+For each event, check the three uploads under
+`nt-v4-RUN_ID-ATTEMPT-` plus suffix, before the one-day retention
+expires. Record artifact IDs and digests separately from file hashes.
+Require event, job, attempt, ordinary route, runner OS, architecture,
+image version, head, checkout, tree and parents. A push requires exact
+head checkout. A PR requires the event merge checkout with the second
+parent equal to the proposed head. Confirm tree equivalence separately.
+Check Python and pytest versions, selected package version hashes
+(SHA-256 of UTF-8 version strings; null means not found), input,
+inventory, checker and output hashes. These fingerprints do not attest
+the imported code. Never promote a failed, absent or partial diagnostic
+batch, or an artifact from another event, to passing evidence.
 
 For file 001, run the full migration group on a disposable checkout.
 Keep the existing BTC/ETH CSVs read-only. The checker verifies committed

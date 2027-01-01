@@ -1,5 +1,159 @@
 # SESSION_MEMORY
 
+## 2027-01-01 11:32 UTC — A1 · expanded selection accepted, reporting candidate freeze
+
+Shared worktree `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`,
+branch `codex/nt-v4-m2b1-validation` 0/0 upstream. Base and remote
+`3c8828b151f56be7e15d9d737df8f2ace0ed26f9`. Main 0/166, maintenance/v3 11/166;
+draft PR #156. 28 worktrees, 88 remote tips, 1,584 ignored entries.
+No other dirt. Earlier pending notes below are historical.
+
+GAP-01.2 expanded selection only: implemented-verified.
+[push 53125993828](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53125993828)
+and [pull_request 53125997375](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53125997375)
+terminal success at this exact head, attempt 1; push checked out head,
+PR merge `35805de80dc5a52c4544482fef37e8dff2e55510` shares
+tree `281b7d67396b802a53c66ebfb9b7a21a9f33a4ba`.
+`gh run view RUN --json event,headSha,status,conclusion,jobs,url`
+and `gh api repos/neelmusic11/Nautilus_Trader_V3/actions/jobs/JOB/logs`
+(filtered counts, checkouts and runner metadata):
+
+| Required job | Push success | PR success |
+|---|---:|---:|
+| Classify baseline v2 CI route | 164511638674 | 164511649505 |
+| m2b-fixture-contract | 164511638934 | 164511649285 |
+| Lint scripts + compose | 164511802569 | 164511771011 |
+| Accounting release contract | 164511880875 | 164511885604 |
+| Migration test suite | 164511880881 | 164511885639 |
+
+Both events: only 19 static and three M2A conditional steps skipped.
+38 separate invocations: 333 foundation + 33 commands + 422 isolated
+(34 children) + 11 strategy + 76 migration. Other results include
+122 passed / 3 skipped, 6411 passed / 17 skipped and M2B 1249 + 819
+passed. Do not count 256 database skip occurrences or three reuse
+filters with 101 deselections as passes or distinct new gaps.
+
+Reporting and definition checks only: implemented-candidate. Shared
+scope exactly as in the 10:54 entry. No GAP-01.4 bytes in this commit.
+Final isolated integration review approved (134 checks) after the
+classifier stub and top-level reassignment regressions failed, then
+passed. Preserve all 11 retention mutations without an import-time
+pytest decorator. 35 added test definitions, 4,571 total. Spec and
+quality reviews below cover their respective increments.
+
+Offline rehearsal: 427 focused with inherited secure basetemp,
+190 broader, Ruff and diff checks passed. The three exact producer
+blocks ran with synthetic job metadata and networking disabled:
+38 invocations, 875 passes, 152 local files. No hosted claim.
+Frozen verification commands (require a fresh pass after pins):
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_ci_selection.py tests/test_subaccount_baseline_v2_governance.py tests/v4/test_github_governance.py tests/v4/m2b/test_ci_contract.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme tests/test_build_provenance.py tests/v4/test_nautilus_patch_audit.py
+ruff check --no-cache tests/v4/test_github_governance.py tests/test_subaccount_baseline_v2_governance.py scripts/v4/check-ci-selection.py tests/v4/test_ci_selection.py
+git diff --check
+```
+Compare shared and isolated hashes,
+review the exact staged diff, commit, check detached, push and require
+both events plus all three report uploads per event. Keep GAP-01.3
+open beyond this subset. No build, signing, database, credential,
+exchange, deployment, settings, merge, branch retirement or cutover.
+
+Separate GAP-01.4 prototype: 574 focused passes after protocol binding,
+17 synthetic slots, both PF2 roles matched; independent re-review
+approved (146 passed). Refresh only after the reporting parent passes.
+Still require hosted receipts and independent qualification. G-SOURCE
+and G-CONTRACT remain bounded; no wider gate or release change.
+
+## 2027-01-01 11:26 UTC — A1 · PR terminal, push still pending
+
+Shared branch unchanged at `3c8828b151f56be7e15d9d737df8f2ace0ed26f9`,
+0/0 upstream, 0/166 main and 11/166 maintenance/v3. PR #156 still
+open draft. Only this session log modified here. PR run 53125997375
+passed 5/5 at 11:16:44; checkout `35805de80dc5a52c4544482fef37e8dff2e55510`.
+Matched 19 static and three M2A conditional steps, 333 + 33 and
+422 + 11 + 76 inventory passes. Push 53125993828 4/5, Accounting
+164511880875 in first phase. Do not accept this head yet.
+
+GAP-01.3 detached reporting rehearsal: final integration review approved
+after import-stub and definition controls. 427 focused and 190 broader
+passed; 875 IDs and 152 files verified in offline producer rehearsal.
+Await both exact CI events on the parent before shared integration.
+
+Separate GAP-01.4 offline prototype, not in this head: workflow,
+`scripts/v4/pf2_native_receipts.py`, `tests/test_a1_no_v2_paths.py`,
+CI selection, GitHub governance and M2B CI contract tests. Do not
+combine with the reporting commit. 17 synthetic slot passes; PF2 host
+only 105 passes / 17 skips without package, 122 passes with package.
+Matched 17 IDs with synthetic metadata, no hosted or build proof.
+Review controls reproduced broken imports and substituted bodies
+(4 failed), value changes (4 failed) and report/node swaps (3 failed).
+Eight permutation controls now pass. Rerun after edits; re-review
+pending. No runtime, service, V3 fallback or release action.
+
+## 2027-01-01 10:54 UTC — A1 · inventory reporting in isolated review
+
+Same shared worktree, branch and HEAD as below. Only this file changed
+there since the scoped push; further work below is **detached**, not in
+that head. Push CI 4/5 (M2B 1249 + 819); PR 3/5. Migration jobs
+164511880881 / 164511885639 checked out the head / merge shown below;
+both recorded 333 foundation + 33 command passes; 122 passed / 3 skipped
+and 6411 passed / 17 skipped separately. Accounting not accepted.
+No new push until both events and inventory evidence pass.
+
+GAP-01.2/.7 definition review + GAP-01.3 successful inventories only.
+Detached scope: `.github/workflows/ci.yml`,
+`scripts/v4/check-ci-selection.py`, `tests/v4/test_ci_selection.py`,
+`tests/v4/test_github_governance.py`,
+`tests/test_subaccount_baseline_v2_governance.py`. Coordinator:
+plan, operations guide, changelog, both memories and corresponding
+development pins. No runtime, release-script or real service changes.
+
+- Definition control: 2 failed → 2 passed; moved skip failed, then
+  passed. Preserve 4,536 names, review 34 additions and control changes.
+- Optional local reports evolved into hosted-producer checks. Workflow
+  checks 22 failed, 110 passed → 132 passed. Early-exit regressions
+  (including zero-status shutdown) → 286 checker passes. Verification
+  mode 1 failed, 12 passed → 13 passed. Dependency checks 3 failed,
+  then 37 receipt checks passed. Combined 434 focused passes.
+- Spec review identified a changed inventory and parameter-order issue:
+  3 failed, 19 passed → 22 passed; independent rerun approved. Combined
+  436 focused passes. Quality review then found inherited pytest basetemp
+  overlap in a **test** and unconstrained version text. Reproduced using
+  inherited `PYTEST_ADDOPTS="--basetemp=<fresh 0700 directory> -p no:cacheprovider"`
+  and a synthetic version sentinel: 2 failed, 21 passed → 23 passed.
+  Production overlap rejection stays in force. Independent rereview
+  approved (108 passed, 328 deliberately deselected, unchanged hashes).
+- In a separate detached documentation rehearsal the stale candidate-plan
+  binding caused 2 failures, 188 passes; corrected, both passed, then
+  190 passed. Frozen authority hash unchanged. Those bytes predate the
+  quality fixes; require a new freeze and broader run.
+- Static AST cross-check of the 104 release-lane cases: seven exclusions
+  exactly match seven isolated IDs. The three reuse selections each omit
+  94 broad and seven isolated IDs. No per-node observed proof for this
+  projection. No scripted accounting or database test run locally.
+
+Next: reconcile review and rerun the combined snapshot, await both
+875-selection CI receipts, then integrate and repin. Keep GAP-01.3
+open beyond this subset. No settings, release, deployment, branch
+retirement or cutover action.
+
+
+## 2027-01-01 10:33 UTC — GAP-01.2 · expanded selection pushed, CI pending
+
+Same validation worktree/branch as below. Scoped commit and explicit
+push `3c8828b151f56be7e15d9d737df8f2ace0ed26f9` (0/0; main 0/166,
+maintenance/v3 11/166). Clean at push. PR 156 remains draft; merge
+`35805de80dc5a52c4544482fef37e8dff2e55510` has identical tree
+`281b7d67396b802a53c66ebfb9b7a21a9f33a4ba`.
+Detached rerun: 243 focused + 9 docs passed, development lock passed;
+22-file hashes unchanged. Push 53125993828 and PR 53125997375 in progress.
+Implemented-candidate only. Verify both events, five jobs each, checkout
+identities, step exclusions and all 38 command counts before acceptance.
+While pending: isolated definition-drift and diagnostic tests only;
+shared change since freeze: this handover. No branch or runtime actions
+beyond the approved validation push and ordinary hosted CI.
+
+
 ## 2027-01-01 10:26 UTC — GAP-01.2 · first selection accepted, expanded selection freeze
 
 Worktree `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`, branch

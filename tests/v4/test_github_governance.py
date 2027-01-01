@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import ast
 import copy
 import hashlib
 import json
 import os
 import re
 import subprocess
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -1405,6 +1407,104 @@ def _direct_groups(steps, accounting, expected):
     }
 
 
+DEFINITION_BASE = "3c8828b151f56be7e15d9d737df8f2ace0ed26f9"
+REVIEWED_ADDITIONS = {
+    # Python 3.12: sorted, qualified names, kinds and decorator ASTs.
+    "tests/v4/test_ci_selection.py": (30, "b1ee1d4c77a8240e1cbe67a748afa8c000d18737ebf47e671c81768842e44e4a"),
+    "tests/v4/test_github_governance.py": (4, "80ee598a73cda0b59b4e27db657873e83bcf089b788a6a6397b9ed42e6e18b0b"),
+    "tests/test_subaccount_baseline_v2_governance.py": (1, "1b2335b6aed4b81f0bb92fbf5e12d542e5cefc2c45ad4b668dc6cb6515669814"),
+}
+
+
+def _definition_names(source, path):
+    # Source inventory only: never import environment-specific suites here.
+    tree = ast.parse(source, filename=path)
+    containers = [tree] + [
+        node for node in tree.body if isinstance(node, ast.ClassDef) and node.name.startswith("Test")
+    ]
+    classes = [c.name for c in containers[1:]]
+    assert len(classes) == len(set(classes)), path
+    seen = set(containers)
+    names = {}
+    for owner in containers:
+        scope = path if owner is tree else f"{path}::{owner.name}"
+        for node in owner.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+                key = f"{scope}::{node.name}"
+                assert key not in names, key
+                seen.add(node)
+                names[key] = (
+                    type(node).__name__,
+                    tuple(ast.dump(d) for d in getattr(owner, "decorator_list", [])),
+                    tuple(ast.dump(d) for d in node.decorator_list),
+                )
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+            assert node in seen, path
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+            assert node in seen, path
+    return names
+
+
+def _collection_controls(source, path):
+    """Static skip and collection metadata, not a substitute for node receipts."""
+    tree = ast.parse(source, filename=path)
+    controls = []
+    scopes = {tree: ()}
+    for node in ast.walk(tree):
+        scope = scopes[node]
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            scope += (node.name,)
+        scopes.update((child, scope) for child in ast.iter_child_nodes(node))
+        if (
+            isinstance(node, (ast.Name, ast.Attribute))
+            and isinstance(node.ctx, (ast.Store, ast.Del))
+            and (not scope or (len(scope) == 1 and scope[0].startswith("Test")))
+        ):
+            name = node.id if isinstance(node, ast.Name) else node.attr
+            if name.startswith(("test_", "Test")):
+                controls.append((scope, ast.dump(node)))
+        if isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+            controls.append((node.name, tuple(map(ast.dump, node.bases + node.keywords))))
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and any(
+            isinstance(target.ctx, ast.Store)
+            and (target.id if isinstance(target, ast.Name) else target.attr)
+            in {"__test__", "pytestmark"}
+            for target in ast.walk(node) if isinstance(target, (ast.Name, ast.Attribute))
+        ):
+            controls.append((scope, ast.dump(node)))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr in {"skip", "importorskip"}:
+                controls.append((scope, ast.dump(node)))
+    return controls
+
+
+@cache
+def _definition_source(path):
+    return subprocess.check_output(["git", "show", f"{DEFINITION_BASE}:{path}"], cwd=REPO)
+
+
+def _definition_digest(names):
+    return len(names), hashlib.sha256(json.dumps(names, sort_keys=True).encode()).hexdigest()
+
+
+def _require_definitions(paths):
+    added = {}
+    for path in sorted(paths):
+        before = _definition_source(path)
+        now = (REPO / path).read_bytes()
+        if now == before:
+            continue
+        expected = _definition_names(before, path)
+        actual = _definition_names(now, path)
+        assert _collection_controls(before, path) == _collection_controls(now, path), path
+        for key, shape in expected.items():
+            assert actual.get(key) == shape, key
+        if extra := actual.keys() - expected.keys():
+            added[path] = _definition_digest({key: actual[key] for key in extra})
+    assert added == REVIEWED_ADDITIONS
+
+
 def _require_ordinary_selectors(workflow, accounting, plan, inventory):
     # GAP-01.7: membership is not qualification. No implicit retirement or
     # unassigned addition, even when a workflow condition tests for existence.
@@ -1415,6 +1515,7 @@ def _require_ordinary_selectors(workflow, accounting, plan, inventory):
     assert len(baseline) == 312
     expected = baseline | {"tests/v4/test_ci_selection.py"}
     _require_platform_files(REPO, expected)
+    _require_definitions(expected)
 
     rows = _file_register(plan)
     assert rows == _file_register(_reviewed_text("docs/NT_V4_V3_MODERNISATION_PLAN.md"))
@@ -1447,6 +1548,76 @@ def _require_ordinary_selectors(workflow, accounting, plan, inventory):
     ]
     # Early checks do not retire release or conditional obligations.
     assert {registered[p] for p in listed if p not in required} == {"002", "005"}
+
+
+def test_definition_drift_in_existing_suite(monkeypatch):
+    changes = [
+        (b"def test_login_wrong_password", b"test_ping = None\n    def test_login_wrong_password"),
+        (b"def test_login_wrong_password", b"del test_ping\n    def test_login_wrong_password"),
+        (b"class TestAuthenticatedEndpoints:", b"TestPublicEndpoints = None\nclass TestAuthenticatedEndpoints:"),
+        (b"class TestAuthenticatedEndpoints:", b"del TestPublicEndpoints\nclass TestAuthenticatedEndpoints:"),
+        (b"class TestPublicEndpoints:", b"pytestmark = pytest.mark.skip\nclass TestPublicEndpoints:"),
+        (b"class TestPublicEndpoints:", b"__test__ = False\nclass TestPublicEndpoints:"),
+        (b"class TestPublicEndpoints:", b"class TestPublicEndpoints:\n    __test__ = False"),
+        (b"class TestPublicEndpoints:", b"class TestPublicEndpoints:\n    pytestmark = pytest.mark.skip"),
+        (b"class TestPublicEndpoints:", b"class TestPublicEndpoints(Disabled):"),
+        (b"class TestPublicEndpoints:", b"pytest.skip('x', allow_module_level=True)\nclass TestPublicEndpoints:"),
+        (b"class TestPublicEndpoints:", b"class TestPublicEndpoints: pass\nclass TestPublicEndpoints:"),
+        (b"def test_ping(", b"@pytest.mark.skip\n    def test_ping("),
+        (b"def test_ping(", b"@pytest.mark.parametrize('x', [])\n    def test_ping("),
+        (b"class TestPublicEndpoints:", b"@pytest.mark.skip\nclass TestPublicEndpoints:"),
+        (b"def test_ping(", b"def disabled_ping("),
+        (b"def test_ping(", b"def test_renamed("),
+        (b"class TestPublicEndpoints:", b"class TestMoved:"),
+        (b"def test_ping(", b"def test_extra(self): pass\n    def test_ping("),
+        (b"def test_ping(", b"def test_ping(self): pass\n    def test_ping("),
+        (b"class TestPublicEndpoints:", b"if True:\n    def test_new(): pass\nclass TestPublicEndpoints:"),
+        (b"def test_ping(", b"class TestNested: pass\n    def test_ping("),
+    ]
+    source = REPO / "tests/test_manager_boot.py"
+    prior = Path.read_bytes
+    content = prior(source)
+    for original, replacement in changes:
+        assert content.count(original) == 1
+        changed = content.replace(original, replacement)
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "read_bytes", lambda p: changed if p == source else prior(p))
+            with pytest.raises(AssertionError, match="test_manager_boot"):
+                _require_ordinary_selectors(**_selector_inputs())
+
+
+def test_baseline_classifier_import_with_stub():
+    # The reserved PR/main classifier runs before pytest is installed.
+    import sys
+
+    subprocess.run([
+        sys.executable, "-I", "-S", "-B", "-c",
+        "import runpy, sys, types; sys.modules['pytest'] = types.ModuleType('pytest'); "
+        "runpy.run_path(sys.argv[1])",
+        str(REPO / "tests/test_subaccount_baseline_v2_governance.py"),
+    ], check=True, cwd=REPO)
+
+
+def test_definition_scope_and_reviewed_additions():
+    plain = "def test_x(): pass"
+    for statement in ("test_x = None", "del test_x"):
+        assert _collection_controls(plain, "x") != _collection_controls(plain + "\n" + statement, "x")
+    owner = "@mark\nclass TestX:\n    def test_a(self): pass"
+    method = "class TestX:\n    @mark\n    def test_a(self): pass"
+    assert _definition_names(owner, "x") != _definition_names(method, "x")
+    skip = "pytest.skip('known')"
+    before = f"def test_a(): {skip}\ndef test_b(): pass"
+    after = f"def test_a(): pass\ndef test_b(): {skip}"
+    assert _collection_controls(before, "x") != _collection_controls(after, "x")
+    assert _definition_names("def test_x(): pass", "x") != _definition_names(
+        "async def test_x(): pass", "x"
+    )
+    path = "tests/v4/test_github_governance.py"
+    altered = "@pytest.mark.skip\ndef test_definition_drift_in_existing_suite(): pass"
+    plain = altered.split("\n")[1]
+    assert _definition_digest(_definition_names(altered, path)) != _definition_digest(
+        _definition_names(plain, path)
+    )
 
 
 def _selector_inputs():
@@ -1620,15 +1791,57 @@ def test_file_inventory_rejects_undispositioned_changes(tmp_path, drift):
         _require_platform_files(tmp_path, expected)
 
 
-def test_ordinary_ci_requires_isolated_case_inventory_before_services():
-    steps = _workflow(CI)["jobs"]["accounting-contract"]["steps"]
+REPORT_HEAD = "${{ github.event.pull_request.head.sha || github.sha }}"
+REPORT_CONTEXT = '''report_context="$(python3 -I -S -B - <<'PY'
+import json
+from os import environ as env
+print(json.dumps({
+    "event": env["GITHUB_EVENT_NAME"], "route": "ordinary", "job": env["GITHUB_JOB"],
+    "head": env["REPORT_HEAD"], "event_sha": env["GITHUB_SHA"],
+    "run_id": env["GITHUB_RUN_ID"], "attempt": env["GITHUB_RUN_ATTEMPT"],
+    "runner_os": env["RUNNER_OS"], "arch": env["RUNNER_ARCH"],
+    "image_os": env["ImageOS"], "image_version": env["ImageVersion"],
+}))
+PY
+)"'''
+
+
+def _report_setup(*groups):
+    block = "-".join(groups)
+    paths = " ".join(f'"$reports/{group}"' for group in groups)
+    return [
+        *REPORT_CONTEXT.splitlines(),
+        f'reports="$RUNNER_TEMP/nt-v4-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-{block}"',
+        f'mkdir -m 0700 -- "$reports" {paths}',
+    ]
+
+
+def _report_vars(group):
+    return f'NT_V4_REPORT_ROOT="$reports/{group}" NT_V4_REPORT_CONTEXT="$report_context" \\'
+
+
+def _report_verification(group, python="python3"):
+    command = f"  {python} -B scripts/v4/check-ci-selection.py --verify-reports {group}"
+    if group in {"commands", "isolated", "strategy"}:
+        return [
+            "env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \\",
+            "  PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \\",
+            "  " + _report_vars(group),
+            command,
+        ]
+    return [_report_vars(group), command]
+
+
+def _require_isolated_producer(steps):
     index = {step.get("name"): i for i, step in enumerate(steps)}
     name = "Require isolated case inventory"
     assert sum(step.get("name") == name for step in steps) == 1
     assert index["Install M2B accounting runtime closure"] < index[name]
     assert index[name] < index["Build and verify local manager migration image"]
     step = steps[index[name]]
-    assert set(step) == {"name", "if", "shell", "run"}
+    assert set(step) == {"name", "id", "if", "shell", "env", "run"}
+    assert step["id"] == "cases_isolated"
+    assert step["env"] == {"REPORT_HEAD": REPORT_HEAD}
     assert step["if"] == steps[index["Require migration case inventory"]]["if"]
     assert step["shell"] == "bash"
     assert step["run"].splitlines() == [
@@ -1637,13 +1850,40 @@ def test_ordinary_ci_requires_isolated_case_inventory_before_services():
         "python_bin=\"$(command -v python3)\"",
         "[[ \"$python_bin\" == /* && -x \"$python_bin\" ]]",
         "env -i PATH=/usr/bin:/bin \"$python_bin\" -I -B -c 'import psycopg2, nautilus_trader; assert nautilus_trader.__version__ == \"1.224.0\"'",
+        *_report_setup("isolated"),
         "env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \\",
         "  PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null \\",
+        "  " + _report_vars("isolated"),
         "  \"$python_bin\" -B scripts/v4/check-ci-selection.py isolated",
+        *_report_verification("isolated", '"$python_bin"'),
     ]
+
+
+def test_ordinary_ci_requires_isolated_case_inventory_before_services():
+    _require_isolated_producer(_workflow(CI)["jobs"]["accounting-contract"]["steps"])
     isolated = _json(REPO / "tests/v4/fixtures/ci_required_cases.json")["isolated"]
     assert len(isolated) == 34
     assert sum(map(len, isolated.values())) == 422
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    ('env["ImageVersion"]', 'env["GITHUB_REF"]'),
+    ('env["REPORT_HEAD"]', 'env["GITHUB_SHA"]'),
+    ("mkdir -m 0700", "mkdir -p"),
+    ("env -i PATH=", "env PATH="),
+    ('NT_V4_REPORT_ROOT="$reports/isolated"', 'NT_V4_REPORT_ROOT="$RUNNER_TEMP"'),
+    ('NT_V4_REPORT_CONTEXT="$report_context"', ""),
+    ("--verify-reports isolated", "--verify-reports strategy"),
+    ("--verify-reports isolated", "--verify-reports isolated || true"),
+])
+def test_case_producer_rejects_report_drift(old, new):
+    steps = _workflow(CI)["jobs"]["accounting-contract"]["steps"]
+    _require_isolated_producer(steps)
+    step = next(s for s in steps if s.get("id") == "cases_isolated")
+    assert old in step["run"]
+    step["run"] = step["run"].replace(old, new, 1)
+    with pytest.raises(AssertionError):
+        _require_isolated_producer(steps)
 
 
 def test_ordinary_ci_requires_foundation_and_migration_cases():
@@ -1675,11 +1915,13 @@ def test_ordinary_ci_requires_foundation_and_migration_cases():
         checks = [s for s in steps if s.get("name") == f"Require {group} case inventory"]
         assert len(checks) == 1
         check = checks[0]
-        assert set(check) == {"name", "if", "shell", "env", "run"}
+        assert set(check) == {"name", "id", "if", "shell", "env", "run"}
+        assert check["id"] == f"cases_{group}"
         assert "continue-on-error" not in jobs[job]
         assert check["if"] == ordinary
         assert check["shell"] == "bash"
         assert check["env"] == {
+            "REPORT_HEAD": REPORT_HEAD,
             "PYTEST_ADDOPTS": "",
             "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
             "PYTHONDONTWRITEBYTECODE": "1",
@@ -1687,13 +1929,18 @@ def test_ordinary_ci_requires_foundation_and_migration_cases():
         if group == "foundation":
             assert check["run"].splitlines() == [
                 "set -euo pipefail",
-                "DOCKER_HOST=unix:///dev/null python3 -B scripts/v4/check-ci-selection.py foundation",
+                *_report_setup("foundation", "commands"),
+                _report_vars("foundation"),
+                "  DOCKER_HOST=unix:///dev/null python3 -B scripts/v4/check-ci-selection.py foundation",
                 "[[ ! -e /run/secrets && ! -L /run/secrets ]]",
                 "[[ ! -e _legacy_baseline && ! -L _legacy_baseline ]]",
                 "[[ ! -e _v4_provenance && ! -L _v4_provenance ]]",
                 "env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \\",
                 "  PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null \\",
+                "  " + _report_vars("commands"),
                 "  DOCKER_HOST=unix:///dev/null \"$(command -v python3)\" -B scripts/v4/check-ci-selection.py commands",
+                *_report_verification("foundation"),
+                *_report_verification("commands", '"$(command -v python3)"'),
             ]
             assert {p: len(ids) for p, ids in _json(inventory)["commands"].items()} == {
                 "tests/test_data_updater_startup_catchup.py": 16,
@@ -1727,11 +1974,16 @@ def test_ordinary_ci_requires_foundation_and_migration_cases():
             'git ls-files --error-unmatch tests/migration/data/{BTC,ETH}USDT-PERP_5m.csv >/dev/null',
             'git diff --quiet HEAD -- tests/migration/data/{BTC,ETH}USDT-PERP_5m.csv',
             '[[ ! -e /run/secrets && ! -L /run/secrets ]]',
+            *_report_setup("strategy", "migration"),
             'env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \\',
             '  PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR="$root/strategies" \\',
+            "  " + _report_vars("strategy"),
             '  "$(command -v python3)" -B scripts/v4/check-ci-selection.py strategy',
+            _report_vars("migration"),
             'PYTHONPATH="$root" NT_V3_NS_STRATEGIES_DIR="$root/strategies" \\',
             '  python3 -B scripts/v4/check-ci-selection.py migration',
+            *_report_verification("strategy", '"$(command -v python3)"'),
+            *_report_verification("migration"),
         ]
 
 
