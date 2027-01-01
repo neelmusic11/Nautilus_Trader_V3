@@ -32,7 +32,8 @@ Citation:
 """
 from __future__ import annotations
 
-import sys
+import os
+import socket
 from pathlib import Path
 
 import pytest
@@ -41,14 +42,6 @@ import pytest
 # (B.1.T2.b), shared with `ntv3 strategy validate`. This gate keeps the fleet
 # inventory (COVERAGE_TARGETS) + the file-anchored class loading.
 from nui.sdk.strategy_checks import check_forbid_unknown_fields
-
-NS_REPO = Path("/home/neelesh/Nautilus_Strategies")
-if str(NS_REPO) not in sys.path:
-    sys.path.insert(0, str(NS_REPO))
-
-# Reuse the validate_yamls helper (W1.T1) — finds the .py file alongside
-# the YAML and imports the class via a synthetic module path.
-from strategies.shared.validate_yamls import import_from_file  # type: ignore  # noqa: E402
 
 # (module relative path under NS_REPO, class name).
 # 8 live strategy Configs + 1 shared NUIBridgeConfig + 1 demo template Config
@@ -87,14 +80,30 @@ COVERAGE_TARGETS: list[tuple[str, str]] = [
     COVERAGE_TARGETS,
     ids=[c for _, c in COVERAGE_TARGETS],
 )
-def test_config_class_sets_forbid_unknown_fields(mod_rel: str, class_name: str) -> None:
+def test_config_class_sets_forbid_unknown_fields(mod_rel: str, class_name: str, monkeypatch) -> None:
     """Every shipping Config MUST declare `forbid_unknown_fields=True`.
 
     The check is structural (reads `cls.__struct_config__`) so it catches
     the regression at class-definition time — no need to construct a
     YAML or trigger a decode path.
     """
-    cls = import_from_file(NS_REPO / mod_rel, class_name, NS_REPO)
+    strategies = Path(os.environ.get(
+        "NT_V3_NS_STRATEGIES_DIR",
+        Path(__file__).resolve().parents[2] / "Nautilus_Strategies" / "strategies",
+    ))
+    assert strategies.is_absolute() and strategies.name == "strategies"
+    assert strategies.is_dir() and strategies.resolve() == strategies
+    repo = strategies.parent
+    source = repo / mod_rel
+    assert source.is_file() and source.resolve() == source
+    monkeypatch.syspath_prepend(str(repo))
+    # This is a schema import, not a network test. Avoid urllib3's
+    # import-time IPv6 loopback bind probe in a fresh interpreter.
+    monkeypatch.setattr(socket, "has_ipv6", False)
+    from strategies.shared import validate_yamls
+
+    assert Path(validate_yamls.__file__).resolve() == strategies / "shared" / "validate_yamls.py"
+    cls = validate_yamls.import_from_file(source, class_name, repo)
     result = check_forbid_unknown_fields(cls)
     assert result.passed, (
         f"{class_name}: {result.summary}\n" + "\n".join(result.details)

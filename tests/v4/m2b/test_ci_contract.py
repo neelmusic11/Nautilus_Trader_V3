@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 
@@ -20,6 +23,8 @@ FLEET_STRATEGY_COMMIT = "bb498649f9ecee152c397d2d7f8a731496609905"
 PRISTINE_COMMIT = "076fe374f769ab65654aa5d472f8970ae47607eb"
 CI_REQUIREMENTS_COMMIT = "69db9b679cea0276ddbf13fb6698cf4cd9ca93fa"
 CI_REQUIREMENTS_TREE = "0ebbf73b986cea75a1b0ce65f458b1af63641dc8"
+GOVERNANCE_STEP = "Run V4 governance and fleet source-lock contracts"
+GOVERNANCE_SHA256 = "12be249440bb6a189da0e0f7810157a86046657f90587ffec9d2e200588e9e84"
 
 
 def _workflow() -> dict[str, object]:
@@ -214,6 +219,38 @@ def test_fixture_job_cannot_publish_or_claim_external_gate_success() -> None:
     assert "candidate_unreviewed" not in job_text
 
 
+def _assert_migration_governance(workflow: dict[str, object]) -> None:
+    # Governance cannot catch its own --collect-only. Pin parsed YAML in
+    # the independent M2B job. After reviewing an intentional change, rerun this
+    # file and copy the reported SHA-256 into GOVERNANCE_SHA256.
+    job = workflow["jobs"]["test"]  # type: ignore[index]
+    steps = job["steps"]
+    names = [step.get("name") for step in steps]
+    prepare = "Prepare ordinary-route secure pytest root"
+    gate = "Verify inherited ordinary pytest options"
+    assert names.count(prepare) == names.count(gate) == names.count(GOVERNANCE_STEP) == 1
+    governance = names.index(GOVERNANCE_STEP)
+    assert names.index(prepare) + 1 == names.index(gate)
+    assert names.index(gate) < names.index("Run static-only migration tests") < governance
+
+    job_keys = (
+        "if", "needs", "env", "environment", "defaults", "strategy", "continue-on-error"
+    )
+    contract = {
+        "workflow": {k: workflow.get(k) for k in ("env", "defaults")},
+        "job": {k: job.get(k) for k in job_keys},
+        "startup": [
+            step
+            for step in steps[:governance]
+            if step.get("name") in ("Validate baseline route dependency", gate)
+            or "GITHUB_ENV" in step.get("run", "")
+        ],
+        "governance": steps[governance],
+    }
+    digest = hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
+    assert digest == GOVERNANCE_SHA256, f"ordinary governance changed: {digest}"
+
+
 def test_existing_migration_accounting_and_security_lanes_remain_active() -> None:
     workflow = _workflow()
     jobs = workflow["jobs"]
@@ -228,6 +265,7 @@ def test_existing_migration_accounting_and_security_lanes_remain_active() -> Non
     assert jobs["lint"]["name"] == "Lint scripts + compose"  # type: ignore[index]
     assert jobs["test"]["name"] == "Migration test suite"  # type: ignore[index]
     assert jobs["accounting-contract"]["name"] == "Accounting release contract"  # type: ignore[index]
+    _assert_migration_governance(workflow)
     workflow_text = WORKFLOW_PATH.read_text(encoding="utf-8")
     for required in (
         "bash -n every shell script",
@@ -237,6 +275,22 @@ def test_existing_migration_accounting_and_security_lanes_remain_active() -> Non
         "Run the Phase 2 accounting release lane",
     ):
         assert required in workflow_text
+
+
+@pytest.mark.parametrize("drift", ["collect-only", "job-if"])
+def test_migration_cannot_skip_governance(drift: str) -> None:
+    workflow = _workflow()
+    job = workflow["jobs"]["test"]  # type: ignore[index]
+    if drift == "collect-only":
+        (step,) = (s for s in job["steps"] if s.get("name") == GOVERNANCE_STEP)
+        command = "python -m pytest -q"
+        assert command in step["run"]
+        step["run"] = step["run"].replace(command, command + " --collect-only")
+    else:
+        job["if"] = "${{ github.event_name == 'push' }}"
+
+    with pytest.raises(AssertionError, match="ordinary governance"):
+        _assert_migration_governance(workflow)
 
 
 def test_ordinary_lanes_bind_the_exact_public_companion_checkout() -> None:

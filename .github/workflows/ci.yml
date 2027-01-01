@@ -747,6 +747,22 @@ jobs:
           printf 'TMPDIR=%s\n' "$tmp_root" >> "$GITHUB_ENV"
           printf 'PYTEST_ADDOPTS=--basetemp=%s -p no:cacheprovider\n' "$pytest_child" >> "$GITHUB_ENV"
 
+      - name: Verify inherited ordinary pytest options
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          [[ -z "${PYTEST_PLUGINS:-}" ]]
+          secure_root="${HOME}/.cache/ntv4-governance-pytest/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/${GITHUB_JOB}"
+          [[ "$secure_root" =~ ^/[-a-zA-Z0-9_./]+$ ]]
+          [[ "$(realpath -e -- "$secure_root" 2>/dev/null)" == "$secure_root" ]]
+          [[ "${PYTEST_ADDOPTS:-}" =~ ^--basetemp=("$secure_root"/pytest\.[a-zA-Z0-9]{8})" -p no:cacheprovider"$ ]]
+          for dir in "$secure_root" "${BASH_REMATCH[1]}"; do
+            [[ -d "$dir" && ! -L "$dir" ]]
+            [[ "$(stat -c '%u:%a' -- "$dir" 2>/dev/null)" == "$(id -u):700" ]]
+          done
+
       - name: Prepare baseline v2 secure pytest root
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
         shell: bash
@@ -952,6 +968,12 @@ jobs:
         run: |
           set -euo pipefail
           DOCKER_HOST=unix:///dev/null python3 -B scripts/v4/check-ci-selection.py foundation
+          [[ ! -e /run/secrets && ! -L /run/secrets ]]
+          [[ ! -e _legacy_baseline && ! -L _legacy_baseline ]]
+          [[ ! -e _v4_provenance && ! -L _v4_provenance ]]
+          env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+            PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null \
+            DOCKER_HOST=unix:///dev/null "$(command -v python3)" -B scripts/v4/check-ci-selection.py commands
 
       - name: Run M2A foundation tests
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route == 'true' }}
@@ -1134,6 +1156,22 @@ jobs:
           printf 'TMPDIR=%s\n' "$tmp_root" >> "$GITHUB_ENV"
           printf 'PYTEST_ADDOPTS=--basetemp=%s -p no:cacheprovider\n' "$pytest_child" >> "$GITHUB_ENV"
 
+      - name: Verify inherited ordinary pytest options
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          [[ -z "${PYTEST_PLUGINS:-}" ]]
+          secure_root="${HOME}/.cache/ntv4-governance-pytest/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/${GITHUB_JOB}"
+          [[ "$secure_root" =~ ^/[-a-zA-Z0-9_./]+$ ]]
+          [[ "$(realpath -e -- "$secure_root" 2>/dev/null)" == "$secure_root" ]]
+          [[ "${PYTEST_ADDOPTS:-}" =~ ^--basetemp=("$secure_root"/pytest\.[a-zA-Z0-9]{8})" -p no:cacheprovider"$ ]]
+          for dir in "$secure_root" "${BASH_REMATCH[1]}"; do
+            [[ -d "$dir" && ! -L "$dir" ]]
+            [[ "$(stat -c '%u:%a' -- "$dir" 2>/dev/null)" == "$(id -u):700" ]]
+          done
+
       - name: Prepare baseline v2 secure pytest root
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'true' }}
         shell: bash
@@ -1182,6 +1220,19 @@ jobs:
             tests/accounting/test_release_lane.py::test_task47_demo_reset_packet_binds_six_strategy_identities_and_overlays \
             tests/accounting/test_release_lane.py::test_task47_futures_ceiling_matches_reviewed_regime_sources \
             tests/test_nt004_no_v1_imports.py::test_nt004_no_new_v1_imports_in_ns_strategies
+
+      - name: Require isolated case inventory
+        if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ ! -e /run/secrets && ! -L /run/secrets ]]
+          python_bin="$(command -v python3)"
+          [[ "$python_bin" == /* && -x "$python_bin" ]]
+          env -i PATH=/usr/bin:/bin "$python_bin" -I -B -c 'import psycopg2, nautilus_trader; assert nautilus_trader.__version__ == "1.224.0"'
+          env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+            PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null \
+            "$python_bin" -B scripts/v4/check-ci-selection.py isolated
 
       - name: Install Playwright test dependencies
         if: ${{ needs.baseline-route.result == 'success' && needs.lint.result == 'success' && needs.baseline-route.outputs.static_route == 'false' && needs.baseline-route.outputs.m2a_route != 'true' }}
@@ -1332,6 +1383,10 @@ jobs:
           [[ -z "$untracked" ]]
           git ls-files --error-unmatch tests/migration/data/{BTC,ETH}USDT-PERP_5m.csv >/dev/null
           git diff --quiet HEAD -- tests/migration/data/{BTC,ETH}USDT-PERP_5m.csv
+          [[ ! -e /run/secrets && ! -L /run/secrets ]]
+          env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+            PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR="$root/strategies" \
+            "$(command -v python3)" -B scripts/v4/check-ci-selection.py strategy
           PYTHONPATH="$root" NT_V3_NS_STRATEGIES_DIR="$root/strategies" \
             python3 -B scripts/v4/check-ci-selection.py migration
 

@@ -5,6 +5,16 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## 2027-01-01 — NT V4 ordinary CI selection
+
+**Implemented-verified (corrected 390-case selection only)** at `9ab3a96708e3944f9e1c149a26e4cbdd1c484d2e`.
+[push 53119242683](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53119242683) and
+[pull_request 53119246216](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53119246216)
+passed all five required jobs each. Push checked out the head; PR checked out
+merge `4257193efc90c8c418119354fc4fc6017ac5ef34`.
+Both recorded 333 foundation and 57 synthetic migration passes.
+No qualification of skipped database cases or later selection changes.
+
 ## 2027-01-01 — NT V4 full-history governance
 
 Restored both legacy and V4 governance checks to ordinary CI and

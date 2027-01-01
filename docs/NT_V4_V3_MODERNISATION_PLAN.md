@@ -1890,7 +1890,7 @@ but alone cannot detect removal.
   browser suites separately. Require zero unexplained omissions. Removing
   a required file must fail even when the workflow checks for its existence.
 
-  **2027-01-01 · implemented-candidate, first selection only · GIT-01,
+  **2027-01-01 · first selection only · GIT-01,
   SEC-01, DOC-01 / GOV-01 / R13.** Requires accepted GAP-01.1. Ordinary
   push and PR jobs now enforce 390 exact node IDs from 51 files in
   `tests/v4/fixtures/ci_required_cases.json` via
@@ -1932,6 +1932,107 @@ but alone cannot detect removal.
   new exact-head events. Revert the paired generator and regression
   changes with their documentation and overlay pins to roll back.
   Keep qualification blocked if either digest differs.
+
+  **Implemented-verified (corrected 390-case selection only)** at `9ab3a96708e3944f9e1c149a26e4cbdd1c484d2e`.
+  [push 53119242683](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53119242683) and
+  [pull_request 53119246216](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53119246216)
+  passed all five required jobs each. Push checked out the head; PR checked out
+  merge `4257193efc90c8c418119354fc4fc6017ac5ef34`.
+  Both recorded 333 foundation and 57 synthetic migration passes.
+  No qualification of skipped database cases or later selection changes.
+
+  **2027-01-01 · implemented-candidate, expanded ordinary selection ·
+  GAP-01.2 / .7–.9, GOV-01, GIT-01, SEC-01, DOC-01, R13.** Requires the
+  accepted 390-case selection above. For both ordinary push and PR, use
+  the [operator checks](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md).
+  In `tests/v4/test_github_governance.py` compare triggers, ordinary
+  steps, both accounting phases, reuse and all 168 dispositions to their
+  reviewed inputs. In `tests/v4/m2b/test_ci_contract.py` independently
+  pin the parsed Migration governance step, route, prepared options and
+  startup exports. A direct collection-only option must fail even if it
+  prevents the governance assertions from running. Require file presence
+  even for 27 optional-by-existence governance additions and the
+  synthetic native target. Keep the historical tables unchanged. The five inventory groups require **875 passing IDs
+  in 90 files**. Require matching collected, setup, completed test-body,
+  passing-call and teardown counts for each ID. Reject missing execution,
+  filters, replaced functions, masked exceptions, non-None returns and
+  repeats. Require a normal pytest finish. Reject unreviewed pytest hook
+  modules and fixture-registered hook objects. The reviewed inventory
+  is synchronous. Do not infer async
+  execution from a returned coroutine.
+
+  | Ordinary selection | Files | Responsible checkpoint and expected evidence |
+  |---|---:|---|
+  | Migration: static and governance | 13 + 44 | A1 governance and test owners: full selection, including 157 and the new selector tests. |
+  | Accounting: Manager/SDK and safety | 37 + 12 | A2 service and data owners: require the seven isolated counterparts and the still-open 223 database cases. |
+  | M2B: fixtures and native contracts | 42 | A3 native owners: synthetic evidence only. Source lock and native host also run under governance. |
+  | Additional case inventories | 90 | Register phase owners: 333 foundation, 33 command, 422 isolated, 11 strategy schema and 76 synthetic migration/Manager/sidecar cases. |
+
+  Deduplicate the two overlaps: 146 direct + 90 additional = 236/313
+  selected. 89/99 Required PR files targeted. The other 77 files comprise
+  10 Required PR, 18 integration, 14 release, 26 conditional and nine
+  historical. Early 002 and 005 checks retain later obligations. No
+  exclusion, retirement or approval inferred. Independent approval and
+  actual per-node receipts remain necessary for qualification.
+
+  Static discovery (not execution): AST function names beginning with
+  `test_` in 313 tracked Python test files total 4,536. All 4,479
+  names from 2d0725c are retained under the same file/class; 57 added.
+  The original 168 files retain all 1,485 baseline names plus 10
+  additions. In the 90 inventory files the 736 definitions match the
+  parameter-stripped case names. The 10 open PR files have 52 definitions.
+  Preserve actual parameterized node IDs and receipts separately.
+  All 31 failure names
+  still resolve; 039 FAIL-05/06/07 moved from lines 22/31/39 to
+  26/45/53. All 223 database IDs map to 191 definitions in 16 files
+  unchanged from the audit, with 33 repeats. None is a passing receipt.
+
+  GAP-01.9: expand the two collection skips statically, without importing
+  either module. 082: 20 Manager checks (4 public, 12 authenticated,
+  4 static assets). 151: 14 obsolete SDK checks (7 basic, 5 strategy,
+  2 authentication). These 34 method names are not 34 observed skips
+  or passes. A4 owes isolated Manager evidence and reviewed current SDK
+  equivalents, not restoration of the retired client.
+
+  For `tests/accounting/test_release_lane.py`, the reviewed Phase 1
+  selection retains 97 of 104 cases. The seven explicit deselections
+  must pass separately in the isolated fixture step. The three cases
+  matched by the reuse filter are part of the 97. The standalone and
+  both scripted filters each omit 101 occurrences; do not count these
+  as 303 distinct gaps. GAP-01.3 still requires per-invocation proof.
+
+  Open PR files: A2 018 (FAIL-02–04, current SQLAlchemy interface),
+  119 (FAIL-16, separate seed semantics) and 149 (database-backed
+  carryover); A5 089 (FAIL-11, import policy); A4 108, 116 and 153
+  (FAIL-14/15/21, unknown PnL, signed roles, external error behavior);
+  A3 162/163/166 (FAIL-23–26/31, signed roster). Keep 060 initdb replay,
+  136 Redis AOF recovery and 154 audit-chain continuity mandatory on
+  affected PRs and every candidate. Do not use a live service for them.
+
+  Use temporary paths and stub commands in 034/047, repository-only
+  scan 088 and the reviewed strategy tree for 048. In 014 suppress
+  refresh and server start; retain the real TLS refusal and verify
+  the five read-only mounts. A4 must still address refresh before TLS
+  validation. Isolate 050/075/077/109/117/160
+  and Manager audit writes at the test boundary; do not change product
+  logic. Revert the expanded CI step, checker, manifest, test fixtures,
+  documentation and matching overlay hashes together. No runtime state
+  or migration exists to undo.
+
+  **089 / FAIL-11 · open, 13 sites at 8698424e.** Eight required
+  dependencies already return a denial, unavailable result or error:
+  `scripts/verify-v4-source-lock.py:27`, `nui/manager/identity_repair.py:18`,
+  `nui/manager/accounting_admin.py:23`, `nui/sdk/yaml_from_dataclass.py:154`,
+  `nui/sdk/supervisor_onboarding_contract.py:476,540`,
+  `nui/sdk/execution_events.py:105` and
+  `scripts/v4/verify-release-manifest.py:1104`. Require negative tests of
+  these outcomes. The remaining five sites need explicit checks of
+  import failure inside a dependency versus its absence: alert delivery
+  (`nui/manager/background.py:274,277`), symbol equivalence
+  (`nui/manager/symbol_utils.py:61`), accounting-type identity
+  (`nui/sdk/venue_binance.py:48`) and offline KPI parser equivalence
+  (`scripts/kpi/kpi_b_fm_firing.py:48`). A warning is not delivery.
+  No new allowlist, waiver or product change.
 
 - [ ] **GAP-01.3 · A1 reporting.** Retain redacted pytest `-ra` summaries
   and JUnit XML per invocation with collected and deselected node lists,

@@ -8,7 +8,9 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from unittest.mock import patch
 
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "fleet-restart.sh"
@@ -22,12 +24,18 @@ def _run_fleet_restart(
     state_sequences: str = "",
 ):
     """Run the real shell script against a deterministic Docker command stub."""
+    if "--rate-aware" in args:
+        raise ValueError("--rate-aware requires external probes outside target selection")
     bin_dir = tmp_path / "bin"
+    if os.pathsep in str(bin_dir):
+        raise ValueError("temporary bin must be a single PATH entry")
     bin_dir.mkdir()
+    for name in ("awk", "bash", "dirname", "grep", "sleep", "sort", "tr", "wc"):
+        (bin_dir / name).symlink_to(Path("/usr/bin") / name)
     calls = tmp_path / "docker.calls"
     docker = bin_dir / "docker"
     docker.write_text(
-        """#!/usr/bin/env bash
+        """#!/usr/bin/bash
 set -eu
 printf '%s\\n' "$*" >> "$DOCKER_CALL_LOG"
 
@@ -70,8 +78,13 @@ exit 99
         encoding="utf-8",
     )
     docker.chmod(0o755)
-    env = os.environ | {
-        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+    # --recreate scans for overlays relative to BASH_SOURCE, not the cwd.
+    script = tmp_path / "scripts" / SCRIPT.name
+    script.parent.mkdir()
+    script.write_bytes(SCRIPT.read_bytes())
+    env = {
+        "PATH": str(bin_dir),
+        "DOCKER_HOST": "unix:///dev/null",
         "DOCKER_CALL_LOG": str(calls),
         "DOCKER_PS_OUTPUT": ps_output,
         "DOCKER_STATES": states,
@@ -81,14 +94,61 @@ exit 99
         "FLEET_RESTART_HEALTH_TIMEOUT": "1",
     }
     result = subprocess.run(
-        [str(SCRIPT), *args],
-        cwd=ROOT,
+        [str(bin_dir / "bash"), str(script), *args],
+        cwd=tmp_path,
         env=env,
         capture_output=True,
         text=True,
         timeout=10,
     )
     return result, calls.read_text(encoding="utf-8") if calls.exists() else ""
+
+
+def test_fleet_fixture_isolation(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", "/untrusted")
+    monkeypatch.setenv("BASH_ENV", "/untrusted/profile")
+    monkeypatch.setenv("DOCKER_HOST", "unix:///untrusted")
+    monkeypatch.setenv("FLEET_RESTART_RATE_MAX_WAIT", "999")
+    with patch.object(subprocess, "run") as run:
+        _run_fleet_restart(tmp_path)
+
+    options = run.call_args.kwargs
+    bin_dir = tmp_path / "bin"
+    assert options["env"] == {
+        "PATH": str(bin_dir),
+        "DOCKER_HOST": "unix:///dev/null",
+        "DOCKER_CALL_LOG": str(tmp_path / "docker.calls"),
+        "DOCKER_PS_OUTPUT": "",
+        "DOCKER_STATES": "",
+        "DOCKER_STATE_SEQUENCES": "",
+        "FLEET_RESTART_GAP_SECS": "0",
+        "FLEET_RESTART_FIRST_SETTLE": "0",
+        "FLEET_RESTART_HEALTH_TIMEOUT": "1",
+    }
+    tools = {"awk", "bash", "dirname", "grep", "sleep", "sort", "tr", "wc"}
+    assert {p.name for p in bin_dir.iterdir()} == tools | {"docker"}
+    for name in tools:
+        assert (bin_dir / name).readlink() == Path("/usr/bin") / name
+    assert not (bin_dir / "docker").is_symlink()
+    assert Path(options["cwd"]) == tmp_path
+    # --recreate discovers overlays relative to the script, regardless of cwd.
+    script = tmp_path / "scripts" / SCRIPT.name
+    assert str(script) in run.call_args.args[0]
+    assert script.read_bytes() == SCRIPT.read_bytes()
+
+
+def test_fleet_fixture_isolation_rejects_path_separator(tmp_path):
+    unsafe = tmp_path / "unsafe:bin"
+    unsafe.mkdir()
+    with patch.object(subprocess, "run") as run, pytest.raises(ValueError, match="PATH"):
+        _run_fleet_restart(unsafe)
+    run.assert_not_called()
+
+
+def test_fleet_fixture_isolation_rejects_rate_probes(tmp_path):
+    with patch.object(subprocess, "run") as run, pytest.raises(ValueError, match="--rate-aware"):
+        _run_fleet_restart(tmp_path, "--rate-aware")
+    run.assert_not_called()
 
 
 def test_default_discovery_uses_running_only_docker_ps_and_restarts_running_strategy(tmp_path):

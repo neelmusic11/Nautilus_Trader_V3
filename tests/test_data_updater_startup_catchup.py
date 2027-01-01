@@ -17,14 +17,16 @@ with a stubbed `python3` on PATH that records each invocation, and assert:
      fetches or crash the script (which would Docker-restart-loop the updater).
 """
 
+import importlib.util
 import os
+import shlex
 import stat
 import subprocess
-import time
-from pathlib import Path
-import importlib.util
 import sys
+import time
 import types
+from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -49,10 +51,10 @@ def _write_stub_python3(
     argv contains `fail_match`, to simulate a transient fetch failure)."""
     stub = bin_dir / "python3"
     stub.write_text(
-        "#!/usr/bin/env bash\n"
-        f'echo "$@" >> "{argv_log}"\n'
+        "#!/usr/bin/bash\n"
+        f'echo "$@" >> {shlex.quote(str(argv_log))}\n'
         + (
-            f'case "$*" in *"{fail_match}"*) '
+            f'case "$*" in *{shlex.quote(fail_match)}*) '
             f"sleep {fail_sleep_seconds}; exit 1 ;; esac\n"
             if fail_match
             else ""
@@ -72,7 +74,11 @@ def _run_startup(
     process_timeout_seconds: int = 60,
 ) -> tuple[int, list[str], bool]:
     bin_dir = tmp_path / "bin"
+    if os.pathsep in str(bin_dir):
+        raise ValueError("temporary bin must be a single PATH entry")
     bin_dir.mkdir()
+    for name in ("bash", "date", "mkdir", "sleep", "timeout"):
+        (bin_dir / name).symlink_to(Path("/usr/bin") / name)
     argv_log = tmp_path / "argv.log"
     argv_log.write_text("")
     _write_stub_python3(
@@ -88,26 +94,91 @@ def _run_startup(
     marker = tmp_path / "catchup_only.marker"
     marker.write_text("1")
 
-    env = dict(os.environ)
-    env["PATH"] = f"{bin_dir}:{env['PATH']}"
-    env["DBV3_STARTUP_CATCHUP_ONLY_MARKER"] = str(marker)
+    # Keep the reviewed loop byte-for-byte except for its two container paths.
+    source = REFRESH_LOOP.read_bytes()
+    for line, path, local in (
+        (b'LOG_DIR="/app/logs"', b"/app/logs", b"./logs"),
+        (b'  local secret_file="/run/secrets/${secret_name}"', b"/run/secrets", b"./secrets"),
+    ):
+        if source.count(path) != 1 or line not in source.splitlines():
+            raise ValueError(f"unexpected updater path: {path!r}")
+        source = source.replace(path, local)
+    script = tmp_path / REFRESH_LOOP.name
+    script.write_bytes(source)
+
     health_file = tmp_path / "data_updater_health"
-    env["DBV3_DATA_UPDATER_HEALTH_FILE"] = str(health_file)
+    env = {
+        "PATH": str(bin_dir),
+        "DOCKER_HOST": "unix:///dev/null",
+        "DBV3_STARTUP_CATCHUP_ONLY_MARKER": str(marker),
+        "DBV3_DATA_UPDATER_HEALTH_FILE": str(health_file),
+    }
     if readiness_timeout_seconds is not None:
         env["DBV3_STARTUP_PG_READY_TIMEOUT_SECONDS"] = readiness_timeout_seconds
     if connect_timeout_seconds is not None:
         env["DBV3_STARTUP_PG_CONNECT_TIMEOUT_SECONDS"] = connect_timeout_seconds
 
     proc = subprocess.run(
-        ["bash", str(REFRESH_LOOP)],
+        [str(bin_dir / "bash"), str(script)],
         env=env,
         capture_output=True,
         text=True,
         timeout=process_timeout_seconds,
-        cwd=str(REFRESH_LOOP.parent.parent),  # /app-equivalent: `scripts/...` resolves
+        cwd=tmp_path,
     )
     lines = [ln for ln in argv_log.read_text().splitlines() if ln.strip()]
     return proc.returncode, lines, health_file.exists()
+
+
+def test_startup_fixture_isolation(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", "/untrusted")
+    monkeypatch.setenv("BASH_ENV", "/untrusted/profile")
+    monkeypatch.setenv("DBV3_STARTUP_PG_READY_TIMEOUT_SECONDS", "0")
+    with patch.object(subprocess, "run") as run:
+        _run_startup(tmp_path)
+
+    command = run.call_args.args[0]
+    options = run.call_args.kwargs
+    bin_dir = tmp_path / "bin"
+    assert options["env"] == {
+        "PATH": str(bin_dir),
+        "DOCKER_HOST": "unix:///dev/null",
+        "DBV3_STARTUP_CATCHUP_ONLY_MARKER": str(tmp_path / "catchup_only.marker"),
+        "DBV3_DATA_UPDATER_HEALTH_FILE": str(tmp_path / "data_updater_health"),
+    }
+    tools = {"bash", "date", "mkdir", "sleep", "timeout"}
+    assert {p.name for p in bin_dir.iterdir()} == tools | {"python3"}
+    for name in tools:
+        assert (bin_dir / name).readlink() == Path("/usr/bin") / name
+    assert not (bin_dir / "python3").is_symlink()
+    assert Path(options["cwd"]) == tmp_path
+    script = Path(command[-1])
+    assert script.parent == tmp_path
+    assert script.read_bytes() == (
+        REFRESH_LOOP.read_bytes()
+        .replace(b"/app/logs", b"./logs")
+        .replace(b"/run/secrets", b"./secrets")
+    )
+
+
+def test_startup_fixture_isolation_rejects_path_separator(tmp_path):
+    unsafe = tmp_path / "unsafe:bin"
+    unsafe.mkdir()
+    with patch.object(subprocess, "run") as run, pytest.raises(ValueError, match="PATH"):
+        _run_startup(unsafe)
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["/app/logs", "/run/secrets"])
+def test_startup_fixture_isolation_rejects_duplicate_paths(tmp_path, path):
+    changed = tmp_path / "changed.sh"
+    changed.write_text(REFRESH_LOOP.read_text() + f'\necho "{path}"\n')
+    with patch.object(sys.modules[__name__], "REFRESH_LOOP", changed), patch.object(
+        subprocess, "run"
+    ) as run:
+        with pytest.raises(ValueError, match="unexpected updater path"):
+            _run_startup(tmp_path)
+    run.assert_not_called()
 
 
 def test_startup_catchup_fetches_low_cadence_sources(tmp_path):
@@ -258,7 +329,7 @@ def test_startup_pg_ready_probe_uses_bounded_positive_connect_timeout(monkeypatc
     assert captured_timeouts == [1, 5]
 
 
-def test_startup_pg_ready_probe_fails_when_pg_sync_write_privileges_missing(monkeypatch):
+def test_startup_pg_ready_probe_fails_when_pg_sync_write_privileges_missing(monkeypatch, tmp_path):
     executed_sql: list[str] = []
 
     class FakeCursor:
@@ -288,11 +359,10 @@ def test_startup_pg_ready_probe_fails_when_pg_sync_write_privileges_missing(monk
     fake_psycopg2 = types.SimpleNamespace(
         connect=lambda _dsn, *, connect_timeout: FakeConnection()
     )
-    module = _load_startup_probe(monkeypatch, fake_psycopg2)
+    module = _load_startup_probe(monkeypatch, fake_psycopg2, tmp_path)
 
     monkeypatch.setenv("ALLOW_PG_DSN_ENV", "1")
     monkeypatch.setenv("PG_MARKETDATA_DSN", "postgresql://direct-marketdata")
-    monkeypatch.delenv("PG_MARKETDATA_DSN_FILE", raising=False)
 
     assert module.main() == 1
     joined_sql = "\n".join(executed_sql)
@@ -306,7 +376,7 @@ def test_startup_pg_ready_probe_fails_when_pg_sync_write_privileges_missing(monk
     assert "SELECT 1" not in joined_sql
 
 
-def test_startup_pg_ready_probe_proves_unqualified_writes_resolve_to_public(monkeypatch):
+def test_startup_pg_ready_probe_proves_unqualified_writes_resolve_to_public(monkeypatch, tmp_path):
     executed: list[tuple[str, object]] = []
 
     class FakeCursor:
@@ -335,11 +405,10 @@ def test_startup_pg_ready_probe_proves_unqualified_writes_resolve_to_public(monk
     fake_psycopg2 = types.SimpleNamespace(
         connect=lambda _dsn, *, connect_timeout: FakeConnection()
     )
-    module = _load_startup_probe(monkeypatch, fake_psycopg2)
+    module = _load_startup_probe(monkeypatch, fake_psycopg2, tmp_path)
 
     monkeypatch.setenv("ALLOW_PG_DSN_ENV", "1")
     monkeypatch.setenv("PG_MARKETDATA_DSN", "postgresql://direct-marketdata")
-    monkeypatch.delenv("PG_MARKETDATA_DSN_FILE", raising=False)
 
     assert module.main() == 1
     assert len(executed) == 1
@@ -359,11 +428,22 @@ def test_startup_pg_ready_probe_proves_unqualified_writes_resolve_to_public(monk
     assert params and "candles" in params
 
 
-def _load_startup_probe(monkeypatch, fake_psycopg2):
+def _load_startup_probe(monkeypatch, fake_psycopg2, tmp_path):
     monkeypatch.syspath_prepend(str(DATA_UPDATER_SCRIPTS))
     monkeypatch.setitem(sys.modules, "psycopg2", fake_psycopg2)
     for module_name in ("startup_pg_ready_probe", "marketdata_dsn", "dsn"):
         monkeypatch.delitem(sys.modules, module_name, raising=False)
+
+    # The real resolver checks fixed files before the file/env policy under test.
+    import dsn
+
+    monkeypatch.setitem(dsn._KIND_SECRETS, "marketdata", [str(tmp_path / "missing_dsn")])
+    monkeypatch.setattr(dsn, "socket", types.SimpleNamespace(gethostname=lambda: "synthetic-updater"))
+    for name in (
+        "PG_MARKETDATA_DSN_FILE", "POSTGRES_DSN_FILE", "PG_MARKETDATA_DSN",
+        "POSTGRES_DSN", "ALLOW_PG_DSN_ENV", "DBV3_STARTUP_PG_CONNECT_TIMEOUT_SECONDS",
+    ):
+        monkeypatch.delenv(name, raising=False)
 
     spec = importlib.util.spec_from_file_location("startup_pg_ready_probe", PG_READY_PROBE)
     assert spec and spec.loader
@@ -372,20 +452,33 @@ def _load_startup_probe(monkeypatch, fake_psycopg2):
     return module
 
 
+def test_probe_fixture_isolation(tmp_path, monkeypatch):
+    monkeypatch.setattr("socket.gethostname", lambda: "inherited-host")
+    monkeypatch.setenv("PG_MARKETDATA_DSN_FILE", "/untrusted/file")
+    monkeypatch.setenv("POSTGRES_DSN_FILE", "/untrusted/fallback")
+    _load_startup_probe(monkeypatch, types.SimpleNamespace(), tmp_path)
+    import dsn
+
+    assert dsn._KIND_SECRETS["marketdata"] == [str(tmp_path / "missing_dsn")]
+    with pytest.raises(dsn.DSNUnresolvedError, match=r"^\[synthetic-updater\]"):
+        dsn.resolve_dsn("marketdata")
+    assert "PG_MARKETDATA_DSN_FILE" not in os.environ
+    assert "POSTGRES_DSN_FILE" not in os.environ
+
+
 def test_startup_pg_ready_probe_rejects_direct_env_dsn_sources_without_allow(
-    monkeypatch,
+    monkeypatch, tmp_path,
 ):
     connect_attempts: list[str] = []
 
     fake_psycopg2 = types.SimpleNamespace(
         connect=lambda dsn, *, connect_timeout: connect_attempts.append(dsn)
     )
-    module = _load_startup_probe(monkeypatch, fake_psycopg2)
+    module = _load_startup_probe(monkeypatch, fake_psycopg2, tmp_path)
 
     monkeypatch.delenv("ALLOW_PG_DSN_ENV", raising=False)
     monkeypatch.setenv("PG_MARKETDATA_DSN", "postgresql://direct-marketdata")
     monkeypatch.setenv("POSTGRES_DSN", "postgresql://direct-postgres")
-    monkeypatch.delenv("PG_MARKETDATA_DSN_FILE", raising=False)
 
     assert module.main() == 1
     assert connect_attempts == [], (
@@ -394,7 +487,7 @@ def test_startup_pg_ready_probe_rejects_direct_env_dsn_sources_without_allow(
     )
 
 
-def test_startup_pg_ready_probe_accepts_allowed_direct_env_dsn(monkeypatch):
+def test_startup_pg_ready_probe_accepts_allowed_direct_env_dsn(monkeypatch, tmp_path):
     connect_attempts: list[str] = []
 
     class FakeConnection:
@@ -420,11 +513,10 @@ def test_startup_pg_ready_probe_accepts_allowed_direct_env_dsn(monkeypatch):
         connect=lambda dsn, *, connect_timeout: connect_attempts.append(dsn)
         or FakeConnection()
     )
-    module = _load_startup_probe(monkeypatch, fake_psycopg2)
+    module = _load_startup_probe(monkeypatch, fake_psycopg2, tmp_path)
 
     monkeypatch.setenv("ALLOW_PG_DSN_ENV", "1")
     monkeypatch.setenv("PG_MARKETDATA_DSN", "postgresql://direct-marketdata")
-    monkeypatch.delenv("PG_MARKETDATA_DSN_FILE", raising=False)
 
     assert module.main() == 0
     assert connect_attempts == ["postgresql://direct-marketdata"]
@@ -456,7 +548,7 @@ def test_startup_pg_ready_probe_accepts_marketdata_dsn_file(monkeypatch, tmp_pat
         connect=lambda dsn, *, connect_timeout: connect_attempts.append(dsn)
         or FakeConnection()
     )
-    module = _load_startup_probe(monkeypatch, fake_psycopg2)
+    module = _load_startup_probe(monkeypatch, fake_psycopg2, tmp_path)
 
     dsn_file = tmp_path / "pg_marketdata_dsn"
     dsn_file.write_text("postgresql://file-marketdata\n")

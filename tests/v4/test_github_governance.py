@@ -1332,7 +1332,80 @@ def _require_platform_files(root, expected):
         assert source.is_file() and source.resolve() == source, path
 
 
-def test_platform_test_file_inventory_requires_disposition():
+# Reviewed ordinary selectors. Require a deliberate re-baseline when a
+# command changes: parsing filenames alone would also accept a comment,
+# an early exit, a different condition or a new deselection.
+SELECTOR_BASE = "8698424e0d7cd2ea4cc5d61426147863255b8ce3"
+
+
+def _reviewed_text(path):
+    return subprocess.check_output(
+        ["git", "show", f"{SELECTOR_BASE}:{path}"], cwd=REPO
+    ).decode("utf-8")
+
+
+def _selection_steps(text):
+    workflow = yaml.load(text, Loader=yaml.BaseLoader)
+    jobs = workflow["jobs"]
+    steps = {field: workflow.get(field) for field in ("env", "defaults")}
+    # Earlier steps can narrow later pytest commands without editing a
+    # selector or job env. Include both preparation steps and new writers.
+    steps["environment_writers"] = {
+        job: [s for s in jobs[job]["steps"] if "GITHUB_ENV" in s.get("run", "")]
+        for job in ("test", "accounting-contract", "m2b-fixture-contract")
+    }
+    for group, job, name in (
+        ("static", "test", "Run static-only migration tests"),
+        ("governance", "test", "Run V4 governance and fleet source-lock contracts"),
+        ("reuse", "accounting-contract", "Assert accounting source and schema reuse boundaries"),
+        ("phase1", "accounting-contract", "Run the accounting release lane"),
+        ("isolated", "accounting-contract", "Run isolated accounting fixture regressions"),
+        ("phase2", "accounting-contract", "Run the Phase 2 accounting release lane"),
+        ("native", "m2b-fixture-contract", "Run the complete fixture contract without network"),
+    ):
+        steps[job] = {
+            key: jobs[job].get(key)
+            for key in ("needs", "if", "env", "defaults", "continue-on-error", "strategy")
+        }
+        matches = [step for step in jobs[job]["steps"] if step.get("name") == name]
+        assert len(matches) == 1, name
+        steps[group] = matches[0]
+    return steps
+
+
+def _file_register(text):
+    section = text.split("\n### GAP-01 file register\n")
+    assert len(section) == 2
+    table, sep, _ = section[1].partition("\n### GAP-01 failure register\n")
+    assert sep
+    rows = [line.split(" | ") for line in table.splitlines() if re.match(r"^\| \d", line)]
+    assert [row[0] for row in rows] == [f"| {i:03}" for i in range(1, 169)]
+    return rows
+
+
+def _direct_groups(steps, accounting, expected):
+    def paths(script):
+        return set(re.findall(r"tests/(?:[\w-]+/)*test_[\w-]+\.py", script))
+
+    def array(name):
+        body = accounting.split(f"\n{name}=(\n")[1].split("\n)")[0]
+        return paths(body)
+
+    def directory(prefix):
+        return {p for p in expected if p.startswith(prefix + "/")}
+
+    # The exact shell blocks above are checked before expanding the two
+    # directory targets and all -f guarded additions against tracked paths.
+    return {
+        "migration": paths(steps["static"]["run"]),
+        "governance": paths(steps["governance"]["run"]),
+        "manager": directory("tests/accounting") | array("MANAGER_SDK_SCHEMA_TESTS"),
+        "safety": array("SAFETY_TESTS"),
+        "native": directory("tests/v4/m2b") | paths(steps["native"]["run"]),
+    }
+
+
+def _require_ordinary_selectors(workflow, accounting, plan, inventory):
     # GAP-01.7: membership is not qualification. No implicit retirement or
     # unassigned addition, even when a workflow condition tests for existence.
     baseline = _platform_test_files(
@@ -1340,7 +1413,195 @@ def test_platform_test_file_inventory_requires_disposition():
         "2d0725c63cd4ec8061fd1da66ba37a95bbb4261e",
     )
     assert len(baseline) == 312
-    _require_platform_files(REPO, baseline | {"tests/v4/test_ci_selection.py"})
+    expected = baseline | {"tests/v4/test_ci_selection.py"}
+    _require_platform_files(REPO, expected)
+
+    rows = _file_register(plan)
+    assert rows == _file_register(_reviewed_text("docs/NT_V4_V3_MODERNISATION_PLAN.md"))
+    registered = {row[1].strip("`"): row[0][2:] for row in rows}
+    assert len(registered) == 168
+    steps = _selection_steps(workflow)
+    assert steps == _selection_steps(_reviewed_text(".github/workflows/ci.yml"))
+    assert accounting == _reviewed_text("scripts/test-accounting-release.sh")
+    groups = _direct_groups(steps, accounting, expected)
+    assert {group: len(files) for group, files in groups.items()} == {
+        "migration": 13, "governance": 44, "manager": 37, "safety": 12, "native": 42,
+    }
+    direct = set.union(*groups.values())
+    assert direct & registered.keys() == {"tests/test_subaccount_baseline_v2_governance.py"}
+    assert direct | registered.keys() == expected
+    assert groups["governance"] & groups["native"] == {
+        "tests/v4/test_source_lock.py", "tests/v4/test_pf2_native_host.py",
+    }
+
+    selections = json.loads(inventory)
+    listed = [path for group in selections.values() for path in group]
+    assert len(set(listed)) == len(listed) == 90
+    assert set(listed) <= registered.keys() - direct
+    selected = direct | set(listed)
+    required = {row[1].strip("`") for row in rows if row[2].endswith(" · Required PR")}
+    assert len(required) == 99
+    assert sorted(registered[p] for p in required - selected) == [
+        "018", "089", "108",
+        "116", "119", "149", "153", "162", "163", "166",
+    ]
+    # Early checks do not retire release or conditional obligations.
+    assert {registered[p] for p in listed if p not in required} == {"002", "005"}
+
+
+def _selector_inputs():
+    return {
+        "workflow": CI.read_text(encoding="utf-8"),
+        "accounting": (REPO / "scripts/test-accounting-release.sh").read_text(encoding="utf-8"),
+        "plan": (REPO / "docs/NT_V4_V3_MODERNISATION_PLAN.md").read_text(encoding="utf-8"),
+        "inventory": (REPO / "tests/v4/fixtures/ci_required_cases.json").read_text(encoding="utf-8"),
+    }
+
+
+@pytest.mark.parametrize("job", ["test", "accounting-contract"])
+@pytest.mark.parametrize("change", ["filter", "extra_writer"])
+def test_inherited_ordinary_options_require_review(job, change):
+    workflow = CI.read_text(encoding="utf-8")
+    candidate = yaml.load(workflow, Loader=yaml.BaseLoader)
+    assert _selection_steps(yaml.safe_dump(candidate)) == _selection_steps(workflow)
+    steps = candidate["jobs"][job]["steps"]
+    prepare, = [s for s in steps if s.get("name") == "Prepare ordinary-route secure pytest root"]
+    if change == "filter":
+        original = "PYTEST_ADDOPTS=--basetemp="
+        assert original in prepare["run"]
+        prepare["run"] = prepare["run"].replace(original, "PYTEST_ADDOPTS=-k focus --basetemp=")
+    else:
+        steps.insert(steps.index(prepare) + 1, {"run": 'echo PYTEST_ADDOPTS=-kfocus >> "$GITHUB_ENV"'})
+    assert _selection_steps(yaml.safe_dump(candidate)) != _selection_steps(workflow)
+
+
+# This guards inherited options in the reviewed workflow, not arbitrary code
+# execution on the runner. Never execute an unreviewed workflow body here.
+ORDINARY_GATE = "Verify inherited ordinary pytest options"
+ORDINARY_GATE_SCRIPT = r"""set -euo pipefail
+export LC_ALL=C
+[[ -z "${PYTEST_PLUGINS:-}" ]]
+secure_root="${HOME}/.cache/ntv4-governance-pytest/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/${GITHUB_JOB}"
+[[ "$secure_root" =~ ^/[-a-zA-Z0-9_./]+$ ]]
+[[ "$(realpath -e -- "$secure_root" 2>/dev/null)" == "$secure_root" ]]
+[[ "${PYTEST_ADDOPTS:-}" =~ ^--basetemp=("$secure_root"/pytest\.[a-zA-Z0-9]{8})" -p no:cacheprovider"$ ]]
+for dir in "$secure_root" "${BASH_REMATCH[1]}"; do
+  [[ -d "$dir" && ! -L "$dir" ]]
+  [[ "$(stat -c '%u:%a' -- "$dir" 2>/dev/null)" == "$(id -u):700" ]]
+done
+"""
+
+
+@pytest.mark.parametrize("job", ["test", "accounting-contract"])
+def test_ordinary_pytest_gate_precedes_every_consumer(job):
+    steps = _workflow(CI)["jobs"][job]["steps"]
+    names = [s.get("name") for s in steps]
+    prepare = "Prepare ordinary-route secure pytest root"
+    assert names.count(prepare) == names.count(ORDINARY_GATE) == 1
+    gate = names.index(ORDINARY_GATE)
+    assert gate == names.index(prepare) + 1
+    assert steps[gate] == {
+        "name": ORDINARY_GATE,
+        "if": steps[gate - 1]["if"],
+        "shell": "bash",
+        "run": ORDINARY_GATE_SCRIPT,
+    }
+    consumers = {
+        "test": (
+            "Run static-only migration tests",
+            "Run V4 governance and fleet source-lock contracts",
+            "Require foundation case inventory",
+        ),
+        "accounting-contract": (
+            "Require isolated case inventory",
+            "Assert accounting source and schema reuse boundaries",
+            "Run the accounting release lane",
+            "Run isolated accounting fixture regressions",
+            "Run the Phase 2 accounting release lane",
+            "Require migration case inventory",
+        ),
+    }
+    for name in consumers[job]:
+        assert gate < names.index(name), name
+
+
+@pytest.mark.parametrize("job", ["test", "accounting-contract"])
+def test_ordinary_pytest_gate_accepts_only_prepared_options(tmp_path, job):
+    steps = _workflow(CI)["jobs"][job]["steps"]
+    scripts = [s["run"] for s in steps if s.get("name") == ORDINARY_GATE]
+    assert scripts == [ORDINARY_GATE_SCRIPT]
+    root = tmp_path / ".cache" / "ntv4-governance-pytest" / "123-1" / job
+    root.mkdir(mode=0o700, parents=True)
+    child = root / "pytest.Ab12cd34"
+    child.mkdir(mode=0o700)
+    valid = f"--basetemp={child} -p no:cacheprovider"
+
+    def check(options, *, plugins=None, accepted=False):
+        env = {
+            "PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "GITHUB_JOB": job,
+            "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1",
+        }
+        if options is not None:
+            env["PYTEST_ADDOPTS"] = options
+        if plugins is not None:
+            env["PYTEST_PLUGINS"] = plugins
+        result = subprocess.run(
+            ["bash", "-c", scripts[0]], cwd=tmp_path, env=env, capture_output=True,
+        )
+        assert result.stdout == result.stderr == b""
+        assert (result.returncode == 0) is accepted, (options, plugins)
+
+    check(valid, accepted=True)
+    check(valid, plugins="", accepted=True)
+    check(valid, plugins="synthetic_plugin")
+    for options in (
+        None, "", "--collect-only", f"{valid} --collect-only", f"-k focus {valid}",
+        f"{valid} -m smoke", f"{valid} --deselect=tests", f"{valid}\n--ignore=tests",
+        f"{valid} -p synthetic_plugin", f"{valid} {valid}", f"--basetemp={child}",
+    ):
+        check(options)
+
+    link = root / "pytest.12345678"
+    link.symlink_to(child, target_is_directory=True)
+    outside = tmp_path / child.name
+    outside.mkdir(mode=0o700)
+    for path in (outside, link, root / "pytest.MISSING1", root / ".." / job / child.name):
+        check(valid.replace(str(child), str(path)))
+    child.chmod(0o755)
+    check(valid)
+    child.chmod(0o700)
+    root.chmod(0o755)
+    check(valid)
+
+
+def test_platform_test_file_inventory_requires_disposition():
+    _require_ordinary_selectors(**_selector_inputs())
+
+
+@pytest.mark.parametrize(("source", "old", "new"), [
+    ("workflow", "pytest -v ", "pytest -v -k narrow "),
+    ("workflow", "hard_do_not_create_registry or designated_reuse_seams_remain_canonical",
+     "designated_reuse_seams_remain_canonical"),
+    ("workflow", 'TMPDIR="$secure_tmp" ./scripts/test-accounting-release.sh phase2',
+     'TMPDIR="$secure_tmp" PYTEST_ADDOPTS=-kone ./scripts/test-accounting-release.sh phase2'),
+    ("accounting", 'python3 -m pytest -q tests/accounting/test_release_lane.py -k',
+     'python3 -m pytest -q tests/accounting/test_release_lane.py --collect-only -k'),
+    ("workflow", "  m2b-fixture-contract:\n", "  m2b-fixture-contract:\n    if: false\n"),
+    ("workflow", "\npermissions:\n", "\nenv:\n  PYTEST_ADDOPTS: -k narrow\npermissions:\n"),
+    ("workflow", 'governance_contracts+=("$risk_stop_test")', ":"),
+    ("workflow", "pytest_targets=(tests/v4/m2b ", "pytest_targets=("),
+    ("accounting", "  tests/accounting\n", "  tests/accounting/test_release_lane.py\n"),
+    ("accounting", "  tests/test_terminal_latch_boot_guard.py\n", ""),
+    ("plan", "test_initdb_replay.py` | A2 · Required integration",
+     "test_initdb_replay.py` | A2 · Conditional"),
+    ("inventory", "tests/v4/test_compose_safety.py", "tests/v4/test_source_lock.py"),
+])
+def test_ordinary_selector_rejects_drift_with_intact_files(source, old, new):
+    inputs = _selector_inputs()
+    assert old in inputs[source]
+    inputs[source] = inputs[source].replace(old, new)
+    with pytest.raises(AssertionError):
+        _require_ordinary_selectors(**inputs)
 
 
 @pytest.mark.parametrize("drift", ["missing", "rename", "new"])
@@ -1359,6 +1620,32 @@ def test_file_inventory_rejects_undispositioned_changes(tmp_path, drift):
         _require_platform_files(tmp_path, expected)
 
 
+def test_ordinary_ci_requires_isolated_case_inventory_before_services():
+    steps = _workflow(CI)["jobs"]["accounting-contract"]["steps"]
+    index = {step.get("name"): i for i, step in enumerate(steps)}
+    name = "Require isolated case inventory"
+    assert sum(step.get("name") == name for step in steps) == 1
+    assert index["Install M2B accounting runtime closure"] < index[name]
+    assert index[name] < index["Build and verify local manager migration image"]
+    step = steps[index[name]]
+    assert set(step) == {"name", "if", "shell", "run"}
+    assert step["if"] == steps[index["Require migration case inventory"]]["if"]
+    assert step["shell"] == "bash"
+    assert step["run"].splitlines() == [
+        "set -euo pipefail",
+        "[[ ! -e /run/secrets && ! -L /run/secrets ]]",
+        "python_bin=\"$(command -v python3)\"",
+        "[[ \"$python_bin\" == /* && -x \"$python_bin\" ]]",
+        "env -i PATH=/usr/bin:/bin \"$python_bin\" -I -B -c 'import psycopg2, nautilus_trader; assert nautilus_trader.__version__ == \"1.224.0\"'",
+        "env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \\",
+        "  PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null \\",
+        "  \"$python_bin\" -B scripts/v4/check-ci-selection.py isolated",
+    ]
+    isolated = _json(REPO / "tests/v4/fixtures/ci_required_cases.json")["isolated"]
+    assert len(isolated) == 34
+    assert sum(map(len, isolated.values())) == 422
+
+
 def test_ordinary_ci_requires_foundation_and_migration_cases():
     jobs = _workflow(CI)["jobs"]
     ordinary = (
@@ -1375,10 +1662,13 @@ def test_ordinary_ci_requires_foundation_and_migration_cases():
     inventory = REPO / "tests/v4/fixtures/ci_required_cases.json"
     assert len(_json(inventory)["foundation"]) == 41
     assert sum(map(len, _json(inventory)["foundation"].values())) == 333
-    assert len(_json(inventory)["migration"]) == 10
-    assert sum(map(len, _json(inventory)["migration"].values())) == 57
+    assert len(_json(inventory)["migration"]) == 11
+    assert sum(map(len, _json(inventory)["migration"].values())) == 76
+    assert {path: len(names) for path, names in _json(inventory)["strategy"].items()} == {
+        "tests/test_forbid_unknown_fields_coverage.py": 11,
+    }
     assert hashlib.sha256(inventory.read_bytes()).hexdigest() == (
-        "ddb334f410c67b6e4b9764f6c160f9a025fd3ba17790c04223760935240e3d53"
+        "05d7f6158d65c4226af65fb9e31a48cabc6a443e9b6e2ef333b8d4d6e0d9fe49"
     )
     for job, group in (("test", "foundation"), ("accounting-contract", "migration")):
         steps = jobs[job]["steps"]
@@ -1398,7 +1688,18 @@ def test_ordinary_ci_requires_foundation_and_migration_cases():
             assert check["run"].splitlines() == [
                 "set -euo pipefail",
                 "DOCKER_HOST=unix:///dev/null python3 -B scripts/v4/check-ci-selection.py foundation",
+                "[[ ! -e /run/secrets && ! -L /run/secrets ]]",
+                "[[ ! -e _legacy_baseline && ! -L _legacy_baseline ]]",
+                "[[ ! -e _v4_provenance && ! -L _v4_provenance ]]",
+                "env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \\",
+                "  PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR=/dev/null \\",
+                "  DOCKER_HOST=unix:///dev/null \"$(command -v python3)\" -B scripts/v4/check-ci-selection.py commands",
             ]
+            assert {p: len(ids) for p, ids in _json(inventory)["commands"].items()} == {
+                "tests/test_data_updater_startup_catchup.py": 16,
+                "tests/test_fleet_restart_target_selection.py": 14,
+                "tests/test_no_orphan_imports.py": 3,
+            }
             continue
 
         checkout = steps[steps.index(check) - 1]
@@ -1425,9 +1726,31 @@ def test_ordinary_ci_requires_foundation_and_migration_cases():
             '[[ -z "$untracked" ]]',
             'git ls-files --error-unmatch tests/migration/data/{BTC,ETH}USDT-PERP_5m.csv >/dev/null',
             'git diff --quiet HEAD -- tests/migration/data/{BTC,ETH}USDT-PERP_5m.csv',
+            '[[ ! -e /run/secrets && ! -L /run/secrets ]]',
+            'env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \\',
+            '  PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR="$root/strategies" \\',
+            '  "$(command -v python3)" -B scripts/v4/check-ci-selection.py strategy',
             'PYTHONPATH="$root" NT_V3_NS_STRATEGIES_DIR="$root/strategies" \\',
             '  python3 -B scripts/v4/check-ci-selection.py migration',
         ]
+
+
+def _require_ordinary_events(workflow):
+    for event in ("push", "pull_request"):
+        assert set(workflow["on"][event]) == {"branches"}
+    assert set(workflow["on"]["pull_request"]["branches"]) == REQUIRED_BRANCHES
+    assert set(workflow["on"]["push"]["branches"]) == REQUIRED_BRANCHES | {
+        "codex/nt-v4-*", "codex/binance-accounting-phase*",
+    }
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("key", ["paths", "paths-ignore"])
+def test_ordinary_events_reject_path_filters(event, key):
+    workflow = _workflow(CI)
+    workflow["on"][event][key] = ["tests/**"]
+    with pytest.raises(AssertionError):
+        _require_ordinary_events(workflow)
 
 
 def test_ci_protected_routes_separate_legacy_baseline_and_v4_fleet_provenance() -> None:
@@ -1439,8 +1762,7 @@ def test_ci_protected_routes_separate_legacy_baseline_and_v4_fleet_provenance() 
     ]
     validation_target = fleet_lock["validation_targets"]["s11_ns4dca"]
     comparison_binding = fleet_lock["validation_comparisons"]["s11_ns4dca"]
-    assert set(workflow["on"]["pull_request"]["branches"]) == REQUIRED_BRANCHES
-    assert REQUIRED_BRANCHES <= set(workflow["on"]["push"]["branches"])
+    _require_ordinary_events(workflow)
     job_contexts = {job["name"] for job in workflow["jobs"].values()}
     assert REQUIRED_CONTEXTS <= job_contexts
     assert job_contexts - REQUIRED_CONTEXTS == {"m2b-fixture-contract"}

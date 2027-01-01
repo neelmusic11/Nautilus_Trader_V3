@@ -59,6 +59,15 @@ if str(RELAY_DIR) not in sys.path:
     sys.path.insert(0, str(RELAY_DIR))
 
 
+@pytest.fixture(autouse=True)
+def _offline_strategy_names(monkeypatch):
+    """Exercise the real name and mode fallbacks with an empty cache and no DSN."""
+    import queries
+
+    monkeypatch.setattr(queries, "_RESOLVER", None)
+    monkeypatch.setattr(queries, "_resolve_pg_dsn", lambda: "")
+
+
 # ── Shared payloads ─────────────────────────────────────────────────────
 
 

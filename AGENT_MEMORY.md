@@ -1,5 +1,16 @@
 # AGENT_MEMORY
 
+## 2027-01-01 — A1/GAP-01.2 · first selection
+
+**Implemented-verified (corrected 390-case selection only)** at `9ab3a96708e3944f9e1c149a26e4cbdd1c484d2e`.
+[push 53119242683](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53119242683) and
+[pull_request 53119246216](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53119246216)
+passed all five required jobs each. Push checked out the head; PR checked out
+merge `4257193efc90c8c418119354fc4fc6017ac5ef34`.
+Both recorded 333 foundation and 57 synthetic migration passes.
+No qualification of skipped database cases or later selection changes.
+Keep GAP-01.2 open; expand the selection and require both event receipts.
+
 ## 2027-01-01 — GAP-01.1 / GOV-01 / GAP-01/FAIL-22
 
 **Implemented-verified (governance only)** at `c88575f96b01317d22fe113065e32762b99b4eb8`.

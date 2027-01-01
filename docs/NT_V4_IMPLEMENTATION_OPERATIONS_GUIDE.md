@@ -11,7 +11,7 @@ Compare current checkout commits and trees to reviewed pins, not just to each ot
 Retain head and actual checkout SHA separately. Earlier receipts apply only to their named scope.
 Operational decisions, publication, production transfer and branch retirement require separate authority.
 
-**A1 · ordinary CI selection (first 51 suites).** Run from the repository
+**A1 · ordinary CI selection (90 inventory suites).** Run from the repository
 root on a full-history checkout. The selection manifest is
 `tests/v4/fixtures/ci_required_cases.json`. Changes to paths, IDs or
 inputs require disposition, test-first review and updated governance
@@ -19,20 +19,35 @@ and development-lock pins. Do not regenerate inputs to clear a failure.
 Compare case additions and removals against the GAP-01 registers.
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider tests/v4/test_ci_selection.py tests/v4/test_github_governance.py tests/test_subaccount_baseline_v2_governance.py
-DOCKER_HOST=unix:///dev/null PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B scripts/v4/check-ci-selection.py foundation
+(
+  set -euo pipefail
+  export PYTEST_ADDOPTS="" PYTEST_PLUGINS=""
+  PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider tests/v4/test_ci_selection.py tests/v4/test_github_governance.py tests/test_subaccount_baseline_v2_governance.py
+  DOCKER_HOST=unix:///dev/null PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B scripts/v4/check-ci-selection.py foundation
+)
 ```
 
-The first group requires all 333 cases. Only offline Compose rendering
-is needed. For the other 57, use the ordinary accounting job's isolated
-Python environment and the clean, pinned strategy tree. Set
-`GITHUB_WORKSPACE` to the disposable workspace containing that checkout.
-The following Bash block reads synthetic fixtures only; it does not
-apply a database migration.
+Use the **ordinary** workflow steps on a disposable Linux checkout.
+Pin the event and actual checkout separately. Reproduce only in an
+isolated environment with no live credentials, host sockets, database,
+outbound connectivity or writable production paths. The synthetic
+Python checks are tripwires, not an OS sandbox. Do not run these
+against a deployed tree, the real fleet or a live updater.
+
+| Step in `.github/workflows/ci.yml` | Required groups | Preconditions |
+|---|---|---|
+| Require foundation case inventory | foundation 333, commands 33 | Full history, offline Compose rendering only; companion sources relocated outside the platform; temporary updater paths, fake Python fetches and fake Docker commands only. |
+| Require isolated case inventory | isolated 422 | Before service builds. Fresh child per file with restricted environment; fake Manager dependencies. The version check alone is not native import provenance. |
+| Require migration case inventory | strategy 11, migration 76 | Verified checkout below. Strategy schemas in a separate guarded child. Synthetic catalog, Manager and sidecar checks only. No schema migration, refresh or listening socket. |
+
+Set `GITHUB_WORKSPACE` to the disposable workspace containing that checkout.
+The Bash block uses synthetic inputs with real reviewed runner code,
+strategy modules and configuration files. It applies no database migration.
 
 ```bash
 (
   set -euo pipefail
+  export PYTEST_ADDOPTS="" PYTEST_PLUGINS=""
   root="${GITHUB_WORKSPACE:?}/_ci_migration/strategy"
   [[ -d "$root/.git" && -d "$root/strategies" ]]
   [[ "$(git -C "$root" rev-parse HEAD)" == bb498649f9ecee152c397d2d7f8a731496609905 ]]
@@ -43,6 +58,10 @@ apply a database migration.
   [[ -z "$untracked" ]]
   git ls-files --error-unmatch tests/migration/data/{BTC,ETH}USDT-PERP_5m.csv >/dev/null
   git diff --quiet HEAD -- tests/migration/data/{BTC,ETH}USDT-PERP_5m.csv
+  [[ ! -e /run/secrets && ! -L /run/secrets ]]
+  env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+    PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 NT_V3_NS_STRATEGIES_DIR="$root/strategies" \
+    "$(command -v python3)" -B scripts/v4/check-ci-selection.py strategy
   PYTHONPATH="$root" NT_V3_NS_STRATEGIES_DIR="$root/strategies" \
     PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
     python3 -B scripts/v4/check-ci-selection.py migration
@@ -53,6 +72,23 @@ Require matching collection and passing IDs, no skips, no duplicate
 execution or filter losses. Keep both exact-head event receipts and
 the actual checkout SHA for each. These counts describe the selection,
 not the full required suite or deployment evidence.
+
+Run the commands and isolated groups exactly as written in the workflow. Review
+the 34 child summaries individually and sum to 422. Require successful
+exit and matching IDs for collection, setup, actual test calls, passing
+reports and teardown in all groups. Reject phase exceptions and any
+non-None test result. These cases are synchronous. The child-process
+evidence uses temporary descriptors; it
+does not provide retained per-node receipts for GAP-01.3. Stop
+on any missing prerequisite, changed hash, guard denial, timeout or
+missing result. Never loosen the environment or substitute a green
+job total for a missing node. Review revised ordinary selectors
+against `SELECTOR_BASE` in `tests/v4/test_github_governance.py`
+before moving that reference. The M2B job independently checks the
+Migration governance command and its environment in
+`tests/v4/m2b/test_ci_contract.py`. Review changes before updating
+`GOVERNANCE_SHA256` and rerun that test file. The policy retains file 157 and
+the two intentional double targets (source lock and PF2 native host).
 
 For file 001, run the full migration group on a disposable checkout.
 Keep the existing BTC/ETH CSVs read-only. The checker verifies committed
