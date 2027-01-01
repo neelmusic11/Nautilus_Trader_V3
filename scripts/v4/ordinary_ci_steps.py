@@ -1,4 +1,4 @@
-"""Reconcile two ordinary Actions step projections offline, not pytest outcomes."""
+"""Compare ordinary Actions projections offline without authenticating their origin."""
 
 import hashlib
 import json
@@ -85,6 +85,7 @@ def attempt_record(info, listing, event, head, workflow, run, attempt, seen):
 ISOLATED_FILES = {
     "05d7f6158d65c4226af65fb9e31a48cabc6a443e9b6e2ef333b8d4d6e0d9fe49": 136,
     "eb5af6137558d9f214d8e4589ec9e9bcd8753e2dd235ca5a940f09aaf34626c3": 140,
+    "7d1339c926e5c32efc1e201a5713a59c6395f36f49a98c5cdee55ba03e82bda1": 144,
 }
 UPLOAD_ACTION = "ea165f8d65b6e75b540449e92b4886f43607fa02"
 
@@ -128,6 +129,30 @@ def check_uploads(report, packet, inventory, checked, ids, digests):
     report.update(uploads=verified, inventory_sha256=inventory, checked_at=checked)
 
 
+def check_migration(report, packet):
+    # Independently projected result rows, not raw logs or test-supplied paths.
+    run, attempt, head, job, step, start, end, rows = packet
+    migration, = (j for j in report["jobs"] if j["name"] == "Migration test suite")
+    require(all(type(n) is int for n in (run, attempt, job, step)))
+    require([run, attempt, head, job, step] ==
+            [report["run"], report["attempt"], report["head"], migration["id"], 22])
+    require([22, "Run static-only migration tests", "success", "ordinary"] in migration["steps"])
+    first, last = utc(start), utc(end)
+    require(isinstance(rows, list) and len(rows) == 138)
+    previous = ""
+    names = []
+    for index, (timestamp, node, outcome, percent) in enumerate(rows, 1):
+        require(re.fullmatch(r".{19}\.[0-9]{7}Z", timestamp))
+        require(first <= utc(timestamp[:19] + "Z") <= last and timestamp >= previous)
+        previous = timestamp
+        require(outcome == "PASSED" and type(percent) is int and percent == index * 100 // 138)
+        require(isinstance(node, str) and node.isprintable())
+        names.append(node)
+    require(hashlib.sha256(("\n".join(names) + "\n").encode()).hexdigest() ==
+            "ecef429e956db70750aba8b108293414890fba599b72009d0f9409cd436d8a02")
+    report["migration"] = packet
+
+
 def main():
     try:
         head, workflow, *ids = sys.argv[1:7]
@@ -145,12 +170,17 @@ def main():
             attempt_record(c, d, "pull_request", head, workflow, pr, pr_attempt, seen),
         ]
         if extra or packets:
-            flag, inventory, checked = extra
-            require(flag == "--uploads" and len(packets) == 2)
+            require(len(packets) == 2)
             require(workflow == "9867cc1dce5705c4b0c3f629c1244bf1aab32a5342268795289a1ddffd8eb394")
-            artifacts, digests = set(), set()
-            for report, packet in zip(reports, packets, strict=True):
-                check_uploads(report, packet, inventory, checked, artifacts, digests)
+            if extra == ["--migration"]:
+                for report, packet in zip(reports, packets, strict=True):
+                    check_migration(report, packet)
+            else:
+                flag, inventory, checked = extra
+                require(flag == "--uploads")
+                artifacts, digests = set(), set()
+                for report, packet in zip(reports, packets, strict=True):
+                    check_uploads(report, packet, inventory, checked, artifacts, digests)
     except (ValueError, TypeError, KeyError, IndexError, RecursionError):
         print("ordinary CI: metadata mismatch", file=sys.stderr)
         return 1

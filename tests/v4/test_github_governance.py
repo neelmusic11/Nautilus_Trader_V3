@@ -1502,14 +1502,19 @@ def _direct_groups(steps, accounting, expected):
 
 
 DEFINITION_BASE = "94c16d837171e8aadcf8e68d5ad70a264c04855b"
+SEED_SUPPLEMENT = "tests/test_manager_metadata_seed.py"
 REVIEWED_ADDITIONS = {
     # Python 3.12: sorted, qualified names, kinds and decorator ASTs.
     "tests/test_a1_no_v2_paths.py": (6, "ff3518bba8e38423437e3d034456fc2cf78b98cd7e045be2748285f5b767ff57"),
     "tests/test_assert_alembic_head_messages.py": (1, "cc3de6d1755f1fad790310355c4bf630bf5c53e6f30b5cf18ca7a2615d99c0d6"),
     "tests/test_forbid_unknown_fields_coverage.py": (1, "6bf7363520a6d4a5d266d9328a2c670e2f18b1d10c51231e6bcf559be7242ec0"),
     "tests/test_identity_repair_manager_api.py": (1, "e4bd68f11d3267f13af3f3d698f67c6da866864463077b6138c7dc6ba91e3e81"),
+    SEED_SUPPLEMENT: (3, "e4f53789f6aaf87a9588a96c83b76da35e2cbe7db9127ca75401b7fc83d0a9ef"),
+    "tests/v4/m2b/test_acquisition.py": (6, "c24eb8d2585a3fbe2aff646fba3fe4d7c0fd4a43c6f3b85b5849627a64069819"),
+    "tests/v4/m2b/test_binance_archive.py": (2, "a57098e95521f4fe61054204acb95ea6b2fd8739b6911e480aa3905e46271159"),
+    "tests/v4/m2b/test_catalog.py": (2, "377afdda2720b48bd1112ea471c34162ac5446f0e3cc0c635e459f470ba4ba91"),
     "tests/v4/platform/test_onboarding.py": (1, "8c708dc5a4fa67fe635e2d9f981b878d4e7e26cf4ac495ff1abaceaabb360ff9"),
-    "tests/v4/test_ci_selection.py": (22, "63dfbcd9d638d2ee6470ba88840305bc0a6897237b42d5b0173fefa587264d15"),
+    "tests/v4/test_ci_selection.py": (26, "9a91217d4314f73c37d9ce9f2366eae49dcaa64d6ffe933b991da324b79c7100"),
     "tests/v4/test_github_governance.py": (3, "83a7b90b6be38477421f4eaff82d5a585a8ef6fc94b300f5ae06bdfcb2cf6e73"),
     "tests/v4/test_pf3_execution_events.py": (1, "ddc2b9863c188dbc9c2d2161079b1cf11a01f791a30e5e240cbd8d6a62e06368"),
     "tests/v4/test_plan_traceability.py": (17, "2ffc35aada3aaa0060c2873db6c6ee7c7cdbe2a42daff56427c92e051fabe045"),
@@ -1636,7 +1641,8 @@ def _require_head_probe_source(source):
 def _require_definitions(paths):
     added = {}
     for path in sorted(paths):
-        before = _definition_source(path)
+        # New INT-017 supplement; no prior source at DEFINITION_BASE.
+        before = b"" if path == SEED_SUPPLEMENT else _definition_source(path)
         now = (REPO / path).read_bytes()
         if path == "tests/test_a1_no_v2_paths.py":
             _require_slot_source(now)
@@ -1703,7 +1709,7 @@ def _require_ordinary_selectors(workflow, accounting, plan, inventory):
         "2d0725c63cd4ec8061fd1da66ba37a95bbb4261e",
     )
     assert len(baseline) == 312
-    expected = baseline | {"tests/v4/test_ci_selection.py"}
+    expected = baseline | {"tests/v4/test_ci_selection.py", SEED_SUPPLEMENT}
     _require_platform_files(REPO, expected)
     _require_definitions(expected)
 
@@ -1720,15 +1726,15 @@ def _require_ordinary_selectors(workflow, accounting, plan, inventory):
     }
     direct = set.union(*groups.values())
     assert direct & registered.keys() == {"tests/test_subaccount_baseline_v2_governance.py"}
-    assert direct | registered.keys() == expected
+    assert direct | registered.keys() == expected - {SEED_SUPPLEMENT}
     assert groups["governance"] & groups["native"] == {
         "tests/v4/test_source_lock.py", "tests/v4/test_pf2_native_host.py",
     }
 
     selections = json.loads(inventory)
     listed = [path for group in selections.values() for path in group]
-    assert len(set(listed)) == len(listed) == 91
-    assert set(listed) <= registered.keys() - direct
+    assert len(set(listed)) == len(listed) == 92
+    assert set(listed) - (registered.keys() - direct) == {SEED_SUPPLEMENT}
     selected = direct | set(listed)
     required = {row[1].strip("`") for row in rows if row[2].endswith(" · Required PR")}
     assert len(required) == 99
@@ -1737,7 +1743,7 @@ def _require_ordinary_selectors(workflow, accounting, plan, inventory):
         "116", "119", "149", "153", "162", "163", "166",
     ]
     # Early checks do not retire release or conditional obligations.
-    assert {registered[p] for p in listed if p not in required} == {"002", "005"}
+    assert {registered[p] for p in listed if p not in required | {SEED_SUPPLEMENT}} == {"002", "005"}
 
 
 def test_definition_drift_in_existing_suite(monkeypatch):
@@ -2094,14 +2100,19 @@ def _require_isolated_producer(steps):
 def test_ordinary_ci_requires_isolated_case_inventory_before_services():
     _require_isolated_producer(_workflow(CI)["jobs"]["accounting-contract"]["steps"])
     isolated = _json(REPO / "tests/v4/fixtures/ci_required_cases.json")["isolated"]
+    assert isolated["tests/test_manager_metadata_seed.py"] == [
+        "test_lifespan_seeds_before_yield",
+        "test_seed_wrapper_delegates_to_imported_helper",
+        "test_seed_inserts_missing_system_defaults_then_commits",
+    ]
     assert isolated["tests/test_assert_alembic_head_messages.py"] == [
         "test_case_a_db_head_none_says_run_stamp",
         "test_case_b_db_head_unknown_says_rolled_back",
         "test_case_c_db_head_mismatch_says_upgrade",
         "test_matching_head_accepts_current_revision",
     ]
-    assert len(isolated) == 35
-    assert sum(map(len, isolated.values())) == 426
+    assert len(isolated) == 36
+    assert sum(map(len, isolated.values())) == 429
 
 
 @pytest.mark.parametrize(("old", "new"), [
@@ -2146,7 +2157,7 @@ def test_ordinary_ci_requires_foundation_and_migration_cases():
         "tests/test_forbid_unknown_fields_coverage.py": 14,
     }
     assert hashlib.sha256(inventory.read_bytes()).hexdigest() == (
-        "eb5af6137558d9f214d8e4589ec9e9bcd8753e2dd235ca5a940f09aaf34626c3"
+        "7d1339c926e5c32efc1e201a5713a59c6395f36f49a98c5cdee55ba03e82bda1"
     )
     for job, group in (("test", "foundation"), ("accounting-contract", "migration")):
         steps = jobs[job]["steps"]

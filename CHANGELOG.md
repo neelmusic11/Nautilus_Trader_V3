@@ -5,6 +5,22 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## 2027-01-01 — NT V4 test diagnostics and CI upload checks
+
+**Implemented-verified (A1 diagnostics and CI evidence only)**
+at `d660db1ca3088d4c6c687e0a1fd3586c739477f4`.
+[push 53156267797](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53156267797) and
+[pull_request 53156271448](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53156271448)
+passed 5/5 each. PR merge checkout `1ccfb4ba36ac061b2cca200415aa095160f727b3`
+matched the push tree. Each event passed the four 018 diagnostics
+with Alembic and SQLAlchemy installed and a synthetic engine. This
+covers FAIL-02–04, not database operation. All 882 guarded cases
+passed across 39 invocations. Upload metadata matched 8/140/8 files.
+The 24 import-denial cases cover eight required sites. FAIL-11 remains
+open at all 13 scanner sites. Synthetic collection of 223 database IDs
+does not qualify the 256 skipped occurrences. No archive content,
+retention, signed evidence or operational approval is inferred.
+
 ## 2027-01-01 — NT V4 audit identities and Accounting coverage
 
 **Implemented-verified (A1 static inventories and Accounting overlap only)**

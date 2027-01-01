@@ -27,8 +27,20 @@ from iniconfig import IniConfig
 INVENTORY = Path("tests/v4/fixtures/ci_required_cases.json")
 # Accounting and Migration can run concurrently. Neither producer nor
 # verifier may depend on the other job rejecting unreviewed parameter IDs.
-REVIEWED_INVENTORY = "eb5af6137558d9f214d8e4589ec9e9bcd8753e2dd235ca5a940f09aaf34626c3"
+REVIEWED_INVENTORY = "7d1339c926e5c32efc1e201a5713a59c6395f36f49a98c5cdee55ba03e82bda1"
 GROUPS = {"foundation", "migration", "isolated", "strategy", "commands"}
+# Accounting installs the CI-only lock first. These overlapping versions
+# must come out at the later build/runtime pins, not the earlier CI pins.
+ACCOUNTING_FINAL_VERSIONS = {
+    "packaging": "26.3",
+    "certifi": "2026.10.23",
+    "charset-normalizer": "3.5.2",
+    "cryptography": "50.0.2",
+    "msgspec": "0.22.0",
+    "pyarrow": "22.0.0",
+    "PyYAML": "6.0.3",
+    "requests": "2.34.2",
+}
 CHILD_TIMEOUT = 120
 BLOCKED_EVENTS = {
     "socket.connect", "socket.bind", "socket.getaddrinfo", "socket.sendto", "socket.sendmsg",
@@ -418,6 +430,7 @@ def dependency_identity(job):
             "numpy", "pandas", "nautilus_trader", "psycopg", "psycopg2-binary",
             "alembic", "SQLAlchemy",
         ])
+        packages.extend(name for name in ACCOUNTING_FINAL_VERSIONS if name not in packages)
     else:
         packages.extend(["jsonschema", "cryptography"])
     inputs = {}
@@ -468,6 +481,11 @@ def receipt_context(raw, group, revision):
     elif len(parents) != 2 or parents[1] != fields["head"] or len(set(parents + [checkout])) != 3:
         raise ValueError("unbound pull request")
     inputs, versions = dependency_identity(job)
+    if job == "accounting-contract" and any(
+        versions.get(name) != hashlib.sha256(expected.encode()).hexdigest()
+        for name, expected in ACCOUNTING_FINAL_VERSIONS.items()
+    ):
+        raise ValueError("accounting dependency mismatch")
     if not isinstance(pytest.__version__, str) or not re.fullmatch(
         r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}", pytest.__version__
     ):

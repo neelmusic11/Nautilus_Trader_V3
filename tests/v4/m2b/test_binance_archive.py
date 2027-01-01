@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import base64
-from dataclasses import fields, is_dataclass
+from dataclasses import fields, is_dataclass, replace
 from io import BytesIO
 import importlib
 import json
@@ -155,41 +155,47 @@ def _plan(
     *,
     policy_ref: str = "binance-archive-rest/v1",
 ) -> object:
+    return adapter.plan(_planning_request(window, policy_ref=policy_ref))
+
+
+def _planning_request(
+    window: ResolvedWindow,
+    *,
+    policy_ref: str = "binance-archive-rest/v1",
+) -> ProviderPlanningRequest:
     provider = _module()
-    return adapter.plan(
-        ProviderPlanningRequest(
-            data_requirements_id="d" * 64,
-            source_binding_id="sealed-source/v1",
-            provider_adapter_id=provider.BINANCE_ADAPTER_ID,
-            provider_capability_id=provider.BINANCE_CAPABILITY_ID,
-            venue="BINANCE",
-            market_type="spot",
-            instrument_selectors=(
-                ProviderSelectorView(
-                    instrument_key="reference",
-                    roles=("reference",),
-                    selector_schema_version=provider.BINANCE_SELECTOR_SCHEMA,
-                    selector_payload_sha256="e" * 64,
-                    selector_payload={"base_asset": "BTC", "quote_asset": "USDT"},
+    return ProviderPlanningRequest(
+        data_requirements_id="d" * 64,
+        source_binding_id="sealed-source/v1",
+        provider_adapter_id=provider.BINANCE_ADAPTER_ID,
+        provider_capability_id=provider.BINANCE_CAPABILITY_ID,
+        venue="BINANCE",
+        market_type="spot",
+        instrument_selectors=(
+            ProviderSelectorView(
+                instrument_key="reference",
+                roles=("reference",),
+                selector_schema_version=provider.BINANCE_SELECTOR_SCHEMA,
+                selector_payload_sha256="e" * 64,
+                selector_payload={"base_asset": "BTC", "quote_asset": "USDT"},
+            ),
+        ),
+        streams=(
+            ProviderStreamView(
+                stream_id="reference-bars",
+                instrument_key="reference",
+                data_kind="bar",
+                duration_ns="300000000000",
+                price_type="last",
+                aggregation_type="external",
+                required_provider_capability_id=(
+                    provider.BINANCE_FIVE_MINUTE_CAPABILITY_ID
                 ),
             ),
-            streams=(
-                ProviderStreamView(
-                    stream_id="reference-bars",
-                    instrument_key="reference",
-                    data_kind="bar",
-                    duration_ns="300000000000",
-                    price_type="last",
-                    aggregation_type="external",
-                    required_provider_capability_id=(
-                        provider.BINANCE_FIVE_MINUTE_CAPABILITY_ID
-                    ),
-                ),
-            ),
-            required_metadata_field_ids=("price_precision",),
-            window=window,
-            acquisition_policy_ref=policy_ref,
-        )
+        ),
+        required_metadata_field_ids=("price_precision",),
+        window=window,
+        acquisition_policy_ref=policy_ref,
     )
 
 
@@ -552,6 +558,93 @@ def test_plan_binds_policy_and_enumerates_every_archive_and_checksum_url() -> No
     assert request.cadence is provider.ArchiveCadence.DAILY
     assert request.zip_url.endswith("/BTCUSDT-5m-2025-01-01.zip")
     assert request.checksum_url == f"{request.zip_url}.CHECKSUM"
+
+
+def _offline_planning_inputs() -> tuple[object, ProviderPlanningRequest]:
+    def denied(*_args: object) -> None:
+        pytest.fail("planning attempted a transport callback")
+
+    adapter = _adapter(denied, denied, head_content_length=denied)
+    start = 1_735_689_600_000_000_000
+    return adapter, _planning_request(
+        _window(start_ns=start, end_ns=start + 300_000_000_000)
+    )
+
+
+@pytest.mark.parametrize(
+    ("fault", "error", "message"),
+    [
+        ("type", TypeError, "exact ProviderPlanningRequest"),
+        ("adapter", ValueError, "adapter identity mismatch"),
+        ("policy", ValueError, "unsupported Binance acquisition policy"),
+        ("schema", ValueError, "unsupported provider selector schema"),
+        ("shape", ValueError, "invalid shape"),
+        ("base", ValueError, "asset is invalid"),
+        ("quote", ValueError, "asset is invalid"),
+    ],
+)
+def test_offline_plan_rejects_invalid_inputs(
+    fault: str, error: type[Exception], message: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adapter, request = _offline_planning_inputs()
+
+    def deny_resolution(*_args: object) -> None:
+        pytest.fail("invalid planning input reached symbol resolution")
+
+    monkeypatch.setattr(adapter, "_resolve_symbol", deny_resolution)
+    (selector,) = request.instrument_selectors
+    if fault == "type":
+        request = object()
+    elif fault == "adapter":
+        request = replace(request, provider_adapter_id="other/v1")
+    elif fault == "policy":
+        request = replace(request, acquisition_policy_ref="other/v1")
+    else:
+        if fault == "schema":
+            selector = replace(selector, selector_schema_version="other/v1")
+        else:
+            payload = dict(selector.selector_payload)
+            if fault == "shape":
+                payload["extra"] = "unknown"
+            elif fault == "base":
+                payload["base_asset"] = ""
+            else:
+                payload["quote_asset"] = 123
+            selector = replace(selector, selector_payload=payload)
+        request = replace(request, instrument_selectors=(selector,))
+    with pytest.raises(error, match=message):
+        adapter.plan(request)
+
+
+@pytest.mark.parametrize(
+    ("missing_key", "unsupported", "expected"),
+    [
+        (True, False, "selector-not-found,instrument-not-listed"),
+        (False, True, "interval-not-supported"),
+        (True, True, "selector-not-found,instrument-not-listed,interval-not-supported"),
+    ],
+)
+def test_offline_plan_never_schedules_unresolved_streams(
+    missing_key: bool, unsupported: bool, expected: str
+) -> None:
+    adapter, request = _offline_planning_inputs()
+    (original,) = request.streams
+    changed = replace(
+        original,
+        stream_id="second",
+        instrument_key="absent" if missing_key else original.instrument_key,
+        duration_ns="900000000000" if unsupported else original.duration_ns,
+    )
+    plan = adapter.plan(replace(request, streams=(original, changed)))
+    resolved, unresolved = plan.items
+    assert resolved.stream_id == original.stream_id and resolved.archive_requests
+    assert unresolved.stream_id == "second"
+    assert unresolved.resolution_error == expected
+    assert unresolved.archive_requests == ()
+    if missing_key:
+        assert unresolved.provider_symbol is None and unresolved.instrument_id is None
+    if unsupported:
+        assert unresolved.provider_interval is None
 
 
 def test_fetch_reconstructs_plan_and_enforces_policy_identity(tmp_path: Path) -> None:

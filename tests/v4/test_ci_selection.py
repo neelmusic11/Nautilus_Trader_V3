@@ -424,6 +424,64 @@ def test_outer_finish_wrapper_cannot_certify_skip(repo, reports, code):
     assert xml.get("errors") == "1" and xml.get("skipped") == "1"
 
 
+# The earlier CI-only pin and the expected later build/runtime pin.
+_ACCOUNTING_REPLACEMENTS = {
+    "packaging": ("26.4", "26.3"),
+    "certifi": ("2026.11.20", "2026.10.23"),
+    "charset-normalizer": ("3.5.3", "3.5.2"),
+    "cryptography": ("41.0.7", "50.0.2"),
+    "msgspec": ("0.20.0", "0.22.0"),
+    "pyarrow": ("23.0.1", "22.0.0"),
+    "PyYAML": ("6.0.1", "6.0.3"),
+    "requests": ("2.31.0", "2.34.2"),
+}
+
+
+def _accounting_metadata(monkeypatch):
+    from importlib import metadata
+
+    versions = {name: final for name, (_, final) in _ACCOUNTING_REPLACEMENTS.items()}
+    original = metadata.version
+
+    def lookup(name):
+        if name not in versions:
+            return original(name)
+        if versions[name] is None:
+            raise metadata.PackageNotFoundError(name)
+        return versions[name]
+
+    monkeypatch.setattr(metadata, "version", lookup)
+    return versions
+
+
+def test_accounting_replacement_versions_match_reviewed_lock_inputs():
+    import re
+
+    for name, (_, final) in _ACCOUNTING_REPLACEMENTS.items():
+        lock = "ntcore-build" if name == "packaging" else "runtime"
+        lines = Path(f"runner/requirements-{lock}.lock").read_text().splitlines()
+        (row,) = [line for line in lines if line.lower().startswith(name.lower() + "==")]
+        assert re.fullmatch(re.escape(name + "==" + final) + r"( --hash=sha256:[0-9a-f]{64})+", row)
+
+
+@pytest.mark.parametrize("package", [
+    "packaging", "certifi", "charset-normalizer", "cryptography", "msgspec", "pyarrow", "PyYAML", "requests",
+])
+@pytest.mark.parametrize("fault", ["missing", "earlier"])
+def test_accounting_receipt_requires_final_versions(event_context, monkeypatch, package, fault):
+    versions = _accounting_metadata(monkeypatch)
+    api = runpy.run_path(str(CHECKER))
+    event_context["job"] = "accounting-contract"
+    revision = " ".join(c * 40 for c in "bcda")
+    for group in ("migration", "strategy", "isolated"):
+        context = api["receipt_context"](json.dumps(event_context), group, revision)
+        assert context["distributions"][package] == hashlib.sha256(versions[package].encode()).hexdigest()
+    versions[package] = None if fault == "missing" else _ACCOUNTING_REPLACEMENTS[package][0]
+    for group in ("migration", "strategy", "isolated"):
+        with pytest.raises(ValueError, match="^accounting dependency mismatch$"):
+            api["receipt_context"](json.dumps(event_context), group, revision)
+
+
 @pytest.fixture
 def event_context(repo, monkeypatch):
     # Receipt hashes must cover only the disposable inventory and checker.
@@ -442,6 +500,7 @@ def event_context(repo, monkeypatch):
     "incomplete", "no-context", "foreign-id", "duplicate", "missing-root", "unreviewed",
 ])
 def test_verify_reports_before_retention(repo, reports, event_context, monkeypatch, damage):
+    _accounting_metadata(monkeypatch)
     shutil.copyfile(Path(__file__).resolve().parents[2] / CHECKER, repo / CHECKER)
     monkeypatch.chdir(repo)
     api = runpy.run_path(str(CHECKER))
@@ -515,6 +574,7 @@ def test_verify_reports_before_retention(repo, reports, event_context, monkeypat
     "symlink", "mode", "foreign", "dupe", "overlap", "bad-reason", "unexpected-key",
 ])
 def test_failed_batch_is_diagnostic_only(repo, reports, event_context, monkeypatch, case, capsys):
+    _accounting_metadata(monkeypatch)
     api = runpy.run_path(str(CHECKER))
     main = api["main"]
     revision = " ".join(c * 40 for c in "bcda")
@@ -784,6 +844,7 @@ def test_receipt_requires_root_and_git_before_execution(
     "missing", "short", "wrong-attempt", "extra", "mode", "symlink", "alias",
 ])
 def test_reports_recheck_all_outputs_before_return(reports, event_context, monkeypatch, damage):
+    _accounting_metadata(monkeypatch)
     api = runpy.run_path(str(CHECKER))
     event_context["job"] = "accounting-contract"
     context = api["receipt_context"](
@@ -1957,6 +2018,102 @@ def _check_attempts(*data, attempts=(1, 1)):
     return subprocess.run(command, input="\n".join(map(json.dumps, data)), text=True,
                           capture_output=True, timeout=10)
 
+
+def _migration_projection(run, event):
+    import ast
+    import yaml
+
+    info, listing = _ordinary_attempt(run, event)
+    job, = (j for j in listing[1] if j[4] == "Migration test suite")
+    workflow = yaml.load(STEP_FILE.read_bytes(), Loader=yaml.BaseLoader)
+    step = workflow["jobs"]["test"]["steps"][20]
+    assert step["name"] == "Run static-only migration tests"
+    paths = [word for word in step["run"].split() if word.startswith("tests/")]
+    assert len(paths) == len(set(paths)) == 13
+    assert paths[0] == "tests/test_a1_no_v2_paths.py"
+    # Reviewed IDs for the parameterized suite; never load provisioning code.
+    names = [
+        "test_compose_secrets_section_has_no_v2_paths",
+        "test_binance_first_provision_allows_blank_slots",
+        "test_binance_demo_secret_files_present",
+        "test_binance_live_secret_files_present_even_if_empty",
+        "test_binance_secret_file_permissions",
+        "test_missing_required_slot_is_rejected[binance_demo_api_key]",
+        "test_missing_required_slot_is_rejected[binance_demo_api_secret]",
+        "test_missing_required_slot_is_rejected[binance_live_api_key]",
+        "test_missing_required_slot_is_rejected[binance_live_api_secret]",
+        "test_empty_demo_slot_is_rejected[binance_demo_api_key]",
+        "test_empty_demo_slot_is_rejected[binance_demo_api_secret]",
+        "test_unsafe_slot_mode_is_rejected[416]",
+        "test_unsafe_slot_mode_is_rejected[388]",
+        "test_unsafe_slot_mode_is_rejected[448]",
+        "test_unsafe_slot_mode_is_rejected[2432]",
+        "test_nonregular_slot_is_rejected",
+        "test_symlink_to_valid_slot_is_rejected",
+    ]
+    ids = [paths[0] + "::" + name for name in names]
+    for path in paths[1:]:
+        for node in ast.parse(Path(path).read_bytes()).body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+                assert not node.decorator_list
+                ids.append(path + "::" + node.name)
+    assert len(ids) == len(set(ids)) == 138
+    rows = [[f"2027-01-01T15:00:01.{i:07d}Z", name, "PASSED", i * 100 // 138]
+            for i, name in enumerate(ids, 1)]
+    return info, listing, [run, 1, STEP_SHA, job[0], 22, "2027-01-01T15:00:00Z", "2027-01-01T15:00:01Z", rows]
+
+
+def _check_direct(push, pr):
+    command = [sys.executable, "-I", "-B", str(STEP_CHECK), STEP_SHA,
+               hashlib.sha256(STEP_FILE.read_bytes()).hexdigest(), "10", "1", "20", "1", "--migration"]
+    packets = [*push[:2], *pr[:2], push[2], pr[2]]
+    return subprocess.run(command, input="\n".join(map(json.dumps, packets)), text=True,
+                          capture_output=True, timeout=10)
+
+
+def test_direct_migration_requires_both_ordered_step_projections():
+    push, pr = _migration_projection(10, "push"), _migration_projection(20, "pull_request")
+    result = _check_direct(push, pr)
+    assert result.returncode == 0, result.stderr
+    reports = json.loads(result.stdout)
+    assert [report["migration"] for report in reports] == [push[2], pr[2]]
+
+
+def test_direct_migration_rejects_incomplete_or_misbound_results():
+    from copy import deepcopy
+
+    push, pr = _migration_projection(10, "push"), _migration_projection(20, "pull_request")
+
+    def denied(packet):
+        result = _check_direct(push, (*pr[:2], packet))
+        assert result.returncode == 1 and not result.stdout
+        assert result.stderr == "ordinary CI: metadata mismatch\n"
+
+    denied(push[2])
+    for index, value in enumerate([10, True, "d" * 40, push[2][3], 23,
+                                   "2027-01-01T15:00:02Z", "2027-01-01T15:00:00Z"]):
+        packet = deepcopy(pr[2])
+        packet[index] = value
+        denied(packet)
+    for value in ("SKIPPED", "XFAIL", "XPASS", "FAILED", "ERROR"):
+        packet = deepcopy(pr[2])
+        packet[-1][0][2] = value
+        denied(packet)
+    for index, value in [(0, "2027-01-01T15:00:01.9999999Z"), (0, "2027-01-01T15:00:01Z"),
+                         (1, "tests/test_unknown.py::test_substitution"), (3, False), (3, 99)]:
+        packet = deepcopy(pr[2])
+        packet[-1][0][index] = value
+        denied(packet)
+    rows = pr[2][-1]
+    for changed in [rows[:-1], rows + rows[:1], rows[::-1]]:
+        denied([*pr[2][:-1], changed])
+    for duplicate in (False, True):
+        packet = deepcopy(pr[2])
+        first, second = packet[-1][:2]
+        first[1], second[1] = second[1], second[1] if duplicate else first[1]
+        denied(packet)
+
+
 def test_ordinary_steps_pair_records_route_separately():
     result = _check_attempts(*_ordinary_attempt(10, "push"), *_ordinary_attempt(20, "pull_request"))
     assert result.returncode == 0, result.stderr
@@ -2076,6 +2233,13 @@ def test_ordinary_uploads_bind_both_job_receipts_to_artifact_metadata():
     assert _check_uploads(push, pr).returncode == 1
     result = _check_uploads(push, pr, inventory=inventory)
     assert result.returncode == 0 and len(json.loads(result.stdout)) == 2
+    seed_inventory = "7d1339c926e5c32efc1e201a5713a59c6395f36f49a98c5cdee55ba03e82bda1"
+    assert _check_uploads(push, pr, inventory=seed_inventory).returncode == 1
+    push[2][3][1][3] = 144
+    assert _check_uploads(push, pr, inventory=seed_inventory).returncode == 1
+    pr[2][3][1][3] = 144
+    assert _check_uploads(push, pr, inventory=inventory).returncode == 1
+    assert _check_uploads(push, pr, inventory=seed_inventory).returncode == 0
 
 
 def test_ordinary_uploads_reject_partial_stale_or_substituted_receipts():

@@ -2157,6 +2157,71 @@ def test_task5_inventory_hashes_native_files_and_staging_handle_is_read_only(
         session.finalize_trace_manifest()
 
 
+@pytest.mark.parametrize(
+    ("fault", "error", "reason"),
+    [
+        ("untyped", TypeError, "tuple or list"),
+        ("wrong-key", ValueError, "selector order"),
+        ("wrong-venue", ValueError, "venue differs"),
+        ("duplicate", ValueError, "duplicate native identities"),
+    ],
+)
+def test_offline_catalog_checks_selector_and_native_identity(
+    fault: str, error: type[Exception], reason: str
+) -> None:
+    catalog = _module()
+    requirements = _requirements()
+    envelope = catalog.InstrumentEnvelope("eur_gbp", _instrument())
+    inputs = {
+        "requirements": requirements,
+        "instruments": (envelope,),
+        "provider_payload_schema_version": PROVIDER_SCHEMA,
+        "provider_payload": _provider_payload(),
+        "provider_schema_registry": _registry(PROVIDER_SCHEMA, _ProviderSchema()),
+        "provider_schema_source_lock": PROVIDER_SOURCE_LOCK,
+        "strategy_schema_registry": _registry(STRATEGY_SCHEMA, _StrategySchema()),
+        "strategy_schema_source_lock": STRATEGY_SOURCE_LOCK,
+    }
+    control = catalog.build_instrument_set(**inputs)
+    assert control.instruments[0].instrument.id == envelope.instrument.id
+    if fault == "untyped":
+        inputs["instruments"] = iter((envelope,))
+    elif fault == "wrong-key":
+        inputs["instruments"] = (catalog.InstrumentEnvelope("other", _instrument()),)
+    elif fault == "wrong-venue":
+        inputs["requirements"] = replace(requirements, venue="OTHER")
+    else:
+        (selector,) = requirements.instrument_selectors
+        inputs["requirements"] = replace(
+            requirements,
+            instrument_selectors=(selector, replace(selector, instrument_key="second")),
+        )
+        inputs["instruments"] = (
+            envelope,
+            catalog.InstrumentEnvelope("second", _instrument()),
+        )
+    with pytest.raises(error, match=reason):
+        catalog.build_instrument_set(**inputs)
+
+
+@pytest.mark.parametrize(
+    ("duration", "price", "reason"),
+    [
+        (True, "last", "positive exact integer"),
+        (0, "last", "positive exact integer"),
+        (-SHORT_NS, "last", "positive exact integer"),
+        (SHORT_NS, "", "nonempty exact string"),
+        (SHORT_NS, "unknown", "unsupported catalog price type"),
+    ],
+)
+def test_offline_catalog_duration_and_price_contract(
+    duration: int, price: str, reason: str
+) -> None:
+    catalog = _module()
+    with pytest.raises(ValueError, match=reason):
+        catalog.bar_specification_for_duration(duration, price_type=price)
+
+
 def test_materializer_rejects_noncanonical_or_unsupported_duration() -> None:
     catalog = _module()
     assert catalog.bar_specification_for_duration(SHORT_NS, price_type="last") == (

@@ -679,6 +679,11 @@
       "test_typed_reader_selects_latest_event_across_every_state",
       "test_config_change_skip_paths_do_not_weaken_lifetime_drawdown"
     ],
+    "tests/test_manager_metadata_seed.py": [
+      "test_lifespan_seeds_before_yield",
+      "test_seed_wrapper_delegates_to_imported_helper",
+      "test_seed_inserts_missing_system_defaults_then_commits"
+    ],
     "tests/test_manager_operator_commands.py": [
       "test_reduce_position_resolves_integer_trade_row_to_managed_payload",
       "test_reduce_position_rejects_unmanaged_integer_trade_row",

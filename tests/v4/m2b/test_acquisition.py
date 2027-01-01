@@ -468,6 +468,78 @@ def test_coordinator_rejects_candidate_incompatible_with_requested_stream(
         )
 
 
+@pytest.mark.parametrize(
+    "fault", ["interrupted", "vanished", "invalid-chunk", "digest"]
+)
+def test_staging_rejects_partial_artifacts_and_allows_retry(
+    tmp_path: Path, fault: str
+) -> None:
+    acquisition = _module("ntv4.validation.acquisition")
+
+    def parts():
+        yield b"first"
+        if fault == "vanished":
+            (temporary,) = (tmp_path / "raw" / "tmp").glob("part-*")
+            temporary.unlink()
+        if fault in {"interrupted", "vanished"}:
+            raise OSError("fixture read interrupted")
+        yield bytearray(b"second") if fault == "invalid-chunk" else b"second"
+
+    expected = {
+        "interrupted": (OSError, "fixture read interrupted"),
+        "vanished": (OSError, "fixture read interrupted"),
+        "invalid-chunk": (TypeError, "exact bytes"),
+        "digest": (ValueError, "digest does not match"),
+    }
+    error, message = expected[fault]
+    with acquisition.StagingArtifactStore(tmp_path) as store:
+        with pytest.raises(error, match=message):
+            store.put_stream(capability="raw", chunks=parts(), expected_sha256=SHA_A)
+        assert not any(path.is_file() for path in tmp_path.rglob("*"))
+        ref = store.put_stream(capability="raw", chunks=(b"first", b"second"))
+        assert b"".join(store.iter_chunks(ref)) == b"firstsecond"
+
+
+def test_staging_digest_resume_rechecks_existing_content(tmp_path: Path) -> None:
+    acquisition = _module("ntv4.validation.acquisition")
+    with acquisition.StagingArtifactStore(tmp_path) as store:
+        ref = store.put_stream(capability="rest", chunks=(b"part",))
+        lookup = {"capability": "rest", "expected_sha256": ref.sha256}
+        resumed = store.resume_verified_digest(**lookup)
+        assert store.owns_reference(resumed) and resumed == ref
+        assert store.put_stream(capability="rest", chunks=(b"p", b"art")) == ref
+        with pytest.raises(ValueError, match="target is unavailable"):
+            store.resume_verified_digest(capability="rest", expected_sha256=SHA_A)
+        existing = tmp_path / ref.relative_path
+        existing.write_bytes(b"lost")
+        with pytest.raises(ValueError, match="digest or size mismatch"):
+            store.resume_verified_digest(**lookup)
+        with pytest.raises(ValueError, match="digest or size mismatch"):
+            store.put_stream(capability="rest", chunks=(b"part",))
+        assert existing.read_bytes() == b"lost"
+        assert [p for p in tmp_path.rglob("*") if p.is_file()] == [existing]
+
+
+def test_staging_revokes_all_live_candidate_leases(tmp_path: Path) -> None:
+    acquisition = _module("ntv4.validation.acquisition")
+    rows = (_candidate_for_stream_capability_test(),)
+    with acquisition.StagingArtifactStore(tmp_path) as store:
+        first = acquisition.ProviderCandidateStream.create(store, rows, maximum_count=1)
+        second = acquisition.ProviderCandidateStream.create(
+            store, rows, maximum_count=1
+        )
+        assert first is not second and first.spool_path == second.spool_path
+        assert first.spool_path.is_file()
+        for _ in range(2):
+            store.revoke()
+            assert not first.spool_path.exists()
+            for handle in (first, second):
+                with pytest.raises(RuntimeError, match="closed"):
+                    tuple(handle)
+            with pytest.raises(RuntimeError, match="store is closed"):
+                store.put_stream(capability="raw", chunks=(b"blocked",))
+
+
 def test_staging_artifact_store_streams_content_addressed_parts_and_verified_resume(
     tmp_path: Path,
 ) -> None:
@@ -739,6 +811,135 @@ def _candidate_for_stream_capability_test() -> object:
         source_artifact_id="fixture:stream-capability",
         source_row_number=1,
     )
+
+
+def _acquire_result(store: object, fetched: object) -> object:
+    acquisition = _module("ntv4.validation.acquisition")
+    return acquisition.coordinate_acquisition(
+        _requirements(),
+        _window(),
+        acquisition.AcquisitionStoragePolicy(
+            generation_root=store.root,
+            acquisition_policy_ref="fixture_archive_rest/v1",
+            minimum_free_after_bytes=25_000_000_000,
+        ),
+        "fixture_public/v2",
+        _registry(_ResultProvider(fetched)),
+        artifact_store=store,
+    )
+
+
+@pytest.mark.parametrize("streamed", [False, True], ids=["tuple", "stream"])
+@pytest.mark.parametrize(
+    ("field", "value", "reason"),
+    [
+        ("data_requirements_id", SHA_A, "requirements identity"),
+        ("provider_adapter_id", "other_fixture/v2", "adapter identity"),
+        ("venue", "OTHER", "venue mismatch"),
+        ("market_type", "future", "market type mismatch"),
+        ("source_open_ns", -1_000_000, "outside the requested window"),
+        (
+            "source_open_ns",
+            15 * NS_PER_MINUTE + 1_000_000,
+            "outside the requested window",
+        ),
+        ("source_open_ns", 15 * NS_PER_MINUTE, None),
+    ],
+    ids=["requirements", "adapter", "venue", "market", "early", "late", "exact-end"],
+)
+def test_acquisition_checks_each_returned_bar(
+    tmp_path: Path, streamed: bool, field: str, value: str | int, reason: str | None
+) -> None:
+    acquisition = _module("ntv4.validation.acquisition")
+    first = _candidate_for_stream_capability_test()
+    if field == "source_open_ns":
+        second = replace(
+            first,
+            source_open_ns=str(int(first.source_open_ns) + value),
+            source_close_inclusive_ns=str(int(first.source_close_inclusive_ns) + value),
+        )
+    else:
+        second = replace(first, **{field: value})
+    rows = (first, second)
+    with acquisition.StagingArtifactStore(tmp_path) as store:
+        candidates = (
+            acquisition.ProviderCandidateStream.create(store, rows, maximum_count=2)
+            if streamed
+            else rows
+        )
+        fetched = acquisition.ProviderFetchResult(
+            candidates=candidates,
+            artifacts=(),
+            child_outcomes=(ChildOutcome("sol_eur_15m", OutcomeCode.SUCCESS),),
+        )
+        if reason is not None:
+            with pytest.raises(ValueError, match=reason):
+                _acquire_result(store, fetched)
+        else:
+            result = _acquire_result(store, fetched)
+            assert result.outcome is OutcomeCode.SUCCESS
+            assert tuple(result.candidates) == rows
+            assert store.owns_candidate_stream(result.candidates)
+            if streamed:
+                assert result.candidates is candidates
+            result.candidates.close()
+        if streamed:
+            candidates.close()
+        assert not any(path.is_file() for path in tmp_path.rglob("*"))
+
+
+@pytest.mark.parametrize(
+    ("kind", "error", "reason"),
+    [
+        ("untyped", TypeError, "exact ProviderFetchResult"),
+        ("unnamed", ValueError, "one named child outcome"),
+        ("optional", ValueError, "terminal and required"),
+    ],
+)
+def test_acquisition_requires_a_typed_result_and_mandatory_outcomes(
+    tmp_path: Path, kind: str, error: type[Exception], reason: str
+) -> None:
+    acquisition = _module("ntv4.validation.acquisition")
+    outcome = (
+        OutcomeCode.SUCCESS
+        if kind == "unnamed"
+        else ChildOutcome(
+            "sol_eur_15m", OutcomeCode.SUCCESS, required=kind != "optional"
+        )
+    )
+    fetched = acquisition.ProviderFetchResult(
+        candidates=(), artifacts=(), child_outcomes=(outcome,)
+    )
+    if kind == "untyped":
+        from types import SimpleNamespace
+
+        fetched = SimpleNamespace(**vars(fetched))
+    with acquisition.StagingArtifactStore(tmp_path) as store:
+        with pytest.raises(error, match=reason):
+            _acquire_result(store, fetched)
+
+
+def test_acquisition_rejects_valid_stream_from_foreign_store(tmp_path: Path) -> None:
+    acquisition = _module("ntv4.validation.acquisition")
+    rows = (_candidate_for_stream_capability_test(),)
+    with (
+        acquisition.StagingArtifactStore(tmp_path) as owner,
+        acquisition.StagingArtifactStore(tmp_path) as request,
+    ):
+        assert owner.root == request.root and owner is not request
+        stream = acquisition.ProviderCandidateStream.create(
+            owner, rows, maximum_count=1
+        )
+        fetched = acquisition.ProviderFetchResult(
+            candidates=stream,
+            artifacts=(),
+            child_outcomes=(ChildOutcome("sol_eur_15m", OutcomeCode.SUCCESS),),
+        )
+        with pytest.raises(ValueError, match="foreign staging capability"):
+            _acquire_result(request, fetched)
+        assert owner.owns_candidate_stream(stream)
+        assert tuple(stream) == rows
+        stream.close()
 
 
 def test_candidate_stream_rejects_symlinked_generation_root_without_escape(

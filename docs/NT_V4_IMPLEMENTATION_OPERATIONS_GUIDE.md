@@ -11,7 +11,7 @@ Compare current checkout commits and trees to reviewed pins, not just to each ot
 Retain head and actual checkout SHA separately. Earlier receipts apply only to their named scope.
 Operational decisions, publication, production transfer and branch retirement require separate authority.
 
-**A1 · ordinary CI selection (91 inventory suites).** Run from the repository
+**A1 · ordinary CI selection (92 inventory suites).** Run from the repository
 root on a full-history checkout. The selection manifest is
 `tests/v4/fixtures/ci_required_cases.json`. Changes to paths, IDs or
 inputs require disposition, test-first review and updated governance
@@ -37,7 +37,7 @@ against a deployed tree, the real fleet or a live updater.
 | Step in `.github/workflows/ci.yml` | Required groups | Preconditions |
 |---|---|---|
 | Require foundation case inventory | foundation 333, commands 33 | Full history, offline Compose rendering only; companion sources relocated outside the platform; temporary updater paths, fake Python fetches and fake Docker commands only. |
-| Require isolated case inventory | isolated 426 | Before service builds. Fresh child per file with restricted environment; synthetic service boundaries. The version check alone is not native import provenance. |
+| Require isolated case inventory | isolated 429 | Before service builds. Fresh child per file with restricted environment; synthetic service boundaries. The version check alone is not native import provenance. |
 | Require migration case inventory | strategy 14, migration 76 | Verified checkout below. Strategy schemas in a separate guarded child. Synthetic catalog, Manager and sidecar checks only. No schema migration, refresh or listening socket. |
 
 Set `GITHUB_WORKSPACE` to the disposable workspace containing that checkout.
@@ -74,7 +74,7 @@ the actual checkout SHA for each. These counts describe the selection,
 not the full required suite or deployment evidence.
 
 Run the commands and isolated groups exactly as written in the workflow. Review
-the 35 child summaries individually and sum to 426. File 018 is the
+the 36 child summaries individually and sum to 429. File 018 is the
 second child. Require all four passes, actual Alembic and SQLAlchemy
 imports, disposable revision metadata, no real DSN lookup or engine
 or connection. The legacy messages being tested do not authorize
@@ -114,7 +114,7 @@ self-reported digest alone is insufficient.
 | Successful producer | Invocations | Files | Artifact suffix |
 |---|---:|---:|---|
 | Foundation, commands | 2 | 8 | test-foundation-commands |
-| Isolated | 35 | 140 | accounting-contract-isolated |
+| Isolated | 36 | 144 | accounting-contract-isolated |
 | Strategy, migration | 2 | 8 | accounting-contract-strategy-migration |
 
 For each event, check the three uploads under
@@ -129,6 +129,20 @@ Check Python and pytest versions, selected package version hashes
 inventory, checker and output hashes. These fingerprints do not attest
 the imported code. Never promote a failed, absent or partial diagnostic
 batch, or an artifact from another event, to passing evidence.
+
+**A1 · INT-017 supplemental checks.** Require the three IDs in
+`tests/test_manager_metadata_seed.py` in child 12. Compare startup,
+delegation and actual insert declarations separately. The focused
+command in a disposable checkout is:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --noconftest tests/test_manager_metadata_seed.py
+```
+
+Do not run the Manager, helper or SQL for this check. The ordinary
+selector may load installed PostgreSQL drivers to block connections.
+Require 885 cases across 40 invocations and 8/144/8 uploaded files.
+This does not qualify startup, database behavior or the full 119 suite.
 
 **A1 · Required import negatives (089, partial).** In a disposable
 checkout without operator configuration, service sockets or network
@@ -244,6 +258,67 @@ digest, count and job. Require availability at the observation time
 and expiry 86,340–86,400 seconds after creation (never past 24h). Retain the output with its source projections.
 This check relies on independently verified inputs. It does not prove
 archive contents, uploaded bytes, job isolation or signed retention.
+
+**A1 / GAP-01.3 · direct Migration projection.** Check both exact
+checkouts and the reviewed workflow above. Use a fresh copy of the
+four ordinary API lines (not the upload lines), then append two compact
+JSON lines, push then PR. Verify the full job, runner step boundaries
+and result stream independently. Do not project a filtered set of passes.
+
+- Supply `[run,attempt,head_sha,job_id,22,started_at,completed_at,rows]`
+  from Migration test suite → Run static-only migration tests. Use
+  UTC whole seconds from the matching job's step, including its last
+  second. Check the step identity independently of the timestamps.
+- Each row is `[timestamp,nodeid,outcome,percent]` in original order.
+  Preserve seven-digit fractional UTC seconds with a final Z and the
+  integer progress value without the percent sign. Reject missing,
+  truncated, conflicting or unparseable results before projection.
+  Never pass raw logs to this checker.
+
+```sh
+python3 -I -B scripts/v4/ordinary_ci_steps.py HEAD_SHA WORKFLOW_SHA256 PUSH_RUN PUSH_ATTEMPT PR_RUN PR_ATTEMPT --migration
+```
+
+Require exit zero and both matched `migration` projections, each
+138 passes in order, across 13 source files. LF-joined IDs plus final
+LF have SHA-256 `ecef429e956db70750aba8b108293414890fba599b72009d0f9409cd436d8a02`.
+Check runner format changes independently. This projection cannot
+authenticate the inputs, prove the initial collection or supply JUnit.
+Keep upload, direct result and step checks distinct.
+
+**A1 · acquisition fixtures.** In a disposable checkout, without
+network, services, databases or operator directories, run:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --noconftest tests/v4/m2b/test_acquisition.py
+```
+
+Require 47 passes, including both candidate representations, window
+edges, distinct owners on one root, interrupted staging, verified retry
+and revocation after the first call. Negative controls use only fixture
+objects and temporary files. Streamed rejections use caller cleanup.
+Do not infer external data acquisition, live recovery, actual disk
+capacity or a reduction in the historical uncovered count.
+
+**A1 · provider planning and catalog identity.** In the same isolation,
+with the reviewed native dependency, select only these test IDs:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --noconftest \
+  tests/v4/m2b/test_binance_archive.py::test_plan_binds_policy_and_enumerates_every_archive_and_checksum_url \
+  tests/v4/m2b/test_catalog.py::test_materializer_rejects_noncanonical_or_unsupported_duration \
+  tests/v4/m2b/test_binance_archive.py::test_offline_plan_rejects_invalid_inputs \
+  tests/v4/m2b/test_binance_archive.py::test_offline_plan_never_schedules_unresolved_streams \
+  tests/v4/m2b/test_catalog.py::test_offline_catalog_checks_selector_and_native_identity \
+  tests/v4/m2b/test_catalog.py::test_offline_catalog_duration_and_price_contract
+```
+
+Require 21 passes (two prior controls and 19 additions). Inspect the
+negative controls for policy rejection before resolution, no archive
+requests on unresolved siblings, selector order, duplicate instrument
+IDs, wrong venue and invalid durations or prices. No acquisition,
+catalog materialization, data qualification or database proof. Do not
+expand this local selection to the full files without checking authority.
 
 **A1 / GAP-01.4 · offline counterparts.** Run the following in a clean
 disposable checkout with the reviewed test dependencies, network and
@@ -435,6 +510,40 @@ PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest 
 Inspect every job override separately from top-level permissions.
 Do not execute a workflow to test a policy change. This is a source
 check, not an audit of effective token rights or protected settings.
+
+For Accounting, compare the CI-only strategy requirements at
+`69db9b679cea0276ddbf13fb6698cf4cd9ca93fa` (file SHA-256
+`fdc8d90aa038c4c79d55229b0efff4c346cdf634d1e036954d5016851abe3a6d`)
+with `runner/requirements-ntcore-build.lock` and
+`runner/requirements-runtime.lock` on the reviewed platform. Check
+Manager inputs separately. At this revision the three locks have
+29, 7 and 29 hashed package rows respectively.
+
+| Package | CI-only | Required at guarded Accounting report |
+|---|---|---|
+| packaging | 26.4 | 26.3 |
+| certifi | 2026.11.20 | 2026.10.23 |
+| charset-normalizer | 3.5.3 | 3.5.2 |
+| cryptography | 41.0.7 | 50.0.2 |
+| msgspec | 0.20.0 | 0.22.0 |
+| pyarrow | 23.0.1 | 22.0.0 |
+| PyYAML | 6.0.1 | 6.0.3 |
+| requests | 2.31.0 | 2.34.2 |
+
+Packaging comes from the build pin; the other seven are runtime pins.
+Run the source and disposable metadata controls:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_ci_selection.py -k 'accounting_receipt_requires_final_versions or accounting_replacement_versions_match_reviewed_lock_inputs'
+```
+
+Require 17 passes. In each isolated, migration and strategy batch,
+check the lowercase hex SHA-256 of the exact UTF-8 version strings
+in `distributions` against the final column. For these eight packages
+a missing or different version blocks the reporting parent. The
+Migration **job** has separate inputs. Do not infer child import
+provenance from the parent's installed-distribution metadata. Verify
+all distinct dependency roles and actual installed files independently.
 
 **A1 / R12 and R11.** Run the GAP-07 command above on a clean detached
 candidate. Compare the execution-table edges with §§20.3–20.4 and
