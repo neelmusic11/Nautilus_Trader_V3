@@ -122,3 +122,40 @@ def test_coverage_target_count_matches_fleet_inventory() -> None:
         f"file AND in the NS-side mirror at "
         f"Nautilus_Strategies/tests/test_forbid_unknown_fields_coverage.py."
     )
+
+
+@pytest.mark.parametrize("error,missing", [
+    (ModuleNotFoundError, "msgspec"),
+    (ModuleNotFoundError, "synthetic_dependency"),
+    (ImportError, "synthetic_dependency"),
+], ids=["missing-root", "missing-transitive", "broken-import"])
+def test_config_yaml_requires_msgspec(monkeypatch, error, missing):
+    import builtins
+    import runpy
+
+    import msgspec
+
+    # Fail before inferring required fields with a substitute sentinel.
+    source = Path(__file__).resolve().parents[1] / "nui" / "sdk" / "yaml_from_dataclass.py"
+    original = builtins.__import__
+    failure = error("synthetic import failure", name=missing)
+
+    def unavailable(name, *args, **kwargs):
+        if name == "msgspec":
+            raise failure
+        return original(name, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(builtins, "__import__", unavailable)
+        with pytest.raises(ImportError, match="requires msgspec") as caught:
+            runpy.run_path(str(source))
+    assert caught.value.__cause__ is failure
+
+    class Config(msgspec.Struct, forbid_unknown_fields=True):
+        mandatory: int
+        optional: int = 0
+
+    healthy = runpy.run_path(str(source))
+    fields = healthy["dataclass_to_yaml_dict"](Config)
+    assert fields["mandatory"] is healthy["REQUIRED"]
+    assert fields["optional"] == 0

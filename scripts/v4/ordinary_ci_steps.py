@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import sys
+from datetime import datetime
 
 
 REPOSITORY = "neelmusic11/Nautilus_Trader_V3"
@@ -80,22 +81,77 @@ def attempt_record(info, listing, event, head, workflow, run, attempt, seen):
             "workflow_sha256": workflow, "jobs": [checked[k] for k in POLICY]}
 
 
+# Reviewed inventory SHA-256 -> isolated report file count.
+ISOLATED_FILES = {
+    "05d7f6158d65c4226af65fb9e31a48cabc6a443e9b6e2ef333b8d4d6e0d9fe49": 136,
+    "eb5af6137558d9f214d8e4589ec9e9bcd8753e2dd235ca5a940f09aaf34626c3": 140,
+}
+UPLOAD_ACTION = "ea165f8d65b6e75b540449e92b4886f43607fa02"
+
+
+def utc(value):
+    require(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", value))
+    return datetime.fromisoformat(value)
+
+
+def check_uploads(report, packet, inventory, checked, ids, digests):
+    # The caller independently supplies attempt-scoped API and upload projections.
+    total, listed, records, uploads = packet
+    require(type(total) is type(listed) is int and total == listed >= 3)
+    require(isinstance(records, list) and isinstance(uploads, list) and len(records) == len(uploads) == 3)
+    expected = (
+        ("test-foundation-commands", "Migration test suite", 8),
+        ("accounting-contract-isolated", "Accounting release contract", ISOLATED_FILES[inventory]),
+        ("accounting-contract-strategy-migration", "Accounting release contract", 8),
+    )
+    by_name = {row[1]: row for row in records}
+    jobs = {job["name"]: job["id"] for job in report["jobs"]}
+    verified = []
+    now = utc(checked)
+    for (suffix, job, count), observation in zip(expected, uploads, strict=True):
+        name = f"nt-v4-{report['run']}-{report['attempt']}-{suffix}"
+        row = by_name[name]
+        artifact, _, run, head, size, digest, expired, created, expires = row
+        require(type(artifact) is int and 0 < artifact < 2**63 and artifact not in ids)
+        require(type(run) is int and run == report["run"] and head == report["head"])
+        require(type(size) is int and size > 0 and expired is False)
+        require(re.fullmatch("sha256:[a-f0-9]{64}", digest) and digest not in digests)
+        require(digest[7:] != "0" * 64)
+        start, end = utc(created), utc(expires)
+        # The service can allocate expiry shortly before publishing the artifact.
+        require(start <= now < end and 86340 <= (end - start).total_seconds() <= 86400)
+        require(observation == [jobs[job], UPLOAD_ACTION, name, count, artifact, digest[7:]])
+        require(all(type(observation[i]) is int for i in (0, 3, 4)))
+        ids.add(artifact)
+        digests.add(digest)
+        verified.append(row)
+    report.update(uploads=verified, inventory_sha256=inventory, checked_at=checked)
+
+
 def main():
     try:
-        head, workflow, *ids = sys.argv[1:]
+        head, workflow, *ids = sys.argv[1:7]
+        extra = sys.argv[7:]
         require(re.fullmatch("[0-9a-f]{40}", head) and workflow in WORKFLOWS)
         require(all(re.fullmatch("[1-9][0-9]{0,17}", s) for s in ids))
         push, push_attempt, pr, pr_attempt = map(int, ids)
         require(push != pr)
         raw = sys.stdin.buffer.read(131073)
         require(len(raw) <= 131072)
-        a, b, c, d = (json.loads(line) for line in raw.decode().splitlines())
+        a, b, c, d, *packets = (json.loads(line) for line in raw.decode().splitlines())
         seen = set()
         reports = [
             attempt_record(a, b, "push", head, workflow, push, push_attempt, seen),
             attempt_record(c, d, "pull_request", head, workflow, pr, pr_attempt, seen),
         ]
-    except (ValueError, TypeError, KeyError, RecursionError):
+        if extra or packets:
+            flag, inventory, checked = extra
+            require(flag == "--uploads" and len(packets) == 2)
+            require(workflow == "9867cc1dce5705c4b0c3f629c1244bf1aab32a5342268795289a1ddffd8eb394")
+            artifacts, digests = set(), set()
+            for report, packet in zip(reports, packets, strict=True):
+                check_uploads(report, packet, inventory, checked, artifacts, digests)
+    except (ValueError, TypeError, KeyError, IndexError, RecursionError):
         print("ordinary CI: metadata mismatch", file=sys.stderr)
         return 1
     print(json.dumps(reports, sort_keys=True))

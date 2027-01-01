@@ -2026,6 +2026,113 @@ def test_ordinary_steps_pair_rejects_missing_or_substituted_evidence():
         )
 
 
+_UPLOAD_INVENTORY = "05d7f6158d65c4226af65fb9e31a48cabc6a443e9b6e2ef333b8d4d6e0d9fe49"
+_UPLOAD_CHECK = "2027-01-01T13:00:00Z"
+
+
+def _upload_attempt(run, event, attempt=1):
+    info, listing = _ordinary_attempt(run, event, attempt)
+    jobs = {job[4]: job[0] for job in listing[1]}
+    meta, observed = [], []
+    for i, (suffix, job, count) in enumerate((
+        ("test-foundation-commands", "Migration test suite", 8),
+        ("accounting-contract-isolated", "Accounting release contract", 136),
+        ("accounting-contract-strategy-migration", "Accounting release contract", 8),
+    )):
+        name = f"nt-v4-{run}-{attempt}-{suffix}"
+        artifact = run * 1000 + i
+        digest = hashlib.sha256(name.encode()).hexdigest()
+        meta.append([artifact, name, run, STEP_SHA, 900, "sha256:" + digest, False,
+                     "2027-01-01T12:00:00Z", "2027-01-02T11:59:59Z"])
+        observed.append([jobs[job], "ea165f8d65b6e75b540449e92b4886f43607fa02",
+                         name, count, artifact, digest])
+    return info, listing, [5, 5, meta[::-1], observed]
+
+
+def _check_uploads(push, pr, inventory=_UPLOAD_INVENTORY, checked=_UPLOAD_CHECK):
+    command = [sys.executable, "-I", "-B", str(STEP_CHECK), STEP_SHA,
+               hashlib.sha256(STEP_FILE.read_bytes()).hexdigest(),
+               "10", str(push[0][6]), "20", str(pr[0][6]), "--uploads", inventory, checked]
+    data = (*push[:2], *pr[:2], push[2], pr[2])
+    return subprocess.run(command, input="\n".join(map(json.dumps, data)), text=True,
+                          capture_output=True, timeout=10)
+
+
+def test_ordinary_uploads_bind_both_job_receipts_to_artifact_metadata():
+    push = _upload_attempt(10, "push")
+    pr = _upload_attempt(20, "pull_request", 2)
+    result = _check_uploads(push, pr)
+    assert result.returncode == 0, result.stderr
+    for source, report in zip((push, pr), json.loads(result.stdout), strict=True):
+        assert report["uploads"] == source[2][2][::-1]
+        assert report["inventory_sha256"] == _UPLOAD_INVENTORY
+        assert report["checked_at"] == _UPLOAD_CHECK
+    # The 882-case revision adds one four-file isolated child per event.
+    inventory = "eb5af6137558d9f214d8e4589ec9e9bcd8753e2dd235ca5a940f09aaf34626c3"
+    assert _check_uploads(push, pr, inventory=inventory).returncode == 1
+    push[2][3][1][3] = 140
+    assert _check_uploads(push, pr, inventory=inventory).returncode == 1
+    pr[2][3][1][3] = 140
+    assert _check_uploads(push, pr).returncode == 1
+    result = _check_uploads(push, pr, inventory=inventory)
+    assert result.returncode == 0 and len(json.loads(result.stdout)) == 2
+
+
+def test_ordinary_uploads_reject_partial_stale_or_substituted_receipts():
+    push = _upload_attempt(10, "push")
+    pr = _upload_attempt(20, "pull_request", 2)
+
+    def denied(candidate, **kwargs):
+        result = _check_uploads(push, candidate, **kwargs)
+        assert (result.returncode, result.stdout, result.stderr) == (
+            1, "", "ordinary CI: metadata mismatch\n"
+        )
+
+    denied(pr, inventory="0" * 64)
+    denied(pr, checked="2027-01-02T11:59:59Z")
+    denied(pr, checked="2027-01-01T11:59:59Z")
+    denied(pr, checked="2027-01-01")
+    for expiry in ("2027-01-02T11:59:00Z", "2027-01-02T12:00:00Z"):
+        valid = _upload_attempt(20, "pull_request", 2)
+        valid[2][2][0][-1] = expiry
+        assert _check_uploads(push, valid).returncode == 0
+    for mutate in (
+        lambda p, m, o: m[1].__setitem__(8, "2027-01-02T12:00:01Z"),
+        lambda p, m, o: (m[1].__setitem__(5, "sha256:" + "0" * 64), o[1].__setitem__(5, "0" * 64)),
+        lambda p, m, o: p.__setitem__(0, 6),
+        lambda p, m, o: p.__setitem__(1, 2),
+        lambda p, m, o: m.pop(),
+        lambda p, m, o: o.pop(),
+        lambda p, m, o: m.append(m[0]),
+        lambda p, m, o: o.append(o[0]),
+        lambda p, m, o: m.__setitem__(1, m[0]),
+        lambda p, m, o: o.reverse(),
+        lambda p, m, o: m[1].__setitem__(0, float(m[1][0])),
+        lambda p, m, o: m[1].__setitem__(1, m[1][1].replace("-2-", "-1-")),
+        lambda p, m, o: m[1].__setitem__(2, 10),
+        lambda p, m, o: m[1].__setitem__(3, "c" * 40),
+        lambda p, m, o: m[1].__setitem__(4, 0),
+        lambda p, m, o: m[1].__setitem__(5, m[0][5]),
+        lambda p, m, o: m[1].__setitem__(6, True),
+        lambda p, m, o: m[1].__setitem__(6, 0),
+        lambda p, m, o: m[1].__setitem__(7, "2026-12-31T12:00:00Z"),
+        lambda p, m, o: m[1].__setitem__(8, "2027-01-01T14:00:00Z"),
+        lambda p, m, o: o[0].__setitem__(0, o[1][0]),
+        lambda p, m, o: o[0].__setitem__(1, "v4"),
+        lambda p, m, o: o[0].__setitem__(2, o[1][2]),
+        lambda p, m, o: o[1].__setitem__(3, 135),
+        lambda p, m, o: o[0].__setitem__(3, 8.0),
+        lambda p, m, o: o[1].__setitem__(4, 10001),
+        lambda p, m, o: o[2].__setitem__(5, "a" * 64),
+        lambda p, m, o: (m[1].__setitem__(0, 10001), o[1].__setitem__(4, 10001)),
+        lambda p, m, o: (m[1].__setitem__(5, m[0][5]), o[1].__setitem__(5, o[2][5])),
+    ):
+        trial = _upload_attempt(20, "pull_request", 2)
+        packet = trial[2]
+        mutate(packet, *packet[2:])
+        denied(trial)
+
+
 PYO3_KEY = "nautilus_trader.core.nautilus_pyo3"
 
 

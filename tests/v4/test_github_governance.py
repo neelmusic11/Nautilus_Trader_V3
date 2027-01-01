@@ -1505,9 +1505,16 @@ DEFINITION_BASE = "94c16d837171e8aadcf8e68d5ad70a264c04855b"
 REVIEWED_ADDITIONS = {
     # Python 3.12: sorted, qualified names, kinds and decorator ASTs.
     "tests/test_a1_no_v2_paths.py": (6, "ff3518bba8e38423437e3d034456fc2cf78b98cd7e045be2748285f5b767ff57"),
-    "tests/v4/test_ci_selection.py": (20, "4b92504485f25f098e3dd3a66a0cc8ddae007119a225766ca426d4a918276aa4"),
+    "tests/test_assert_alembic_head_messages.py": (1, "cc3de6d1755f1fad790310355c4bf630bf5c53e6f30b5cf18ca7a2615d99c0d6"),
+    "tests/test_forbid_unknown_fields_coverage.py": (1, "6bf7363520a6d4a5d266d9328a2c670e2f18b1d10c51231e6bcf559be7242ec0"),
+    "tests/test_identity_repair_manager_api.py": (1, "e4bd68f11d3267f13af3f3d698f67c6da866864463077b6138c7dc6ba91e3e81"),
+    "tests/v4/platform/test_onboarding.py": (1, "8c708dc5a4fa67fe635e2d9f981b878d4e7e26cf4ac495ff1abaceaabb360ff9"),
+    "tests/v4/test_ci_selection.py": (22, "63dfbcd9d638d2ee6470ba88840305bc0a6897237b42d5b0173fefa587264d15"),
     "tests/v4/test_github_governance.py": (3, "83a7b90b6be38477421f4eaff82d5a585a8ef6fc94b300f5ae06bdfcb2cf6e73"),
-    "tests/v4/test_plan_traceability.py": (14, "b89863246c74dd55dd11f31c54086e01ac7dff4427be48948da8f41c7163ad2a"),
+    "tests/v4/test_pf3_execution_events.py": (1, "ddc2b9863c188dbc9c2d2161079b1cf11a01f791a30e5e240cbd8d6a62e06368"),
+    "tests/v4/test_plan_traceability.py": (17, "2ffc35aada3aaa0060c2873db6c6ee7c7cdbe2a42daff56427c92e051fabe045"),
+    "tests/v4/test_release_manifest.py": (1, "bd7b11dde5547dfcaa53873b064fdf8a19f9be218c20cae5057c7e6443eb45c1"),
+    "tests/v4/test_source_lock.py": (1, "c21442be5f64e1634759ba3e98f77e3677e2d92b95bd2308316c6412a17f9e95"),
 }
 
 
@@ -1618,6 +1625,14 @@ def _require_slot_source(source):
     )
 
 
+def _require_head_probe_source(source):
+    # File 018 removes legacy package, path and import skips. Bind
+    # the exact replacement, including its synthetic engine boundary.
+    assert hashlib.sha256(source).hexdigest() == (
+        "b843689c7dfd30713865d91d44af831aa082facf05e187a47fb17a6f395ab1a5"
+    )
+
+
 def _require_definitions(paths):
     added = {}
     for path in sorted(paths):
@@ -1625,6 +1640,8 @@ def _require_definitions(paths):
         now = (REPO / path).read_bytes()
         if path == "tests/test_a1_no_v2_paths.py":
             _require_slot_source(now)
+        if path == "tests/test_assert_alembic_head_messages.py":
+            _require_head_probe_source(now)
         if now == before:
             continue
         expected = _definition_names(before, path)
@@ -1634,6 +1651,11 @@ def _require_definitions(paths):
             # GAP-01.4: synthetic slots replace both operator-directory skips.
             # No static skip or other collection override is permitted here.
             controls = []
+        if path == "tests/test_assert_alembic_head_messages.py":
+            # Only the three pinned historical skipif decorators go away.
+            # Require the same names and sync kind with no decorators.
+            controls = []
+            expected = {key: (kind, owner, ()) for key, (kind, owner, _) in expected.items()}
         assert controls == _collection_controls(now, path), path
         for key, shape in expected.items():
             assert actual.get(key) == shape, key
@@ -1705,13 +1727,13 @@ def _require_ordinary_selectors(workflow, accounting, plan, inventory):
 
     selections = json.loads(inventory)
     listed = [path for group in selections.values() for path in group]
-    assert len(set(listed)) == len(listed) == 90
+    assert len(set(listed)) == len(listed) == 91
     assert set(listed) <= registered.keys() - direct
     selected = direct | set(listed)
     required = {row[1].strip("`") for row in rows if row[2].endswith(" · Required PR")}
     assert len(required) == 99
     assert sorted(registered[p] for p in required - selected) == [
-        "018", "089", "108",
+        "089", "108",
         "116", "119", "149", "153", "162", "163", "166",
     ]
     # Early checks do not retire release or conditional obligations.
@@ -1767,6 +1789,10 @@ def test_baseline_classifier_import_with_stub():
 
 
 def test_definition_scope_and_reviewed_additions():
+    probe = (REPO / "tests/test_assert_alembic_head_messages.py").read_bytes()
+    _require_head_probe_source(probe)
+    with pytest.raises(AssertionError):
+        _require_head_probe_source(probe + b"\ngetattr(pytest, 'skip')('x', allow_module_level=True)\n")
     plain = "def test_x(): pass"
     for helper in ("skip", "importorskip"):
         statement = f"unavailable = pytest.{helper}\nunavailable('x')"
@@ -2068,8 +2094,14 @@ def _require_isolated_producer(steps):
 def test_ordinary_ci_requires_isolated_case_inventory_before_services():
     _require_isolated_producer(_workflow(CI)["jobs"]["accounting-contract"]["steps"])
     isolated = _json(REPO / "tests/v4/fixtures/ci_required_cases.json")["isolated"]
-    assert len(isolated) == 34
-    assert sum(map(len, isolated.values())) == 422
+    assert isolated["tests/test_assert_alembic_head_messages.py"] == [
+        "test_case_a_db_head_none_says_run_stamp",
+        "test_case_b_db_head_unknown_says_rolled_back",
+        "test_case_c_db_head_mismatch_says_upgrade",
+        "test_matching_head_accepts_current_revision",
+    ]
+    assert len(isolated) == 35
+    assert sum(map(len, isolated.values())) == 426
 
 
 @pytest.mark.parametrize(("old", "new"), [
@@ -2111,10 +2143,10 @@ def test_ordinary_ci_requires_foundation_and_migration_cases():
     assert len(_json(inventory)["migration"]) == 11
     assert sum(map(len, _json(inventory)["migration"].values())) == 76
     assert {path: len(names) for path, names in _json(inventory)["strategy"].items()} == {
-        "tests/test_forbid_unknown_fields_coverage.py": 11,
+        "tests/test_forbid_unknown_fields_coverage.py": 14,
     }
     assert hashlib.sha256(inventory.read_bytes()).hexdigest() == (
-        "05d7f6158d65c4226af65fb9e31a48cabc6a443e9b6e2ef333b8d4d6e0d9fe49"
+        "eb5af6137558d9f214d8e4589ec9e9bcd8753e2dd235ca5a940f09aaf34626c3"
     )
     for job, group in (("test", "foundation"), ("accounting-contract", "migration")):
         steps = jobs[job]["steps"]

@@ -1746,6 +1746,20 @@ Operations and risk owners · P0 · prerequisite for any operational interventio
 
 Governance and test owners · G-SOURCE and G-CONTRACT
 
+**Implemented-verified (A1 static inventories and Accounting overlap only)**
+at `938e91f94e287aa7446b6faa0f63baef4ca3986d`.
+[push 53148602513](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53148602513) and
+[pull_request 53148608179](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53148608179)
+passed 5/5 each. PR merge checkout `f9bddbf7a4c9d21038993707d40774010490fc6f`
+matched the push tree. Both retained the 875-case inventory. Accounting
+matched 97 broad plus seven isolated IDs and three reuse triples already
+in the 97. The 256 database-related skip occurrences remain unqualified.
+No signed retention, archive-content assurance or runtime approval.
+This receipt covers the GAP-07 register, GAP-01.3 overlap and local
+failure checks, GAP-01.7 adjacent inventories, GAP-01.9 static skip IDs,
+R12/R11 synthetic order and DEL-02 declared job permissions below.
+No individual result closes a parent finding.
+
 - [ ] **GAP-07 · audit traceability.** Governance and an independent reviewer
   must reconcile the three report digests, every original F01–F11 row,
   all 26 assurance findings, R1–R14 and these seven additions against
@@ -1760,7 +1774,7 @@ Governance and test owners · G-SOURCE and G-CONTRACT
   the index before G-CUTOVER. Missing, stale or failed required cases
   block approval even when all IDs have a mapping.
 
-  **A1 / GAP-07 · GIT-01, SEC-01, DOC-01 · implemented-candidate,
+  **A1 / GAP-07 · GIT-01, SEC-01, DOC-01 · implemented-verified,
   historical identity only.** In `tests/v4/test_plan_traceability.py`,
   check the original 11 rows, 168 file dispositions, the separate
   157 family explanation, all 31 failure aliases and 223 database
@@ -2063,6 +2077,44 @@ but alone cannot detect removal.
   (`scripts/kpi/kpi_b_fm_firing.py:48`). A warning is not delivery.
   No new allowlist, waiver or product change.
 
+  **A1 / GAP-01.2, .7–.8 · 089 · SEC-01, GIT-01, DOC-01 ·
+  implemented-candidate, eight required imports only.** Test a missing
+  package, a missing transitive dependency and an internal import error
+  at each site. Preserve all previous cases and controls. In
+  `tests/v4/test_source_lock.py`, `tests/v4/test_release_manifest.py`
+  and `tests/v4/platform/test_onboarding.py` require unavailable evidence,
+  refusal to verify or release, and denied readiness and source binding,
+  respectively. In `tests/v4/test_pf3_execution_events.py` preserve
+  plain IDs and reject unverifiable native UUIDs. Require the Migration
+  governance selection on both ordinary events.
+
+  Require distinct denial reasons for both Manager connectors in
+  `tests/test_identity_repair_manager_api.py` under Accounting safety.
+  In `tests/test_forbid_unknown_fields_coverage.py` (048) distinguish
+  required fields from zero defaults. Require the original 11 IDs
+  plus three msgspec cases in the guarded strategy selection.
+  Register six definitions (24 cases) in
+  `tests/v4/test_github_governance.py`. See the
+  [operator checks](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md).
+  Keep the scanner and its 13 reported sites open. This does not select
+  file 089, qualify the five fallbacks or change any product behavior.
+  Roll back the tests, fingerprints, inventory and selector digest,
+  documentation and development pins together.
+
+  **089 · five fallback sites remain open.** Offline diagnostics only:
+  Manager symbol normalization matched the locked strategy helper
+  (`bb498649f9ecee152c397d2d7f8a731496609905`) on 360 inputs
+  (358 distinct); this is not general equivalence. The KPI fallback
+  preserved all 17 families in `tests/fm_patterns.yaml` but omitted
+  `baseline_date`, `distinct_families` and `firing_at_baseline`.
+  Isolated import branches in `background.py` and `venue_binance.py`
+  can select the absolute provider even on an internal import error.
+  With both providers unavailable the notification branch only warns;
+  the accounting-type branch raises. Importing `accounting_types.py`
+  under both names produced nine distinct class pairs with matching
+  field names. Check provider identity before relying on Manager
+  `isinstance` checks. No deployed import topology or delivery inferred.
+
   **Implemented-verified (875-case ordinary selection only)** at `3c8828b151f56be7e15d9d737df8f2ace0ed26f9`.
   [push 53125993828](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53125993828) and
   [pull_request 53125997375](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53125997375)
@@ -2086,6 +2138,34 @@ but alone cannot detect removal.
   Preserve separate review of behavioral changes, per-node obligations
   and the original three registers. This does not close any of the ten
   outstanding Required PR sets.
+
+  **A1 / GAP-01.2, .7–.8 · 018 · GIT-01, DB-01, DOC-01 ·
+  implemented-candidate, test-only diagnostics.** Preserve the original
+  three FAIL-02/03/04 identities in `tests/test_assert_alembic_head_messages.py`.
+  The old fixture mocked a driver, not the current engine factory.
+  Test the legacy initialization, unknown-revision and known-mismatch
+  diagnostics and a matching-head control. Require real Alembic script
+  discovery and SQLAlchemy imports, synthetic DSN and engine, and a
+  mocked revision read. Check connection cleanup and engine disposal.
+  No driver connection, real DSN, migration or adoption. No change to Manager.
+
+  In `tests/v4/test_github_governance.py` bind the exact skip-free
+  replacement and require all four IDs. Preserve the prior 875 IDs
+  in `tests/v4/fixtures/ci_required_cases.json`. Update its digest in
+  `scripts/v4/check-ci-selection.py`. Require the existing guarded
+  Accounting step on both ordinary events. Reject an absent dependency,
+  skipped or changed case, changed source or failed teardown. Follow
+  the [operator checks](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md).
+  Historical counts above remain scoped to their revisions.
+
+  Selection target: 4,626 definitions, 313 files; 146 direct plus
+  91 additional = 237 selected, 90/99 Required PR files. Nine Required
+  PR sets remain outside selection: 089, 108, 116, 119, 149, 153, 162,
+  163 and 166. Count 882 inventory cases across 39 invocations, 156
+  report files. Require review and both exact event receipts before
+  accepting the three diagnostic corrections. Roll back the fixture,
+  inventory, selector digest, governance checks, documentation and
+  development pins together. No runtime rollback or database evidence.
 
 - [ ] **GAP-01.3 · A1 reporting.** Retain redacted pytest `-ra` summaries
   and JUnit XML per invocation with collected and deselected node lists,
@@ -2137,7 +2217,7 @@ but alone cannot detect removal.
   reconciliation and signed retention. A candidate-controlled diagnostic
   cannot independently qualify its own execution.
 
-  **A1 / GAP-01.3 · GIT-01, SEC-01, DOC-01 · implemented-candidate,
+  **A1 / GAP-01.3 · GIT-01, SEC-01, DOC-01 · implemented-verified,
   ordinary Accounting selection overlap only.** Require ordinary step
   reconciliation and the [operator checks](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md).
   Bind four step labels in `.github/workflows/ci.yml` to five pytest
@@ -2166,6 +2246,19 @@ but alone cannot detect removal.
   target qualification and independent protected aggregation remain open.
 
   **A1 / GAP-01.3 · GIT-01, SEC-01, DOC-01 · implemented-candidate,
+  ordinary upload metadata only.** After the ordinary step checks,
+  require the [operator checks](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md)
+  with `--uploads` in `scripts/v4/ordinary_ci_steps.py`. Bind the exact
+  reviewed inventory to 8/136/8 files for 875 cases or 8/140/8 for 882.
+  Require distinct per-event uploads from the expected jobs. In
+  `tests/v4/test_ci_selection.py` reject partial or stale sets,
+  mismatched counts, attempts, IDs, heads, jobs, actions and digests.
+  Register these two tests in `tests/v4/test_github_governance.py`.
+  This is an offline comparison of independently supplied projections;
+  it does not verify archive contents or authorize their acquisition.
+  Roll back the option, tests, registration, docs and pins together.
+
+  **A1 / GAP-01.3 · GIT-01, SEC-01, DOC-01 · implemented-verified,
   local failure inspection only.** For the 875-case checker above,
   add a separate nonzero diagnostic mode in
   `scripts/v4/check-ci-selection.py`. In `tests/v4/test_ci_selection.py`
@@ -2295,7 +2388,7 @@ Apply GAP-01.1–6, GAP-07 and the existing evidence and stop rules.
   retirement. Preserve safety checks in mixed files. No unassigned IDs,
   silently removed cases or unapproved exclusions.
 
-  **A1 / GAP-01.7 · SEC-01, GIT-01, DOC-01 · implemented-candidate,
+  **A1 / GAP-01.7 · SEC-01, GIT-01, DOC-01 · implemented-verified,
   adjacent path inventories only.** At
   `2143e84af95ff8c256537916fb46be4eb7f786c7`, keep the 313 platform
   files separate from 379 native-core Python tests, two native examples,
@@ -2310,6 +2403,21 @@ Apply GAP-01.1–6, GAP-07 and the existing evidence and stop rules.
   evidence and independent disposition at the respective gates.
   Roll back the inventory guard, documentation and development pins
   together. No source checkout, selector or policy change required.
+
+  **A1 / GAP-01.7, GAP-07 · DB-01, GIT-01, DOC-01 ·
+  implemented-candidate, synthetic database case identities only.**
+  In `tests/v4/test_plan_traceability.py` extend the register and
+  definition checks above. Collect inert names for all 223 IDs from
+  191 functions across 16 suites. Compare the full names including
+  48 parameterized IDs from 16 functions. Reject ID drift. For the
+  parameterized functions reject unsupported signatures and dynamic
+  inputs. Model undecorated names with zero-argument stubs. Register
+  three tests in
+  `tests/v4/test_github_governance.py`. Follow the
+  [operator checks](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md).
+  This does not prove fixture binding or collection of the actual
+  suites. All 223 executions and 33 Phase 2 repeats remain required.
+  Roll back these tests, registration, documentation and pins together.
 
 - [ ] **GAP-01.8 · A1–A5 failures.** Triage all 31 failures in 19 files
   by canonical GAP-01/FAIL-01 through GAP-01/FAIL-31 ID. Reproduce each with reviewed dependencies, distinguish
@@ -2340,7 +2448,7 @@ Apply GAP-01.1–6, GAP-07 and the existing evidence and stop rules.
   endpoints or customer data.
 
   **A1 / GAP-01.9, GAP-07 · GIT-01, SEC-01, DOC-01 ·
-  implemented-candidate, static skip identities only.** Follow the
+  implemented-verified, static skip identities only.** Follow the
   GAP-07 register check. In `tests/v4/test_plan_traceability.py`
   require 119 historical local skips across 13 partial and nine
   skip-only suites. Bind 81 source anchors to 117 historical records
@@ -2353,8 +2461,10 @@ Apply GAP-01.1–6, GAP-07 and the existing evidence and stop rules.
   on a clean Linux checkout. Reject missing or shadowed owners,
   replaced identities, unregistered rows and non-regular source files.
   Five static check definitions plus one adjacent inventory definition
-  and three failure-inspection checks bring the candidate total to
-  4,614. Revert with the review inventory,
+  and three failure-inspection checks brought the total to 4,614 at
+  `938e91f94e287aa7446b6faa0f63baef4ca3986d`, before the 12
+  later definitions for 018, 089, upload and parameter checks.
+  Revert with the review inventory,
   documentation and development pins. Retain every later obligation
   for independent execution, replacement or signed disposition.
 
@@ -2404,7 +2514,7 @@ Apply GAP-01.1–6, GAP-07 and the existing evidence and stop rules.
   Record the operator filename and distinct RC, stable and transfer signers.
 
   **A1 / R12, R11 · GIT-01, REL-01, SEC-01, DOC-01 ·
-  implemented-candidate, synthetic order only.** In
+  implemented-verified, synthetic order only.** In
   `tests/v4/test_plan_traceability.py` rehearse the reviewed
   execution-table handoffs with independent synthetic inputs. Require
   PF10.1 before final PF9.2, unchanged candidate identity through
@@ -2430,7 +2540,7 @@ Apply GAP-01.1–6, GAP-07 and the existing evidence and stop rules.
   with the required inventory. Missing suites, unexpected skips and untrusted
   runner inputs block approval even if selected jobs pass.
 
-  **A1 / DEL-02 · GIT-01, SEC-01, REL-01 · implemented-candidate,
+  **A1 / DEL-02 · GIT-01, SEC-01, REL-01 · implemented-verified,
   declared job scope only.** In `tests/v4/test_github_governance.py`
   keep the two reviewed workflows and ten jobs. Require inherited
   read-only permissions for five CI and three V3 jobs. Only the two

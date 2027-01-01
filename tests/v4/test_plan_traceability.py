@@ -844,6 +844,111 @@ def test_gap07_case_binding_denies_missing_or_ambiguous_functions() -> None:
         _require_test_definitions("synthetic", function, [node, node])
 
 
+def _inert_database_suite(source: bytes, cases: list[str]) -> str:
+    # Never copy imports, fixtures, function bodies or source expressions.
+    from decimal import Decimal
+
+    class LiteralRows(ast.NodeTransformer):
+        def visit_Call(self, node):
+            if ast.unparse(node) != "Decimal('45')":
+                raise AssertionError("unexpected call in case parameters")
+            return ast.Constant(Decimal("45"))
+
+    wanted = {case.partition("[")[0] for case in cases}
+    lines = ["import pytest", "from decimal import Decimal"]
+    for fn in ast.parse(source).body:
+        if not isinstance(fn, ast.FunctionDef) or fn.name not in wanted:
+            continue
+        names = []
+        if fn.decorator_list:
+            assert len(fn.decorator_list) == 1
+            mark = fn.decorator_list[0]
+            assert isinstance(mark, ast.Call) and ast.unparse(mark.func) == "pytest.mark.parametrize"
+            assert len(mark.args) == 2 and [k.arg for k in mark.keywords] in ([], ["ids"])
+            try:
+                args = ast.literal_eval(mark.args[0])
+                rows = ast.literal_eval(LiteralRows().visit(mark.args[1]))
+                ids = ast.literal_eval(mark.keywords[0].value) if mark.keywords else None
+            except ValueError:
+                raise AssertionError("nonliteral case parameters") from None
+            names = args.split(",") if isinstance(args, str) else list(args)
+            # Only the reviewed ordinary positional signatures. A default on
+            # a parametrized argument is a collection error even if IDs match.
+            sig = fn.args
+            positional = {a.arg for a in sig.args}
+            if (sig.defaults or sig.posonlyargs or sig.kwonlyargs or sig.vararg or sig.kwarg
+                    or len(positional) != len(sig.args) or not names or not set(names) <= positional):
+                raise AssertionError("unsupported case signature")
+            lines.append(f"@pytest.mark.parametrize({args!r}, {rows!r}, ids={ids!r})")
+        lines.append(f"def {fn.name}({','.join(names)}): pass")
+    return "\n".join(lines) + "\n"
+
+
+def _check_database_ids(root: Path, database: dict[str, list[str]], read: Callable[[str], bytes]) -> None:
+    import subprocess
+    import sys
+
+    root.mkdir(exist_ok=True)
+    (root / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    expected = []
+    for path, cases in database.items():
+        if not re.fullmatch(r"tests/(?:accounting/)?test_\w+\.py", path):
+            raise AssertionError("unregistered suite path")
+        module = root / path
+        module.parent.mkdir(exist_ok=True, parents=True)
+        module.write_text(_inert_database_suite(read(path), cases), encoding="utf-8")
+        expected.extend(f"{path}::{case}" for case in cases)
+    result = subprocess.run(
+        [sys.executable, "-B", "-m", "pytest", "-q", "--collect-only", "--noconftest",
+         "-p", "no:cacheprovider", "-c", "pytest.ini", "tests"],
+        cwd=root, env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTHONDONTWRITEBYTECODE": "1"},
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, "inert collection failed"
+    collected = [line for line in result.stdout.splitlines() if "::" in line]
+    assert sorted(collected) == sorted(expected), "database case IDs differ"
+
+
+def test_gap07_database_parameter_identities(tmp_path: Path) -> None:
+    cases = _registered_cases(PLAN_PATH.read_text(encoding="utf-8"))
+    database = {p: ids for p, ids in cases.items()
+                if p.startswith("tests/accounting/") or p == "tests/test_reconciliation_identity_repair_pg.py"}
+    assert len(database) == 16
+    assert sum(map(len, database.values())) == 223
+    assert sum("[" in case for ids in database.values() for case in ids) == 48
+    _check_database_ids(tmp_path, database, lambda p: (REPO_ROOT / p).read_bytes())
+
+
+def test_gap07_database_identity_uses_real_pytest_ids(tmp_path: Path) -> None:
+    path = "tests/test_inert.py"
+    source = (
+        b"raise RuntimeError()\n"
+        b"@pytest.mark.parametrize('mode', ('UTC', 'Asia/Dubai'))\n"
+        b"def test_zone(mode, database): raise RuntimeError()\n"
+    )
+    ids = ["test_zone[Asia/Dubai]", "test_zone[UTC]"]
+    _check_database_ids(tmp_path / "valid", {path: ids}, lambda _: source)
+    with pytest.raises(AssertionError, match="database case IDs"):
+        _check_database_ids(tmp_path / "drift", {path: ids}, lambda _: source.replace(b"UTC", b"GMT"))
+
+
+def test_gap07_database_identity_rejects_executable_input() -> None:
+    mark = b"@pytest.mark.parametrize('mode', ['x'])\n"
+    for arguments in (b"mode=None", b"base, /, mode=None", b"mode, /", b"mode, mode"):
+        with pytest.raises(AssertionError):
+            _inert_database_suite(mark + b"def test_id(" + arguments + b"): pass\n", ["test_id[x]"])
+    for decorator in (
+        "other.mark.parametrize('mode', ['x'])",
+        "pytest.mark.parametrize('mode', make_rows())",
+        "pytest.mark.parametrize('mode', ['x'], ids=compute)",
+        "pytest.mark.parametrize('mode', ['x'], indirect=True)",
+        "pytest.mark.parametrize('missing', ['x'])",
+        "pytest.mark.parametrize('mode', [Decimal(run())])",
+    ):
+        with pytest.raises(AssertionError):
+            _inert_database_suite(b"@" + decorator.encode() + b"\ndef test_id(mode): pass\n", ["test_id[x]"])
+
+
 def _read_skip_source(path: str) -> bytes:
     # Pinned skip paths are direct children of tests/. Check the opened file,
     # not a pathname that could be swapped between resolve() and read_bytes().

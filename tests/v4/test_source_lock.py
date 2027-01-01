@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import builtins
 import copy
 import hashlib
 import importlib.util
 import json
 import re
+import runpy
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -1698,6 +1700,29 @@ def _load_verifier_module():
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+@pytest.mark.parametrize("error,missing", [
+    (ModuleNotFoundError, "yaml"),
+    (ModuleNotFoundError, "synthetic_parser_dependency"),
+    (ImportError, "synthetic_parser_dependency"),
+])
+def test_required_yaml_import_failure_blocks_source_check(monkeypatch, capsys, error, missing):
+    original = builtins.__import__
+    attempts = []
+
+    def unavailable(name, *args, **kwargs):
+        if name == "yaml":
+            attempts.append(name)
+            raise error("synthetic import failure", name=missing)
+        return original(name, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(builtins, "__import__", unavailable)
+        check = runpy.run_path(str(SCRIPT))["main"]
+        assert check(["--check", "--lock", str(REAL_LOCK)]) == 7
+    assert attempts == ["yaml"]
+    assert capsys.readouterr() == ("FAIL[7] unavailable I/O/evidence reason=yaml_parser_unavailable\n", "")
 
 
 def test_check_failure_allows_normal_exception_traceback_mutation() -> None:

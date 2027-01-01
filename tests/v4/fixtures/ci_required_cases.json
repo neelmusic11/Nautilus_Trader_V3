@@ -569,13 +569,22 @@
       "test_config_class_sets_forbid_unknown_fields[Newstrategy4dcaCTL_NTConfig]",
       "test_config_class_sets_forbid_unknown_fields[NUIBridgeConfig]",
       "test_config_class_sets_forbid_unknown_fields[DemoStrategyConfig]",
-      "test_coverage_target_count_matches_fleet_inventory"
+      "test_coverage_target_count_matches_fleet_inventory",
+      "test_config_yaml_requires_msgspec[missing-root]",
+      "test_config_yaml_requires_msgspec[missing-transitive]",
+      "test_config_yaml_requires_msgspec[broken-import]"
     ]
   },
   "isolated": {
     "tests/test_admin_runtime_probe_columns.py": [
       "test_admin_datafeeds_uses_funding_ts_not_legacy_timestamp",
       "test_admin_pg_subscribers_uses_real_columns_and_isolates_failed_probe"
+    ],
+    "tests/test_assert_alembic_head_messages.py": [
+      "test_case_a_db_head_none_says_run_stamp",
+      "test_case_b_db_head_unknown_says_rolled_back",
+      "test_case_c_db_head_mismatch_says_upgrade",
+      "test_matching_head_accepts_current_revision"
     ],
     "tests/test_b002_settings_load_bearing.py": [
       "test_resolve_strategies_repo_reads_via_settings",

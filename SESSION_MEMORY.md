@@ -1,5 +1,342 @@
 # SESSION_MEMORY
 
+## 2027-01-01 15:01 UTC — A1 case coverage · 882 candidate freeze
+
+Same shared branch and upstream `938e91f94e287aa7446b6faa0f63baef4ca3986d`. Previous
+receipt below. 19 owned paths (13 tests/selector/inventory, plan,
+guide, memories, changelog, lock); no other dirt. Low signature wording
+finding resolved: 16 parameterized signatures, 175 undecorated names.
+Runtime pins unchanged. Require independent integration review and
+repeat after last byte, then cached diff, commit and clean detached
+source check before pushing. Tests for this freeze:
+```
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_ci_selection.py tests/test_subaccount_baseline_v2_governance.py tests/v4/test_github_governance.py tests/v4/m2b/test_ci_contract.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme tests/test_build_provenance.py tests/v4/test_nautilus_patch_audit.py
+NTV4_FLEET_STRATEGY_REPO=/tmp/ntv4-pf81-lock0.hz0dxvaG PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_pf3_execution_events.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/platform/test_onboarding.py
+git diff --check
+```
+Also run Ruff with --no-cache on changed Python paths, 24 grouped
+negatives and guarded strategy child per guide. Keep 018 blocked
+until four real-library passes on each exact event. Rollback: revert
+only this batch and coordinator/development pins. Do not infer runtime
+authority or acceptance for the separate 885 trial.
+
+## 2027-01-01 15:01 UTC — A1 · audit and overlap receipts / 882 integration
+
+**Implemented-verified (A1 static inventories and Accounting overlap only)**
+at `938e91f94e287aa7446b6faa0f63baef4ca3986d`.
+[push 53148602513](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53148602513) and
+[pull_request 53148608179](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53148608179)
+passed 5/5 each. PR merge checkout `f9bddbf7a4c9d21038993707d40774010490fc6f`
+matched the push tree. Both retained the 875-case inventory. Accounting
+matched 97 broad plus seven isolated IDs and three reuse triples already
+in the 97. The 256 database-related skip occurrences remain unqualified.
+No signed retention, archive-content assurance or runtime approval.
+
+- [push 53148602513](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53148602513) attempt 1, 5/5; headSha
+  `938e91f94e287aa7446b6faa0f63baef4ca3986d`. Checkout `938e91f94e287aa7446b6faa0f63baef4ca3986d`.
+  m2b-fixture-contract 164582441758; Classify baseline v2 CI route 164582442262; Lint scripts + compose 164582500878; Migration test suite 164582883104; Accounting release contract 164582883136. All completed/success.
+  - accounting-contract-isolated 18406900076, 101506 bytes,
+    `sha256:f47484257b4865f7d80e97908d8878ebfbf5cdfb4df9ec5cbda18817ec0267bc`, expires 2027-01-02T14:20:15Z.
+  - accounting-contract-strategy-migration 18406714074, 10213 bytes,
+    `sha256:34477ddc0d6afa7897a674d07fa2876306130b1bd7eaca7558943f0c68f24636`, expires 2027-01-02T14:48:33Z.
+  - test-foundation-commands 18405916957, 36586 bytes,
+    `sha256:cc1194efd1a9de07e2ec1905623939218ded935faa573a9abceb5aecd5821855`, expires 2027-01-02T14:08:46Z.
+- [pull_request 53148608179](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53148608179) attempt 1, 5/5; headSha
+  `938e91f94e287aa7446b6faa0f63baef4ca3986d`. Checkout `f9bddbf7a4c9d21038993707d40774010490fc6f`.
+  m2b-fixture-contract 164582456792; Classify baseline v2 CI route 164582457112; Lint scripts + compose 164582526818; Migration test suite 164582657765; Accounting release contract 164582657820. All completed/success.
+  - accounting-contract-strategy-migration 18408340786, 10277 bytes,
+    `sha256:1d8d6718fadcabf462d0528cccfb0555a2f72f696528780144f4d93eac563e3b`, expires 2027-01-02T15:00:27Z.
+  - accounting-contract-isolated 18405559049, 102582 bytes,
+    `sha256:e4c593647842675a95763bb843dfb4e7da11ddf93724ae01b0cc41c5c14216ec`, expires 2027-01-02T14:25:25Z.
+  - test-foundation-commands 18404654397, 36651 bytes,
+    `sha256:6c1482c1f1c57bac264c9aa1ecfa7cf4581c0f33b4cdd8ebd4e8bafb516869b1`, expires 2027-01-02T14:08:54Z.
+
+Working tree /home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+branch codex/nt-v4-m2b1-validation. Remote and HEAD 0/0, main 0/170,
+maintenance 11/170. Only coordinator notes changed before integration.
+Attempt 1 on both. All 113 steps reconciled per event: 62 ordinary
+and 29 runner successes, 19 static and three M2A skips. Static
+Migration 138, governance 6,821 passes + 17 skips, M2B 1,249 and 819;
+verified the 17 synthetic slots and all 17 native counterparts.
+Case totals 333/33/422/11/76. Offline ordinary_ci_steps.py,
+pf2_native_receipts.py and accounting_lane_receipts.py passed.
+Cross-checked three reports per event in the reviewed metadata trial
+with --uploads, GitHub listing, successful step windows, identities,
+counts (8/136/8) and hashes. Not archive downloads or signed proof.
+Observed 200 + 23 + 27 + 5 + 1 database-related skip occurrences.
+Verified each event's 7 + 3 × 101 Accounting deselections separately.
+Literal IDs and run status do not prove underlying skip reasons.
+
+Next 882 case identity candidate: earlier 16-path trial plus
+AGENT_MEMORY, CHANGELOG and SESSION_MEMORY. Preserve the standalone
+885 trial; no seed supplement in this batch. Clarify parameter-only
+signature checks per review. Require fresh tests and review on the
+coordinator freeze, clean detached checks, scoped commit, explicit
+push and both exact events before status movement. A0 and A1 open.
+No branch cleanup, merge, tag, settings, release, build, access to
+operator secrets, venue, DB, deployment, production or cutover.
+
+## 2027-01-01 14:56 UTC — A1 · push accepted alone, PR still pending
+
+Branch, HEAD and origin unchanged `938e91f94e287aa7446b6faa0f63baef4ca3986d`, session
+notes only. Push 53148602513 completed/success 5/5; Accounting
+164582883136 matched 97 + 7 distinct cases and three reuse triples,
+three upload IDs, sizes and digests, 8/136/8. Observed 256 DB-related
+skip occurrences as before. Primary group checks matched. A secondary
+local rg alternation missed summaries; two synthetic lines reproduced it,
+--pcre2 with the same pattern confirmed all 34 counts and checkout.
+PR 53148608179 4/5, Phase 2 running. No dual acceptance yet.
+
+Separate 885-case follow-on at the same base + frozen 882 components:
+source tests initially denied seven wrong-source controls. Review found
+disconnected startup, changed signatures/control flow, rebinding and
+alias replacement. RED 3, 8 and 4 previously accepted mutations.
+Corrected checks 3 passed and 21/21 denied; independent review denied
+five more. Governance RED 4 failed/1 passed, 1 failed/4 passed, GREEN
+5 passed after new-file registration. 618 focused passes, Ruff/diff
+clean. Isolated selector confirmed child 12, 3 IDs accepted, shortened
+inventory denied; independent retest with only pytest packages mounted
+and both PostgreSQL drivers absent. Verified six paths stable with
+ordered SHA-256 `3813cb55bc0d9db44acc8f7c46a6f1dd12fcb06b38a37804cb2d497402a8b4e7`.
+Separate 885 trial preserves 882, targets 314 files, 238 selected,
+90/99 Required PR unchanged, 36 isolated children / 429 cases;
+40 invocations, 160 reports. No pins, shared integration, hosted receipts,
+runtime or database claims for 885. Keep 119 and all remaining holds.
+
+## 2027-01-01 14:45 UTC — A1 · 119 INT-017 separate follow-on scope
+
+Same HEAD `938e91f94e287aa7446b6faa0f63baef4ca3986d`, upstream 0/0; 28 worktrees;
+1,584 ignored names unchanged. Previous 16-path trial frozen elsewhere.
+Accounting pending. Static-only 119: the two original INT-017 tests pass
+but only read manager.py. Both still pass if simulated source reads
+omit startup or delegation or if the helper policy changes. The policy
+text is present in a wrapper docstring. Preserve original checks and
+FAIL-16; do not touch the UI. A1 structural scope: detached trial only,
+additional source checks for the existing startup and delegated seed
+helper. No imports of Manager or DB modules, no SQL execution or DDL.
+Exact follow-on paths:
+- `tests/test_manager_metadata_seed.py`
+- `tests/v4/test_github_governance.py`
+- `tests/v4/fixtures/ci_required_cases.json`
+- `scripts/v4/check-ci-selection.py`
+- `scripts/v4/ordinary_ci_steps.py`
+- `tests/v4/test_ci_selection.py`
+Separate from the pending 882-case gate. Coordinator notes, plan,
+guide, changelog and development pins at integration only. Do not
+reclassify 119, change product, workflow or authorize A2 operations.
+
+## 2027-01-01 14:43 UTC — A1 · isolated integration review
+
+Shared HEAD/remote `938e91f94e287aa7446b6faa0f63baef4ca3986d`; only these notes
+modified. Both exact events 4/5, Accounting pending. Independent
+review approved combined detached trial; nine checks passed. Clarify
+that only 16 parameterized signatures are modeled, 175 names only.
+Ordered 16-file manifest SHA-256:
+`5c52eee15e5eedb8ab61f71ac1f88edf717bf7ab621cbc33b3c72776c2c23df0`.
+618 focused selection/CI tests, 233 lock/traceability/README/provenance
+tests, 24 grouped import negatives, seven Manager controls, 14 strategy,
+257 execution-event, 360 onboarding and six release CLI checks passed.
+Do not add these overlapping counts. Ruff, diff, pin and marker checks
+passed; manifest unchanged. Actual isolated selector in offline bwrap
+checked inventory digest and size (35 files/426 cases), two passes then
+stopped at 018 for missing SQLAlchemy with exit 1, as required. Positive
+dependency proof pending. No installation, connection or database.
+
+Read-only GAP-01.8 triage 162/163/166: compare the syntax-only
+PRODUCTION_YAML_PATHS list with `git --no-replace-objects ls-tree`
+at all five role commits in the guide. Each has eight of ten listed
+paths, seven distinct strategy tags and two different S1 blobs. S2/S7
+absent. At HEAD the tracked non-template strategies.d/*.yml set is
+one ns4dca-ctl path. Legacy tests depend on a hard-coded strategy path,
+ten YAML names, ten overlays or a nine-tag discovery set. Neither counts
+nor an arbitrary local checkout are signed membership. Do not expand
+launch scope, reduce the fleet or suppress the five failures. Require
+A3 per-version configuration, gate and strategy-ID evidence. No real
+configuration contents, deployments or accounts inspected for this check.
+
+## 2027-01-01 14:37 UTC — A1 · identity trial and final integration scope
+
+Same shared worktree, branch and upstream at `938e91f94e287aa7446b6faa0f63baef4ca3986d`.
+Read-only origin inventory A: 88 tips; sorted SHA-256
+`a0942684665ba9f4e4d451c05ce80e174cce7b358089acbd76af083d28489b47`.
+Replacing only the validation ref with 2143e84a reproduces the earlier
+46f8d19f digest. Preserve every tip. Both Migration steps 22: 138 unique
+verbose passes matched ordered source IDs (12 syntax-only suites plus
+the reviewed 17 slot IDs) in the job time window, SHA-256 over IDs
+with LF `ecef429e956db70750aba8b108293414890fba599b72009d0f9409cd436d8a02`.
+Accounting still pending. No new CI acceptance.
+
+Parameter identity trial: RED 3 missing helpers and 1 governance
+registration; GREEN 3 + 2. Initial 616 + 49 before signature correction.
+Independent reviewer caught a defaulted parameter false green; regression
+RED 1 then 3 + 2 pass, 3 also passed network-isolated. Re-review approved
+after 10/10 unsupported shapes denied. Integrate the two reviewed test
+paths (one additional traceability file, shared registration) with the
+previous 15-path trial for one A1 case identity / selection change.
+16-path isolated regression then 19 paths with coordinator handover.
+No change to membership, application code or CI definitions. No live
+test collection or database interaction. Keep all external gates open.
+
+## 2027-01-01 14:31 UTC — A1 · reviewed 882 selection / syntax check scope
+
+Same branch and upstream `938e91f94e287aa7446b6faa0f63baef4ca3986d`, 0/0; main 0/170,
+maintenance 11/170; 28 worktrees, 1,584 ignored names unchanged. Only
+these notes modified in shared tree. Push 53148602513 and PR 53148608179
+4/5 each. Both 1,249 + 819 M2B; offline PF2 counterpart checker matched
+17 native passes per event. Both 8-file uploads bound to successful step
+25 incl ID, size and digest. Await both Accounting jobs and reconciliation.
+
+Combined 15-path selection manifest
+`2bcf1703e7ba1fb81d9cca8f4d638268423384e72c21e7683158c532eb16c72e`
+stable; independent review approved. Mixed 875/882 upload test RED 1,
+GREEN 4 after binding the second digest. 618 selection/governance,
+230 broader, 24 import, 14 strategy, 257 execution, 360 onboarding
+passes; Ruff/diff clean. Blocked SQLAlchemy import exit 2, synthetic
+diagnostics 4 pass, wrong messages/false rejection 4 fail as expected.
+Keep real-library CI hold. No migration or DB evidence.
+
+Next separate GAP-01.7 / GAP-07 read-only source identity trial:
+`tests/v4/test_plan_traceability.py`, definition registration in
+`tests/v4/test_github_governance.py`. Reconcile parameter identities for
+DB001–223 from static syntax. No database module imports, case execution,
+runtime, product, role or workflow changes. Coordinator documentation
+and development pins only on integration; independent review required.
+
+## 2027-01-01 14:27 UTC — A1 · ordinary upload review / integration
+
+Shared branch unchanged at `938e91f94e287aa7446b6faa0f63baef4ca3986d`, notes only.
+In a detached trial, pytest selection `ordinary_uploads or ordinary_steps`
+RED 1 failed/3 passed; inventory registration RED 1 failed/1 passed.
+After implementation 4 + 2 passed and 618 governance passes. Reviewer
+reproduced all-zero digest and overlong retention acceptance. The
+reviewer's isolated Git settings also prevented a historical comparison.
+I reproduced both protocol gaps and captured failing regression cases.
+Corrected checker denies both and permits exact 24h before exclusive
+expiry. Rechecked 4 + 2, Ruff, diff. Self-contained history review
+approved, 93 additional negative and three positive probes, no movement.
+Prior 618 was before these changes. Step-only invocation preserved.
+
+Integrate the 018/089 test additions and their 882-case upload contract
+in a single A1 selection trial. Scope union of the 13 paths in the
+previous review and the three upload-checker paths (one overlapping
+governance registration) plus AGENT_MEMORY, this file and CHANGELOG
+at coordinator closeout. Require 8/140/8 uploaded files, not the earlier
+8/136/8; reject substituting either version or mixing events. Independent
+review and both exact receipts still required. All exclusions remain.
+
+## 2027-01-01 14:19 UTC — A1 review and GAP-01.3 receipt scope
+
+Same worktree and branch, HEAD = upstream `938e91f94e287aa7446b6faa0f63baef4ca3986d`.
+0/0, main 0/170, maintenance 11/170; PR 156 draft. 28 worktrees;
+1,584 ignored names unchanged. Only this handover modified. Independent
+018/089 integration review approved isolated 13-path ordered manifest
+`bb00bb1edb308b2261c572eff5054771703866d0c61a5641d5b10f986c82ad4b`.
+I rechecked the hash. Reviewer repeated 24 passes and all four offline
+fallback probes. Qualify the historical 4,614 subtotal at integration.
+
+Next independent offline trial for the existing ordinary artifact checks:
+- `scripts/v4/ordinary_ci_steps.py`
+- `tests/v4/test_ci_selection.py`
+- `tests/v4/test_github_governance.py`
+Use synthetic projections only for RED. Reconcile trusted per-attempt
+metadata and separately observed upload receipts for both events, bind
+job IDs to ordinary step checks, reject missing/duplicate/expired,
+wrong-run, drifted or partial sets. No archive acquisition, credentials,
+workflow or retention changes. No claim of archive contents, execution
+authenticity, protection or signed evidence. Plan, guide, memories,
+changelog and development pins at integration. Preserve earlier CI and
+review boundaries. No other operational authority.
+
+## 2027-01-01 14:17 UTC — A1 · 018 + 089 offline candidate review
+
+Same shared worktree/branch, HEAD and upstream `938e91f94e287aa7446b6faa0f63baef4ca3986d`.
+Only this handover changed here. Push 53148602513 and PR 53148608179
+Classify, Lint and Migration successful: 138 + 6,821 (17 skips) + 333
++ 33 passes per event. Both eight-file report digests match metadata.
+M2B and Accounting pending. No update to the acceptance boundary.
+
+Separate detached trial (ten test/selector/inventory paths above,
+plan, guide, development lock) frozen at candidate plan
+`b031b2543a1bdad166852387e678b1f298a187087eb3683731019f3c19cf1015`.
+Governance/selection 616 passed; lock/traceability/README/provenance
+and patch audit 230 passed; onboarding 360, execution events 257,
+guarded strategy 14, six negative definitions 24 passes together under
+driver-blocked isolation. Ruff and diff checks pass. All original 875
+IDs unchanged; four new diagnostic cases and three strategy cases.
+No real local SQLAlchemy/Alembic evidence. No database, credentials,
+services, runtime, product or scanner changes. Five fallback sites remain
+open. Independent UUID/msgspec 6 + 14 + 4 passes. Combined review pending.
+Require prior exact receipts before integrating; scope 018 and partial
+089, not A1 closure. Keep all operational holds.
+
+## 2027-01-01 14:06 UTC — A1 · 089 negative coverage scope
+
+Same shared worktree and branch at `938e91f94e287aa7446b6faa0f63baef4ca3986d`;
+only coordinator notes changed, Classify + Lint passed both events.
+Manager negatives: missing node before addition; six passed. Exact
+definition gate RED one unregistered; registered one definition, GREEN.
+Six false-success mutations failed. Initial bwrap exposed driver imports
+during collection, no database I/O. Independent hold cleared by blocking
+both driver roots before pytest, asserting no loaded driver submodules
+afterward. Seven passes including missing-capability control, plus
+independent rerun and governance PASS. Trial only.
+
+Next offline 089 paths in isolated trial:
+- `tests/test_forbid_unknown_fields_coverage.py`
+- `tests/v4/test_pf3_execution_events.py`
+- `tests/v4/fixtures/ci_required_cases.json`
+- `tests/v4/test_github_governance.py`
+- `scripts/v4/check-ci-selection.py`
+Exercise configuration-helper msgspec failures under guarded strategy
+schema inventory and native UUID failures under Migration governance.
+No new strategy or native runtime; no V3 product, scanner, branch,
+workflow or operational changes. Original strategy group 11 passed
+under read-only bwrap, exact clean bb498649 / d852a6f0 checkout.
+Preserve all previous selections and gates.
+
+## 2027-01-01 14:02 UTC — A1 089 / FAIL-11 Manager denial scope
+
+Same branch, local HEAD = upstream `938e91f94e287aa7446b6faa0f63baef4ca3986d`,
+0/0, 0/170 main and 11/170 maintenance. Coordinator handover only.
+Both events Classify and Lint passed; require remaining three each.
+In a separate isolated copy only, test both Manager default connector
+denials in the existing safety suite `tests/test_identity_repair_manager_api.py`.
+Own that file and `tests/v4/test_github_governance.py` definition
+registration only, then coordinator notes and development pins.
+The Phase 3 reset and capital suites are separately hash-bound.
+Do not edit those suites, script, scanner, product, permissions or
+runtime. No real driver, connection or credential paths. Same exclusions.
+
+## 2027-01-01 14:00 UTC — A1 static inventories and Accounting evidence pushed
+
+Same worktree `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`,
+branch `codex/nt-v4-m2b1-validation`. HEAD = remote
+`938e91f94e287aa7446b6faa0f63baef4ca3986d`, 0/0, main 0/170, maintenance/v3
+11/170. Draft PR #156 open. Clean before this coordinator note. 28
+worktrees and 1584 ignored names with unchanged digest. No other dirt.
+16-file ordered digest
+`f305cff29f2dc47636e31b8fdcfa9e6e9a405450959d8fd77b87bd61d99f4506`.
+Final commands below: 616 focused + 227 broader passes, scoped Ruff
+and diff clean. Reviewer verified all hashes and 46 docs/traceability
+passes. Source-lock overlay 288 unique paths, two additions, unchanged
+authority. Exact-path index review: 16 files, +1972/-34. Compared
+entire cached diff with isolated clone. One previously verified
+commit:path scan match, no conflicts. Tree
+`86286524b20668660ddb5c6aebbd736a2c560ef2`, parent `2143e84af95ff8c256537916fb46be4eb7f786c7`.
+
+Clean detached 616 + 46 passed. `python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0`
+DEVELOPMENT_CHECK_OK, release_eligible=false, images=not_built,
+canonical_sha256=86528fdf351d70caac3f466daf785ad479767f6d5bc5f064305b0aef4260430f.
+`git push origin HEAD:refs/heads/codex/nt-v4-m2b1-validation` passed.
+[push 53148602513](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53148602513)
+and [pull_request 53148608179](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53148608179)
+started; PR merge `f9bddbf7a4c9d21038993707d40774010490fc6f`
+has main and exact head parents, same tree. Implemented-candidate
+pending all five jobs each and evidence checks below; no gate movement.
+No separate 018/089 changes included. No operational intervention.
+
 ## 2027-01-01 13:55 UTC — GAP-01.3–.4 · counterpart acceptance / next A1 candidate
 
 /home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation, `codex/nt-v4-m2b1-validation`.

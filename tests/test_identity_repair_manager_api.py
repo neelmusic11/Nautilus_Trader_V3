@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import builtins
 import json
+from pathlib import Path
+import runpy
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -14,6 +17,42 @@ from nui.manager.identity_repair import IdentityRepairManagerTransport
 from nui.manager.identity_repair import IdentityRepairNotFound
 from nui.manager.identity_repair import IdentityRepairUnavailable
 from nui.manager.routers import identity_repairs as router_module
+
+
+@pytest.mark.parametrize("module,unavailable,role", [
+    ("identity_repair", "IdentityRepairUnavailable", "identity-repair"),
+    ("accounting_admin", "AccountingUnavailable", "accounting"),
+])
+@pytest.mark.parametrize("error,missing", [
+    (ModuleNotFoundError, "psycopg2"),
+    (ModuleNotFoundError, "synthetic_driver_dependency"),
+    (ImportError, "synthetic_driver_dependency"),
+])
+def test_manager_driver_import_failure_preserves_unavailable_reason(
+    monkeypatch, module, unavailable, role, error, missing
+):
+    # Exercise the two role-specific boundaries without resolving a DSN.
+    source = Path(__file__).resolve().parents[1] / "nui" / "manager" / f"{module}.py"
+    original = builtins.__import__
+    attempts = []
+
+    def without_driver(name, *args, **kwargs):
+        if name == "psycopg2":
+            attempts.append(name)
+            raise error("synthetic import failure", name=missing)
+        return original(name, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setenv("ACCOUNTING_SPOT_MARKETS", "")
+        patch.setenv("ACCOUNTING_DEMO_RESET_ALLOW_UNCOVERED_SPOT", "false")
+        patch.setattr(builtins, "__import__", without_driver)
+        api = runpy.run_path(str(source))
+        assert attempts == ["psycopg2"]
+        assert api["psycopg2"] is None
+        with pytest.raises(api[unavailable]) as failure:
+            api["_default_connector"](object())
+        assert str(failure.value) == f"{role} database driver is unavailable"
+    assert attempts == ["psycopg2"]
 
 
 class _Cursor:

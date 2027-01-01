@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import builtins
 import hashlib
 import io
 import json
@@ -1328,6 +1329,44 @@ def test_detached_cli_cannot_label_an_unsigned_manifest(tmp_path):
         failed = subprocess.run(cmd + extra, capture_output=True)
         assert failed.returncode == 2
         assert b"signature_verified=true" not in failed.stdout
+
+
+@pytest.mark.parametrize("error,missing", [
+    (ModuleNotFoundError, "cryptography"),
+    (ModuleNotFoundError, "synthetic_verifier_dependency"),
+    (ImportError, "synthetic_verifier_dependency"),
+])
+def test_required_verifier_import_failure_blocks_signature_check(tmp_path, monkeypatch, capsys, error, missing):
+    cli = runpy.run_path(str(SCRIPT))["main"]
+    # No signed material or keys. Require the verifier to reach its import.
+    def unexpected_integrity_check(*args):
+        pytest.fail("continued to integrity checks after a required verifier import failed")
+
+    monkeypatch.setitem(cli.__globals__, "verify_integrity", unexpected_integrity_check)
+    manifest, signature, public = (tmp_path / n for n in ("body", "sig", "pub"))
+    manifest.write_bytes(b"{}")
+    signature.write_bytes(bytes(64))
+    public.write_bytes(bytes(32))
+    monkeypatch.setattr(sys, "argv", [
+        str(SCRIPT), "--manifest", str(manifest), "--payload", str(tmp_path),
+        "--expected-sha256", digest(b"{}"), "--signature-check-only",
+        "--signature", str(signature), "--trusted-public-key", str(public),
+        "--trusted-key-sha256", digest(bytes(32)),
+    ])
+    original = builtins.__import__
+    attempts = []
+
+    def unavailable(name, *args, **kwargs):
+        if name == "cryptography.exceptions":
+            attempts.append(name)
+            raise error("synthetic import failure", name=missing)
+        return original(name, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(builtins, "__import__", unavailable)
+        assert cli() == 2
+    assert attempts == ["cryptography.exceptions"]
+    assert capsys.readouterr() == ("INVALID_EVIDENCE signature_verified=false release_eligible=false\n", "")
 
 
 def test_detached_mode_binds_one_manifest_read_without_release(

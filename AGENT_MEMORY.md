@@ -1,5 +1,20 @@
 # AGENT_MEMORY
 
+## 2027-01-01 — A1/GAP-07 and GAP-01 evidence
+
+**Implemented-verified (A1 static inventories and Accounting overlap only)**
+at `938e91f94e287aa7446b6faa0f63baef4ca3986d`.
+[push 53148602513](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53148602513) and
+[pull_request 53148608179](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53148608179)
+passed 5/5 each. PR merge checkout `f9bddbf7a4c9d21038993707d40774010490fc6f`
+matched the push tree. Both retained the 875-case inventory. Accounting
+matched 97 broad plus seven isolated IDs and three reuse triples already
+in the 97. The 256 database-related skip occurrences remain unqualified.
+No signed retention, archive-content assurance or runtime approval.
+Continue A1 selection, independent retention and source controls. Keep
+018, all 13 import scanner sites and the new seed checks unaccepted
+until their own receipts. No A2 or operational handoff.
+
 ## 2027-01-01 — A1/GAP-01.3–.4 · ordinary workflow and native counterparts
 
 **Implemented-verified (ordinary step mapping and synthetic counterparts

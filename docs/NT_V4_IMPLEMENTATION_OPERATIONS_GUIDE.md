@@ -11,7 +11,7 @@ Compare current checkout commits and trees to reviewed pins, not just to each ot
 Retain head and actual checkout SHA separately. Earlier receipts apply only to their named scope.
 Operational decisions, publication, production transfer and branch retirement require separate authority.
 
-**A1 · ordinary CI selection (90 inventory suites).** Run from the repository
+**A1 · ordinary CI selection (91 inventory suites).** Run from the repository
 root on a full-history checkout. The selection manifest is
 `tests/v4/fixtures/ci_required_cases.json`. Changes to paths, IDs or
 inputs require disposition, test-first review and updated governance
@@ -37,8 +37,8 @@ against a deployed tree, the real fleet or a live updater.
 | Step in `.github/workflows/ci.yml` | Required groups | Preconditions |
 |---|---|---|
 | Require foundation case inventory | foundation 333, commands 33 | Full history, offline Compose rendering only; companion sources relocated outside the platform; temporary updater paths, fake Python fetches and fake Docker commands only. |
-| Require isolated case inventory | isolated 422 | Before service builds. Fresh child per file with restricted environment; fake Manager dependencies. The version check alone is not native import provenance. |
-| Require migration case inventory | strategy 11, migration 76 | Verified checkout below. Strategy schemas in a separate guarded child. Synthetic catalog, Manager and sidecar checks only. No schema migration, refresh or listening socket. |
+| Require isolated case inventory | isolated 426 | Before service builds. Fresh child per file with restricted environment; synthetic service boundaries. The version check alone is not native import provenance. |
+| Require migration case inventory | strategy 14, migration 76 | Verified checkout below. Strategy schemas in a separate guarded child. Synthetic catalog, Manager and sidecar checks only. No schema migration, refresh or listening socket. |
 
 Set `GITHUB_WORKSPACE` to the disposable workspace containing that checkout.
 The Bash block uses synthetic inputs with real reviewed runner code,
@@ -74,7 +74,11 @@ the actual checkout SHA for each. These counts describe the selection,
 not the full required suite or deployment evidence.
 
 Run the commands and isolated groups exactly as written in the workflow. Review
-the 34 child summaries individually and sum to 422. Require successful
+the 35 child summaries individually and sum to 426. File 018 is the
+second child. Require all four passes, actual Alembic and SQLAlchemy
+imports, disposable revision metadata, no real DSN lookup or engine
+or connection. The legacy messages being tested do not authorize
+initialization, stamping, downgrade or migration. Require successful
 exit and matching IDs for collection, setup, actual test calls, passing
 reports and teardown in all groups. Reject phase exceptions and any
 non-None test result. These cases are synchronous. The child-process
@@ -110,7 +114,7 @@ self-reported digest alone is insufficient.
 | Successful producer | Invocations | Files | Artifact suffix |
 |---|---:|---:|---|
 | Foundation, commands | 2 | 8 | test-foundation-commands |
-| Isolated | 34 | 136 | accounting-contract-isolated |
+| Isolated | 35 | 140 | accounting-contract-isolated |
 | Strategy, migration | 2 | 8 | accounting-contract-strategy-migration |
 
 For each event, check the three uploads under
@@ -125,6 +129,40 @@ Check Python and pytest versions, selected package version hashes
 inventory, checker and output hashes. These fingerprints do not attest
 the imported code. Never promote a failed, absent or partial diagnostic
 batch, or an artifact from another event, to passing evidence.
+
+**A1 · Required import negatives (089, partial).** In a disposable
+checkout without operator configuration, service sockets or network
+access, require all 24 outcomes, not only the job total:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -c 'import sys
+blocked=("psycopg2","psycopg")
+for name in blocked:
+ assert name not in sys.modules
+ sys.modules[name]=None
+import pytest
+out=pytest.main(["-q","-p","no:cacheprovider","--tb=short",*sys.argv[1:]])
+assert all(sys.modules[k] is None for k in blocked)
+assert not any(k.startswith(("psycopg.","psycopg2.")) for k in sys.modules)
+sys.exit(out)' \
+  tests/v4/test_source_lock.py::test_required_yaml_import_failure_blocks_source_check \
+  tests/v4/test_release_manifest.py::test_required_verifier_import_failure_blocks_signature_check \
+  tests/v4/platform/test_onboarding.py::test_source_bound_required_import_failure \
+  tests/v4/test_pf3_execution_events.py::test_native_identity_requires_uuid_provider \
+  tests/test_identity_repair_manager_api.py::test_manager_driver_import_failure_preserves_unavailable_reason \
+  tests/test_forbid_unknown_fields_coverage.py::test_config_yaml_requires_msgspec
+```
+
+Require source check exit 7, manifest check exit 2, no integrity
+fallback, and denied onboarding without runtime or venue effects.
+Reject unverifiable native IDs without coercion, require unavailable
+errors from both Manager roles and verify configuration fields still
+distinguish required from zero after restoring imports. Never supply
+a real DSN. For the Manager driver-absence control block both psycopg
+module roots before collection. The ordinary isolated selector may
+import the installed drivers to deny connections.
+Use synthetic inputs only. These outcomes do not waive the import
+scanner or establish alert availability, signing or release authority.
 
 **A1 / GAP-01.3 · local failure inspection.** Withhold failed batches
 from the passing upload. Keep them in the original trusted private
@@ -176,6 +214,36 @@ static and three M2A skips, plus 29 runner successes per event.
 Reject partial reruns, mixed attempts and runner layout drift.
 Review changed workflow steps or runner conventions independently
 before changing expectations; never infer checkout from metadata.
+
+**A1 / GAP-01.3 · offline upload reconciliation.** For the reviewed
+Accounting-overlap workflow, verify the inventory SHA-256 against both
+checkouts. Use independently trusted UTC time while the artifacts are
+available. Append two more compact JSON lines after the four above:
+push then PR, each `[total_count,listed_count,reports,observations]`.
+
+- Before filtering, require the full Actions artifact listing (all
+  pages; no omissions or duplicates). Keep the two counts. Project
+  **every** NT-V4 report for this run and attempt; investigate unexpected
+  names separately. Do not silently discard a malformed name.
+- Each API row in `reports` is `[id,name,workflow_run.id,workflow_run.head_sha,size_in_bytes,digest,expired,created_at,expires_at]`.
+  Preserve the `sha256:` prefix, Boolean and UTC timestamps.
+- Separately check the corresponding job and upload step boundaries,
+  not a match anywhere in test output. In the table's producer order
+  supply one `observations` row per successful upload:
+  `[job_id,action_commit,artifact_name,file_count,artifact_id,zip_digest_hex]`.
+  Use the pinned action commit and raw 64-digit lowercase digest from
+  that step. Reject missing, ambiguous or conflicting evidence before
+  projection. No archives, raw logs, paths or executable input.
+
+```sh
+python3 -I -B scripts/v4/ordinary_ci_steps.py HEAD_SHA WORKFLOW_SHA256 PUSH_RUN PUSH_ATTEMPT PR_RUN PR_ATTEMPT --uploads INVENTORY_SHA256 YYYY-MM-DDTHH:MM:SSZ
+```
+
+Require exit zero, three distinct reports per event and matched ID,
+digest, count and job. Require availability at the observation time
+and expiry 86,340–86,400 seconds after creation (never past 24h). Retain the output with its source projections.
+This check relies on independently verified inputs. It does not prove
+archive contents, uploaded bytes, job isolation or signed retention.
 
 **A1 / GAP-01.4 · offline counterparts.** Run the following in a clean
 disposable checkout with the reviewed test dependencies, network and
@@ -324,7 +392,22 @@ Compare controls with the assigned phases even if a checkbox is marked.
 The source check reads syntax only. It removes the parameter suffix
 before matching a top-level function; a double colon inside a parameter
 is not a class separator. Never reconstruct a missing receipt from
-a name or count. Stop on ambiguity or drift. Preserve the original
+a name or count. For DB001–223 the separate identity check uses
+pytest collection on temporary inert modules only:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py -k gap07_database
+```
+
+Require three passes. Compare all 223 names including 48 generated
+IDs under the reviewed pytest version. The child uses `--collect-only`
+and `--noconftest` with automatic plugins disabled. For parameterized
+functions model only plain signatures and reviewed literal rows
+(including the exact Decimal constant). For the other 175 functions
+model names only, not signatures. Do not copy bodies, add real fixtures
+or run database suites for this check. Neither this comparison nor the
+definition guard proves actual collection or a database outcome.
+Stop on ambiguity or drift. Preserve the original
 registers and review changes against external evidence; do not update
 a digest just to accept the working copy.
 

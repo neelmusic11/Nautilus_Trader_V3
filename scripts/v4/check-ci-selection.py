@@ -27,7 +27,7 @@ from iniconfig import IniConfig
 INVENTORY = Path("tests/v4/fixtures/ci_required_cases.json")
 # Accounting and Migration can run concurrently. Neither producer nor
 # verifier may depend on the other job rejecting unreviewed parameter IDs.
-REVIEWED_INVENTORY = "05d7f6158d65c4226af65fb9e31a48cabc6a443e9b6e2ef333b8d4d6e0d9fe49"
+REVIEWED_INVENTORY = "eb5af6137558d9f214d8e4589ec9e9bcd8753e2dd235ca5a940f09aaf34626c3"
 GROUPS = {"foundation", "migration", "isolated", "strategy", "commands"}
 CHILD_TIMEOUT = 120
 BLOCKED_EVENTS = {

@@ -793,6 +793,40 @@ def _source_pair():
                       materials=pair)
 
 
+@pytest.mark.parametrize("module,reason", [
+    ("ntv4.marketdata.readiness", "READINESS_UNAVAILABLE"),
+    ("ntv4.runtime.native_host", "SOURCE_BINDING_MISMATCH"),
+])
+@pytest.mark.parametrize("error,missing", [
+    (ModuleNotFoundError, "ntv4"),
+    (ModuleNotFoundError, "synthetic_onboarding_dependency"),
+    (ImportError, "synthetic_onboarding_dependency"),
+])
+def test_source_bound_required_import_failure(monkeypatch, module, reason, error, missing):
+    import builtins
+
+    args, pair = _source_pair()
+    check = _contract_module().evaluate_source_bound_onboarding_command
+    assert check("validate", **args, **pair)["outcome"] == "ALLOW"
+    original = builtins.__import__
+    attempts = []
+
+    def unavailable(name, *args, **kwargs):
+        if name == module:
+            attempts.append(name)
+            raise error("synthetic import failure", name=missing)
+        return original(name, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(builtins, "__import__", unavailable)
+        result = check("validate", **args, **pair)
+    assert attempts == [module]
+    assert result["outcome"] == "DENY" and result["reason"] == reason
+    assert result["deployment"] == "DISABLED_SYNTHETIC_ONLY"
+    assert result["entry_admission"] == "DENY"
+    assert result["runtime_effect"] is result["venue_mutation"] is False
+
+
 @pytest.mark.parametrize("action", ["validate", "register", "deploy"])
 @pytest.mark.parametrize("field", ["executable_path", "config_path"])
 def test_source_bound_rejects_byte_drift_despite_green_flags(action, field):

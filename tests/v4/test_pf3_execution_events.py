@@ -970,6 +970,37 @@ def test_replay_envelope_plain_mapping_keys(level):
         execution_events.ExecutionEvent.from_mapping(record)
 
 
+@pytest.mark.parametrize("error,missing", [
+    (ModuleNotFoundError, "nautilus_trader"),
+    (ModuleNotFoundError, "synthetic_dependency"),
+    (ImportError, "synthetic_dependency"),
+], ids=["missing-root", "missing-transitive", "broken-import"])
+def test_native_identity_requires_uuid_provider(monkeypatch, error, missing):
+    import builtins
+
+    assert execution_events is not None
+    original = builtins.__import__
+    failure = error("synthetic import failure", name=missing)
+
+    def unavailable(name, *args, **kwargs):
+        if name == "nautilus_trader.core.uuid":
+            raise failure
+        return original(name, *args, **kwargs)
+
+    event = type("OrderFilled", (), {})()
+    event.ts_event = event.ts_init = 1
+    order = SimpleNamespace(is_closed=True, leaves_qty="0")
+    with monkeypatch.context() as patch:
+        patch.setattr(builtins, "__import__", unavailable)
+        event.id = "event-1"
+        plain = execution_events.from_native_event(event, strategy_id="S3", order=order)
+        assert plain.native_event_id == "event-1"
+        event.id = type("UUID4", (), {"__str__": lambda self: "event-1"})()
+        with pytest.raises(ValueError, match="^unverifiable native_event_id$") as caught:
+            execution_events.from_native_event(event, strategy_id="S3", order=order)
+    assert caught.value.__cause__ is failure
+
+
 @requires_execution_events
 def test_replay_envelope_without_native_dependency(monkeypatch):
     import sys
