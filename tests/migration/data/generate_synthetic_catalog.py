@@ -24,6 +24,7 @@ instrument specs.
 from __future__ import annotations
 
 import hashlib
+from decimal import Context, Decimal, ROUND_HALF_EVEN
 from pathlib import Path
 
 import numpy as np
@@ -70,17 +71,28 @@ def _build_ohlcv(start_price: float, step_sigma: float, vol_mean_usdt: float,
     vol_mean_usdt expressed as a quantity (so close * volume ≈ mean USDT
     notional per bar, which is what G9 reads).
     """
+    # CPU-dispatched log/exp can differ by an ulp and change eight-place
+    # OHLC values. Evaluate only these functions in a fixed context and
+    # return to binary64 at the original boundaries. Keep the RNG stream.
+    ctx = Context(prec=50, rounding=ROUND_HALF_EVEN)
+
+    def exp(values: np.ndarray) -> np.ndarray:
+        return np.fromiter(
+            (float(ctx.exp(Decimal.from_float(float(x)))) for x in values),
+            dtype=np.float64, count=len(values),
+        )
+
     log_steps = rng.normal(0.0, step_sigma, size=TOTAL_BARS)
-    log_prices = np.log(start_price) + np.cumsum(log_steps)
-    close = np.exp(log_prices)
+    log_prices = float(ctx.ln(Decimal.from_float(start_price))) + np.cumsum(log_steps)
+    close = exp(log_prices)
 
     body_jitter = rng.normal(0.0, step_sigma * 0.4, size=TOTAL_BARS)
     high_jitter = np.abs(rng.normal(0.0, step_sigma * 0.6, size=TOTAL_BARS))
     low_jitter = np.abs(rng.normal(0.0, step_sigma * 0.6, size=TOTAL_BARS))
 
-    open_ = close * np.exp(-body_jitter)
-    high = np.maximum(close, open_) * np.exp(high_jitter)
-    low = np.minimum(close, open_) * np.exp(-low_jitter)
+    open_ = close * exp(-body_jitter)
+    high = np.maximum(close, open_) * exp(high_jitter)
+    low = np.minimum(close, open_) * exp(-low_jitter)
     qty = (rng.uniform(0.5, 1.5, size=TOTAL_BARS) * vol_mean_usdt) / close
 
     timestamps = pd.date_range(

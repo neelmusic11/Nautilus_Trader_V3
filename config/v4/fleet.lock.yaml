@@ -209,7 +209,7 @@ materials:
     root: postgres/init
 metadata:
   authority_plan_sha256: af71207ae647c598447723f9329092dd16350ba19d934cd4949dd92c08098c35
-  candidate_plan_sha256: d684d2b791e064f4fbef7a74b203f0cccb984b3d12720bfed1d7682f2ac853b4
+  candidate_plan_sha256: 9fabbc857fb2797079e804601ea64b34e857141ab593a5a76a4748c67ef4ed51
   methodology: rfc8785-canonical-json+deterministic-yaml-v1
   task: V4-2A.3+V4-2A.4+V4-2A.7
 nautilus_core:
@@ -283,7 +283,7 @@ sources:
       - path: README.md
         sha256: 5107556a2ce37d485a801dcbce64d93bb42e0bc35d9eb44c98aeb47edf3b177c
       - path: SESSION_MEMORY.md
-        sha256: 073a77b6453bff6ad5ab4c2fe558952686f5fdc2f3d601a4e0ecb9b322dd7e19
+        sha256: ded69645c164021c1b0d18f2d2954f32fcd633df7b2989bab0b271a14637c48b
       - path: config/v4/validation/s11.yaml
         sha256: 3eb36eab38765cff02ccb7bea56374db7d00cb0fec3f90c85eaf6e6eb33ce143
       - path: config/v4/validation/storage/evidence/ntv3-baseline-v2-storage.txt
@@ -301,9 +301,9 @@ sources:
       - path: docker-compose.yml
         sha256: 6831b96f2ed109221a0c4e5cf6f99be3f02b37fc89c55d59962b951d97cd2aef
       - path: docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
-        sha256: 8867fa70a84c382697ae5a5861396e112457cfb23d856cb35efcb93155554f8e
+        sha256: 3f9d1c151bc49deb00ca2c538fe65df2fcad156c88cab49c1be58f07884f8d17
       - path: docs/NT_V4_V3_MODERNISATION_PLAN.md
-        sha256: d684d2b791e064f4fbef7a74b203f0cccb984b3d12720bfed1d7682f2ac853b4
+        sha256: 9fabbc857fb2797079e804601ea64b34e857141ab593a5a76a4748c67ef4ed51
       - path: docs/_artifacts/ws1-stage2-dryrun-2026-05-01.txt
         sha256: db787cbb52fc5d34c6657f8d77da450300adf6060d636297900c00b9a835ab49
       - path: docs/superpowers/plans/2026-12-04-v4-m2b1-modular-validation-and-s11-simulation.md
@@ -532,8 +532,10 @@ sources:
         sha256: 62e4cf53e80354c5c7987ecd16e1daba3cec9614ac5410b721661e56cb8958bf
       - path: tests/accounting/test_release_lane.py
         sha256: 52e71d8a9d846b849a6332faab9c185fd1ed8fcdaa37c19143709f25f03b8e86
+      - path: tests/migration/data/generate_synthetic_catalog.py
+        sha256: fc765741b2c66ea4e19769716831f451e4480c8bc8866fc3adbcd176512d5d37
       - path: tests/migration/test_catalog_matches_generator.py
-        sha256: a74888f0ab9262a38e86bc7deabfc5f4785d3abf336e471f25132d274e86c679
+        sha256: 96d3f80120e8003b5bf7f8c480861bdd14dd6e4412e7adeb5dfe743cc8ec435f
       - path: tests/test_b3_s2_build_anywhere.py
         sha256: b3ca24d114180683a3dddb285a824d42119c36c9caf4c294baeeaa83332b9f3d
       - path: tests/test_build_provenance.py

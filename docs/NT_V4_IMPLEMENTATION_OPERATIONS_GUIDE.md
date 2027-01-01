@@ -54,6 +54,14 @@ execution or filter losses. Keep both exact-head event receipts and
 the actual checkout SHA for each. These counts describe the selection,
 not the full required suite or deployment evidence.
 
+For file 001, run the full migration group on a disposable checkout.
+Keep the existing BTC/ETH CSVs read-only. The checker verifies committed
+bytes before fixture setup. The test regenerates in a temporary directory,
+compares exact bytes and frames, and separately perturbs NumPy log and
+exp by one representable step. If any comparison fails, stop. Preserve
+the failing checkout, package identities and digests. Do not regenerate
+in place, lower precision or discard a failed event after a green retry.
+
 PF3.3 is implemented-verified as a static/non-live batch at
 `d5714031d3fca85c7ba75f09aaccb18e852f264b`; exact-head push run `48900788908`
 and pull-request run `48900797619` are terminal-success across all five

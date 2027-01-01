@@ -1912,6 +1912,27 @@ but alone cannot detect removal.
   unchanged; 49 Required PR files and the broader dispositions, separate
   target inventories, database and per-node receipts remain open.
 
+  **2027-01-01 · GAP-01.2 / 001 · catalog reproducibility correction.**
+  First selection at `8698424e0d7cd2ea4cc5d61426147863255b8ce3`:
+  [push 53112480675](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53112480675)
+  passed 5/5, [PR 53112485705](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53112485705)
+  failed Accounting (56 passed, 1 failed in the migration inventory).
+  The PR merge checkout `40af0734790670808d3b6b00083f507191439e35`
+  and push shared tree `d4728ed26b9d2bebb896bb30c31571a4568f33db`.
+  Do not accept that head. A one-unit change in the last binary place
+  of two exponential results reproduces the exact PR BTC digest. The
+  runner's specific math implementation was not established.
+
+  Use fixed-context logarithm and exponential evaluation in
+  `tests/migration/data/generate_synthetic_catalog.py`; retain the
+  original seed, random draws, binary64 boundaries, eight-place rounding
+  and both committed files. In `tests/migration/test_catalog_matches_generator.py`
+  require exact bytes and frame equality plus resistance to simulated
+  log and exp variation. Re-run both operator groups and require both
+  new exact-head events. Revert the paired generator and regression
+  changes with their documentation and overlay pins to roll back.
+  Keep qualification blocked if either digest differs.
+
 - [ ] **GAP-01.3 · A1 reporting.** Retain redacted pytest `-ra` summaries
   and JUnit XML per invocation with collected and deselected node lists,
   skip reasons, job and attempt, event, route, head, actual checkout,
@@ -2019,22 +2040,28 @@ Apply GAP-01.1–6, GAP-07 and the existing evidence and stop rules.
 
 ###### A1 governance and source checks
 
-- [ ] **R13 · independent pin test.** Compare
+- [x] **R13 · independent pin test.** Compare
   `tests/test_subaccount_baseline_v2_governance.py:2300–2312` against
   `.github/workflows/ci.yml:568,619` and `config/v4/fleet.lock.yaml:863–865`
   at the audited revision. Preserve the historical fixture separately from
   current policy. Require both assertions to pass and an unauthorized pin
   change to fail. Never derive expected and actual pins from the same input.
+  Accepted under GAP-01.1 at `c88575f96b01317d22fe113065e32762b99b4eb8`.
+  `test_runtime_policy_rejects_drift` covers tree, checkout, missing
+  checkout, environment and coordinated workflow/lock drift.
 - [ ] **R12 / R11 · order review.** Validate the prerequisite order above
   with a dependency graph and a dry run from a clean candidate. Reject any
   circular prerequisite, post-qualification artifact substitution, trust
   established by the downloaded bundle alone or early transfer receipt.
   Record the operator filename and distinct RC, stable and transfer signers.
-- [ ] **GOV-01.** Reconcile the historical `dabda68` assertion in
+- [x] **GOV-01.** Reconcile the historical `dabda68` assertion in
   `tests/test_subaccount_baseline_v2_governance.py` with the approved
   `bb49864` selection in CI and the fleet lock. Preserve separate historical
   and candidate baselines. Verify both routes and require the approved full
   commit and tree in each checkout. Never change a pin solely to pass a test.
+  See GAP-01.1 for both accepted events. Historical assertions use
+  the preserved workflow and lock; `test_checkout_is_verified_before_use`
+  checks candidate checkout guards. No authority or settings change.
 - [ ] **DEL-02.** Verify protected branches and tags, reviewer independence,
   workflow permissions, immutable action pins, isolated signing and exact-SHA
   push and PR results. Pin and hash CI dependencies. Compare collected tests

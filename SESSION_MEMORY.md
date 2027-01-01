@@ -1,5 +1,239 @@
 # SESSION_MEMORY
 
+## 2027-01-01 09:25 UTC — GAP-01.2 · 001 implemented-candidate and byte freeze
+
+Same baseline, branch and exclusions as 09:21. No concurrent dirt.
+Comparator RED: log and exp independently failed; after fixed-context
+evaluation, in bwrap --unshare-all with read-only source and strategy,
+NT_V3_NS_STRATEGIES_DIR=/strategy/strategies python3 -B -m pytest -q
+-p no:cacheprovider --tb=short tests/migration/test_catalog_matches_generator.py
+passed (1). Exact PR numerical reproducer: zero differences on both
+outputs. Original CI steps Require foundation case inventory (333) and
+Require migration case inventory (57) passed under isolation. Docs
+gates (9), Ruff --no-cache and git diff --check passed. R13/GOV-01
+aligned with accepted GAP-01.1 under independent review. No A1 exit.
+Spec and quality reviewed the following unchanged SHA-256 values:
+```text
+fc765741b2c66ea4e19769716831f451e4480c8bc8866fc3adbcd176512d5d37  tests/migration/data/generate_synthetic_catalog.py
+96d3f80120e8003b5bf7f8c480861bdd14dd6e4412e7adeb5dfe743cc8ec435f  tests/migration/test_catalog_matches_generator.py
+```
+
+Final repeat required on six paths after documentation and lock repin:
+prior isolated commands, Ruff, diff, and
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_ci_selection.py tests/test_subaccount_baseline_v2_governance.py tests/v4/test_github_governance.py tests/v4/m2b/test_ci_contract.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme tests/test_build_provenance.py tests/v4/test_nautilus_patch_audit.py
+Use exact staging and cached review; verify detached development lock
+before explicit push. Confirm the new push and PR jobs and head/
+checkout evidence individually. Do not combine the held 875-case draft
+or other experiments with this correction.
+
+## 2027-01-01 09:21 UTC — GAP-01.2 · first selection blocked, generator correction
+
+Shared validation path/branch as 08:22, local/remote 8698424e0d7cd2ea4cc5d61426147863255b8ce3,
+0/0, main 0/164, maintenance/v3 11/164. 28 worktrees, same 1,584
+ignored entries, coordinator SESSION_MEMORY.md only. Draft PR 156.
+`gh run view RUN --json event,headSha,status,conclusion,jobs,url`:
+[push 53112480675](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53112480675)
+5/5 success; [PR 53112485705](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53112485705)
+4/5, Accounting release contract failed. Classify baseline v2 CI route,
+Lint scripts + compose, Migration test suite and m2b-fixture-contract
+passed both. Actual PR checkout 40af0734790670808d3b6b00083f507191439e35,
+same tree d4728ed26b9d2bebb896bb30c31571a4568f33db as push (GitHub Git
+commits read and git rev-parse HEAD^{tree}). Both ran 333 foundation,
+1247+819 fixture. Accounting jobs 164469434852/164469472074: 974 passed,
+200 skipped, 7 deselected; 287 passed, 23 skipped; seven isolated
+passes. 27+5+1 repeats skipped, three filters each passed 3 and
+deselected 101. Require migration case inventory: push 57 passed;
+PR 56 passed, 1 failed, test_committed_catalog_matches_generator.
+No acceptance; no rerun to conceal a failed assertion.
+
+In-memory NumPy 1.26.4 / pandas 2.3.3 probe: one binary64 step down
+at zero-based close exponential offsets 56 and 584 precisely reproduced
+PR BTC SHA-256 db402d5d14c7e0d9043c2369a97725738838cf262652ed9e20bfa0a422d74ba6.
+Only high at 04:40 Jan 1 and close at 00:40 Jan 3 changed, by 1e-8.
+No identification of a particular CPU or library implementation.
+A1 synthetic fixture-only repair. Preserve exact committed data and
+all 390 IDs. Scoped paths:
+- tests/migration/data/generate_synthetic_catalog.py
+- tests/migration/test_catalog_matches_generator.py
+- docs/NT_V4_V3_MODERNISATION_PLAN.md
+- docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md
+- SESSION_MEMORY.md
+- config/v4/fleet.lock.yaml
+
+Hold 09:03 expansion. Separate experiments, not transferred:
+definition drift in /tmp/ntv4-a1-index.mm5mdW9C, opt-in local reports
+in /tmp/ntv4-a1-reports.xycxPFjD. Both detached at 8698424e, no CI claim.
+No service, external acquisition, release, DB, credential or live action.
+
+## 2027-01-01 09:03 UTC — GAP-01.2 · superseding execution-evidence freeze
+
+Same shared path and branch as 08:22, upstream 0/0, HEAD and remote
+8698424e0d7cd2ea4cc5d61426147863255b8ce3. No unrelated dirt. 88 tips
+and ignored inventory hashes unchanged. Coordinator session note only.
+Push 53112480675 and PR 53112485705 each 4/5; fixture 1247 + 819 passed
+on each. Accounting pending. Do not move head until both receipts.
+
+In /tmp/ntv4-a1-evidence.CIMvi6N8 (detached same HEAD, no upstream),
+nine simulated pytest replacements/filters escaped in-process groups.
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_ci_selection.py -k actual_body
+failed nine then passed nine. Apply ExecutionAudit to all five groups.
+No ID changes. Use this tree for transfer; ONLY these hashes replace
+the 08:54 list:
+
+```text
+9b21db8b6d6050cc4d6c97447722352bb82f883aaaaf7ae3bfb0745efcbb666d  tests/v4/test_ci_selection.py
+4b5c5a98253ba0185190865995bd6ec06fa3440d7f89e2abb7f12286fe7e51dd  scripts/v4/check-ci-selection.py
+e9ac1edacefa31d808982151b4af77e0f523b0852fecb376dcf220abf7208069  config/v4/fleet.lock.yaml
+```
+
+Frozen 16 paths unchanged after tests and both independent reviews
+(179 passed each). 08:19 focused/broader commands: 212 and 190 passed.
+08:54 isolated workflow checks: 333+33, 422 and 11+76 passed. Ruff,
+diff and development lock passed (4a1e9b9f9d73de2a7a2022b1e24690f96a12e8e2db3517bff0e88d880955dec0).
+Guide blocks under bwrap with inherited --collect-only and invalid plugin:
+199+333 and 11+76 passed. Corrected preconditions, pinned input wording
+and temporary versus retained receipts; independent review approved.
+No runtime effects or signed exceptions. Keep 018 separate; both
+reviewers approved static design only. No new external acquisition.
+
+## 2027-01-01 08:54 UTC — GAP-01.2 · expanded 875-case candidate frozen
+
+Shared worktree as 08:22, same branch, remote and local HEAD
+8698424e0d7cd2ea4cc5d61426147863255b8ce3, 0/0. Only these coordinator
+notes changed. Exact push 53112480675 and PR 53112485705 pending.
+Next: accept parent only after both events and 333/57 job proof, then
+transfer the 15 reviewed files from /tmp/ntv4-a1-probes.h6Uk4xP1, update
+coordinator docs, repin, verify after freeze, stage explicitly and
+review cached diff before scoped commit and validation-ref push.
+
+Detached candidate on same SHA, no upstream. 034/047 and 088: 33 passed
+with temporary tool lists and stub executables. Resolver-local hostname
+regression RED then GREEN. 014 intercept exposed unguarded subprocess;
+isolated 16 passed. Review caught incomplete service match; three
+negative mount cases failed then all 19 passed. Both repeat reviewers
+approved the exact 16 paths (170 tests each). No runtime ordering fix.
+08:19 focused and broader commands: 203 and 190 passed. In bwrap
+--unshare-all with read-only detached inputs, exact workflow steps
+Require foundation case inventory: 333 plus 33, Require isolated case
+inventory: 422 across 34 children, Require migration case inventory:
+11 plus 76. All passed. Ruff --no-cache, git diff --check, lock check
+passed; development digest 9c31b06043eb7cca020680cc89dce3219637e7cdc366dd250c41e83491053b1a.
+No changes after final tests. Keep all unresolved cases and gates open.
+
+```text
+eafb4950ddc225e69ee5c45f979bd6c1f3a2859dc2c4397013d256218043d564  .github/workflows/ci.yml
+fbd42d552f9cd9ad0b28b5bb93936a534d3a97da6df6e267a7f1bf7429f52459  tests/v4/test_github_governance.py
+9a573765a980b6a0cab9538050d55ce7ab58f036d015ccbeba34948d5037dec6  tests/v4/test_ci_selection.py
+05d7f6158d65c4226af65fb9e31a48cabc6a443e9b6e2ef333b8d4d6e0d9fe49  tests/v4/fixtures/ci_required_cases.json
+c9e13029fee3bcc410251ab58c84d0fc0c33f62359cb58fab1d5469868c9a02f  scripts/v4/check-ci-selection.py
+947de078f33280e3f111d4026f00904c7c7982fd01abcf3cb95b56d9d11ac5de  tests/test_force_exit_endpoint_nt_position_id.py
+96822ed79477098f0c0f991d0932ad7666343035a80765f91b07b93cadaad074  tests/test_kill_switch_pnl_units.py
+7bbea55dd762ef96c78de153384649277c2dec999d35bd8a273ba49360555c66  tests/test_operator_drawdown_surfaces.py
+1324b0526871e1c0408c158f437b078af897998fed91734441a4b4f275bdf5f2  tests/test_trade_exit_schema_fix.py
+b33318493a0b11960e3a1810c9e732331a71cac9df3c88f13db73a8a6c3a3c98  tests/test_kill_switch_daemon_force_exit_payload.py
+24e56c0138fbed9cb2483e633e79715e8e5527470491f57dc897ecafad1f88f5  tests/test_p1_safety_event_reject.py
+a7dedd5cdc06e41af5e29451f5af7344ecb3e32d550393aeb5d9e2744c98323c  tests/test_forbid_unknown_fields_coverage.py
+7aecd40f954087ed841277482fae3ea3115d67b6274a4836239ed807e1c8af91  tests/test_data_updater_startup_catchup.py
+dbc266deacfaad1466264694290f3ff76afb879a54758519e415c2353e06896b  tests/test_fleet_restart_target_selection.py
+bc1630868202fc8cf325ddbe5d62e2fc9ac47ff7855d44485a90406c31ee2a1f  tests/test_a6_audit_remediation.py
+c6be109ef6c6dd88e7cbb3a77848771e0ec632c0582eec9db9450e3a1a1738cd  config/v4/fleet.lock.yaml
+```
+
+Separate discovery: 089 one failed/one passed (13 sites). 018 isolated
+/tmp/ntv4-a1-head-probe.BKArmf1i only: three failures at DSN boundary then
+four diagnostic passes with in-memory dependency stand-ins. Real library
+proof outstanding. Exclude this file from the 875-case freeze. No DB,
+credentials, service or live action. Earlier exclusions continue.
+
+## 2027-01-01 08:42 UTC — GAP-01.2 · register and 048 reviewed
+
+Unchanged shared branch, upstream, full HEAD and active events as at
+08:22; still 3/5 each at 08:40, only session notes changed here. No
+acceptance. 08:30 follow-up renewed quality approved (159 passed).
+Detached register work 7 failed/1 passed; then 2 failed/8 passed for
+disabled fixture and narrowed global options. Final 10 passed, both
+reviews approved; 201 focused and 190 broader passed. Full-history
+ordinary targets: 13 static + 44 governance (including 157) + 37
+Manager + 12 safety + 42 fixture minus two overlaps = 146 direct.
+
+Detached /tmp/ntv4-a1-config.MimYGnfI: 048 failed 10/11 when pinned
+checkout was not at the developer's absolute path. Prevented an import
+capability probe; 11 passed with no denied actions and three invalid
+path mutations rejected. To prevent cross-test module cache reuse,
+added guarded strategy group in /tmp/ntv4-a1-matrix.K4lCjq78 from
+same HEAD. RED: 1 missing group and 2 governance failures. Final
+freeze matched all 13 paths. Commands as 08:19 with isolated workflow
+steps under bwrap and pinned strategy: 202 focused, 190 broader, 333
+foundation, 11 strategy, 57 migration and 422 isolated, Ruff and diff
+passed. Development lock digest bdeb0b5445e3198caa8195c1d21e6f52f48a606c808cb5ce6eb461a4a30d25b5.
+Independent spec and quality approved 169 tests each. 232/313 files
+selected, 85/99 Required PR, no node or qualification closure.
+
+Next detached only: 034/047 synthetic shell fixtures, 088 import
+scan and 014 sidecar fixture. No product edits. Keep refresh before
+TLS validation as an open A4 ordering risk; never run real refresh.
+No shared integration pending all reviews and parent CI success.
+
+## 2027-01-01 08:30 UTC — A1/GAP-01.2 · follow-up freeze and register start
+
+Same branch, worktree, upstream, HEAD and exclusions as 08:22. Coordinator
+notes only in shared checkout. Push 53112480675 and PR 53112485705 each
+3/5 green (classifier, lint, migration); 333 passed on each. Accounting
+(includes migration selection) and fixture jobs pending. No acceptance.
+
+In the 08:22 detached follow-up, 390 cases unchanged + 422 in 34 files
+= 812 cases in 85 files; with 157 this selects 84/99 Required PR files.
+Spec and quality each ran 155 checks. Low finding: path filters could
+silently restrict push/PR coverage. Governance -k 'ordinary_event or
+protected_routes_separate': 4 failed, 1 passed before; 5 passed after.
+Only governance and development lock changed after those reviews.
+Post-fix 12 hashes stable. Same focused/broader, foundation and migration
+commands as 08:19: 192, 190, 333 and 57 passed. Exact workflow step
+“Require isolated case inventory” via env -i bwrap --unshare-all on
+read-only detached sources with private tmp/run and no host sockets:
+422 passed. Ruff on changed Python, git diff --check and lock verification
+passed; development digest e4c4208c632dcc8548a6db77fde7766aed0822b425ef0eba8af899c4c03b5667.
+No native provenance claim. Renewed spec review approved (159 passed).
+Await quality and exact parent CI; no staging or publication.
+
+Register work in /tmp/ntv4-a1-register.g1adDWEL only, detached from
+8698424e0d7cd2ea4cc5d61426147863255b8ce3, no upstream. Clean before
+reproducing all 12 follow-up hashes. Scope: ordinary platform selector
+accounting in tests/v4/test_github_governance.py and development lock.
+Reconcile 144 direct + 168 previously omitted + 1 new file. No signed
+exclusions, node receipts, service actions or qualification implied.
+
+## 2027-01-01 08:22 UTC — A1/GAP-01.2 · first selection pushed
+
+`/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`
+on `codex/nt-v4-m2b1-validation` local and remote HEAD
+`8698424e0d7cd2ea4cc5d61426147863255b8ce3` tree
+`d4728ed26b9d2bebb896bb30c31571a4568f33db`. Upstream 0/0,
+main 0/164, maintenance/v3 11/164. Clean before this coordinator note;
+no unrelated dirt, 28 worktrees, same 1584 ignored inventory. Remote
+head-list digest now 4b86df7e85cd53f5fd5e8fd7b6569832e22ba17513c4a9f797f15ae7e8bf428f.
+PR #156 stays draft. Exact-head [push 53112480675](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53112480675)
+and [pull_request 53112485705](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53112485705)
+started; merge ref 40af0734790670808d3b6b00083f507191439e35.
+Require both terminal successes, all five required jobs on each, actual
+checkout and 333/57 step evidence before accepting this bounded change.
+
+Commands below on final bytes: 132 focused, 190 broader, 333 foundation,
+57 migration passed. Ruff/diff passed. Independent integration approved;
+no movement. 16 exact paths staged and reviewed; cached diff matched
+pre-stage review including three new files, no conflict or credential
+pattern hits. 15 source pins and plan digest repinned. Detached validation
+`/tmp/ntv4-a1-02.YNmrA4MV` verified identical hashes and
+DEVELOPMENT_CHECK_OK a45353ace1a940403d053c15d8512cf98ac9b91a15ab1421bef28f2fafc86e79,
+release_eligible=false, images=not_built. Explicit validation-ref push only.
+
+Next: prepare reviewed 29+5 isolated suites in detached
+`/tmp/ntv4-a1-followup.SjGnrNxK` on this HEAD, clean, no upstream.
+Same six follow-up files, five relay test files and development lock
+only. No shared integration or push until parent acceptance. GAP-01,
+G-CORE and subsequent gates remain open. All operational exclusions stand.
+
 ## 2027-01-01 08:19 UTC — GAP-01.1 accepted · GAP-01.2 first integration
 
 Worktree `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`
