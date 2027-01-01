@@ -1503,6 +1503,7 @@ def _direct_groups(steps, accounting, expected):
 
 DEFINITION_BASE = "94c16d837171e8aadcf8e68d5ad70a264c04855b"
 SEED_SUPPLEMENT = "tests/test_manager_metadata_seed.py"
+PUBLICATION_SUPPLEMENT = "tests/v4/m2b/test_publication_durability.py"
 REVIEWED_ADDITIONS = {
     # Python 3.12: sorted, qualified names, kinds and decorator ASTs.
     "tests/test_a1_no_v2_paths.py": (6, "ff3518bba8e38423437e3d034456fc2cf78b98cd7e045be2748285f5b767ff57"),
@@ -1513,11 +1514,12 @@ REVIEWED_ADDITIONS = {
     "tests/v4/m2b/test_acquisition.py": (6, "c24eb8d2585a3fbe2aff646fba3fe4d7c0fd4a43c6f3b85b5849627a64069819"),
     "tests/v4/m2b/test_binance_archive.py": (2, "a57098e95521f4fe61054204acb95ea6b2fd8739b6911e480aa3905e46271159"),
     "tests/v4/m2b/test_catalog.py": (2, "377afdda2720b48bd1112ea471c34162ac5446f0e3cc0c635e459f470ba4ba91"),
+    PUBLICATION_SUPPLEMENT: (3, "5f483707b139366d95429277b8ef04c9decb8705fd32e30610235eea52a4adf9"),
     "tests/v4/platform/test_onboarding.py": (1, "8c708dc5a4fa67fe635e2d9f981b878d4e7e26cf4ac495ff1abaceaabb360ff9"),
-    "tests/v4/test_ci_selection.py": (26, "9a91217d4314f73c37d9ce9f2366eae49dcaa64d6ffe933b991da324b79c7100"),
+    "tests/v4/test_ci_selection.py": (27, "c0239d048e5dae7a1b293d4762e735a2c91e94e26a353ec5ec2ba94b90c23c1e"),
     "tests/v4/test_github_governance.py": (3, "83a7b90b6be38477421f4eaff82d5a585a8ef6fc94b300f5ae06bdfcb2cf6e73"),
     "tests/v4/test_pf3_execution_events.py": (1, "ddc2b9863c188dbc9c2d2161079b1cf11a01f791a30e5e240cbd8d6a62e06368"),
-    "tests/v4/test_plan_traceability.py": (17, "2ffc35aada3aaa0060c2873db6c6ee7c7cdbe2a42daff56427c92e051fabe045"),
+    "tests/v4/test_plan_traceability.py": (18, "7ff881425f7e5f46fc705e76ed29e4897872133bae61c1e8b04d5b36b3279847"),
     "tests/v4/test_release_manifest.py": (1, "bd7b11dde5547dfcaa53873b064fdf8a19f9be218c20cae5057c7e6443eb45c1"),
     "tests/v4/test_source_lock.py": (1, "c21442be5f64e1634759ba3e98f77e3677e2d92b95bd2308316c6412a17f9e95"),
 }
@@ -1641,8 +1643,8 @@ def _require_head_probe_source(source):
 def _require_definitions(paths):
     added = {}
     for path in sorted(paths):
-        # New INT-017 supplement; no prior source at DEFINITION_BASE.
-        before = b"" if path == SEED_SUPPLEMENT else _definition_source(path)
+        # Neither supplement has prior source at DEFINITION_BASE.
+        before = b"" if path in {SEED_SUPPLEMENT, PUBLICATION_SUPPLEMENT} else _definition_source(path)
         now = (REPO / path).read_bytes()
         if path == "tests/test_a1_no_v2_paths.py":
             _require_slot_source(now)
@@ -1677,6 +1679,9 @@ def _paired_steps(steps):
         assert "NT_V4_LANE_STEP" not in env
         env["NT_V4_LANE_STEP"] = role
     for group, old, new in (
+        ("native", r'''    "$M2B_VENV/bin/python" -m pytest -q -p no:cacheprovider''',
+         r'''    "$M2B_VENV/bin/python" -B scripts/v4/m2b_fixture_receipts.py run
+    "$M2B_VENV/bin/python" -m pytest -q -p no:cacheprovider'''),
         ("governance", r'''PYTHONDONTWRITEBYTECODE=1 python -m pytest -q''', r'''pf2_job="$GITHUB_EVENT_NAME $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT ${{ github.event.pull_request.head.sha || github.sha }} $GITHUB_SHA $(git --no-replace-objects show -s --format='%H %T %P' HEAD)"
 NTV4_PF2_JOB="$pf2_job" PYTHONDONTWRITEBYTECODE=1 python -B scripts/v4/pf2_native_receipts.py lightweight -q'''),
         ("native", r'''sudo env -i''', r'''pf2_job="$GITHUB_EVENT_NAME $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT ${{ github.event.pull_request.head.sha || github.sha }} $GITHUB_SHA $(git --no-replace-objects show -s --format='%H %T %P' HEAD)"
@@ -1709,7 +1714,7 @@ def _require_ordinary_selectors(workflow, accounting, plan, inventory):
         "2d0725c63cd4ec8061fd1da66ba37a95bbb4261e",
     )
     assert len(baseline) == 312
-    expected = baseline | {"tests/v4/test_ci_selection.py", SEED_SUPPLEMENT}
+    expected = baseline | {"tests/v4/test_ci_selection.py", SEED_SUPPLEMENT, PUBLICATION_SUPPLEMENT}
     _require_platform_files(REPO, expected)
     _require_definitions(expected)
 
@@ -1722,8 +1727,9 @@ def _require_ordinary_selectors(workflow, accounting, plan, inventory):
     assert accounting == _reviewed_text("scripts/test-accounting-release.sh")
     groups = _direct_groups(steps, accounting, expected)
     assert {group: len(files) for group, files in groups.items()} == {
-        "migration": 13, "governance": 44, "manager": 37, "safety": 12, "native": 42,
+        "migration": 13, "governance": 44, "manager": 37, "safety": 12, "native": 43,
     }
+    assert PUBLICATION_SUPPLEMENT in groups["native"]
     direct = set.union(*groups.values())
     assert direct & registered.keys() == {"tests/test_subaccount_baseline_v2_governance.py"}
     assert direct | registered.keys() == expected - {SEED_SUPPLEMENT}
@@ -2626,6 +2632,7 @@ sudo env -i \
       pytest_targets+=("$native_test")
     fi
     "$M2B_VENV/bin/python" -m ruff check --no-cache "${lint_targets[@]}"
+    "$M2B_VENV/bin/python" -B scripts/v4/m2b_fixture_receipts.py run
     "$M2B_VENV/bin/python" -m pytest -q -p no:cacheprovider \
       --basetemp "$RUNNER_TEMP/m2b-fixture-pytest" \
       "${pytest_targets[@]}"

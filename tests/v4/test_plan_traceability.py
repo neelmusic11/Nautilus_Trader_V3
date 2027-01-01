@@ -658,10 +658,44 @@ def test_storage_authorities_are_reachable_from_readme() -> None:
         assert f"]({authority_path})" in readme
 
 
+def _assert_gap07_sources(document: str) -> None:
+    # The four source declarations (not the private reports) at ca4e853:
+    # 1537–1541, 1566–1569, 1651–1656, 1748–1752. Preserve associations
+    # with their revisions, filenames and labels, not just a set of hashes.
+    lines = document.splitlines()
+    anchors = (
+        ("**Baseline.** NT-V4 security, execution and cutover assurance,", 5),
+        ("The 2026-12-31 re-audit compared", 4),
+        ("Restricted sources, identified by SHA-256", 6),
+        ("Restricted evidence for the GAP-07 index, identified by SHA-256", 5),
+    )
+    references = []
+    last = 0
+    for prefix, count in anchors:
+        offsets = [i for i, line in enumerate(lines) if line.startswith(prefix)]
+        assert len(offsets) == 1 and offsets[0] >= last, prefix
+        last = offsets[0] + count
+        references.extend(lines[offsets[0]:last])
+    data = "\n".join(references) + "\n"
+    assert hashlib.sha256(data.encode("utf-8")).hexdigest() == (
+        "c79b86ae79175a8962a5bdaab3771105a986013e6ecfedc75aeff0402a45de4b"
+    )
+    assert document.count("Restricted report SHA-256") == 2
+    for label in (
+        "Original NT-V4 security and cutover audit at", "Coverage register at",
+        "NT-V4-CI-review-1b00ada.md", "NT-V4-selection-1b00ada.csv", "NT-V4-skips-1b00ada.csv",
+    ):
+        assert document.count(label) == 1, label
+    for digest in re.findall(r"[0-9a-f]{64}", data):
+        assert document.count(digest) == 1, digest
+
+
 # Historical authority: ca4e853f4c8b42032a92e735373992148f6d5b4e, same plan.
 # SHA-256 of the ordered UTF-8 data lines, each LF-terminated. Database
 # lines include the 16 file headings. These are not restricted report hashes.
 def _assert_a1_registers(document: str) -> None:
+    _assert_gap07_sources(document)
+
     def pin(lines: list[str], size: int, expected: str) -> None:
         assert len(lines) == size
         assert hashlib.sha256(("\n".join(lines) + "\n").encode()).hexdigest() == expected
@@ -720,6 +754,36 @@ def _assert_a1_registers(document: str) -> None:
     db = re.findall(r"^(?:\*\*`tests/|\| DB\d+ \|).*$", document[scope:], re.MULTILINE)
     pin(db, 16 + 223, "4d32ad2cf823e0b88f607c68c84135f91a83fb6819173aa3b47fd48937fcd073")
     assert sum(line.endswith("| 1 + 2 |") for line in db) == 33
+
+
+def test_gap07_rejects_reassigned_source_references() -> None:
+    document = PLAN_PATH.read_text(encoding="utf-8")
+    digests = (
+        "8c70baf4a2b6a638933969671c0d4e7af59d1ff8d0c6983dfe426c3f3e6b7f17",
+        "dd1167a6037713802c033c154cb0f0995ad25215ab63fa8a0fde823a6fb4d3e6",
+        "d68a1fc46ea1c5fc3771f93891bd8adf81c04cb3dd97d8003786427f9a2b4aa1",
+        "b7d5f70950b6c747943a539ea1f84956d01caf05ead138a14882c6be2f33e4c1",
+        "162da8e541d926fdc68e05f45f99902bd930d7fa26a3338b101e38b31fb27fa1",
+        "28ed3847e5b280d8b807704d88281addb968e9d0f8f931b218e7ef5a930763a9",
+        "5ec19ca8f6ef607f54a7348d7173340a0b800148ea6e151f5c69f9806001a395",
+    )
+    assert len(set(digests)) == 7
+    for old, other in zip(digests, digests[1:] + digests[:1], strict=True):
+        assert document.count(old) == 1
+        swapped = document.replace(old, "@SWAP@").replace(other, old).replace("@SWAP@", other)
+        for candidate in (document.replace(old, "0" * 64), document.replace(old, other), swapped):
+            with pytest.raises(AssertionError):
+                _assert_a1_registers(candidate)
+    label = "NT-V4-selection-1b00ada.csv"
+    for candidate in (
+        document.replace("Coverage register at", "Original audit at"),
+        document.replace("NT-V4-skips-1b00ada.csv", label),
+        document.replace("f5e705c", "0000000"),
+        document.replace("Restricted report SHA-256", "", 1),
+        document + f"\n- `{label}` — `{'0' * 64}`\n",
+    ):
+        with pytest.raises(AssertionError):
+            _assert_a1_registers(candidate)
 
 
 def test_gap07_register_identity() -> None:

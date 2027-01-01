@@ -729,8 +729,9 @@ def ci_basetemp():
 
 
 class ExecutionAudit(Selection):
-    def __init__(self):
+    def __init__(self, expected=None):
         super().__init__()
+        self.expected = Counter(expected) if expected is not None else None
         self.finished = False
         self.finish_returned = False
         self.interrupted = False
@@ -783,6 +784,12 @@ class ExecutionAudit(Selection):
             or options.deselect or options.runxfail
         ):
             self.invalid = True
+        if self.expected is not None and (
+            self.invalid or self.collected != self.expected
+            or Counter(item.nodeid for item in session.items) != self.expected
+        ):
+            self.invalid = True
+            raise pytest.UsageError("unexpected isolated family collection")
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_itemcollected(self, item):
@@ -923,7 +930,7 @@ def guard_isolated(fd, blocked):
     return guard_postgres(block)
 
 
-def selection_child(*, isolated):
+def selection_child(*, isolated, expected=None):
     _, script, group, base, descriptor, progress, *paths = sys.argv
     sys.argv = [script, group]
     fd = int(descriptor)
@@ -941,7 +948,7 @@ def selection_child(*, isolated):
         error = guard_isolated(fd, blocked)
         if error:
             return error
-    audit = ExecutionAudit()
+    audit = ExecutionAudit(expected)
     status = run_pytest(paths, base or None, audit, int(progress) if progress else None)
     if blocked:
         return "CI selection: blocked " + ", ".join(sorted(blocked))
@@ -951,9 +958,23 @@ def selection_child(*, isolated):
     return 0
 
 
-def run_child(suites, base, report, *, isolated):
+def run_child(suites, base, report, *, isolated, families_only=False):
     # Internal bootstrap only: the checker CLI never accepts a path or subset.
+    targets = list(suites)
+    if families_only:
+        if not isolated or report is not None:
+            raise ValueError("family selection requires isolated execution")
+        families = sorted({
+            f"{path}::{name.partition('[')[0]}" for path, names in suites.items() for name in names
+        })
+        targets = ["--noconftest", *families]
+    expected = evidence(f"{path}::{name}" for path, names in suites.items() for name in names)
     bootstrap = "import os, sys\n"
+    # Supply exact IDs as data, independently of the family targets. The
+    # child must reject inventory drift before entering the first fixture.
+    inventory = (expected.decode("ascii"),) if families_only else ()
+    if families_only:
+        bootstrap += "import json\nreviewed = json.loads(sys.argv.pop(1))\n"
     if not isolated:
         # Ordinary pytest previously ran in the script, not with -c's cwd entry.
         bootstrap += (
@@ -963,17 +984,16 @@ def run_child(suites, base, report, *, isolated):
     bootstrap += (
         "import runpy\n"
         "child = runpy.run_path(sys.argv[1])['selection_child']\n"
-        f"sys.exit(child(isolated={isolated}))"
+        f"sys.exit(child(isolated={isolated}, expected={'reviewed' if families_only else 'None'}))"
     )
-    expected = evidence(f"{path}::{name}" for path, names in suites.items() for name in names)
     # A new private descriptor per child keeps pytest output separate.
     # An exit code of zero alone (including os._exit(0)) proves nothing.
     with TemporaryFile(dir=base) as record:
         fd = record.fileno()
         extra = (report.start(),) if report else ()
         result = subprocess.run(
-            [sys.executable, "-B", "-c", bootstrap, __file__, sys.argv[1], str(base or ""),
-             str(fd), str(extra[0]) if extra else "", *suites],
+            [sys.executable, "-B", "-c", bootstrap, *inventory, __file__, sys.argv[1], str(base or ""),
+             str(fd), str(extra[0]) if extra else "", *targets],
             pass_fds=(fd, *extra), stdin=subprocess.DEVNULL, timeout=CHILD_TIMEOUT,
         )
         record.seek(0)

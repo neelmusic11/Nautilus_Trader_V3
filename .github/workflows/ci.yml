@@ -1622,6 +1622,7 @@ jobs:
                 pytest_targets+=("$native_test")
               fi
               "$M2B_VENV/bin/python" -m ruff check --no-cache "${lint_targets[@]}"
+              "$M2B_VENV/bin/python" -B scripts/v4/m2b_fixture_receipts.py run
               "$M2B_VENV/bin/python" -m pytest -q -p no:cacheprovider \
                 --basetemp "$RUNNER_TEMP/m2b-fixture-pytest" \
                 "${pytest_targets[@]}"

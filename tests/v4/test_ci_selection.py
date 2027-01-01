@@ -1618,6 +1618,94 @@ def test_postgres_mocked_connections_are_allowed(repo):
 NATIVE_OBSERVER = Path("scripts/v4/pf2_native_receipts.py")
 
 
+M2B_RECEIPTS = Path("scripts/v4/m2b_fixture_receipts.py")
+M2B_JOB = "push 17 1 " + " ".join(x * 40 for x in "aaabc")
+M2B_DIGEST = "bc27c562ad34e1c7ed481fe2a48cde16cd5b965b3332fac38bfed47ed3a019f3"
+
+
+@pytest.mark.parametrize("fault", [
+    "none", "missing", "extra", "skip", "xfail", "setup", "teardown",
+    "fail", "exit", "filtered", "late", "context", "swapped",
+])
+def test_m2b_offline_receipt(repo, fault):
+    # Inert stand-ins only. Keep every reviewed node ID but never import the
+    # real provider or catalog suite in a dependency-light environment.
+    observer = runpy.run_path(str(M2B_RECEIPTS))
+    cases = observer["CASES"]
+    ids = sorted(f"{p}::{name}" for p, names in cases.items() for name in names)
+    assert len(ids) == len(set(ids)) == 49
+    assert hashlib.sha256(json.dumps(ids).encode("ascii")).hexdigest() == M2B_DIGEST
+    for script in (M2B_RECEIPTS, NATIVE_OBSERVER):
+        shutil.copy(script, repo / script)
+    shutil.copy(CHECKER, repo / CHECKER)
+    for path, names in cases.items():
+        dst = repo / path
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        groups = {}
+        for name in names:
+            base, _, arg = name.partition("[")
+            groups.setdefault(base, []).append(arg.removesuffix("]"))
+        code = "import atexit, os, pytest\n"
+        code += "assert 'NTV4_PF2_JOB' not in os.environ\n"
+        if fault in ("extra", "swapped", "missing"):
+            code += (
+                "from pathlib import Path\n@pytest.fixture(autouse=True)\n"
+                "def check_setup(): Path('entered-setup').touch()\n"
+            )
+        for name, params in groups.items():
+            # Deliberately fail if an unreviewed family gets selected.
+            focus = name == "test_acquisition_checks_each_returned_bar"
+            body = "pass"
+            if focus:
+                if fault == "missing":
+                    params.pop()
+                if fault == "extra":
+                    params.append("extra")
+                if fault == "swapped":
+                    params[-1] = "wrong"
+                if fault in ("setup", "teardown"):
+                    moment = "assert False\n    yield" if fault == "setup" else "yield\n    assert False"
+                    code += f"@pytest.fixture(autouse=True)\ndef boundary():\n    {moment}\n"
+                body = {
+                    "skip": "pytest.skip()", "xfail": "pytest.xfail()",
+                    "fail": "assert False", "exit": "pytest.exit('early', returncode=0)",
+                    "late": "atexit.register(os._exit, 0)",
+                }.get(fault, body)
+                if fault in ("extra", "swapped", "missing"):
+                    body = "Path('entered-' + value).touch()"
+            if params == [""]:
+                code += f"def {name}(): {body}\n"
+            else:
+                code += f"@pytest.mark.parametrize('value', {params!r})\ndef {name}(value): {body}\n"
+        dst.write_text(code + "def test_unrelated(): assert False\n")
+    job = M2B_JOB if fault != "context" else "push 17"
+    env = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "NTV4_PF2_JOB": job}
+    if fault == "filtered":
+        env["PYTEST_ADDOPTS"] = "-k acquisition"
+    run = subprocess.run(
+        [sys.executable, "-B", str(M2B_RECEIPTS), "run"], cwd=repo, env=env,
+        capture_output=True, timeout=30,
+    )
+    lines = [line for line in run.stdout.splitlines(keepends=True) if line.startswith(b"NTV4_M2B ")]
+    if fault != "none":
+        assert run.returncode != 0 and not lines, run
+        assert not list(repo.glob("entered-*"))
+        return
+    assert run.returncode == 0 and len(lines) == 1, run
+    line, = lines
+    assert M2B_DIGEST.encode() in line
+    for data, context in (
+        (line, job), (line * 2, job), (line[:-1], job),
+        (line.replace(M2B_DIGEST.encode(), b"0" * 64), job),
+        (line, job.replace("17 1", "18 1")), (line, job.replace("17 1", "17 2")),
+    ):
+        checked = subprocess.run(
+            [sys.executable, "-B", str(M2B_RECEIPTS), "verify"], input=data,
+            cwd=repo, env={**env, "NTV4_PF2_JOB": context}, capture_output=True, timeout=15,
+        )
+        assert (checked.returncode == 0) == (data == line and context == job)
+
+
 @pytest.mark.parametrize(("role", "fault"), [
     ("lightweight", "none"), ("native", "none"),
     ("native", "skipped"), ("lightweight", "unrelated-skip"),
@@ -2206,9 +2294,10 @@ def _upload_attempt(run, event, attempt=1):
     return info, listing, [5, 5, meta[::-1], observed]
 
 
-def _check_uploads(push, pr, inventory=_UPLOAD_INVENTORY, checked=_UPLOAD_CHECK):
+def _check_uploads(push, pr, inventory=_UPLOAD_INVENTORY, checked=_UPLOAD_CHECK,
+                   workflow="9867cc1dce5705c4b0c3f629c1244bf1aab32a5342268795289a1ddffd8eb394"):
     command = [sys.executable, "-I", "-B", str(STEP_CHECK), STEP_SHA,
-               hashlib.sha256(STEP_FILE.read_bytes()).hexdigest(),
+               workflow,
                "10", str(push[0][6]), "20", str(pr[0][6]), "--uploads", inventory, checked]
     data = (*push[:2], *pr[:2], push[2], pr[2])
     return subprocess.run(command, input="\n".join(map(json.dumps, data)), text=True,
@@ -2218,6 +2307,8 @@ def _check_uploads(push, pr, inventory=_UPLOAD_INVENTORY, checked=_UPLOAD_CHECK)
 def test_ordinary_uploads_bind_both_job_receipts_to_artifact_metadata():
     push = _upload_attempt(10, "push")
     pr = _upload_attempt(20, "pull_request", 2)
+    workflow = hashlib.sha256(STEP_FILE.read_bytes()).hexdigest()
+    assert _check_uploads(push, pr, workflow=workflow).returncode == 1
     result = _check_uploads(push, pr)
     assert result.returncode == 0, result.stderr
     for source, report in zip((push, pr), json.loads(result.stdout), strict=True):
@@ -2240,14 +2331,28 @@ def test_ordinary_uploads_bind_both_job_receipts_to_artifact_metadata():
     pr[2][3][1][3] = 144
     assert _check_uploads(push, pr, inventory=inventory).returncode == 1
     assert _check_uploads(push, pr, inventory=seed_inventory).returncode == 0
+    assert _check_uploads(push, pr, inventory=seed_inventory, workflow=workflow).returncode == 0
+    pr[2][3][1][3] = 140
+    assert _check_uploads(push, pr, inventory=seed_inventory, workflow=workflow).returncode == 1
 
 
 def test_ordinary_uploads_reject_partial_stale_or_substituted_receipts():
-    push = _upload_attempt(10, "push")
-    pr = _upload_attempt(20, "pull_request", 2)
+    _reject_upload_drift(136)
+    _reject_upload_drift(144, inventory="7d1339c926e5c32efc1e201a5713a59c6395f36f49a98c5cdee55ba03e82bda1",
+                         workflow=hashlib.sha256(STEP_FILE.read_bytes()).hexdigest())
+
+
+def _reject_upload_drift(count, **defaults):
+    def attempt(run, event, number=1):
+        data = _upload_attempt(run, event, number)
+        data[2][3][1][3] = count
+        return data
+
+    push = attempt(10, "push")
+    pr = attempt(20, "pull_request", 2)
 
     def denied(candidate, **kwargs):
-        result = _check_uploads(push, candidate, **kwargs)
+        result = _check_uploads(push, candidate, **(defaults | kwargs))
         assert (result.returncode, result.stdout, result.stderr) == (
             1, "", "ordinary CI: metadata mismatch\n"
         )
@@ -2257,9 +2362,9 @@ def test_ordinary_uploads_reject_partial_stale_or_substituted_receipts():
     denied(pr, checked="2027-01-01T11:59:59Z")
     denied(pr, checked="2027-01-01")
     for expiry in ("2027-01-02T11:59:00Z", "2027-01-02T12:00:00Z"):
-        valid = _upload_attempt(20, "pull_request", 2)
+        valid = attempt(20, "pull_request", 2)
         valid[2][2][0][-1] = expiry
-        assert _check_uploads(push, valid).returncode == 0
+        assert _check_uploads(push, valid, **defaults).returncode == 0
     for mutate in (
         lambda p, m, o: m[1].__setitem__(8, "2027-01-02T12:00:01Z"),
         lambda p, m, o: (m[1].__setitem__(5, "sha256:" + "0" * 64), o[1].__setitem__(5, "0" * 64)),
@@ -2291,7 +2396,7 @@ def test_ordinary_uploads_reject_partial_stale_or_substituted_receipts():
         lambda p, m, o: (m[1].__setitem__(0, 10001), o[1].__setitem__(4, 10001)),
         lambda p, m, o: (m[1].__setitem__(5, m[0][5]), o[1].__setitem__(5, o[2][5])),
     ):
-        trial = _upload_attempt(20, "pull_request", 2)
+        trial = attempt(20, "pull_request", 2)
         packet = trial[2]
         mutate(packet, *packet[2:])
         denied(trial)

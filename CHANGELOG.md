@@ -5,6 +5,23 @@ All notable changes to NT-V3 are documented here.
 Format: [Semantic Versioning](https://semver.org/)  
 Dates: UTC
 
+## 2027-01-01 — NT V4 A1 fixture coverage and Accounting version checks
+
+**Implemented-verified (A1 test coverage and CI checks only)**
+at `412329279c9aa467b9156396a103915a93747de7`.
+[push 53163732546](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53163732546) and
+[pull_request 53163737526](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53163737526)
+passed 5/5 each. PR merge checkout `556eb41696285ccbf9fbeda5c6416615f0099278`
+matched the push tree. All 885 guarded cases passed across 40
+invocations. Upload metadata matched 8/144/8 files. Both direct
+Migration projections matched all 138 IDs in order. The 17 native
+counterparts passed on each event. The Accounting guard checks
+eight package versions, not installed bytes. INT-017 covers three
+source assertions, not the original file 119. The 43 M2B fixture
+additions were in the broad selection; no individual receipt for
+them is inferred from that summary. No database, service or release
+qualification.
+
 ## 2027-01-01 — NT V4 test diagnostics and CI upload checks
 
 **Implemented-verified (A1 diagnostics and CI evidence only)**

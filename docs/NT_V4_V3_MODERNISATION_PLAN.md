@@ -1746,6 +1746,27 @@ Operations and risk owners · P0 · prerequisite for any operational interventio
 
 Governance and test owners · G-SOURCE and G-CONTRACT
 
+**Implemented-verified (A1 test coverage and CI checks only)**
+at `412329279c9aa467b9156396a103915a93747de7`.
+[push 53163732546](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53163732546) and
+[pull_request 53163737526](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53163737526)
+passed 5/5 each. PR merge checkout `556eb41696285ccbf9fbeda5c6416615f0099278`
+matched the push tree. All 885 guarded cases passed across 40
+invocations. Upload metadata matched 8/144/8 files. Both direct
+Migration projections matched all 138 IDs in order. The 17 native
+counterparts passed on each event. The Accounting guard checks
+eight package versions, not installed bytes. INT-017 covers three
+source assertions, not the original file 119. The 43 M2B fixture
+additions were in the broad selection; no individual receipt for
+them is inferred from that summary. No database, service or release
+qualification.
+
+At the 885 receipt, 238 of 314 files have an ordinary selection:
+146 direct plus 92 guarded. Keep 90/99 Required PR files, seven of
+31 failure IDs with bounded receipts and 24 open. The three later
+candidate sections (M2B publication, 49-case evidence and GAP-07
+source references) require their own exact-head checks.
+
 **Implemented-verified (A1 diagnostics and CI evidence only)**
 at `d660db1ca3088d4c6c687e0a1fd3586c739477f4`.
 [push 53156267797](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53156267797) and
@@ -1820,6 +1841,19 @@ No individual result closes a parent finding.
   test definitions to the existing `tests/v4/test_github_governance.py`
   review inventory. Require both exact events. Roll back the paired
   tests, documentation and affected development pins together.
+
+  **A1 / GAP-07 · GIT-01, SEC-01, DOC-01 · implemented-candidate,
+  published source references only.** Extend the history test in
+  `tests/v4/test_plan_traceability.py` to compare the four declarations
+  of seven restricted sources, including their labels, revisions and
+  hash assignments, with the reviewed text at ca4e853. Require both
+  ordinary Migration jobs. Reject substitutions, changed labels and
+  repeated canonical declarations. One additional regression definition
+  registered in `tests/v4/test_github_governance.py` brings the combined
+  M2B and reference trial to 4,648 definitions in 315 files. See the
+  [operator checks](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md).
+  Roll back the check, registration, documentation and development
+  pins together. This neither opens nor authenticates any report.
 
   **Open:** reconcile the restricted reports and every recommendation,
   case, owner, reviewer, expiry and receipt using the signed index.
@@ -2191,7 +2225,7 @@ but alone cannot detect removal.
   development pins together. No runtime rollback or database evidence.
 
   **A1 / GAP-01.2, .7–.8 · 119 INT-017 supplement · GIT-01,
-  DB-01, DOC-01 · implemented-candidate, source assertions only.**
+  DB-01, DOC-01 · implemented-verified, source assertions only.**
   The original 119 metadata checks in `tests/test_p1_wave_2_3.py`
   read the Manager wrapper, not the delegated helper. They can match
   the wrapper definition and its docstring after deletion of the
@@ -2231,6 +2265,32 @@ but alone cannot detect removal.
   passed three and deselected 101 through the same filter. Verify every
   required counterpart in the broad or isolated run. Never count these
   303 filter occurrences as distinct missing tests.
+
+  **A1 / GAP-01.3, .7 · DATA-01, REL-01, GIT-01, DOC-01 ·
+  implemented-candidate, M2B offline receipt only.** Keep the 885
+  report inventory separate. In `.github/workflows/ci.yml`, repeat
+  exactly 13 test families in the existing network-isolated fixture
+  step before its unmodified broad and PF2 invocations. Require both
+  exact events and [operator checks](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md).
+
+  In `scripts/v4/m2b_fixture_receipts.py` bind 49 IDs to the checkout:
+  24 acquisition, ten archive planning, nine catalog and six publication
+  cases. Use `scripts/v4/check-ci-selection.py` to reject an unexpected
+  collected or scheduled multiset before fixture setup. No missing,
+  extra or substituted IDs. Preserve each successful setup, body, call,
+  teardown and child shutdown check. In `scripts/v4/ordinary_ci_steps.py`
+  retain earlier evidence modes; require the 885 inventory for the new
+  workflow's upload projections. Exercise these controls with inert cases
+  in `tests/v4/test_ci_selection.py`. Register one additional definition
+  there and three in the new durability supplement in
+  `tests/v4/test_github_governance.py`. Combined: 4,647 definitions,
+  147 direct and 92 additional files, 239/315 selected, still 90/99
+  Required PR files. Do not double-count repeated passes.
+
+  Roll back the command, observer, audit changes, trials, registrations,
+  documentation and development pins together. No dependency or product
+  changes. These ordinary log summaries neither authenticate the checkout
+  nor replace per-invocation retention, protected review or full coverage.
 
   **2027-01-01 · GIT-01, SEC-01, DOC-01 / GOV-01 / R13 · ordinary
   inventory reports only (receipt below).** Depends on the
@@ -2325,7 +2385,7 @@ but alone cannot detect removal.
   Roll back mode, tests, definition inventory and matching development
   pins together. No change to CI publication or retention policy.
 
-  **A1 / GAP-01.3, .7 · GIT-01, DOC-01 · implemented-candidate,
+  **A1 / GAP-01.3, .7 · GIT-01, DOC-01 · implemented-verified,
   direct Migration result comparison only.** In
   `scripts/v4/ordinary_ci_steps.py` add `--migration` after the ordinary
   run and step checks. Verify the 138 ordered IDs from the 13 existing
@@ -2629,7 +2689,7 @@ Apply GAP-01.1–6, GAP-07 and the existing evidence and stop rules.
   Pinning Actions does not close Python, browser, OS or runner provenance.
   No branch protection, isolated signing or credential claim.
   **A1 / DEL-02, GAP-01.3 · SEC-01, GIT-01, DOC-01 ·
-  implemented-candidate, Accounting version fingerprints only.**
+  implemented-verified, Accounting version fingerprints only.**
   The Accounting job installs the CI-only strategy requirements before
   the Manager dependencies, build and runtime locks and local core.
   The first lock and the later build/runtime locks specify different
@@ -2657,7 +2717,7 @@ Apply GAP-01.1–6, GAP-07 and the existing evidence and stop rules.
   and acquisition failure paths. Review generated, dynamic, foreign-language
   and externally managed surfaces separately. Record coverage limits.
 
-  **A1 / DATA-01, GIT-01, DOC-01 · implemented-candidate,
+  **A1 / DATA-01, GIT-01, DOC-01 · implemented-verified,
   M2B fixture coverage only.** In `tests/v4/m2b/test_acquisition.py`
   add six tests (24 cases) for the existing acquisition coordinator.
   Reject invalid fetch types, unnamed or optional results, mismatched
@@ -2687,6 +2747,16 @@ Apply GAP-01.1–6, GAP-07 and the existing evidence and stop rules.
   source policy change. Current local module measurements do not
   identify or close the 2,220 original gaps. Retain all other
   provider, publication, catalog and acquisition obligations.
+
+  **A1 / DATA-01 · implemented-candidate, publication fixtures only.**
+  In `tests/v4/m2b/test_publication_durability.py` reuse the existing
+  locked fixture. Inject rename and sync failures. Require the original
+  cause, discriminate failed quarantine from successful rollback, and
+  observe sync of both parents and the actual directory fsync call.
+  Keep calibration bytes and storage policy unchanged. Require the six
+  cases in the 49-ID repeat above and include them in its rollback.
+  A failed quarantine can leave a visible generation. This test does
+  not demonstrate power-loss durability or safe runtime recovery.
 
 - [ ] **Exit.** Require a reviewed policy revision and complete test selection.
   Resolve all in-scope failures and collection errors. Justify any historical

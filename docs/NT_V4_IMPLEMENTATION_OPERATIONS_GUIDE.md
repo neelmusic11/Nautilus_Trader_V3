@@ -201,13 +201,28 @@ bytes, not parsed. The same checkout and directory integrity assumptions
 apply. This check cannot prove why the child failed, establish operator
 trust or authorize sharing. Retention of hosted failures remains open.
 
+**A1 / GAP-07 · seven restricted source references.** In a clean
+checkout with the reviewed history, compare the four published
+declarations with the following historical bytes:
+
+```sh
+git --no-replace-objects show ca4e853f4c8b42032a92e735373992148f6d5b4e:docs/NT_V4_V3_MODERNISATION_PLAN.md | sed -n '1537,1541p;1566,1569p;1651,1656p;1748,1752p' | sha256sum
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider tests/v4/test_plan_traceability.py -k 'gap07_rejects_reassigned_source_references or gap07_register_identity'
+```
+
+Expect SHA-256 `c79b86ae79175a8962a5bdaab3771105a986013e6ecfedc75aeff0402a45de4b`
+(20 ordered UTF-8 lines with LF) and two passes. Preserve the original
+labels and assignments. Do not update the expectation from candidate
+text. Independent reconciliation to the restricted originals and a
+signed evidence index remain mandatory; keep those inputs outside Git.
+
 **A1 / GAP-01.3 · ordinary step decisions.** Before comparing PF2
 outcomes, independently verify both events for this validation branch.
 Use the trusted GitHub run and current attempt, not an ID extracted
 from a log. Verify the head and actual checkout separately. Compare
 the workflow bytes on head and PR merge; require identical reviewed
 SHA-256 before supplying the digest. The checker is offline. It
-allowlists the reporting, native counterpart and Accounting overlap
+allowlists the reporting, native counterpart, Accounting overlap and M2B
 workflow revisions. It cannot establish which bytes ran or authenticate
 the input.
 
@@ -230,7 +245,7 @@ Review changed workflow steps or runner conventions independently
 before changing expectations; never infer checkout from metadata.
 
 **A1 / GAP-01.3 · offline upload reconciliation.** For the reviewed
-Accounting-overlap workflow, verify the inventory SHA-256 against both
+Accounting-overlap or M2B receipt workflow, verify the inventory SHA-256 against both
 checkouts. Use independently trusted UTC time while the artifacts are
 available. Append two more compact JSON lines after the four above:
 push then PR, each `[total_count,listed_count,reports,observations]`.
@@ -285,6 +300,37 @@ LF have SHA-256 `ecef429e956db70750aba8b108293414890fba599b72009d0f9409cd436d8a0
 Check runner format changes independently. This projection cannot
 authenticate the inputs, prove the initial collection or supply JUnit.
 Keep upload, direct result and step checks distinct.
+
+**A1 / GAP-01.3 · M2B offline repeat.** In the reviewed
+`m2b-fixture-contract` job use its clean, network-isolated environment
+and pinned interpreter. Keep the inherited 25 GB free-space floor
+and Linux directory-sync support. Require the full fixture run and
+separate PF2 pair as before. The additional command is:
+
+```sh
+python3 -B scripts/v4/m2b_fixture_receipts.py run
+```
+
+On each ordinary event independently verify the workflow, checkout,
+tree and parents and set `NTV4_PF2_JOB` as in the PF2 instructions
+below. In the matching job and attempt's isolated execution step
+require exactly one complete `NTV4_M2B ` line from this invocation.
+Remove only the runner timestamp and supply the ASCII line including
+its LF, then EOF, to the reviewed checker from the repository root:
+
+```sh
+python3 -B scripts/v4/m2b_fixture_receipts.py verify
+```
+
+Require exit zero and the 49-case result before counting any of these
+repeats. Check the sorted full ID list in `CASES`: Python default
+JSON array, ASCII, no newline, SHA-256
+`bc27c562ad34e1c7ed481fe2a48cde16cd5b965b3332fac38bfed47ed3a019f3`.
+The six durability cases include a real sync on a temporary directory,
+rollback failures and failed parent syncs. Visible staging alone cannot
+prove durability. Do not infer independent retention, safety of module
+imports, or broad-suite coverage from the child evidence. Reject
+missing, extra or conflicting records even on a successful job.
 
 **A1 · acquisition fixtures.** In a disposable checkout, without
 network, services, databases or operator directories, run:

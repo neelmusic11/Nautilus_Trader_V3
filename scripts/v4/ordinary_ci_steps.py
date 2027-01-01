@@ -9,10 +9,14 @@ from datetime import datetime
 
 REPOSITORY = "neelmusic11/Nautilus_Trader_V3"
 BRANCH = "codex/nt-v4-m2b1-validation"
-WORKFLOWS = {
+M2B_WORKFLOW = "59f45b16e88e31dd093960a6b9c24080949e368236b0c8510a403772e3693a8f"
+REPORT_WORKFLOWS = {
+    "9867cc1dce5705c4b0c3f629c1244bf1aab32a5342268795289a1ddffd8eb394",
+    M2B_WORKFLOW,
+}
+WORKFLOWS = REPORT_WORKFLOWS | {
     "5ba25b2bd4fd0a008be01f5011abbc9591f92841161bd20f0d564993099eff09",
     "f6cb65b43c1e667198de09ca91ed007f2aa76fae9bd2fa514f6359bea42d30b2",
-    "9867cc1dce5705c4b0c3f629c1244bf1aab32a5342268795289a1ddffd8eb394",
 }
 # Workflow count, static-only and M2A-only step numbers, SHA-256 of
 # LF-joined ordered step names (including runner setup/post/completion).
@@ -171,13 +175,15 @@ def main():
         ]
         if extra or packets:
             require(len(packets) == 2)
-            require(workflow == "9867cc1dce5705c4b0c3f629c1244bf1aab32a5342268795289a1ddffd8eb394")
+            require(workflow in REPORT_WORKFLOWS)
             if extra == ["--migration"]:
                 for report, packet in zip(reports, packets, strict=True):
                     check_migration(report, packet)
             else:
                 flag, inventory, checked = extra
                 require(flag == "--uploads")
+                if workflow == M2B_WORKFLOW:
+                    require(inventory == "7d1339c926e5c32efc1e201a5713a59c6395f36f49a98c5cdee55ba03e82bda1")
                 artifacts, digests = set(), set()
                 for report, packet in zip(reports, packets, strict=True):
                     check_uploads(report, packet, inventory, checked, artifacts, digests)
