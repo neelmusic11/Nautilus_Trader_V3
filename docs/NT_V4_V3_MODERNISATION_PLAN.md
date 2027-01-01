@@ -2449,6 +2449,23 @@ but alone cannot detect removal.
   any retained documentation. This does not authenticate the runner,
   replace per-invocation reporting or resolve FAIL-11.
 
+  **GAP-01.3 · A1 diagnostic candidate · GIT-01, SEC-01, DOC-01.**
+  At `e7087a5b2c6476057a78f3c5c1ae40ab1c3eb8bf`, both
+  [push 53179962492](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53179962492) and
+  [PR 53179967782](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53179967782)
+  failed the Migration inventory check before governance setup.
+  Do not promote this revision. Local collection passed. Compare
+  rejection reasons and full identities before changing any expectation.
+  In the same observer and counterpart test, expose bounded diagnostic
+  hashes on rejection only. Test omitted, extra, substituted, duplicated
+  and deselected IDs and silence on success. Preserve the full digest,
+  distinct count, membership and phase checks. Follow the
+  [operator checks](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md).
+  No diagnostic output qualifies a failed event. Both exact ordinary
+  events remain required. Roll back the diagnostic, its assertions,
+  related notes and matching development pins only. This does not
+  remediate the underlying mismatch.
+
 - [ ] **GAP-01.4 · A1 environment coverage.** Use disposable synthetic
   secret files to check presence, absence and permissions without loading
   any live credentials. Require matching native-enabled passing node IDs

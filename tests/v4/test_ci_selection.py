@@ -1934,9 +1934,11 @@ print("PAIRED", json.dumps(result))
         cwd=tmp_path, env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
         capture_output=True, text=True, timeout=20,
     )
+    diagnostics = [line for line in child.stderr.splitlines() if line.startswith("NTV4_DRIFT ")]
     if fault == "none":
         assert child.returncode == 0, child.stderr
         assert json.loads(child.stdout.split("PAIRED ")[-1]) == wanted
+        assert not diagnostics
     else:
         assert child.returncode and "PAIRED " not in child.stdout
         assert "pair rejected" in child.stderr
@@ -1947,6 +1949,21 @@ print("PAIRED", json.dumps(result))
         if fault in ("direct-missing", "direct-extra", "direct-substitute",
                      "direct-duplicate", "direct-late-remove"):
             assert not (tmp_path / "entered").exists()
+        if fault in ("direct-missing", "direct-extra", "direct-substitute",
+                     "direct-duplicate", "direct-filter"):
+            actual = sorted(set(all_ids[:3] + [
+                direct + "::test_direct[" + v + "]" for v in values if fault != "direct-filter"
+            ]))
+            expected = hashlib.sha256(("\n".join(actual) + "\n").encode()).hexdigest()
+            tags = "".join(hashlib.sha256(n.encode()).hexdigest()[:12] for n in actual)
+            duplicate = int(fault == "direct-duplicate")
+            filtered = fault == "direct-filter"
+            assert diagnostics == [
+                f"NTV4_DRIFT counts {len(actual) + 2 * filtered} {len(actual) + duplicate} "
+                f"{len(actual)} {int(filtered)} 0 {int(filtered or duplicate)} 0 "
+                f"{duplicate} {int(len(actual) != 5)} {int(expected != inventory)} {expected}",
+                f"NTV4_DRIFT ids 0 {tags}",
+            ]
         if fault == "swapped-node":
             # A collection or plugin error must not satisfy the negative.
             assert sorted((tmp_path / "rejected-swaps").read_text().splitlines()) == [

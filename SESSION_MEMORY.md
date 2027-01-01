@@ -1,5 +1,96 @@
 # SESSION_MEMORY
 
+## 2027-01-01 18:32 UTC — A1 inventory diagnostic · integration candidate
+
+Same worktree, branch and six paths below. No concurrent changes.
+Networkless, detached at `e7087a5b2c6476057a78f3c5c1ae40ab1c3eb8bf`.
+First wrapper lacked env and did not invoke pytest. Corrected invocation
+using the standard bytecode, cache and autoload exclusions:
+`tests/v4/test_ci_selection.py -k 'pf2_observed_counterpart and (direct-missing or direct-extra or direct-substitute or direct-duplicate or direct-filter)'`
+5 failed (absent diagnostics), then 5 passed. Full -k pf2: 110 passed.
+Boundary checks using synthetic sessions: 0, 127, 128, 129, 8192 and
+8207 distinct IDs, all rejected, 65 lines maximum, no raw marker.
+Independent specification and adversarial reviews approved both files.
+Truncation checked manually, automated examples cover one batch.
+Require fresh checks and integration review at freeze. No success
+expected from a still-mismatched hosted inventory. Retain all failures.
+If rejected, compare both exact diagnostics to the local selection
+before deciding a correction. No dependency, workflow, authority or
+product changes. On the six-file freeze require:
+```
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_ci_selection.py -k pf2
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_ci_selection.py tests/test_subaccount_baseline_v2_governance.py tests/v4/test_github_governance.py tests/v4/m2b/test_ci_contract.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme tests/test_build_provenance.py tests/v4/test_nautilus_patch_audit.py
+ruff check --no-cache scripts/v4/pf2_native_receipts.py tests/v4/test_ci_selection.py
+git diff --check
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+```
+
+## 2027-01-01 18:29 UTC — A1 / GAP-01.2–.3 · inventory failure
+
+Same worktree, branch, HEAD, upstream, draft PR, remote holds and
+run links as below. Only this handover dirty. At
+`e7087a5b2c6476057a78f3c5c1ae40ab1c3eb8bf`, push job 164681519034
+and PR job 164681378169 failed: unexpected governance inventory
+before setup (pytest 9.2.0, Python 3.12.16). Retain the failures;
+no rerun or acceptance. Other jobs cannot override them. Last
+accepted slice `aa707f4019a4af75b138aefffbc8a84c6a313de7`.
+In the clean detached, networkless checkout, pytest 9.0.2 with
+the actual observer collected 6,909 matching IDs. Changing checkout
+path and using CI-style temporary directory options did not reproduce
+the drift. Do not infer a root cause without stronger evidence.
+
+A1 reporting diagnostic scope (test first; shared with other agents):
+- `scripts/v4/pf2_native_receipts.py`
+- `tests/v4/test_ci_selection.py`
+- `docs/NT_V4_V3_MODERNISATION_PLAN.md`
+- `docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md`
+- `SESSION_MEMORY.md`
+- `config/v4/fleet.lock.yaml`
+Use only reviewed synthetic collection fixtures and ordinary CI.
+Add bounded failure-only redacted evidence to distinguish predicates
+and localize differences. No raw parameters or names. Preserve exact
+IDs, digest, 17 exceptions, rejection, job selection, runner inputs
+and source authority. Keep previous parent receipts. No dependency
+acquisition, deployment or runtime actions. Require independent
+review, regressions, clean detached checks, scoped push and both
+exact events. Never accept a diagnostic as execution evidence.
+Roll back only the diagnostic, its assertions, affected documentation
+and development pins. The original failure would remain unresolved.
+
+## 2027-01-01 18:23 UTC — A1 / GAP-01.2–.3 / .7 direct governance · pushed candidate
+
+Worktree `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`.
+Branch `codex/nt-v4-m2b1-validation`, local = remote
+`e7087a5b2c6476057a78f3c5c1ae40ab1c3eb8bf`, upstream 0/0.
+Tree `7b90fe217ee73af56518c1aab99b1b5129646359`; PR #156 draft against
+main, merge `bf600ad9174dbe16aefab2ad90cfb4fd9e0eb1c8` matches the tree.
+Main 0/174 and maintenance/v3 11/174. Shared checkout clean before
+this note. Same ignored inventory and worktrees. No other edits.
+88-tip inventory `a42b797d9435272aa477971d7413aadf2d642939aa4dc8d9c1ccfade111722e5`.
+Only this validation tip moved. All holds remain. No fetch or retirement.
+
+Parent acceptance, exact paths and commands below. Final nine-file
+ordered hash `1781ed2714263bbbfb66014678fc0c5054a2aacb83b081971d620cfdb33ddbad`.
+Independent spec, adversarial and final integration reviews approved.
+668 governance and 234 broader passed; overlapping focused observer
+110 passed, inventory registration one passed. The networkless
+subset passed 15 with the expected 17 native exceptions. Full
+collection: 6,909 in 44 files. Ruff, whitespace, conflict and
+added-line pattern checks clean. No scanner or workflow changes.
+Cached diff identical to reviewed snapshot: 9 files changed, 483 insertions(+), 28 deletions(-).
+293 overlay entries, eight pins changed; authority unchanged.
+Clean detached: 668 + 50 passed. DEVELOPMENT_CHECK_OK, images not
+built, release_eligible=false. Explicit push to validation branch.
+
+- push 53179962492 https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53179962492 · in_progress
+- pull_request 53179967782 https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53179967782 · in_progress
+
+Wait for both exact events including 6,909 governance IDs, native
+counterparts, 49 M2B cases, 885 guarded cases and direct receipts.
+Keep A0, A1, G-CORE and later gates open. No operational, release,
+production, deployment, merge, settings or retirement actions.
+
 ## 2027-01-01 18:17 UTC — A1 · integration review corrections
 
 Same branch, parent and nine paths as below, no concurrent movement.

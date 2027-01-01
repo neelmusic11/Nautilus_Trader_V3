@@ -443,15 +443,24 @@ class Observer:
             return
         selected = Counter(item.nodeid for item in session.items)
         digest = hashlib.sha256()
-        for node in sorted(selected):
+        ordered = sorted(selected)
+        for node in ordered:
             digest.update((node + "\n").encode("utf-8"))
-        if (
-            self.failed or self.validated is not None
-            or selected != self.collected or not self.wanted <= selected
-            or any(n != 1 for n in selected.values())
-            or (len(selected), digest.hexdigest()) != GOVERNANCE
-        ):
+        findings = (
+            self.failed, self.validated is not None,
+            selected != self.collected, not self.wanted <= selected,
+            any(n != 1 for n in selected.values()),
+            len(selected) != GOVERNANCE[0], digest.hexdigest() != GOVERNANCE[1],
+        )
+        if any(findings):
             self.failed = True
+            # Failure diagnostics only. Short tags locate drift, never authorize it.
+            print("NTV4_DRIFT counts", self.collected.total(), selected.total(), len(selected),
+                  *map(int, findings), digest.hexdigest(), file=sys.stderr)
+            for start in range(0, min(len(ordered), 8192), 128):
+                tags = "".join(hashlib.sha256(n.encode()).hexdigest()[:12]
+                               for n in ordered[start:start + 128])
+                print("NTV4_DRIFT ids", start, tags, file=sys.stderr)
             pytest.exit("unexpected governance inventory", returncode=1)
         self.validated = selected
 

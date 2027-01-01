@@ -432,6 +432,21 @@ Run the isolated observer and receipt regressions with:
 PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider tests/v4/test_ci_selection.py -k pf2
 ```
 
+**Inventory rejection only.** In the failed Migration step read
+`NTV4_DRIFT counts`: collected, selected and distinct selected totals,
+then seven 0/1 failure flags and the computed full digest. The flags
+mean prior observer error, repeated validation, different multisets,
+missing required PF2 cases, duplicates, count drift and digest drift,
+in that order. `NTV4_DRIFT ids` gives the zero-based offset followed
+by concatenated 12-hex prefixes of SHA-256 for individual sorted
+distinct UTF-8 IDs **without** LF (128 per line, first 8,192 only).
+Compare offsets and tags against independent local collection of the
+same revision. These synthetic tags can collide and are not secret.
+Never send operational values through this check. No raw IDs or
+parameters in diagnostics. Require full-digest reproduction, review
+and passing events before acceptance. Missing, conflicting or truncated
+evidence leaves the mismatch unresolved.
+
 **A1 / GAP-01.3 · Accounting overlap.** First verify ordinary steps as
 above. For each event use only one successful Accounting job and attempt
 on the exact head. Check job ID, event and actual checkout independently.
