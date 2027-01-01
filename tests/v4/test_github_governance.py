@@ -1407,12 +1407,12 @@ def _direct_groups(steps, accounting, expected):
     }
 
 
-DEFINITION_BASE = "3c8828b151f56be7e15d9d737df8f2ace0ed26f9"
+DEFINITION_BASE = "94c16d837171e8aadcf8e68d5ad70a264c04855b"
 REVIEWED_ADDITIONS = {
     # Python 3.12: sorted, qualified names, kinds and decorator ASTs.
-    "tests/v4/test_ci_selection.py": (30, "b1ee1d4c77a8240e1cbe67a748afa8c000d18737ebf47e671c81768842e44e4a"),
-    "tests/v4/test_github_governance.py": (4, "80ee598a73cda0b59b4e27db657873e83bcf089b788a6a6397b9ed42e6e18b0b"),
-    "tests/test_subaccount_baseline_v2_governance.py": (1, "1b2335b6aed4b81f0bb92fbf5e12d542e5cefc2c45ad4b668dc6cb6515669814"),
+    "tests/test_a1_no_v2_paths.py": (6, "ff3518bba8e38423437e3d034456fc2cf78b98cd7e045be2748285f5b767ff57"),
+    "tests/v4/test_ci_selection.py": (16, "07a14442ca0a6e31565a68ef2266ef532aefa221fe881f8b75fe4285b015ba5a"),
+    "tests/v4/test_github_governance.py": (1, "bef637160affa3ab5ea4d6fbf3a787aca7652aefd242d4c5ad1f03ba4bf10833"),
 }
 
 
@@ -1450,12 +1450,37 @@ def _collection_controls(source, path):
     """Static skip and collection metadata, not a substitute for node receipts."""
     tree = ast.parse(source, filename=path)
     controls = []
+    skip_names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module in {"pytest", "_pytest.outcomes"}:
+            for alias in node.names:
+                if alias.name in {"skip", "importorskip"}:
+                    skip_names.add(alias.asname or alias.name)
+                    controls.append(("skip import", ast.dump(node)))
+        if (
+            isinstance(node, (ast.Assign, ast.AnnAssign))
+            and isinstance(node.value, ast.Attribute)
+            and node.value.attr in {"skip", "importorskip"}
+        ):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            skip_names.update(t.id for t in targets if isinstance(t, ast.Name))
+            controls.append(("skip alias", ast.dump(node)))
     scopes = {tree: ()}
     for node in ast.walk(tree):
         scope = scopes[node]
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             scope += (node.name,)
         scopes.update((child, scope) for child in ast.iter_child_nodes(node))
+        if isinstance(node, (ast.Import, ast.ImportFrom)) and (
+            not scope or (len(scope) == 1 and scope[0].startswith("Test"))
+        ):
+            # Imports bind aliases, not ast.Name(Store). Pin the source too;
+            # import * can replace a test without naming it in this file.
+            for alias in node.names:
+                name = alias.asname or alias.name.partition(".")[0]
+                if name.startswith(("test_", "Test")) or name in {"*", "pytestmark", "__test__"}:
+                    controls.append((scope, ast.dump(node)))
+                    break
         if (
             isinstance(node, (ast.Name, ast.Attribute))
             and isinstance(node.ctx, (ast.Store, ast.Del))
@@ -1476,6 +1501,8 @@ def _collection_controls(source, path):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             if node.func.attr in {"skip", "importorskip"}:
                 controls.append((scope, ast.dump(node)))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in skip_names:
+            controls.append((scope, ast.dump(node)))
     return controls
 
 
@@ -1488,21 +1515,63 @@ def _definition_digest(names):
     return len(names), hashlib.sha256(json.dumps(names, sort_keys=True).encode()).hexdigest()
 
 
+def _require_slot_source(source):
+    # The exception removes two skips. Allow only the exact reviewed
+    # replacement, including fixtures; static skip discovery is incomplete.
+    assert hashlib.sha256(source).hexdigest() == (
+        "f1a1944d332fa7ac453974b28ae833976bdd29ce3b05040bd490ffbb1a2a9136"
+    )
+
+
 def _require_definitions(paths):
     added = {}
     for path in sorted(paths):
         before = _definition_source(path)
         now = (REPO / path).read_bytes()
+        if path == "tests/test_a1_no_v2_paths.py":
+            _require_slot_source(now)
         if now == before:
             continue
         expected = _definition_names(before, path)
         actual = _definition_names(now, path)
-        assert _collection_controls(before, path) == _collection_controls(now, path), path
+        controls = _collection_controls(before, path)
+        if path == "tests/test_a1_no_v2_paths.py":
+            # GAP-01.4: synthetic slots replace both operator-directory skips.
+            # No static skip or other collection override is permitted here.
+            controls = []
+        assert controls == _collection_controls(now, path), path
         for key, shape in expected.items():
             assert actual.get(key) == shape, key
         if extra := actual.keys() - expected.keys():
             added[path] = _definition_digest({key: actual[key] for key in extra})
     assert added == REVIEWED_ADDITIONS
+
+
+def _paired_steps(steps):
+    # Only these exact substitutions are permitted relative to SELECTOR_BASE.
+    for group, old, new in (
+        ("governance", r'''PYTHONDONTWRITEBYTECODE=1 python -m pytest -q''', r'''pf2_job="$GITHUB_EVENT_NAME $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT ${{ github.event.pull_request.head.sha || github.sha }} $GITHUB_SHA $(git --no-replace-objects show -s --format='%H %T %P' HEAD)"
+NTV4_PF2_JOB="$pf2_job" PYTHONDONTWRITEBYTECODE=1 python -B scripts/v4/pf2_native_receipts.py lightweight -q'''),
+        ("native", r'''sudo env -i''', r'''pf2_job="$GITHUB_EVENT_NAME $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT ${{ github.event.pull_request.head.sha || github.sha }} $GITHUB_SHA $(git --no-replace-objects show -s --format='%H %T %P' HEAD)"
+sudo env -i \
+  NTV4_PF2_JOB="$pf2_job"'''),
+        ("native", r'''      "import sys; sys.modules[\"strategies\"] = None; import nautilus_trader; import pytest; raise SystemExit(pytest.main())"''',
+         r'''      "import sys; sys.modules[\"strategies\"] = None; import nautilus_trader; import runpy; sys.argv.pop(0); runpy.run_path(sys.argv[0], run_name=\"__main__\")" \
+      scripts/v4/pf2_native_receipts.py native'''),
+    ):
+        assert steps[group]["run"].count(old) == 1
+        steps[group]["run"] = steps[group]["run"].replace(old, new)
+    return steps
+
+
+def test_pf2_both_jobs_bind_the_exact_observer():
+    steps = _selection_steps(CI.read_text())
+    reviewed = _paired_steps(_selection_steps(_reviewed_text(".github/workflows/ci.yml")))
+    for group, role in (("governance", "lightweight"), ("native", "native")):
+        assert steps[group] == reviewed[group]
+        run = steps[group]["run"]
+        assert run.count("scripts/v4/pf2_native_receipts.py " + role) == 1
+        assert run.count('NTV4_PF2_JOB="$pf2_job"') == 1
 
 
 def _require_ordinary_selectors(workflow, accounting, plan, inventory):
@@ -1522,7 +1591,7 @@ def _require_ordinary_selectors(workflow, accounting, plan, inventory):
     registered = {row[1].strip("`"): row[0][2:] for row in rows}
     assert len(registered) == 168
     steps = _selection_steps(workflow)
-    assert steps == _selection_steps(_reviewed_text(".github/workflows/ci.yml"))
+    assert steps == _paired_steps(_selection_steps(_reviewed_text(".github/workflows/ci.yml")))
     assert accounting == _reviewed_text("scripts/test-accounting-release.sh")
     groups = _direct_groups(steps, accounting, expected)
     assert {group: len(files) for group, files in groups.items()} == {
@@ -1600,8 +1669,46 @@ def test_baseline_classifier_import_with_stub():
 
 def test_definition_scope_and_reviewed_additions():
     plain = "def test_x(): pass"
-    for statement in ("test_x = None", "del test_x"):
+    for helper in ("skip", "importorskip"):
+        statement = f"unavailable = pytest.{helper}\nunavailable('x')"
+        assert _collection_controls(statement, "x")
+        assert _collection_controls(statement, "x") != _collection_controls(
+            f"unavailable = pytest.{helper}\ndef test_x(): unavailable('x')", "x"
+        )
+    path = "tests/test_a1_no_v2_paths.py"
+    original = (REPO / path).read_bytes()
+    _require_slot_source(original)
+    with pytest.raises(AssertionError):
+        _require_slot_source(original + b"\ngetattr(pytest, 'skip')('x', allow_module_level=True)\n")
+    for helper in ("skip", "importorskip"):
+        for name in (helper, "unavailable"):
+            prefix = f"from pytest import {helper} as {name}\n"
+            call = f"{name}('fixture', allow_module_level=True)" if helper == "skip" else f"{name}('fixture')"
+            assert _collection_controls(prefix + call, "x")
+            assert _collection_controls(prefix + plain, "x") != _collection_controls(
+                prefix + f"def test_x(): {call}", "x"
+            )
+            assert _collection_controls(prefix + call, "x") != _collection_controls(
+                prefix + f"def test_x(): {call}", "x"
+            )
+    assert _collection_controls("from pytest import skip as f\nf('x')", "x") != _collection_controls(
+        "from pytest import importorskip as f\nf('x')", "x"
+    )
+    for statement in (
+        "test_x = None", "del test_x", "import pkg as test_x", "import test_x.part",
+        "from pkg import test_x", "from pkg import helper as test_x", "from pkg import *",
+        "from pkg import mark as pytestmark", "import config as __test__",
+    ):
         assert _collection_controls(plain, "x") != _collection_controls(plain + "\n" + statement, "x")
+    for statement in ("import pkg as TestX", "from pkg import TestX"):
+        original = "class TestX: pass"
+        assert _collection_controls(original, "x") != _collection_controls(original + "\n" + statement, "x")
+    for statement in ("import pkg as test_x", "from pkg import helper as test_x"):
+        original = "class TestX:\n    def test_x(self): pass"
+        assert _collection_controls(original, "x") != _collection_controls(original + "\n    " + statement, "x")
+    assert not _collection_controls("import test_data as helper\nfrom pkg import test_x as helper", "x")
+    assert not _collection_controls("def test_x():\n    from pkg import test_x", "x")
+    assert _collection_controls("from a import test_x", "x") != _collection_controls("from b import test_x", "x")
     owner = "@mark\nclass TestX:\n    def test_a(self): pass"
     method = "class TestX:\n    @mark\n    def test_a(self): pass"
     assert _definition_names(owner, "x") != _definition_names(method, "x")
@@ -2341,7 +2448,9 @@ def _assert_isolated_core(run: str) -> None:
 fixture_home="$RUNNER_TEMP/m2b-fixture-home"
 fixture_tmp="$RUNNER_TEMP/m2b-fixture-pytest"
 install -d -m 0700 "$fixture_home" "$fixture_tmp"
+pf2_job="$GITHUB_EVENT_NAME $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT ${{ github.event.pull_request.head.sha || github.sha }} $GITHUB_SHA $(git --no-replace-objects show -s --format='%H %T %P' HEAD)"
 sudo env -i \
+  NTV4_PF2_JOB="$pf2_job" \
   HOME="$fixture_home" \
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   GITHUB_WORKSPACE="$GITHUB_WORKSPACE" \
@@ -2380,7 +2489,8 @@ sudo env -i \
       "${pytest_targets[@]}"
     # Do not inherit strategy modules loaded by the M2B fixture tests.
     NT_V3_NS_STRATEGIES_DIR=/dev/null "$M2B_VENV/bin/python" -B -c \
-      "import sys; sys.modules[\"strategies\"] = None; import nautilus_trader; import pytest; raise SystemExit(pytest.main())" \
+      "import sys; sys.modules[\"strategies\"] = None; import nautilus_trader; import runpy; sys.argv.pop(0); runpy.run_path(sys.argv[0], run_name=\"__main__\")" \
+      scripts/v4/pf2_native_receipts.py native \
       -q -p no:cacheprovider --basetemp "$RUNNER_TEMP/pf11-fixture-pytest" \
       "${core_tests[@]}"
   '

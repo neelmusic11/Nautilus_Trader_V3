@@ -1,5 +1,21 @@
 # AGENT_MEMORY
 
+## 2027-01-01 — A1/GAP-01.2–.3 · definition and report checks
+
+**Implemented-verified (definition check and successful 875-case
+report batches only)** at `94c16d837171e8aadcf8e68d5ad70a264c04855b`.
+[push 53132966993](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53132966993) and
+[pull_request 53132970408](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53132970408)
+passed all five required jobs each. Push tested the head; PR used
+merge `600ab0333b72f77b1d1db5d9030e5642b6b8856b`.
+Each recorded 333 foundation, 33 command, 422 isolated, 11 strategy
+and 76 migration passes. For each event, upload logs and GitHub
+metadata agree on the three artifact IDs and ZIP digests. Producers
+reported 8 + 136 + 8 files. No independent archive download,
+database qualification or release approval.
+Continue ordinary step reconciliation and GAP-01.4 counterparts.
+Keep 223 database IDs and ten outstanding Required PR sets open.
+
 ## 2027-01-01 — A1/GAP-01.2 · expanded selection
 
 **Implemented-verified (875-case ordinary selection only)** at `3c8828b151f56be7e15d9d737df8f2ace0ed26f9`.

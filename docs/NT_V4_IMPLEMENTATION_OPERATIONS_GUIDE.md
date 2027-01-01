@@ -126,6 +126,77 @@ inventory, checker and output hashes. These fingerprints do not attest
 the imported code. Never promote a failed, absent or partial diagnostic
 batch, or an artifact from another event, to passing evidence.
 
+**A1 / GAP-01.3 · ordinary step decisions.** Before comparing PF2
+outcomes, independently verify both events for this validation branch.
+Use the trusted GitHub run and current attempt, not an ID extracted
+from a log. Verify the head and actual checkout separately. Compare
+the workflow bytes on head and PR merge; require identical reviewed
+SHA-256 before supplying the digest. The checker is offline. It
+allowlists the reporting and counterpart workflow revisions, but
+cannot establish which bytes ran or authenticate the input.
+
+Supply four compact JSON lines on stdin, one pair per event, push
+first. Project only these arrays from the corresponding Actions API
+responses, preserving integer IDs exactly. No logs or raw payloads.
+
+1. `actions/runs/RUN`: `[.id,.event,.workflow_id,.path,.head_branch,.head_sha,.run_attempt,.repository.full_name,.head_repository.full_name,.status,.conclusion]`
+2. `actions/runs/RUN/attempts/ATTEMPT/jobs`: `[.total_count,[.jobs[]|[.id,.run_id,.run_attempt,.head_sha,.name,.status,.conclusion,[.steps[]|[.number,.name,.status,.conclusion]]]]]`
+
+```sh
+python3 -I -B scripts/v4/ordinary_ci_steps.py HEAD_SHA WORKFLOW_SHA256 PUSH_RUN PUSH_ATTEMPT PR_RUN PR_ATTEMPT
+```
+
+Require exit zero. Preserve the emitted job IDs and ordered step
+decisions separately from test results: 62 ordinary successes, 19
+static and three M2A skips, plus 29 runner successes per event.
+Reject partial reruns, mixed attempts and runner layout drift.
+Review changed workflow steps or runner conventions independently
+before changing expectations; never infer checkout from metadata.
+
+**A1 / GAP-01.4 · offline counterparts.** Run the following in a clean
+disposable checkout with the reviewed test dependencies, network and
+service sockets unavailable and no operator directories mounted:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider tests/test_a1_no_v2_paths.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider tests/v4/test_ci_selection.py -k 'pf2_ or native_identity'
+```
+
+Require all 17 static and disposable slot cases. Check the ordinary
+Migration verbose log for each slot ID passing once. No skipped
+counterpart counts as a pass. Do not create, open, list or copy
+operator credentials. Never use an installed service for this check.
+
+On **each** ordinary event verify terminal success and the exact
+workflow, run, attempt, job identities and producing steps. Require
+one complete line beginning with `NTV4_PF2 ` from each of:
+
+1. Migration test suite → Run V4 governance and fleet source-lock contracts.
+2. m2b-fixture-contract → Run the complete fixture contract without network.
+
+Strip only the runner timestamp. Supply those two ASCII lines, in
+that order, with one LF each and EOF on standard input. Never interpret
+logs as shell text. Use the independently reviewed observer with pytest
+installed. Set `NTV4_PF2_JOB` from trusted run and Git metadata, never
+from report contents. Fields separated by spaces: event, run ID, attempt,
+head, event SHA, actual checkout, tree, then actual parent SHAs in order.
+The push checkout must equal the head. Both PR jobs must use the event
+merge with the expected base and the head as second parent. Compare
+the tree and parents to Git independently before running:
+
+```sh
+python3 -B scripts/v4/pf2_native_receipts.py --verify-pair
+```
+
+Require exit zero, 17 exact lightweight skips paired to the same 17
+native passes and one version 1.224.0 distribution. Record the package
+file count and both digests with the job identities. The observer checks
+loaded files against the installation's RECORD, including the reviewed
+PyO3 aliases and Rust namespace layout. This is not independent proof
+of wheel origin, a deployed runtime, or an independent protected gate.
+If any line, job or match is missing, ambiguous or invalid, stop and
+preserve the failure. Never infer success from a green job alone.
+
 For file 001, run the full migration group on a disposable checkout.
 Keep the existing BTC/ETH CSVs read-only. The checker verifies committed
 bytes before fixture setup. The test regenerates in a temporary directory,

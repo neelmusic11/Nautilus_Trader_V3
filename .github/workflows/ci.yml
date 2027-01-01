@@ -950,7 +950,8 @@ jobs:
             tests/v4/test_role_health.py
             tests/v4/test_synthetic_alerts.py
           )
-          PYTHONDONTWRITEBYTECODE=1 python -m pytest -q \
+          pf2_job="$GITHUB_EVENT_NAME $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT ${{ github.event.pull_request.head.sha || github.sha }} $GITHUB_SHA $(git --no-replace-objects show -s --format='%H %T %P' HEAD)"
+          NTV4_PF2_JOB="$pf2_job" PYTHONDONTWRITEBYTECODE=1 python -B scripts/v4/pf2_native_receipts.py lightweight -q \
             "${governance_contracts[@]}"
           python scripts/verify-v4-source-lock.py --check \
             --strategy-root "$NTV4_FLEET_STRATEGY_REPO" \
@@ -1580,7 +1581,9 @@ jobs:
           fixture_home="$RUNNER_TEMP/m2b-fixture-home"
           fixture_tmp="$RUNNER_TEMP/m2b-fixture-pytest"
           install -d -m 0700 "$fixture_home" "$fixture_tmp"
+          pf2_job="$GITHUB_EVENT_NAME $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT ${{ github.event.pull_request.head.sha || github.sha }} $GITHUB_SHA $(git --no-replace-objects show -s --format='%H %T %P' HEAD)"
           sudo env -i \
+            NTV4_PF2_JOB="$pf2_job" \
             HOME="$fixture_home" \
             PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             GITHUB_WORKSPACE="$GITHUB_WORKSPACE" \
@@ -1619,7 +1622,8 @@ jobs:
                 "${pytest_targets[@]}"
               # Do not inherit strategy modules loaded by the M2B fixture tests.
               NT_V3_NS_STRATEGIES_DIR=/dev/null "$M2B_VENV/bin/python" -B -c \
-                "import sys; sys.modules[\"strategies\"] = None; import nautilus_trader; import pytest; raise SystemExit(pytest.main())" \
+                "import sys; sys.modules[\"strategies\"] = None; import nautilus_trader; import runpy; sys.argv.pop(0); runpy.run_path(sys.argv[0], run_name=\"__main__\")" \
+                scripts/v4/pf2_native_receipts.py native \
                 -q -p no:cacheprovider --basetemp "$RUNNER_TEMP/pf11-fixture-pytest" \
                 "${core_tests[@]}"
             '

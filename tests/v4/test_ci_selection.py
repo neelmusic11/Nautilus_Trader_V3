@@ -6,6 +6,7 @@ import runpy
 import shutil
 import subprocess
 import sys
+import sysconfig
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from tempfile import TemporaryFile
@@ -1408,6 +1409,347 @@ def test_postgres_mocked_connections_are_allowed(repo):
     assert not (repo / "reached-driver").exists()
 
 
+NATIVE_OBSERVER = Path("scripts/v4/pf2_native_receipts.py")
+
+
+@pytest.mark.parametrize(("role", "fault"), [
+    ("lightweight", "none"), ("native", "none"),
+    ("native", "skipped"), ("lightweight", "unrelated-skip"),
+    ("lightweight", "setup-skip"), ("lightweight", "wrong-import"),
+    ("lightweight", "missing-host"), ("native", "missing"),
+    ("native", "extra"), ("native", "replaced"), ("native", "non-none"),
+    ("native", "filter"), ("native", "early"), ("native", "xfail"),
+    ("native", "teardown"), ("native", "failed"), ("native", "wrong-source"),
+    ("native", "repeat"), ("native", "wrong-parameter"),
+    ("native", "masked-teardown"), ("native", "masked-setup"),
+    ("native", "masked-error"), ("native", "masked-xfail"),
+    ("native", "late-exit"), ("native", "masked-call"),
+    ("lightweight", "broken-install"), ("native", "early-replaced"),
+    ("native", "early-code"), ("lightweight", "blocked"),
+    ("native", "swapped-value"), ("lightweight", "swapped-value"),
+    ("native", "swapped-call"), ("native", "subclass"),
+    ("native", "swapped-node"), ("lightweight", "swapped-node"),
+    ("native", "swapped-report"), ("lightweight", "swapped-report"),
+])
+def test_pf2_observed_counterpart(tmp_path, role, fault):
+    # Disposable pytest module. No actual host package or service imports.
+    module = "tests/v4/test_pf2_native_host.py"
+    case = "test_native_providers_load_only_bound_instruments"
+    ids = ["a", "b"]
+    if fault == "wrong-parameter":
+        ids = ["a", "c"]
+    elif fault == "missing":
+        ids.pop()
+    elif fault == "extra":
+        ids.append("c")
+    action = {
+        "early-code": "assert False", "early-replaced": "assert False",
+        "skipped": "pytest.skip('late')", "unrelated-skip": "pytest.skip('unrelated')",
+        "wrong-import": "pytest.importorskip('wrong_package')",
+        "early": "pytest.exit('early', returncode=0)", "non-none": "return 1",
+        "xfail": "pytest.xfail('bad')", "failed": "assert False",
+        "masked-error": "assert False", "masked-xfail": "pytest.xfail('hidden')",
+    }.get(fault, "pytest.importorskip('nautilus_trader')" if role == "lightweight" else "pass")
+    target = tmp_path / module
+    target.parent.mkdir(parents=True)
+    before = "@pytest.mark.skip\n" if fault == "setup-skip" else ""
+    target.write_text(
+        f"import pytest\n{before}@pytest.mark.parametrize('x', {ids!r})\n"
+        f"def {case}(x): {action}\n"
+        "def test_other(): " + ("pytest.skip()" if fault == "missing-host" else "pass") + "\n"
+    )
+    hooks = {
+        "swapped-node": (
+            "def pytest_collection_modifyitems(items):\n"
+            "    a, b = items[:2]\n"
+            "    a._nodeid, b._nodeid = b.nodeid, a.nodeid"
+        ),
+        "swapped-report": (
+            "import pytest\n@pytest.hookimpl(wrapper=True)\n"
+            "def pytest_runtest_makereport(item, call):\n"
+            "    result = yield\n"
+            "    if result.nodeid.endswith(('[a]', '[b]')):\n"
+            "        result.nodeid = result.nodeid[:-3] + ('[a]' if result.nodeid.endswith('[b]') else '[b]')\n"
+            "    return result"
+        ),
+        "swapped-value": (
+            "def pytest_collection_modifyitems(items):\n"
+            "    items[0].callspec.params['x'] = items[1].callspec.params['x']"
+        ),
+        "swapped-call": (
+            "def pytest_runtest_call(item):\n"
+            "    if 'x' in item.funcargs: item.funcargs['x'] = 'b'"
+        ),
+        "subclass": (
+            "class Other(str): pass\n"
+            "def pytest_runtest_call(item):\n"
+            "    if 'x' in item.funcargs: item.funcargs['x'] = Other(item.funcargs['x'])"
+        ),
+        "early-replaced": (
+            "def pytest_pycollect_makeitem(collector, name, obj):\n"
+            f"    if name == '{case}':\n"
+            "        import functools\n"
+            "        fake = functools.wraps(obj)(lambda x: None)\n"
+            "        setattr(collector.obj, name, fake)\n"
+            "        return list(collector._genfunctions(name, fake))"
+        ),
+        "early-code": (
+            "def pytest_pycollect_makeitem(collector, name, obj):\n"
+            f"    if name == '{case}':\n"
+            "        obj.__code__ = (lambda x: None).__code__.replace(\n"
+            "            co_filename=obj.__code__.co_filename, co_name=name,\n"
+            "            co_firstlineno=obj.__code__.co_firstlineno)"
+        ),
+        "broken-install": (
+            "import sys\nfrom pathlib import Path\n"
+            "import importlib.machinery\n"
+            "i = next(i for i, m in enumerate(sys.meta_path) if type(m).__name__ == 'Synthetic')\n"
+            "sys.meta_path[i] = importlib.machinery.PathFinder\n"
+            "Path('nautilus_trader.py').write_text('import absent_transitive_fixture')"
+        ),
+        "blocked": "import sys\nsys.modules['nautilus_trader'] = None",
+        "replaced": "def pytest_runtest_setup(item): item.runtest = lambda: None",
+        "repeat": "def pytest_runtest_call(item): item.runtest()",
+        "late-exit": (
+            "import pytest\ndef pytest_runtest_call(item):\n"
+            "    if item.name == 'test_other': pytest.exit('stop', returncode=0)"
+        ),
+        "teardown": "def pytest_runtest_teardown(item): raise RuntimeError('bad')",
+    }
+    hook = hooks.get(fault, "")
+    if fault.startswith("masked-"):
+        phase = fault.removeprefix("masked-")
+        if phase == "call":
+            hook = (
+                "import pytest\n@pytest.hookimpl(trylast=True)\n"
+                "def pytest_runtest_call(item): raise RuntimeError('hidden')\n"
+            )
+        if phase in ("setup", "teardown"):
+            hook = f"def pytest_runtest_{phase}(item): raise RuntimeError('hidden')\n"
+        hook += (
+            "import pytest\n"
+            "@pytest.hookimpl(wrapper=True)\n"
+            "def pytest_runtest_makereport(item, call):\n"
+            "    result = yield\n"
+            "    result.outcome = 'passed'\n"
+            "    return result\n"
+        )
+    (tmp_path / "conftest.py").write_text(hook)
+    wanted = [f"{module}::{case}[{key}]" for key in ("a", "b")]
+    program = """
+import json,runpy,sys,importlib.machinery
+class Synthetic:
+    def find_spec(self, name, *args):
+        if name != "nautilus_trader":
+            return importlib.machinery.PathFinder.find_spec(name, *args)
+sys.meta_path[sys.meta_path.index(importlib.machinery.PathFinder)] = Synthetic()
+api = runpy.run_path(sys.argv[1])
+observe = api["observe"]
+try:
+    result = observe(sys.argv[2], sys.argv[3], json.loads(sys.argv[4]), sys.argv[5:])
+except ValueError:
+    sys.exit("pair rejected")
+print("PAIRED", json.dumps(result))
+"""
+    digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    child = subprocess.run(
+        [sys.executable, "-B", "-c", program, str(NATIVE_OBSERVER.resolve()), role,
+         digest if fault != "wrong-source" else "0" * 64, json.dumps(wanted),
+         "-q", "-p", "no:cacheprovider", module, *(["-k", "not b"] if fault == "filter" else [])],
+        cwd=tmp_path, env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
+        capture_output=True, text=True, timeout=20,
+    )
+    if fault == "none":
+        assert child.returncode == 0, child.stderr
+        assert json.loads(child.stdout.split("PAIRED ")[-1]) == wanted
+    else:
+        assert child.returncode and "PAIRED " not in child.stdout
+        assert "pair rejected" in child.stderr
+
+
+def test_pf2_missing_native_dependency_cannot_reach_collection(tmp_path):
+    program = """
+import runpy,sys
+sys.modules["nautilus_trader"] = None
+api = runpy.run_path(sys.argv[1])
+def reached(*args):
+    raise AssertionError("unexpected collection")
+api["child"].__globals__["observe"] = reached
+sys.argv = [sys.argv[1], "native", "1", "unused"]
+api["child"]()
+"""
+    child = subprocess.run(
+        [sys.executable, "-B", "-c", program, str(NATIVE_OBSERVER.resolve())],
+        cwd=tmp_path, capture_output=True, text=True, timeout=20,
+    )
+    assert child.returncode and "ModuleNotFoundError" in child.stderr
+    assert "nautilus_trader" in child.stderr and not child.stdout
+
+
+@pytest.mark.parametrize("damage", [
+    "none", "missing-native", "missing-light", "duplicate", "wrong-role", "missing-id",
+    "repeat-id", "wrong-id", "both-short", "outcome", "wrong-head", "other-attempt",
+    "other-event", "wrong-tree", "missing-package", "bad-record", "extra", "trailing",
+])
+def test_pf2_requires_paired_receipts(damage):
+    api = runpy.run_path(str(NATIVE_OBSERVER))
+    context = {"head": "a" * 40, "checkout": "b" * 40, "tree": "c" * 40,
+               "event": "pull_request", "run_id": "123", "attempt": "1"}
+    package = {"version": "1.224.0", "file_count": 5, "record_sha256": "d" * 64, "files_sha256": "e" * 64}
+    expected = api["CASES"]
+    assert hashlib.sha256("".join(n + "\n" for n in expected).encode()).hexdigest() == (
+        "ab06170cbf9dfee324b3db4bb4a33aba23ecbfe72d74d76d120e44e93a998f4b"
+    )
+    reports = [
+        api["receipt"]("lightweight", context, list(expected), None),
+        api["receipt"]("native", context, list(expected), package),
+    ]
+    second = json.loads(reports[1])
+    if damage == "none":
+        api["verify_pair"](reports, context)
+        return
+    if damage == "missing-id" or damage == "both-short":
+        second["nodes"].pop()
+        if damage == "both-short":
+            first = json.loads(reports[0])
+            first["nodes"].pop()
+            reports[0] = json.dumps(first, sort_keys=True, separators=(",", ":"))
+    elif damage == "repeat-id":
+        second["nodes"].append(second["nodes"][0])
+    elif damage == "wrong-id":
+        second["nodes"][0] = "unreviewed"
+    elif damage == "bad-record":
+        second["package"]["record_sha256"] = "bad"
+    elif damage in {"wrong-head", "other-attempt", "other-event", "wrong-tree",
+                    "wrong-role", "outcome", "missing-package", "extra"}:
+        key, value = {
+            "wrong-head": ("head", "e" * 40), "other-attempt": ("attempt", "2"),
+            "other-event": ("event", "push"), "wrong-tree": ("tree", "f" * 40),
+            "wrong-role": ("role", "lightweight"), "outcome": ("result", "skipped"),
+            "missing-package": ("package", None), "extra": ("extra", "SENSITIVE"),
+        }[damage]
+        second[key] = value
+    reports[1] = json.dumps(second, sort_keys=True, separators=(",", ":"))
+    if damage == "missing-native":
+        reports.pop()
+    elif damage == "missing-light":
+        reports.pop(0)
+    elif damage == "duplicate":
+        reports.append(reports[1])
+    elif damage == "trailing":
+        reports[1] += "SENSITIVE"
+    with pytest.raises(ValueError):
+        api["verify_pair"](reports, context)
+
+
+@pytest.mark.parametrize("fault", [
+    "none", "missing", "duplicate", "order", "unbound", "other-run", "blank",
+    "prefix", "trailing", "binary", "oversize", "extra-argument", "truncated",
+])
+def test_pf2_offline_pair_gate(fault):
+    api = runpy.run_path(str(NATIVE_OBSERVER))
+    checkout, tree = "b" * 40, "c" * 40
+    raw = f"push 1 1 {checkout} {checkout} {checkout} {tree}"
+    context = api["binding"](raw)
+    package = {"version": "1.224.0", "file_count": 2, "record_sha256": "d" * 64, "files_sha256": "e" * 64}
+    light, native = [
+        ("NTV4_PF2 " + api["receipt"](role, context, api["CASES"], data) + "\n").encode()
+        for role, data in (("lightweight", None), ("native", package))
+    ]
+    pair = light + native
+    data = {
+        "missing": light, "duplicate": light + pair, "order": native + light,
+        "blank": light + b"\n" + native, "trailing": pair + b"SENSITIVE",
+        "prefix": pair.replace(b"NTV4_PF2 ", b""), "binary": pair + b"\xff",
+        "oversize": pair + b" " * 16000, "truncated": pair[:-1],
+    }.get(fault, pair)
+    env = {} if fault == "unbound" else {"NTV4_PF2_JOB": raw}
+    if fault == "other-run":
+        env["NTV4_PF2_JOB"] = raw.replace("push 1", "push 2")
+    result = subprocess.run(
+        [sys.executable, "-B", str(NATIVE_OBSERVER), "--verify-pair",
+         *(["SENSITIVE"] if fault == "extra-argument" else [])],
+        env=env, input=data, capture_output=True, timeout=20,
+    )
+    if fault == "none":
+        assert result.returncode == 0 and not result.stderr
+        assert result.stdout == b"PF2 paired 17 lightweight skips with 17 native passes\n"
+    else:
+        assert result.returncode and not result.stdout
+        assert result.stderr == b"PF2: missing or invalid native counterpart evidence\n"
+
+
+@pytest.mark.parametrize("change", [
+    "none", "push", "wrong-parent", "wrong-event", "missing-parent", "duplicate-parent",
+    "bad-tree", "zero-run", "non-hex", "too-many", "wrong-checkout", "short",
+])
+def test_pf2_job_binding(change):
+    api = runpy.run_path(str(NATIVE_OBSERVER))
+    head, checkout, base, tree = (c * 40 for c in "abcd")
+    values = ["pull_request", "123", "2", head, checkout, checkout, tree, base, head]
+    if change == "push":
+        values = ["push", "123", "2", head, head, head, tree, base]
+    elif change == "short":
+        values = []
+    elif change == "missing-parent":
+        values.pop()
+    elif change == "too-many":
+        values.append("e" * 40)
+    elif change != "none":
+        key, value = {
+            "wrong-parent": (-1, "e" * 40), "wrong-event": (0, "workflow_dispatch"),
+            "duplicate-parent": (-2, head), "bad-tree": (6, "0" * 40),
+            "zero-run": (1, "0"), "non-hex": (6, "SENSITIVE"), "wrong-checkout": (5, base),
+        }[change]
+        values[key] = value
+    if change in {"none", "push"}:
+        assert api["binding"](" ".join(values)) == {
+            "head": head, "checkout": values[4], "tree": tree, "event": values[0],
+            "run_id": "123", "attempt": "2",
+        }
+    else:
+        with pytest.raises(ValueError):
+            api["binding"](" ".join(values))
+
+
+@pytest.mark.parametrize("fault", [
+    "none", "blank", "wrong-role", "duplicate", "wrong-context", "oversize",
+    "unreviewed", "failed", "interrupted", "no-script", "missing-target",
+])
+def test_pf2_child_receipt_required(monkeypatch, capsys, fault):
+    api = runpy.run_path(str(NATIVE_OBSERVER))
+    checkout, tree = "b" * 40, "c" * 40
+    raw = f"push 1 1 {checkout} {checkout} {checkout} {tree}"
+    context = api["binding"](raw)
+    monkeypatch.setenv("NTV4_PF2_JOB", raw)
+    monkeypatch.setattr(sys, "argv", [
+        str(NATIVE_OBSERVER), "lightweight", "-q",
+        *([] if fault == "missing-target" else [api["MODULE"]]),
+    ])
+    package = {"version": "1.224.0", "file_count": 2, "record_sha256": "d" * 64, "files_sha256": "e" * 64}
+    wanted = api["receipt"]("lightweight", context, api["CASES"], None)
+    observed = {
+        "blank": "", "wrong-role": api["receipt"]("native", context, api["CASES"], package),
+        "duplicate": wanted + wanted, "wrong-context": wanted.replace(checkout, "a" * 40),
+        "oversize": "X" * 9000, "unreviewed": wanted.replace("test_enabled", "SENSITIVE"),
+    }.get(fault, wanted)
+
+    def launch(args, **kwargs):
+        import os
+
+        if fault == "no-script":
+            raise OSError()
+        assert args[-2:] == ["-q", api["MODULE"]]
+        assert kwargs["env"].get("NTV4_PF2_JOB") is None
+        os.write(kwargs["pass_fds"][0], observed.encode())
+        return subprocess.CompletedProcess(args, {"failed": 1, "interrupted": -9}.get(fault, 0))
+
+    monkeypatch.setattr(subprocess, "run", launch)
+    status = api["main"]()
+    assert bool(status) == (fault != "none")
+    assert capsys.readouterr().out == ("NTV4_PF2 " + wanted + "\n" if fault == "none" else "")
+
+
 def test_postgres_drivers_optional_when_absent(monkeypatch):
     checker = runpy.run_path(str(CHECKER))
     # Hide installed packages without importing or touching either driver.
@@ -1416,3 +1758,426 @@ def test_postgres_drivers_optional_when_absent(monkeypatch):
         for name in ("psycopg2", "psycopg"):
             hidden.delitem(sys.modules, name, raising=False)
         assert checker["guard_postgres"](pytest.fail) is None
+
+
+# GitHub run/attempt metadata projection only. No logs or credentials.
+STEP_CHECK = Path("scripts/v4/ordinary_ci_steps.py")
+STEP_SHA = "b" * 40
+STEP_FILE = Path(".github/workflows/ci.yml")
+
+
+def _ordinary_attempt(run, event, attempt=1):
+    import yaml
+
+    repo = "neelmusic11/Nautilus_Trader_V3"
+    done = ["completed", "success"]
+    info = [run, event, 266198676, str(STEP_FILE), "codex/nt-v4-m2b1-validation",
+            STEP_SHA, attempt, repo, repo, *done]
+    jobs = []
+    for job in yaml.load(STEP_FILE.read_bytes(), Loader=yaml.BaseLoader)["jobs"].values():
+        steps = [[1, "Set up job", *done]]
+        post = []
+        for number, step in enumerate(job["steps"], 2):
+            name = step.get("name") or "Run " + step["uses"]
+            skip = any(f"{k}_route == 'true'" in step.get("if", "") for k in ("static", "m2a"))
+            steps.append([number, name, "completed", "skipped" if skip else "success"])
+            if not skip and step.get("uses", "").startswith(("actions/setup-python@", "actions/checkout@")):
+                post.append("Post " + name)
+        last = 2 * len(job["steps"]) + 3
+        for i, name in enumerate([*reversed(post), "Complete job"], last - len(post)):
+            steps.append([i, name, *done])
+        jobs.append([run * 100 + len(jobs), run, attempt, STEP_SHA, job["name"], *done, steps])
+    return info, [len(jobs), jobs]
+
+
+def _check_attempts(*data, attempts=(1, 1)):
+    command = [sys.executable, "-I", "-B", str(STEP_CHECK), STEP_SHA,
+               hashlib.sha256(STEP_FILE.read_bytes()).hexdigest(),
+               "10", str(attempts[0]), "20", str(attempts[1])]
+    return subprocess.run(command, input="\n".join(map(json.dumps, data)), text=True,
+                          capture_output=True, timeout=10)
+
+def test_ordinary_steps_pair_records_route_separately():
+    result = _check_attempts(*_ordinary_attempt(10, "push"), *_ordinary_attempt(20, "pull_request"))
+    assert result.returncode == 0, result.stderr
+    pair = json.loads(result.stdout)
+    assert [r["event"] for r in pair] == ["push", "pull_request"]
+    for run, report in zip((10, 20), pair, strict=True):
+        assert (report["run"], report["attempt"], report["head"]) == (run, 1, STEP_SHA)
+        assert report["workflow_sha256"] == hashlib.sha256(STEP_FILE.read_bytes()).hexdigest()
+        assert len(report["jobs"]) == 5
+        decisions = [s[-1] for j in report["jobs"] for s in j["steps"]]
+        assert decisions.count("static_route") == 19
+        assert decisions.count("m2a_route") == 3
+        assert decisions.count("ordinary") == 62
+        assert decisions.count("runner") == 29
+        assert {step[1] for job in report["jobs"] for step in job["steps"]
+                if step[-1] == "m2a_route"} == {
+            "Validate M2A Compose safety", "Run M2A foundation tests",
+            "Confirm M2A validation-only accounting route",
+        }
+        for job in report["jobs"]:
+            for _, name, conclusion, route in job["steps"]:
+                if conclusion == "skipped":
+                    assert route == ("m2a_route" if "M2A" in name else "static_route")
+
+    push = _ordinary_attempt(10, "push", 2)
+    pr = _ordinary_attempt(20, "pull_request", 3)
+    rerun = _check_attempts(*push, *pr, attempts=(2, 3))
+    assert rerun.returncode == 0 and [r["attempt"] for r in json.loads(rerun.stdout)] == [2, 3]
+    stale = _check_attempts(*push, *pr, attempts=(2, 4))
+    assert stale.returncode == 1 and not stale.stdout
+    pr[1][1][0][2] = 2  # One stale job under a current run header.
+    mixed = _check_attempts(*push, *pr, attempts=(2, 3))
+    assert mixed.returncode == 1 and not mixed.stdout
+
+
+def test_ordinary_steps_pair_rejects_missing_or_substituted_evidence():
+    for mutate in (
+        lambda r, j, s: r.__setitem__(1, "push"),
+        lambda r, j, s: r.__setitem__(2, 266198676.0),
+        lambda r, j, s: j[0].__setitem__(0, True),
+        lambda r, j, s: j[0].__setitem__(2, 2),
+        lambda r, j, s: r.__setitem__(3, ".github/workflows/other.yml"),
+        lambda r, j, s: r.__setitem__(8, "other/fork"),
+        lambda r, j, s: r.__setitem__(6, True),
+        lambda r, j, s: j.pop(),
+        lambda r, j, s: j[0].__setitem__(0, j[1][0]),
+        lambda r, j, s: j[0].__setitem__(0, 1000),
+        lambda r, j, s: j[0].__setitem__(1, 10),
+        lambda r, j, s: j[0].__setitem__(3, "c" * 40),
+        lambda r, j, s: j[0].__setitem__(6, "skipped"),
+        lambda r, j, s: s.pop(),
+        lambda r, j, s: s.pop(2),  # Lint static-only preflight
+        lambda r, j, s: s.pop(5),  # Lint M2A-only validation
+        lambda r, j, s: s[0].__setitem__(0, 1.0),
+        lambda r, j, s: s[1].__setitem__(1, "untrusted input"),
+        lambda r, j, s: s[2].__setitem__(2, "pending"),
+        lambda r, j, s: s[3].__setitem__(3, "failure"),
+        lambda r, j, s: (s[1].__setitem__(3, "skipped"), s[2].__setitem__(3, "success")),
+        lambda r, j, s: s.reverse(),
+    ):
+        pr, jobs = _ordinary_attempt(20, "pull_request")
+        lint = next(job for job in jobs[1] if job[4] == "Lint scripts + compose")
+        mutate(pr, jobs[1], lint[7])
+        result = _check_attempts(*_ordinary_attempt(10, "push"), pr, jobs)
+        assert (result.returncode, result.stdout, result.stderr) == (
+            1, "", "ordinary CI: metadata mismatch\n"
+        )
+
+
+PYO3_KEY = "nautilus_trader.core.nautilus_pyo3"
+
+
+@pytest.fixture
+def native_install(tmp_path, monkeypatch, request):
+    from base64 import urlsafe_b64encode
+    from importlib.machinery import EXTENSION_SUFFIXES
+    from importlib.util import spec_from_file_location
+    from types import ModuleType
+
+    identity = runpy.run_path("scripts/v4/pf2_native_receipts.py")["native_identity"]
+    prefix = tmp_path / "venv"
+    site = prefix / "site-packages"
+    package = site / "nautilus_trader"
+    info = site / "nautilus_trader-1.224.0.dist-info"
+    package.mkdir(parents=True)
+    info.mkdir()
+    monkeypatch.setattr(sys, "path", [str(site)])
+    monkeypatch.setattr(sys, "prefix", str(prefix))
+    monkeypatch.setattr(sysconfig, "get_path", lambda key: str(site))
+    rows = []
+    verified = []
+
+    def install(path, data):
+        path.write_bytes(data)
+        relative = path.relative_to(site).as_posix()
+        digest = hashlib.sha256(data)
+        encoded = urlsafe_b64encode(digest.digest()).decode().rstrip("=")
+        rows.append(f"{relative},sha256={encoded},{len(data)}\n")
+        return relative, len(data), digest.hexdigest()
+
+    install(info / "METADATA", b"Name: nautilus-trader\nVersion: 1.224.0\nAuthor: SENSITIVE\n")
+    layout = getattr(request, "param", "standard")
+    files = [
+        ("nautilus_trader.model", "model.py"),
+        ("nautilus_trader", "__init__.py"),
+    ]
+    if layout == "standard":
+        files.append(("nautilus_trader.core", "core" + EXTENSION_SUFFIXES[0]))
+    else:
+        (package / "core").mkdir()
+        files.append(("nautilus_trader.core", "core/__init__.py"))
+        files.append((PYO3_KEY, "core/nautilus_pyo3.so"))
+        if layout == "rust-namespace":
+            (package / "core/rust").mkdir()
+            for leaf in ("model", "common"):
+                files.append(("nautilus_trader.core.rust." + leaf, "core/rust/" + leaf + ".so"))
+    for name, filename in files:
+        path = package / filename
+        verified.append(install(path, name.encode()))
+        module = ModuleType(name)
+        module.__file__ = str(path)
+        module.__spec__ = spec_from_file_location(name, path)
+        module.__loader__ = module.__spec__.loader
+        if path.name == "__init__.py":
+            module.__path__ = [str(path.parent)]
+        if name == "nautilus_trader":
+            module.__version__ = "1.224.0"
+        monkeypatch.setitem(sys.modules, name, module)
+
+    if layout == "rust-namespace":
+        from importlib.machinery import PathFinder
+        from importlib.util import module_from_spec
+
+        key = "nautilus_trader.core.rust"
+        spec = PathFinder.find_spec(key, [str(package / "core")])
+        monkeypatch.setitem(sys.modules, key, module_from_spec(spec))
+
+    if layout != "standard":
+        parent = sys.modules[PYO3_KEY]
+        sys.modules["nautilus_trader.core"].nautilus_pyo3 = parent
+        if layout == "pyo3":
+            parent.__name__ = "tardis"
+            del parent.__spec__, parent.__loader__
+            for leaf in (
+                "analysis architect backtest binance bitmex bybit common core cryptography "
+                "databento deribit dydx execution hyperliquid indicators infrastructure kraken "
+                "live model network okx persistence polymarket sandbox serialization tardis testkit trading"
+            ).split():
+                child = ModuleType(leaf)
+                setattr(parent, leaf, child)
+                monkeypatch.setitem(sys.modules, f"{PYO3_KEY}.{leaf}", child)
+
+    record = info / "RECORD"
+    rows.append(f"{info.name}/RECORD,,\n")
+    record.write_text("".join(rows))
+    return identity, record, verified
+
+
+@pytest.mark.parametrize("native_install", ["rust-namespace"], indirect=True)
+@pytest.mark.parametrize("fault", ["path", "origin", "loader", "extra", "missing-files", "modified"])
+def test_native_identity_rust_namespace(native_install, monkeypatch, fault):
+    identity, record, _ = native_install
+    key = "nautilus_trader.core.rust"
+    module = sys.modules[key]
+    if fault == "path":
+        module.__path__ = [str(record.parent)]
+    elif fault == "origin":
+        module.__spec__.origin = str(record)
+    elif fault == "loader":
+        module.__spec__.loader = module.__loader__ = object()
+    elif fault == "extra":
+        module.__path__.append(str(record.parent))
+    elif fault == "missing-files":
+        for leaf in ("common", "model"):
+            monkeypatch.delitem(sys.modules, key + "." + leaf)
+    else:
+        Path(sys.modules[key + ".model"].__file__).write_bytes(b"changed")
+    with pytest.raises(ValueError, match="invalid native identity"):
+        identity()
+
+
+@pytest.mark.parametrize("native_install", ["standard", "regular-parent", "pyo3", "rust-namespace"], indirect=True)
+def test_native_identity_public_digest(native_install):
+    identity, record, verified = native_install
+    normalized = json.dumps(sorted(verified), separators=(",", ":")).encode()
+    assert identity() == {
+        "version": "1.224.0",
+        "file_count": len(verified),
+        "record_sha256": hashlib.sha256(record.read_bytes()).hexdigest(),
+        "files_sha256": hashlib.sha256(normalized).hexdigest(),
+    }
+
+
+@pytest.mark.parametrize("native_install", ["pyo3"], indirect=True)
+def test_native_identity_checks_core_before_pyo3_lookup(native_install, monkeypatch):
+    from importlib.machinery import PathFinder
+
+    identity, _, _ = native_install
+    core = sys.modules.pop("nautilus_trader.core")
+    sys.modules["nautilus_trader.core"] = core  # Parent need not precede children in sys.modules.
+    Path(core.__file__).write_bytes(b"tampered")
+    find_spec = PathFinder.find_spec
+
+    def guarded_find(key, *args, **kwargs):
+        assert key != PYO3_KEY, "searched unverified core"
+        return find_spec(key, *args, **kwargs)
+
+    monkeypatch.setattr(PathFinder, "find_spec", guarded_find)
+    with pytest.raises(ValueError, match="^invalid native identity$"):
+        identity()
+
+
+@pytest.mark.parametrize("native_install", ["pyo3"], indirect=True)
+@pytest.mark.parametrize("fault", [
+    "missing-child", "extra-child", "unrelated", "substitute", "alias", "nonmodule",
+    "child-file", "child-loader", "child-spec", "missing-parent", "parent-binding",
+    "parent-name", "parent-spec", "parent-loader", "wrong-file", "shadow", "tamper",
+    "unrecorded", "version", "regular-loader",
+])
+def test_native_identity_pyo3_rejects_drift(native_install, monkeypatch, fault):
+    from importlib.machinery import EXTENSION_SUFFIXES
+    from types import ModuleType
+
+    identity, record, _ = native_install
+    core = sys.modules["nautilus_trader.core"]
+    parent = sys.modules[PYO3_KEY]
+    path = Path(parent.__file__)
+    key = PYO3_KEY + ".analysis"
+    if fault == "missing-child":
+        monkeypatch.delitem(sys.modules, key)
+        del parent.analysis
+    elif fault == "extra-child":
+        parent.unknown = ModuleType("unknown")
+        monkeypatch.setitem(sys.modules, PYO3_KEY + ".unknown", parent.unknown)
+    elif fault == "unrelated":
+        monkeypatch.setitem(sys.modules, "nautilus_trader.unknown", ModuleType("unknown"))
+    elif fault == "substitute":
+        monkeypatch.setitem(sys.modules, key, ModuleType("analysis"))
+    elif fault in ("alias", "nonmodule"):
+        parent.analysis = parent.trading if fault == "alias" else object()
+        monkeypatch.setitem(sys.modules, key, parent.analysis)
+    elif fault.startswith("child-"):
+        setattr(parent.analysis, f"__{fault[6:]}__", parent.__file__)
+    elif fault == "missing-parent":
+        monkeypatch.delitem(sys.modules, PYO3_KEY)
+    elif fault == "parent-binding":
+        core.nautilus_pyo3 = ModuleType("tardis")
+    elif fault.startswith("parent-"):
+        setattr(parent, f"__{fault[7:]}__", "unexpected")
+    elif fault == "wrong-file":
+        parent.__file__ = core.__file__
+    elif fault == "shadow":
+        path.with_name("nautilus_pyo3" + EXTENSION_SUFFIXES[0]).write_bytes(b"shadow")
+    elif fault == "tamper":
+        path.write_bytes(b"x" * path.stat().st_size)
+    elif fault == "unrecorded":
+        rows = record.read_text().splitlines(keepends=True)
+        record.write_text("".join(row for row in rows if path.name not in row))
+    elif fault == "version":
+        sys.modules["nautilus_trader"].__version__ = "1.223.0"
+    else:
+        core.__loader__ = None
+    with pytest.raises(ValueError, match="^invalid native identity$"):
+        identity()
+
+
+@pytest.mark.parametrize("fault", [
+    "missing", "duplicate", "wrong-name", "wrong-version", "duplicate-version", "oversized",
+    "missing-record", "missing-headers", "outside-prefix", "outside-site", "base-python",
+])
+def test_native_identity_distribution(native_install, monkeypatch, tmp_path, fault):
+    identity, record, _ = native_install
+    info = record.parent
+    metadata = info / "METADATA"
+    if fault == "missing":
+        info.rename(info.with_suffix(".hidden"))
+    elif fault == "duplicate":
+        shutil.copytree(info, info.with_name("nautilus_trader-1.223.0.dist-info"))
+    elif fault == "missing-record":
+        record.unlink()
+    elif fault == "missing-headers":
+        metadata.unlink()
+    elif fault == "base-python":
+        monkeypatch.setattr(sys, "base_prefix", sys.prefix)
+    elif fault == "outside-prefix":
+        monkeypatch.setattr(sys, "prefix", str(tmp_path / "other"))
+    elif fault == "outside-site":
+        monkeypatch.setattr(sysconfig, "get_path", lambda key: str(tmp_path / "venv" / "other"))
+    else:
+        metadata.write_bytes({
+            "wrong-name": b"Name: SENSITIVE\nVersion: 1.224.0\n",
+            "wrong-version": b"Name: nautilus_trader\nVersion: 1.223.0\n",
+            "duplicate-version": metadata.read_bytes() + b"Version: 1.224.0\n",
+            "oversized": metadata.read_bytes() + b"\n" + b"x" * (2**20),
+        }[fault])
+    with pytest.raises(ValueError, match="^invalid native identity$"):
+        identity()
+
+
+@pytest.mark.parametrize("fault", [
+    "missing", "version", "no-native", "wrong-loader", "wrong-spec", "shadow", "extra-path",
+    "initializer", "modified-python", "modified-native", "loader-path", "missing-origin", "spec-path",
+])
+def test_native_identity_loaded_modules(native_install, monkeypatch, tmp_path, fault):
+    identity, _, _ = native_install
+    package = sys.modules["nautilus_trader"]
+    model = sys.modules["nautilus_trader.model"]
+    core = sys.modules["nautilus_trader.core"]
+    if fault == "missing":
+        monkeypatch.delitem(sys.modules, "nautilus_trader")
+    elif fault == "version":
+        package.__version__ = "SENSITIVE"
+    elif fault == "no-native":
+        monkeypatch.delitem(sys.modules, "nautilus_trader.core")
+    elif fault == "wrong-loader":
+        core.__spec__.loader = core.__loader__ = model.__loader__
+    elif fault == "wrong-spec":
+        model.__spec__.origin = core.__file__
+    elif fault == "shadow":
+        model.__spec__.origin = model.__file__ = str(tmp_path / "model.py")
+    elif fault == "extra-path":
+        package.__path__.append(str(tmp_path))
+    elif fault == "spec-path":
+        package.__spec__.submodule_search_locations = [str(tmp_path)]
+    elif fault == "initializer":
+        package.__spec__.origin = package.__file__ = model.__file__
+    elif fault == "loader-path":
+        model.__loader__.path = str(tmp_path / "shadow.py")
+    elif fault == "missing-origin":
+        del model.__file__
+    else:
+        path = Path(model.__file__ if fault == "modified-python" else core.__file__)
+        path.write_bytes(b"x" * path.stat().st_size)
+    with pytest.raises(ValueError, match="^invalid native identity$"):
+        identity()
+
+
+@pytest.mark.parametrize("fault", [
+    "missing", "duplicate", "hash", "size", "empty", "noncanonical", "malformed", "traversal",
+])
+def test_native_identity_record(native_install, fault):
+    identity, record, _ = native_install
+    rows = record.read_text().splitlines()
+    path, digest, size = rows[1].split(",")
+    rows[1:2] = {
+        "missing": [],
+        "duplicate": [rows[1], rows[1]],
+        "hash": [rows[1].replace("sha256=", "sha512=")],
+        "size": [f"{path},{digest},{int(size) + 1}"],
+        "empty": [f"{path},,"],
+        "noncanonical": [f"{path},{digest},0{size}"],
+        "malformed": ['"SENSITIVE'],
+        "traversal": [rows[1], f"nautilus_trader/../{path},{digest},{size}"],
+    }[fault]
+    record.write_text("\n".join(rows) + "\n")
+    with pytest.raises(ValueError, match="^invalid native identity$"):
+        identity()
+
+
+@pytest.mark.parametrize("target", ["METADATA", "RECORD", "model.py", "unloaded.py"])
+def test_native_identity_never_reads_untrusted_files(native_install, tmp_path, monkeypatch, target):
+    import io
+
+    identity, record, _ = native_install
+    package = record.parent.parent / "nautilus_trader"
+    if target == "unloaded.py":
+        row = record.read_text().splitlines()[1].replace("model.py", target)
+        record.write_text(record.read_text() + row + "\n")
+        (package / target).write_bytes(b"unused")
+    path = (package if target.endswith(".py") else record.parent) / target
+    outside = path.rename(tmp_path / target)
+    path.symlink_to(outside)
+    original_open = io.open
+
+    def guarded_open(file, *args, **kwargs):
+        assert file not in (path, outside), "unexpected file read"
+        return original_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(io, "open", guarded_open)
+    if target == "unloaded.py":
+        assert identity()["file_count"] == 3
+    else:
+        with pytest.raises(ValueError, match="^invalid native identity$"):
+            identity()

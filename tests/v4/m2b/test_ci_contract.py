@@ -24,7 +24,7 @@ PRISTINE_COMMIT = "076fe374f769ab65654aa5d472f8970ae47607eb"
 CI_REQUIREMENTS_COMMIT = "69db9b679cea0276ddbf13fb6698cf4cd9ca93fa"
 CI_REQUIREMENTS_TREE = "0ebbf73b986cea75a1b0ce65f458b1af63641dc8"
 GOVERNANCE_STEP = "Run V4 governance and fleet source-lock contracts"
-GOVERNANCE_SHA256 = "12be249440bb6a189da0e0f7810157a86046657f90587ffec9d2e200588e9e84"
+GOVERNANCE_SHA256 = "876f21dcc68099076560f34b261a61deffc53a40432e674a2de7b39f6dcc896f"
 
 
 def _workflow() -> dict[str, object]:
@@ -283,7 +283,7 @@ def test_migration_cannot_skip_governance(drift: str) -> None:
     job = workflow["jobs"]["test"]  # type: ignore[index]
     if drift == "collect-only":
         (step,) = (s for s in job["steps"] if s.get("name") == GOVERNANCE_STEP)
-        command = "python -m pytest -q"
+        command = "python -B scripts/v4/pf2_native_receipts.py lightweight -q"
         assert command in step["run"]
         step["run"] = step["run"].replace(command, command + " --collect-only")
     else:

@@ -2042,7 +2042,7 @@ but alone cannot detect removal.
   Both recorded 333 foundation, 33 command, 422 isolated, 11 strategy
   and 76 migration passes. This is not database or release evidence.
 
-  **GAP-01.2 / GAP-01.7 · static definition check (implemented-candidate).**
+  **GAP-01.2 / GAP-01.7 · static definition check (receipt under GAP-01.3).**
   In `tests/v4/test_github_governance.py`, compare changed suites to
   `3c8828b151f56be7e15d9d737df8f2ace0ed26f9`. Preserve all 4,536
   file/class-qualified test functions, their sync/async kind and
@@ -2071,7 +2071,7 @@ but alone cannot detect removal.
   303 filter occurrences as distinct missing tests.
 
   **2027-01-01 · GIT-01, SEC-01, DOC-01 / GOV-01 / R13 · ordinary
-  inventory reports only (implemented-candidate).** Depends on the
+  inventory reports only (receipt below).** Depends on the
   875-case selection above.
   Extend `scripts/v4/check-ci-selection.py` and
   `tests/v4/test_ci_selection.py`. Require all five groups to return
@@ -2090,6 +2090,18 @@ but alone cannot detect removal.
   matching uploads. Roll back only this checker, CI, tests, documentation
   and affected source-lock entries together; no runtime rollback.
 
+  **Implemented-verified (definition check and successful 875-case
+  report batches only)** at `94c16d837171e8aadcf8e68d5ad70a264c04855b`.
+  [push 53132966993](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53132966993) and
+  [pull_request 53132970408](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53132970408)
+  passed all five required jobs each. Push tested the head; PR used
+  merge `600ab0333b72f77b1d1db5d9030e5642b6b8856b`.
+  Each recorded 333 foundation, 33 command, 422 isolated, 11 strategy
+  and 76 migration passes. For each event, upload logs and GitHub
+  metadata agree on the three artifact IDs and ZIP digests. Producers
+  reported 8 + 136 + 8 files. No independent archive download,
+  database qualification or release approval.
+
   **Still open:** failure retention, the other invocations including
   reuse/Phase 1 counterparts, step decisions, full prerequisite and
   dependency provenance, classified skip reasons, independent protected
@@ -2103,6 +2115,47 @@ but alone cannot detect removal.
   imported package provenance. Deliberately omit the native package and
   the counterpart receipt in controlled tests. Each missing mandatory
   prerequisite or receipt must fail qualification.
+
+  **2027-01-01 · A1 / GAP-01.4, GAP-01.7 / GIT-01, SEC-01, DOC-01 ·
+  implemented-candidate, ordinary synthetic counterparts only.** Build
+  on the definition and reporting checks above. In
+  `tests/test_a1_no_v2_paths.py` replace the environment-dependent
+  skips with 17 static and disposable cases. Check Compose declarations
+  and installer behavior as source, including the distinction between
+  first provision and populated demo slots. Never inspect operator files.
+
+  For ordinary events require the GAP-01.3 step decisions first.
+  In `scripts/v4/ordinary_ci_steps.py` reconcile both five-job metadata
+  sets against independently supplied run and attempt IDs, head and
+  reviewed workflow digest. Reject substituted or missing steps even
+  if totals agree. Require the ordinary Migration and M2B producer
+  steps to succeed. Keep the 19 static-route and three M2A-route
+  workflow skips distinct from pytest outcomes. The offline check
+  does not authenticate its inputs or replace a protected aggregate.
+
+  In `.github/workflows/ci.yml` observe the two existing PF2 invocations
+  with `scripts/v4/pf2_native_receipts.py`. Require the 17 exact IDs
+  skipped only for top-level package absence under Migration to pass
+  under M2B on the same event, attempt, head, checkout and tree. Check
+  loaded native files against one installed distribution. A missing
+  package on M2B, missing counterpart, changed source, substituted
+  arguments or incomplete execution must fail. Require the
+  [operator checks](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md) on
+  push and PR, not just matching totals. No new job permission,
+  upload or dependency. No native host or venue startup.
+
+  Keep the invocation checks in `tests/v4/test_github_governance.py`
+  and `tests/v4/m2b/test_ci_contract.py`, adverse controls in
+  `tests/v4/test_ci_selection.py`. Pin the replacement slot suite
+  and check import rebinding and direct skip aliases. Retain 4,571
+  definitions at `94c16d837171e8aadcf8e68d5ad70a264c04855b`
+  plus 23 additions (six slot, 16 selector and one governance).
+  Include the ordinary step checker in the same rollback.
+  Revert this workflow, observer, tests, documentation and development
+  pins together. No runtime state to undo. Target-specific provenance,
+  other skips, independent aggregation and actual package qualification
+  remain open.
+
 - [ ] **GAP-01.5 · A2 PostgreSQL assurance.** Reproduce the CI skip reasons
   on isolated runners. Before any Python database group, build and verify
   one revision-tagged disposable PostgreSQL image and the matching Manager
