@@ -30,7 +30,7 @@ from _pytest.assertion.rewrite import rewrite_asserts
 MODULE = "tests/v4/test_pf2_native_host.py"
 # Reviewed lightweight selection, including the exact native exceptions.
 # Hash each full sorted node ID followed by LF, without emitting parameters.
-GOVERNANCE = (6909, "967bb3316f193c67da7029b10dd41874fc9fc0319668c247eae15b687c37e636")
+GOVERNANCE = (6909, "b5d0bc5e054ade42659be8719d258e0de1035197f012139a5b93ccc12ebe9e9c")
 
 
 SOURCE = "fda5b0a6064aeff937f91b4b37150778b70df1b7d18356a5c929b19b663e34fa"
@@ -346,6 +346,14 @@ class Observer:
         self.failed = False
         self.finished = False
         self.active = None
+
+    def pytest_make_parametrize_id(self, val, argname):
+        # Long automatic IDs vary across pytest versions. Bind the input,
+        # not its position, without changing any explicit or native IDs.
+        if not self.lightweight or type(val) not in (bytes, str) or len(val) <= 100:
+            return None
+        raw = val if isinstance(val, bytes) else val.encode("utf-8")
+        return f"{argname}-{type(val).__name__}-{hashlib.sha256(raw).hexdigest()}"
 
     def pytest_configure(self, config):
         # Compare actual code objects, including pytest's assertion rewriting,

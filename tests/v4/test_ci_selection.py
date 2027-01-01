@@ -1849,6 +1849,9 @@ def test_pf2_observed_counterpart(tmp_path, role, fault):
         "direct-missing": ["a"], "direct-extra": ["a", "b", "c"],
         "direct-substitute": ["a", "c"],
     }.get(fault, ["a", "b"])
+    automatic = role == "lightweight" and fault == "none"
+    if automatic:
+        values.extend(["x" * 100, b"y" * 100, "x" * 101, b"x" * 101, b"x" * 100 + b"y", "é" * 101])
     body = {
         "direct-skip": "pytest.skip()", "direct-xfail": "pytest.xfail()",
         "direct-masked": "assert False",
@@ -1907,6 +1910,14 @@ def test_pf2_observed_counterpart(tmp_path, role, fault):
     (tmp_path / "conftest.py").write_text(hook)
     wanted = [f"{module}::{case}[{key}]" for key in ("a", "b")]
     all_ids = [*wanted, module + "::test_other", *(direct + "::test_direct[" + v + "]" for v in "ab")]
+    if automatic:
+        same = hashlib.sha256(b"x" * 101).hexdigest()
+        changed = hashlib.sha256(b"x" * 100 + b"y").hexdigest()
+        utf8 = hashlib.sha256(b"\xc3\xa9" * 101).hexdigest()
+        all_ids.extend(f"{direct}::test_direct[{label}]" for label in (
+            "x" * 100, "y" * 100, f"arg-str-{same}", f"arg-bytes-{same}",
+            f"arg-bytes-{changed}", f"arg-str-{utf8}",
+        ))
     inventory = hashlib.sha256(("\n".join(sorted(all_ids)) + "\n").encode()).hexdigest()
     program = """
 import json,runpy,sys,importlib.machinery
@@ -1917,7 +1928,7 @@ class Synthetic:
 sys.meta_path[sys.meta_path.index(importlib.machinery.PathFinder)] = Synthetic()
 api = runpy.run_path(sys.argv[1])
 observe = api["observe"]
-observe.__globals__["GOVERNANCE"] = (5, sys.argv.pop(5))
+observe.__globals__["GOVERNANCE"] = (int(sys.argv.pop(5)), sys.argv.pop(5))
 try:
     result = observe(sys.argv[2], sys.argv[3], json.loads(sys.argv[4]), sys.argv[5:])
 except ValueError:
@@ -1928,7 +1939,7 @@ print("PAIRED", json.dumps(result))
     child = subprocess.run(
         [sys.executable, "-B", "-c", program, str(NATIVE_OBSERVER.resolve()), role,
          digest if fault != "wrong-source" else "0" * 64, json.dumps(wanted),
-         inventory, "-q", "-p", "no:cacheprovider", module, direct,
+         str(len(all_ids)), inventory, "-q", "-p", "no:cacheprovider", module, direct,
          *(["-k", "not test_direct"] if fault == "direct-filter" else []),
          *(["-k", "not b"] if fault == "filter" else [])],
         cwd=tmp_path, env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},

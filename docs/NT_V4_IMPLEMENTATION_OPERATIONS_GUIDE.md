@@ -413,7 +413,7 @@ preserve the failure. Never infer success from a green job alone.
 **A1 / GAP-01.2–.3, .7 · direct governance selection.** Require
 `governance` only on the lightweight side of the pair. The reviewed
 `count` is 6,909, including the 17 exceptions, and `ids_sha256` is
-`967bb3316f193c67da7029b10dd41874fc9fc0319668c247eae15b687c37e636`.
+`b5d0bc5e054ade42659be8719d258e0de1035197f012139a5b93ccc12ebe9e9c`.
 Sort the complete distinct node IDs lexically, encode each in UTF-8
 with one LF and hash the concatenation. Independently collect the
 44 files in the ordinary governance array in a disposable checkout.
@@ -421,6 +421,26 @@ Disable bytecode, pytest cache and plugin autoload. Do not accept
 a change in generated parameter IDs on the strength of a count.
 Review the differences against pinned sources and the target pytest
 version before revising either value.
+
+In the lightweight observer only, use `pytest_make_parametrize_id`
+for automatic exact `str` and `bytes` values longer than 100
+characters or bytes, respectively. Return the argument name, exact
+type name and full lower-case SHA-256 joined by hyphens. Hash UTF-8
+for text or the original bytes, with no added LF. Do not alter explicit
+IDs. Bare pytest collection is not the observer's inventory.
+
+To reproduce independently on the diagnostic parent with pytest
+9.0.2, retain the selected items at collection finish. For each of
+the eight single-argument cases above the limit, replace only the
+outer parameter label, using the actual `callspec.params` key and
+value. Three streams, two entries, one reply, one request and one
+adapter body change. Compare all other 6,901 IDs exactly. With
+argument name and zero-based `callspec.indices` index concatenated
+instead, the sorted LF digest must reproduce the rejected hosted
+inventory recorded in the plan, not the candidate format. Retain
+all 17 native counterparts and require the full ordinary pair.
+These labels identify cases, not runtime payloads. Keep independent
+source and decorator checks; an explicit label can mimic a generated one.
 
 Require 6,892 passes and exactly those 17 skips on each ordinary
 event. Check the 15 import-denial IDs from the four V4 families

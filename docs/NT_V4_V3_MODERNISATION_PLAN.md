@@ -2466,6 +2466,31 @@ but alone cannot detect removal.
   related notes and matching development pins only. This does not
   remediate the underlying mismatch.
 
+  **GAP-01.2–.3 · GIT-01, SEC-01, DOC-01 · implemented-candidate,
+  automatic ID stability only.** At
+  `94b7c1fdaec1d3f867ad8a878ecf675f4c28a661`,
+  [push 53181819778](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53181819778) and
+  [PR 53181824305](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53181824305)
+  rejected precisely the digest. Both selected 6,909 distinct IDs.
+  Long automatic labels differed in eight cases across six families.
+  Reproduced by comparing the local pytest 9.0.2 full digest
+  `967bb3316f193c67da7029b10dd41874fc9fc0319668c247eae15b687c37e636`
+  to the hosted 9.2.0 digest
+  `af37b41e7fa165b51a3fff9ebe8684fc5621e4ad29c558daf18d229edfd0b6b8`
+  using the [operator checks](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md).
+  Neither is a fallback pin.
+
+  In `scripts/v4/pf2_native_receipts.py`, bind long automatic
+  lightweight labels to argument, type and original value digest.
+  Change only those eight labels and bind the full sorted selection
+  to the single new digest in the guide. In the existing counterpart
+  test in `tests/v4/test_ci_selection.py`, require length boundaries,
+  byte sensitivity, type separation and UTF-8. No selector, dependency,
+  native ID or product change. Require the full observer and ordinary
+  event checks above, independent review and clean detached checks.
+  Roll back hook, digest, test additions, notes and development pins
+  together. Retain both failed revisions and their evidence.
+
 - [ ] **GAP-01.4 · A1 environment coverage.** Use disposable synthetic
   secret files to check presence, absence and permissions without loading
   any live credentials. Require matching native-enabled passing node IDs

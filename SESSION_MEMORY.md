@@ -1,5 +1,89 @@
 # SESSION_MEMORY
 
+## 2027-01-01 18:43 UTC — A1 / stable lightweight IDs · candidate freeze
+
+Same worktree, branch, parent and six paths below. Independent
+specification and adversarial reviews approved the two-file delta;
+not runtime argument attestation. Retain independent source controls.
+Networkless `tests/v4/test_ci_selection.py::test_pf2_observed_counterpart[lightweight-none]`
+failed as intended at 11/11 distinct, digest only. Then passed after
+hook and precomputed digest. All 110 -k pf2 tests passed.
+Real observer collection: exactly 6,909 in 44 files, 6,901 unchanged,
+only the eight expected label changes. Ruff and whitespace clean.
+
+Freeze the six paths below after the guide adjustment and repin;
+require integration review and fresh checks. Repeat the full commands
+in the diagnostic entry for governance, broader, focused, Ruff, diff
+and detached lock; repeat 15 real + 17 native exceptions and the
+registration test. Collect with the observer, not bare pytest. Both
+new exact events must pass and the 17 native counterparts must match.
+Preserve prior failed events. No change to exclusions or release gates.
+
+## 2027-01-01 18:41 UTC — A1 · long automatic case IDs · TDD
+
+Same shared and detached head `94b7c1fdaec1d3f867ad8a878ecf675f4c28a661`,
+branch, 0/0, 28 worktrees, ignored inventory and 88 tips as below.
+Only shared handover dirty. Both exact runs below failed Migration
+(push 164687241777, PR 164687232600); keep both failures. All
+6,909 IDs collected, selected, distinct. Only digest flag set.
+All 54 tag rows agree across events. Local comparison: 6,901
+unchanged, eight different. Replacing exactly the eight single
+str/bytes values longer than 100 in pytest 9.0.2 collection labels
+with argument name and zero-based parameter index reproduced both
+full hosted digests `af37b41e7fa165b51a3fff9ebe8684fc5621e4ad29c558daf18d229edfd0b6b8`.
+Before edits, independent projection from callspec values as argument,
+type and original-value SHA-256 produced the target digest
+`b5d0bc5e054ade42659be8719d258e0de1035197f012139a5b93ccc12ebe9e9c`.
+No acceptance on the basis of the shorter labels or offsets.
+
+Same six paths as the diagnostic:
+- `scripts/v4/pf2_native_receipts.py`
+- `tests/v4/test_ci_selection.py`
+- `docs/NT_V4_V3_MODERNISATION_PLAN.md`
+- `docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md`
+- `SESSION_MEMORY.md`
+- `config/v4/fleet.lock.yaml`
+TDD for the lightweight pytest ID hook only. Preserve native selection,
+all input bytes, exact 17 exceptions and all rejection checks. No
+product, dependency, workflow or authority changes. Require fresh
+review, regression, detached and both exact event checks. Roll back
+the hook, digest, matching assertions, documentation and development
+pins together. Keep parent failure evidence.
+
+## 2027-01-01 18:38 UTC — A1 / GAP-01.3 · diagnostic · pushed candidate
+
+Worktree `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`.
+Branch `codex/nt-v4-m2b1-validation`, local = remote
+`94b7c1fdaec1d3f867ad8a878ecf675f4c28a661`, upstream 0/0.
+Tree `3256f4ea47e57784a59a05308e051c22ae006b4c`; PR #156 draft against
+main, merge `ccdda5fcf1b6be119ad0f4f7d12a00f227ddbcfe` matches the tree.
+Main 0/175 and maintenance/v3 11/175. Shared checkout clean before
+this note. Same ignored inventory and worktrees. No other edits.
+88-tip inventory `06018297875a7c6d9eec36d5b875aa6236d4841e905b398ab9ebb89dfb30e9e8`.
+Only this validation tip moved. All holds remain. No fetch or retirement.
+
+Parent failed. Exact paths and commands below. Final six-file
+ordered hash `d7c29554c82a07e4d022ce6561395c9cee40333501ee5b3580948767f9d8eea2`.
+Independent spec, adversarial and final integration reviews approved.
+668 governance and 234 broader passed; overlapping focused observer
+110 passed, inventory registration one passed. The networkless
+subset passed 15 with the expected 17 native exceptions. Full
+collection: 6,909 in 44 files. Ruff, whitespace, conflict and
+added-line pattern checks clean. No scanner or workflow changes.
+Cached diff identical to reviewed snapshot: 6 files changed, 162 insertions(+), 13 deletions(-).
+293 overlay entries, five pins changed; authority unchanged.
+Clean detached: 668 + 50 passed. DEVELOPMENT_CHECK_OK, images not
+built, release_eligible=false. Explicit push to validation branch.
+
+- push 53181819778 https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53181819778 · in_progress
+- pull_request 53181824305 https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53181824305 · queued
+
+Inspect both exact events. If inventory rejection recurs, compare
+flags and redacted tags to the local 6,909-ID set. Require full
+digest reproduction, not just matching totals or diagnostic tags.
+A0/A1 and operational authority unchanged. No dependency, settings,
+merge, branch retirement, release or runtime actions.
+
 ## 2027-01-01 18:32 UTC — A1 inventory diagnostic · integration candidate
 
 Same worktree, branch and six paths below. No concurrent changes.
