@@ -1724,6 +1724,11 @@ def test_m2b_offline_receipt(repo, fault):
     ("native", "swapped-call"), ("native", "subclass"),
     ("native", "swapped-node"), ("lightweight", "swapped-node"),
     ("native", "swapped-report"), ("lightweight", "swapped-report"),
+    *(("lightweight", "direct-" + case) for case in (
+        "missing", "extra", "substitute", "skip", "xfail", "duplicate",
+        "masked", "setup", "teardown", "bypass", "repeat", "filter", "no-finish",
+        "late-remove", "silent-setup",
+    )),
 ])
 def test_pf2_observed_counterpart(tmp_path, role, fault):
     # Disposable pytest module. No actual host package or service imports.
@@ -1838,8 +1843,71 @@ def test_pf2_observed_counterpart(tmp_path, role, fault):
             "    result.outcome = 'passed'\n"
             "    return result\n"
         )
+    direct = "test_direct.py"
+    path = tmp_path / direct
+    values = {
+        "direct-missing": ["a"], "direct-extra": ["a", "b", "c"],
+        "direct-substitute": ["a", "c"],
+    }.get(fault, ["a", "b"])
+    body = {
+        "direct-skip": "pytest.skip()", "direct-xfail": "pytest.xfail()",
+        "direct-masked": "assert False",
+    }.get(fault, "pass")
+    path.write_text(
+        "from pathlib import Path\nimport pytest\n"
+        f"@pytest.mark.parametrize('arg', {values!r})\n"
+        f"def test_direct(arg): {body}\n"
+    )
+    if fault.startswith("direct-"):
+        hook = (
+            "import pytest\nfrom pathlib import Path\n"
+            "@pytest.fixture(autouse=True)\n"
+            "def check(): Path('entered').touch()\n"
+        )
+        if fault in ("direct-masked", "direct-setup", "direct-teardown"):
+            if fault != "direct-masked":
+                phase = fault.removeprefix("direct-")
+                hook += (
+                    f"def pytest_runtest_{phase}(item):\n"
+                    "    if item.name.startswith('test_direct'): assert False\n"
+                )
+            hook += (
+                "@pytest.hookimpl(wrapper=True)\n"
+                "def pytest_runtest_makereport(item, call):\n"
+                "    report = yield\n"
+                "    if item.name.startswith('test_direct'): report.outcome = 'passed'\n"
+                "    return report\n"
+            )
+        if fault == "direct-duplicate":
+            hook += "def pytest_collection_modifyitems(items): items.append(items[-1])\n"
+        if fault == "direct-late-remove":
+            hook += "def pytest_runtestloop(session): session.items.pop()\n"
+        if fault == "direct-silent-setup":
+            hook += (
+                "from _pytest.runner import call_and_report\n"
+                "def pytest_runtest_protocol(item):\n"
+                "    if item.name == 'test_direct[b]':\n"
+                "        assert call_and_report(item, 'setup', log=False).passed\n"
+                "        Path('unlogged').touch()\n"
+            )
+        if fault == "direct-no-finish":
+            hook += (
+                "@pytest.hookimpl(tryfirst=True)\n"
+                "def pytest_collection(session):\n"
+                "    Path('bypassed').touch()\n"
+                "    session.testscollected = 1\n"
+                "    return True\n"
+            )
+        if fault in ("direct-bypass", "direct-repeat"):
+            action = "item.runtest = lambda: None" if fault == "direct-bypass" else "item.runtest()"
+            hook += (
+                "def pytest_runtest_call(item):\n"
+                f"    if item.name.startswith('test_direct'): {action}\n"
+            )
     (tmp_path / "conftest.py").write_text(hook)
     wanted = [f"{module}::{case}[{key}]" for key in ("a", "b")]
+    all_ids = [*wanted, module + "::test_other", *(direct + "::test_direct[" + v + "]" for v in "ab")]
+    inventory = hashlib.sha256(("\n".join(sorted(all_ids)) + "\n").encode()).hexdigest()
     program = """
 import json,runpy,sys,importlib.machinery
 class Synthetic:
@@ -1849,6 +1917,7 @@ class Synthetic:
 sys.meta_path[sys.meta_path.index(importlib.machinery.PathFinder)] = Synthetic()
 api = runpy.run_path(sys.argv[1])
 observe = api["observe"]
+observe.__globals__["GOVERNANCE"] = (5, sys.argv.pop(5))
 try:
     result = observe(sys.argv[2], sys.argv[3], json.loads(sys.argv[4]), sys.argv[5:])
 except ValueError:
@@ -1859,7 +1928,9 @@ print("PAIRED", json.dumps(result))
     child = subprocess.run(
         [sys.executable, "-B", "-c", program, str(NATIVE_OBSERVER.resolve()), role,
          digest if fault != "wrong-source" else "0" * 64, json.dumps(wanted),
-         "-q", "-p", "no:cacheprovider", module, *(["-k", "not b"] if fault == "filter" else [])],
+         inventory, "-q", "-p", "no:cacheprovider", module, direct,
+         *(["-k", "not test_direct"] if fault == "direct-filter" else []),
+         *(["-k", "not b"] if fault == "filter" else [])],
         cwd=tmp_path, env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
         capture_output=True, text=True, timeout=20,
     )
@@ -1869,6 +1940,13 @@ print("PAIRED", json.dumps(result))
     else:
         assert child.returncode and "PAIRED " not in child.stdout
         assert "pair rejected" in child.stderr
+        if fault == "direct-no-finish":
+            assert (tmp_path / "bypassed").exists()
+        if fault == "direct-silent-setup":
+            assert (tmp_path / "unlogged").exists()
+        if fault in ("direct-missing", "direct-extra", "direct-substitute",
+                     "direct-duplicate", "direct-late-remove"):
+            assert not (tmp_path / "entered").exists()
         if fault == "swapped-node":
             # A collection or plugin error must not satisfy the negative.
             assert sorted((tmp_path / "rejected-swaps").read_text().splitlines()) == [
@@ -1899,6 +1977,7 @@ api["child"]()
     "none", "missing-native", "missing-light", "duplicate", "wrong-role", "missing-id",
     "repeat-id", "wrong-id", "both-short", "outcome", "wrong-head", "other-attempt",
     "other-event", "wrong-tree", "missing-package", "bad-record", "extra", "trailing",
+    "missing-governance", "wrong-governance", "wrong-count",
 ])
 def test_pf2_requires_paired_receipts(damage):
     api = runpy.run_path(str(NATIVE_OBSERVER))
@@ -1914,10 +1993,22 @@ def test_pf2_requires_paired_receipts(damage):
         api["receipt"]("native", context, list(expected), package),
     ]
     second = json.loads(reports[1])
+    first = json.loads(reports[0])
+    total, digest = api["GOVERNANCE"]
+    assert first["governance"] == {"count": total, "ids_sha256": digest}
+    assert "governance" not in second
     if damage == "none":
         api["verify_pair"](reports, context)
         return
-    if damage == "missing-id" or damage == "both-short":
+    if damage in ("missing-governance", "wrong-governance", "wrong-count"):
+        if damage == "missing-governance":
+            del first["governance"]
+        elif damage == "wrong-governance":
+            first["governance"]["ids_sha256"] = "a" * 64
+        else:
+            first["governance"]["count"] -= 1
+        reports[0] = json.dumps(first, sort_keys=True, separators=(",", ":"))
+    elif damage == "missing-id" or damage == "both-short":
         second["nodes"].pop()
         if damage == "both-short":
             first = json.loads(reports[0])

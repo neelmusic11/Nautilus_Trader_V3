@@ -1516,7 +1516,7 @@ REVIEWED_ADDITIONS = {
     "tests/v4/m2b/test_catalog.py": (2, "377afdda2720b48bd1112ea471c34162ac5446f0e3cc0c635e459f470ba4ba91"),
     PUBLICATION_SUPPLEMENT: (3, "5f483707b139366d95429277b8ef04c9decb8705fd32e30610235eea52a4adf9"),
     "tests/v4/platform/test_onboarding.py": (1, "8c708dc5a4fa67fe635e2d9f981b878d4e7e26cf4ac495ff1abaceaabb360ff9"),
-    "tests/v4/test_ci_selection.py": (27, "c0239d048e5dae7a1b293d4762e735a2c91e94e26a353ec5ec2ba94b90c23c1e"),
+    "tests/v4/test_ci_selection.py": (27, "eb28e7135bc406b2b3fe79efcd66413b5801e8b258f025034ae2508d18a3c274"),
     "tests/v4/test_github_governance.py": (3, "83a7b90b6be38477421f4eaff82d5a585a8ef6fc94b300f5ae06bdfcb2cf6e73"),
     "tests/v4/test_pf3_execution_events.py": (1, "ddc2b9863c188dbc9c2d2161079b1cf11a01f791a30e5e240cbd8d6a62e06368"),
     "tests/v4/test_plan_traceability.py": (18, "7ff881425f7e5f46fc705e76ed29e4897872133bae61c1e8b04d5b36b3279847"),

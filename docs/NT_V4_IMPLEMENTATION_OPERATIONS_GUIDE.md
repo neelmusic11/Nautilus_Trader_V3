@@ -410,6 +410,28 @@ of wheel origin, a deployed runtime, or an independent protected gate.
 If any line, job or match is missing, ambiguous or invalid, stop and
 preserve the failure. Never infer success from a green job alone.
 
+**A1 / GAP-01.2–.3, .7 · direct governance selection.** Require
+`governance` only on the lightweight side of the pair. The reviewed
+`count` is 6,909, including the 17 exceptions, and `ids_sha256` is
+`967bb3316f193c67da7029b10dd41874fc9fc0319668c247eae15b687c37e636`.
+Sort the complete distinct node IDs lexically, encode each in UTF-8
+with one LF and hash the concatenation. Independently collect the
+44 files in the ordinary governance array in a disposable checkout.
+Disable bytecode, pytest cache and plugin autoload. Do not accept
+a change in generated parameter IDs on the strength of a count.
+Review the differences against pinned sources and the target pytest
+version before revising either value.
+
+Require 6,892 passes and exactly those 17 skips on each ordinary
+event. Check the 15 import-denial IDs from the four V4 families
+above; the six Manager driver cases and three msgspec cases are
+separate. Do not add these totals to overlapping inventories.
+Run the isolated observer and receipt regressions with:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider tests/v4/test_ci_selection.py -k pf2
+```
+
 **A1 / GAP-01.3 · Accounting overlap.** First verify ordinary steps as
 above. For each event use only one successful Accounting job and attempt
 on the exact head. Check job ID, event and actual checkout independently.
@@ -462,6 +484,24 @@ Rust scope is files named `test.rs` or `tests.rs` or Rust files under
 The browser scope is JS/TS test and spec filenames. Naming alone is
 not a reason to execute an example, import a retired suite, remove
 a control or waive an applicable check.
+
+**Rust source inventory supplement.** For the same pinned source
+as the A1 plan, compare the native subtree object first. On Linux,
+count the output lines and hash the exact output (including final LF)
+by appending `| wc -l` or `| sha256sum` to this read-only pipeline:
+
+```sh
+LC_ALL=C git --no-replace-objects grep -l -E '^[[:space:]]*#\[(test|rstest|tokio::test)\b' aa707f4019a4af75b138aefffbc8a84c6a313de7 -- 'nautilus_core/*.rs' | cut -d: -f2- | LC_ALL=C grep -Ev '/(tests?/.*|tests?)\.rs$' | LC_ALL=C sort -u
+```
+
+Expect 538 paths outside the existing 85, digest
+`27eb7e3d39fa8ab5e49cf153051bd4c6e707983d3c37e8354c46454d20aa2dbe`.
+These paths contain 6,125 `rstest` and 220 `tokio::test` markers,
+including 73 immediately stacked pairs. They also contain 2,579
+`case` and two `ignore` markers using the same prefix and word
+boundary. These are lexical matches, not executable case counts.
+Do not infer test outcomes or subtract ignored cases. Keep the
+original named-path checks. Review drift before replacing any digest.
 
 For each approved local companion object, verify commit and tree
 against the role pins first. Use `git --no-replace-objects ls-tree -rz REV`

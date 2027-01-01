@@ -1746,6 +1746,25 @@ Operations and risk owners · P0 · prerequisite for any operational interventio
 
 Governance and test owners · G-SOURCE and G-CONTRACT
 
+**Implemented-verified (A1 fixture and reference evidence only)**
+at `aa707f4019a4af75b138aefffbc8a84c6a313de7`.
+[push 53171587679](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53171587679) and
+[pull_request 53171594139](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53171594139)
+passed 5/5 each. PR merge checkout `127b21e302e183158bd209ac258120fa9f2a5aa9`
+matched the push tree. Both events passed all 49 M2B fixture cases
+in 13 families before the broad suite. This includes six publication
+cases. Count these as repeated coverage, not additional unique passes.
+The 885 guarded cases, 138 direct Migration IDs and 17 native pairs
+also matched. The seven published GAP-07 references matched their
+historical anchor. No private report contents, physical durability,
+external acquisition or release eligibility are established.
+
+The exact-head acceptance covers the three later sections noted
+at the 885 receipt. The Migration checks cover GAP-07 separately
+from the 49 M2B cases. At this revision, 239 of 315 files have an ordinary
+selection: 147 direct plus 92 guarded; 90/99 Required PR files.
+The separate direct lightweight execution check remains a candidate.
+
 **Implemented-verified (A1 test coverage and CI checks only)**
 at `412329279c9aa467b9156396a103915a93747de7`.
 [push 53163732546](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53163732546) and
@@ -1842,7 +1861,7 @@ No individual result closes a parent finding.
   review inventory. Require both exact events. Roll back the paired
   tests, documentation and affected development pins together.
 
-  **A1 / GAP-07 · GIT-01, SEC-01, DOC-01 · implemented-candidate,
+  **A1 / GAP-07 · GIT-01, SEC-01, DOC-01 · implemented-verified,
   published source references only.** Extend the history test in
   `tests/v4/test_plan_traceability.py` to compare the four declarations
   of seven restricted sources, including their labels, revisions and
@@ -2267,7 +2286,7 @@ but alone cannot detect removal.
   303 filter occurrences as distinct missing tests.
 
   **A1 / GAP-01.3, .7 · DATA-01, REL-01, GIT-01, DOC-01 ·
-  implemented-candidate, M2B offline receipt only.** Keep the 885
+  implemented-verified, M2B offline receipt only.** Keep the 885
   report inventory separate. In `.github/workflows/ci.yml`, repeat
   exactly 13 test families in the existing network-isolated fixture
   step before its unmodified broad and PF2 invocations. Require both
@@ -2401,6 +2420,35 @@ but alone cannot detect removal.
   documentation and development pins together. Does not establish log
   authenticity, collection completeness, JUnit or signed retention.
 
+  **A1 / GAP-01.2–.3, .7 · GIT-01, SEC-01, DOC-01 ·
+  implemented-candidate, direct lightweight execution only.** Require
+  the 44 existing governance files to collect exactly 6,909 distinct
+  node IDs, including 15 import-denial cases outside the 885. The
+  separate native run must still pass all 17 expected exceptions.
+  In `scripts/v4/pf2_native_receipts.py` compare the final selection
+  with all collected IDs and the reviewed digest before setup. Compare
+  starts, completed bodies and setup/call/teardown reports with that
+  validated snapshot. Recheck the schedule before the first setup
+  and count phase creation separately from report emission. Require successful session and subprocess
+  completion. Include count and digest only on the lightweight side
+  of the existing PF2 pair.
+
+  In `tests/v4/test_ci_selection.py` extend the existing counterpart
+  and paired-receipt cases. Reject duplicates, omissions, substitutions,
+  filtered or bypassed collection, unexpected skips, xfail, masked
+  phase errors, unlogged setups, missing or repeated calls and stale
+  evidence. Register the two expanded decorators (18 added items,
+  zero removals) in `tests/v4/test_github_governance.py`. Keep all
+  27 supplemental and 64 original definitions for `test_ci_selection.py`.
+  No changes to selectors, dependency inputs or production
+  code. Require the [operator checks](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md)
+  and both exact events. Roll back the observer, both complete test
+  expansions (parameters and bodies), matching governance registration,
+  affected documentation and development pins together. Preserve the
+  parent acceptance and independent Rust inventory. Recompute pins for
+  any retained documentation. This does not authenticate the runner,
+  replace per-invocation reporting or resolve FAIL-11.
+
 - [ ] **GAP-01.4 · A1 environment coverage.** Use disposable synthetic
   secret files to check presence, absence and permissions without loading
   any live credentials. Require matching native-enabled passing node IDs
@@ -2533,6 +2581,20 @@ Apply GAP-01.1–6, GAP-07 and the existing evidence and stop rules.
   evidence and independent disposition at the respective gates.
   Roll back the inventory guard, documentation and development pins
   together. No source checkout, selector or policy change required.
+
+  **A1 / GAP-01.7 · RUST-01, GIT-01, DOC-01 · read-only inventory.**
+  At `aa707f4019a4af75b138aefffbc8a84c6a313de7`, the
+  `nautilus_core` subtree matches the adjacent baseline above at
+  `083c28c235a1dea3c67651bc833393d3c49b1666`. Of 1,725 Rust files,
+  616 contain the selected test attributes. Only 78 are among the
+  85 named test paths. Retain the other seven paths and separately
+  track the 538 additional paths under `src/`: 623 paths in the
+  union. This augments the audit, not the automated path selector.
+  Reproduce with the [operator check](NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md).
+  Native owners must reconcile macro expansion, features, ignored
+  cases, target-specific collection and actual execution before
+  claiming coverage. No compilation, source change or qualification.
+  Roll back only this note, its check instructions and development pins.
 
   **A1 / GAP-01.7, GAP-07 · DB-01, GIT-01, DOC-01 ·
   implemented-verified, synthetic database case identities only.**
@@ -2748,7 +2810,7 @@ Apply GAP-01.1–6, GAP-07 and the existing evidence and stop rules.
   identify or close the 2,220 original gaps. Retain all other
   provider, publication, catalog and acquisition obligations.
 
-  **A1 / DATA-01 · implemented-candidate, publication fixtures only.**
+  **A1 / DATA-01 · implemented-verified, publication fixtures only.**
   In `tests/v4/m2b/test_publication_durability.py` reuse the existing
   locked fixture. Inject rename and sync failures. Require the original
   cause, discriminate failed quarantine from successful rollback, and

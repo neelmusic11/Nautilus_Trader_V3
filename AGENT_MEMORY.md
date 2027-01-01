@@ -1,5 +1,23 @@
 # AGENT_MEMORY
 
+## 2027-01-01 — A1 / 49 M2B cases and GAP-07 references
+
+**Implemented-verified (A1 fixture and reference evidence only)**
+at `aa707f4019a4af75b138aefffbc8a84c6a313de7`.
+[push 53171587679](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53171587679) and
+[pull_request 53171594139](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53171594139)
+passed 5/5 each. PR merge checkout `127b21e302e183158bd209ac258120fa9f2a5aa9`
+matched the push tree. Both events passed all 49 M2B fixture cases
+in 13 families before the broad suite. This includes six publication
+cases. Count these as repeated coverage, not additional unique passes.
+The 885 guarded cases, 138 direct Migration IDs and 17 native pairs
+also matched. The seven published GAP-07 references matched their
+historical anchor. No private report contents, physical durability,
+external acquisition or release eligibility are established.
+Continue A1 with the direct lightweight governance observer. Keep the
+nine unselected Required PR files and 24 unresolved historical failure
+IDs open. No change to A0 or operational authority.
+
 ## 2027-01-01 — A1/GAP-01.2–.3, .7–.8 and DEL-02 · 885 cases
 
 **Implemented-verified (A1 test coverage and CI checks only)**

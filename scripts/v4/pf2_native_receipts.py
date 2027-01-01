@@ -1,4 +1,4 @@
-"""Observe only PF2 configuration cases inside the existing pytest invocation."""
+"""Observe the lightweight governance run and its 17 paired native cases."""
 
 import ast
 import atexit
@@ -28,6 +28,9 @@ from _pytest.assertion.rewrite import rewrite_asserts
 
 
 MODULE = "tests/v4/test_pf2_native_host.py"
+# Reviewed lightweight selection, including the exact native exceptions.
+# Hash each full sorted node ID followed by LF, without emitting parameters.
+GOVERNANCE = (6909, "967bb3316f193c67da7029b10dd41874fc9fc0319668c247eae15b687c37e636")
 
 
 SOURCE = "fda5b0a6064aeff937f91b4b37150778b70df1b7d18356a5c929b19b663e34fa"
@@ -101,7 +104,11 @@ def receipt(role, context, nodes, package):
                for k in ("record_sha256", "files_sha256"))
     ):
         raise ValueError("missing PF2 package proof")
+    selection = {}
+    if role == "lightweight":
+        selection["governance"] = {"count": GOVERNANCE[0], "ids_sha256": GOVERNANCE[1]}
     return json.dumps({
+        **selection,
         **context, "role": role, "source": SOURCE, "nodes": nodes, "package": package,
         "result": "passed" if role == "native" else "skipped",
     }, sort_keys=True, separators=(",", ":"))
@@ -326,12 +333,16 @@ class Observer:
     def __init__(self, role, wanted, raw):
         self.raw = raw
         self.role = role
+        self.lightweight = role == "lightweight"
         self.wanted = Counter(wanted)
+        self.validated = None if self.lightweight else self.wanted.copy()
+        self.scheduled = False
         self.families = {node.partition("[")[0] for node in wanted}
         self.collected = Counter()
         self.started = Counter()
         self.bodies = Counter()
         self.phases = {"setup": Counter(), "call": Counter(), "teardown": Counter()}
+        self.created = {phase: Counter() for phase in self.phases}
         self.failed = False
         self.finished = False
         self.active = None
@@ -356,8 +367,9 @@ class Observer:
         node = item.nodeid
         if node.partition("[")[0] in self.families and node not in self.wanted:
             self.failed = True
-        if node in self.wanted:
+        if self.lightweight or node in self.wanted:
             self.collected[node] += 1
+        if node in self.wanted:
             original = item.obj
             name = node.partition("[")[0].split("::")[-1]
             expected = self.expected.get(name)
@@ -409,14 +421,46 @@ class Observer:
                 return result
 
             item.obj = observed
+        elif self.lightweight:
+            original = item.obj
+
+            @wraps(original)
+            def direct(*args, **kwargs):
+                if self.active is not item or item.nodeid != node:
+                    self.failed = True
+                    raise ValueError("unexpected governance item")
+                self.started[node] += 1
+                result = original(*args, **kwargs)
+                if result is None:
+                    self.bodies[node] += 1
+                return result
+
+            item.obj = direct
         return (yield)
 
+    def pytest_collection_finish(self, session):
+        if not self.lightweight:
+            return
+        selected = Counter(item.nodeid for item in session.items)
+        digest = hashlib.sha256()
+        for node in sorted(selected):
+            digest.update((node + "\n").encode("utf-8"))
+        if (
+            self.failed or self.validated is not None
+            or selected != self.collected or not self.wanted <= selected
+            or any(n != 1 for n in selected.values())
+            or (len(selected), digest.hexdigest()) != GOVERNANCE
+        ):
+            self.failed = True
+            pytest.exit("unexpected governance inventory", returncode=1)
+        self.validated = selected
+
     def pytest_deselected(self, items):
-        if any(item.nodeid.startswith(MODULE + "::") for item in items):
+        if (self.lightweight and items) or any(item.nodeid.startswith(MODULE + "::") for item in items):
             self.failed = True
 
     def pytest_collectreport(self, report):
-        if report.nodeid == MODULE and not report.passed:
+        if (self.lightweight or report.nodeid == MODULE) and not report.passed:
             self.failed = True
 
     def pytest_keyboard_interrupt(self, excinfo):
@@ -425,6 +469,11 @@ class Observer:
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_runtest_protocol(self, item):
+        if self.lightweight and not self.scheduled:
+            if self.validated is None or self.validated != Counter(t.nodeid for t in item.session.items):
+                self.failed = True
+                pytest.exit("unverified governance schedule", returncode=1)
+            self.scheduled = True
         if self.active is not None:
             self.failed = True
         node = item.nodeid
@@ -439,9 +488,14 @@ class Observer:
     @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_runtest_makereport(self, item, call):
         # Phase exceptions precede any rewriting of the final report.
-        if item.nodeid.startswith(MODULE + "::") and call.excinfo is not None:
+        if self.lightweight or item.nodeid in self.wanted:
+            if self.active is not item or call.when not in self.created:
+                self.failed = True
+            else:
+                self.created[call.when][item.nodeid] += 1
+        if (self.lightweight or item.nodeid.startswith(MODULE + "::")) and call.excinfo is not None:
             if not (
-                self.role == "lightweight" and call.when == "call"
+                self.lightweight and item.nodeid in self.wanted and call.when == "call"
                 and isinstance(call.excinfo.value, pytest.skip.Exception)
                 and self.bodies[item.nodeid] == 1
             ):
@@ -452,7 +506,7 @@ class Observer:
         return report
 
     def pytest_runtest_logreport(self, report):
-        if not report.nodeid.startswith(MODULE + "::"):
+        if not self.lightweight and not report.nodeid.startswith(MODULE + "::"):
             return
         if self.active is None or self.active.nodeid != report.nodeid:
             self.failed = True
@@ -460,17 +514,20 @@ class Observer:
         skip = required and self.role == "lightweight" and report.when == "call"
         if hasattr(report, "wasxfail") or not (report.skipped if skip else report.passed):
             self.failed = True
-        if required:
+        if required or self.lightweight:
             self.phases[report.when][report.nodeid] += 1
 
     def pytest_sessionfinish(self, exitstatus):
         self.finished = exitstatus == 0
 
     def check(self):
-        counts = (self.collected, self.started, self.bodies, *self.phases.values())
-        if self.failed or not self.finished or any(c != self.wanted for c in counts):
+        counts = (self.collected, self.started, self.bodies, *self.created.values(), *self.phases.values())
+        if (
+            self.failed or not self.finished or self.validated is None
+            or any(c != self.validated for c in counts)
+        ):
             raise ValueError("missing PF2 evidence")
-        return sorted(self.bodies)
+        return sorted(self.bodies.keys() & self.wanted.keys())
 
 
 def observe(role, source, wanted, args):

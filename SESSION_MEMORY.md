@@ -1,5 +1,175 @@
 # SESSION_MEMORY
 
+## 2027-01-01 18:17 UTC — A1 · integration review corrections
+
+Same branch, parent and nine paths as below, no concurrent movement.
+Initial nine-file review blocked at ordered SHA-256
+`0b382fbf3631ebc0f71d3a9e75d5d505f82993e2eceb596f3f815b26938e058a`.
+Medium: restore the complete test expansions and registration with
+the observer on rollback. Low: distinguish Migration reference checks
+from M2B evidence. Confirmed both; corrected the plan. Preserve parent
+acceptance and Rust inventory on observer rollback. Recompute the plan
+and handover pins and candidate digest. No code or workflow changes
+since this review. The 668 and 234 passes and focused checks on the
+prior freeze require a full rerun and another independent review.
+
+## 2027-01-01 18:14 UTC — A1 · 49-ID acceptance and observer integration
+
+**Implemented-verified (A1 fixture and reference evidence only)**
+at `aa707f4019a4af75b138aefffbc8a84c6a313de7`.
+[push 53171587679](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53171587679) and
+[pull_request 53171594139](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53171594139)
+passed 5/5 each. PR merge checkout `127b21e302e183158bd209ac258120fa9f2a5aa9`
+matched the push tree. Both events passed all 49 M2B fixture cases
+in 13 families before the broad suite. This includes six publication
+cases. Count these as repeated coverage, not additional unique passes.
+The 885 guarded cases, 138 direct Migration IDs and 17 native pairs
+also matched. The seven published GAP-07 references matched their
+historical anchor. No private report contents, physical durability,
+external acquisition or release eligibility are established.
+
+- [push 53171587679](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53171587679) attempt 1, 5/5; headSha
+  `aa707f4019a4af75b138aefffbc8a84c6a313de7`. Checkout `aa707f4019a4af75b138aefffbc8a84c6a313de7`.
+  Classify baseline v2 CI route 164654760349; m2b-fixture-contract 164654760636; Lint scripts + compose 164654837543; Migration test suite 164655103250; Accounting release contract 164655103253. All completed/success.
+  - accounting-contract-strategy-migration 18417086271, 11003 bytes,
+    `sha256:93c0011355b975de0565995dccaabc986896c8b910080be64658eb8225cf6cf5`, expires 2027-01-02T18:05:30Z.
+  - accounting-contract-isolated 18415181737, 117704 bytes,
+    `sha256:d905140e35f9c4a74d1b5e987b57960f6850fb8a18520ee204b680f0fcc1b99f`, expires 2027-01-02T17:34:52Z.
+  - test-foundation-commands 18414189051, 36580 bytes,
+    `sha256:7e5e039db53e33f8dfff1031750d88f3cb0fc78a3030c53bc4a96e7904d61355`, expires 2027-01-02T17:25:09Z.
+- [pull_request 53171594139](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53171594139) attempt 1, 5/5; headSha
+  `aa707f4019a4af75b138aefffbc8a84c6a313de7`. Checkout `127b21e302e183158bd209ac258120fa9f2a5aa9`.
+  m2b-fixture-contract 164654782805; Classify baseline v2 CI route 164654783112; Lint scripts + compose 164654846171; Migration test suite 164654980216; Accounting release contract 164654980302. All completed/success.
+  - accounting-contract-strategy-migration 18416598588, 11062 bytes,
+    `sha256:2d3f1dbd33d639195319399bc3dfa701fc2a1cd385cc23e37d8a714f1329ec6f`, expires 2027-01-02T18:13:23Z.
+  - test-foundation-commands 18414991990, 36643 bytes,
+    `sha256:3f69e66fe2dc4107c328b10849ca8c1e7715cd8cdd37ac5864f03ce44d0b3c09`, expires 2027-01-02T17:27:43Z.
+  - accounting-contract-isolated 18414952739, 118770 bytes,
+    `sha256:4c0eabb8ecd721b79b89361442a98d1449a7b190ed9e78386f790c77281da9c7`, expires 2027-01-02T17:38:47Z.
+
+Worktree /home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation
+branch codex/nt-v4-m2b1-validation; remote=head, upstream 0/0,
+main 0/173, maintenance/v3 11/173. Shared dirt before transfer:
+SESSION_MEMORY.md only. The two event checkouts share tree
+`ac8ca4028d22a9e138b05d06b66b0cbceb0d75b9`. Per event:
+- 113 steps: 91 succeeded and 22 conditional skips. Migration: 138
+  ordered direct hits; 6,874 governance passes and 17 skips matched
+  to native counterparts. Native: 1,301 and 819 passes. Full 252-file
+  package fingerprints agree. Foundation 333, commands 33,
+  isolated 429, strategy 14 and migration 76 passes. Child 2: four
+  library-backed diagnostics. Phase 1 safety 293 passed, 23 skipped.
+- M2B: 49 passed in the network-isolated step before the broad suite.
+  Separate single-line receipt verified against trusted event metadata.
+- Accounting: 97 broad and seven separate IDs, three identical reuse
+  triples. ZIP receipt checks: exact name, job, attempt, head, count,
+  timestamps and digest via log and metadata; no archive downloaded.
+  Both reviewed by ordinary_ci_steps.py --uploads. Committed --migration
+  replayed both independent 138-ID step projections offline.
+
+Direct governance observer implemented-candidate.
+Transfer the reviewed six-file trial with this parent receipt,
+changelog and durable memory changes. Freeze the following in order:
+- `scripts/v4/pf2_native_receipts.py`
+- `tests/v4/test_ci_selection.py`
+- `tests/v4/test_github_governance.py`
+- `docs/NT_V4_V3_MODERNISATION_PLAN.md`
+- `docs/NT_V4_IMPLEMENTATION_OPERATIONS_GUIDE.md`
+- `AGENT_MEMORY.md`
+- `CHANGELOG.md`
+- `SESSION_MEMORY.md`
+- `config/v4/fleet.lock.yaml`
+
+Require independent integration review and the checks below on final
+bytes. Any later edit invalidates the affected results. Only development
+pins and candidate plan digest move. Keep 119/FAIL-16, FAIL-11,
+A0/A1, A2+, full coverage and all operational gates open. The observer
+covers lightweight governance only. No merges, settings, tags,
+release, local image builds, signing, database, credential, exchange,
+deployment, production, cutover or cleanup actions. Existing hosted
+CI jobs ran their configured synthetic checks independently.
+
+```
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_ci_selection.py tests/test_subaccount_baseline_v2_governance.py tests/v4/test_github_governance.py tests/v4/m2b/test_ci_contract.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_source_lock.py tests/v4/test_plan_traceability.py tests/test_i_installer_and_docs.py::test_every_committed_doc_referenced_in_readme tests/test_build_provenance.py tests/v4/test_nautilus_patch_audit.py
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_ci_selection.py -k pf2
+PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -m pytest -q -p no:cacheprovider --tb=short tests/v4/test_github_governance.py::test_platform_test_file_inventory_requires_disposition
+ruff check --no-cache scripts/v4/pf2_native_receipts.py tests/v4/test_ci_selection.py tests/v4/test_github_governance.py
+git diff --check
+python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
+```
+Also check the isolated 15 import negatives, 17 exceptions and 6,909
+collected governance IDs. Verify on a clean detached commit before
+pushing. Roll back only the scoped additions and matched documentation
+and development pins. Record the exact CI state at handover.
+
+## 2027-01-01 17:44 UTC — A1 GAP-01.7 · read-only Rust inventory
+
+Same branch and HEAD `aa707f4019a4af75b138aefffbc8a84c6a313de7`, 0/0.
+Both CI events 4/5. Each M2B step verified 49 then 1,301 then 819
+passes, correct marker, trusted checkout, head, tree, run, attempt,
+timestamps and 17 paired exceptions. Initial local summary extraction
+omitted three lines. Raw summaries and the same pattern with PCRE2
+matched. No job retries or policy changes. Accounting pending.
+
+Within the same plan, guide, handover and development lock scope:
+record the independently checked Rust source path counts, reproducible
+command and limitations at this exact revision. Read-only Git tree
+and attribute comparison; no changes to native files, execution,
+compilation, workflow or test selection. Keep all 85 named paths and
+track 538 additional paths separately. Recheck the detached six-file
+trial after this documentation delta. Roll back only the notes and
+matching development pins.
+
+## 2027-01-01 17:18 UTC — A1 / direct observer · new-parent trial
+
+Shared and isolated base `aa707f4019a4af75b138aefffbc8a84c6a313de7`, branch
+unchanged, upstream 0/0; shared handover only. Both exact events
+2/5, remaining tests in progress. In a fresh independent local
+checkout only, supply the held QUICKSTART.md object from the local
+object store with file protocol only and no ref or FETCH_HEAD update.
+Reapply the same reviewed five input deltas, then repin candidate
+plan and development lock. No edits to the shared implementation.
+Six trial files stable throughout. Pilot 668; broader 234; Ruff and
+diff clean. Same 110 observer passes and subset 15 passes + 17 native
+exceptions. Collection: 6,909 unique in 44 files; sorted LF digest
+`967bb3316f193c67da7029b10dd41874fc9fc0319668c247eae15b687c37e636`.
+Final acceptance requires another integration review and rerun after
+parent receipts, not an inference from this detached trial.
+
+## 2027-01-01 17:14 UTC — A1 / 49-ID and GAP-07 · pushed candidate
+
+Worktree `/home/neelesh/.config/superpowers/worktrees/NT-V3/nt-v4-m2b1-validation`.
+Branch `codex/nt-v4-m2b1-validation`, local = remote
+`aa707f4019a4af75b138aefffbc8a84c6a313de7`, upstream 0/0.
+Tree `ac8ca4028d22a9e138b05d06b66b0cbceb0d75b9`; PR #156 draft against
+main, merge `127b21e302e183158bd209ac258120fa9f2a5aa9` matches the tree.
+Main 0/173 and maintenance/v3 11/173. Shared checkout clean before
+this note. Same ignored inventory and worktrees. No other edits.
+88-tip inventory `ed8e832ebecf59a05508e9ea17bb352ccd7c3e3a9aa3568d5a6c9860cf60eead`.
+Only this validation tip moved. All holds remain. No fetch or retirement.
+
+Parent acceptance, exact paths and commands below. Final 14-file
+ordered hash `a2d082151102b28b283da23aefd973df90db07ff1ac503d753feec46c7607f44`.
+Independent integration approved; corrected only the handover
+reference below after push. 650 governance and 234 broader passed;
+overlapping focused checks 14, 6, 13, 49, 96, 15, 2 passed. Ruff and
+diff checks clean. Two pattern matches both the same historical Git
+object and plan path in the guide and handover. Verified commit, blob
+and 20-line digest. No remaining match or conflict. No scanner change.
+Cached diff identical to reviewed snapshot: 14 files (+912/-43).
+293 overlay entries, 13 pins changed; authority unchanged.
+Clean detached: 650 + 50 passed. DEVELOPMENT_CHECK_OK, images not
+built, release_eligible=false. Explicit push to validation branch.
+
+- push 53171587679 https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53171587679 · queued
+- pull_request 53171594139 https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/53171594139 · queued
+
+Wait for both exact events including 49 cases before broad M2B
+and the native pair on each. The 885 and direct evidence must also
+match. Next: separately integrate the direct governance observer
+on an accepted parent. A0/A1, G-CORE and later gates remain open.
+No deployment or other operational, release or production actions.
+
 ## 2027-01-01 17:08 UTC — A1 · 885 acceptance and 49-ID integration
 
 **Implemented-verified (A1 test coverage and CI checks only)**
@@ -92,8 +262,10 @@ ruff check --no-cache tests/v4/m2b/test_publication_durability.py scripts/v4/m2b
 git diff --check
 python3 -B scripts/verify-v4-source-lock.py --check --strategy-root /tmp/ntv4-pf81-lock0.hz0dxvaG --validation-strategy-root /tmp/ntv4-pf81-lock1.8hgDxYOx --comparison-strategy-root /tmp/ntv4-pf81-lock2.bazKiNk0
 ```
-Also repeat the isolated 49-ID, fixture CI and 96 publication
-selections in the guide. Verify on a clean detached commit before
+Repeat the guide’s 49-ID selection and fixture CI checks. For the
+96 publication cases use the explicit test_publication_durability.py
+and test_publication.py command below, not the guide.
+Verify on a clean detached commit before
 pushing. Roll back only the scoped additions and matched documentation
 and development pins. Record the exact CI state at handover.
 
