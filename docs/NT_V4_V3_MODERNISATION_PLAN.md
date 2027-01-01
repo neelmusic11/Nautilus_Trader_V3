@@ -1867,6 +1867,72 @@ but alone cannot detect removal.
   environments and current signed evidence before G-RELEASE. Recheck at
   G-CUTOVER. CI success alone cannot close GAP-01.
 
+###### GAP-01 follow-up acceptance
+
+**Open · audit of 2d0725c.** The [GAP-01 evidence register](#gap-01-evidence-register)
+is part of this gate. Its [168 files](#gap-01-file-register),
+[31 failed cases](#gap-01-failure-register) and
+[223 database cases](#gap-01-database-register) define the minimum scope.
+The 168 files lacked direct ordinary-route selection. The 223 database cases
+belong to other suites that CI selected. Never add their skip counts together.
+Apply GAP-01.1–6, GAP-07 and the existing evidence and stop rules.
+
+- [ ] **GAP-01.7 · A1 inventory.** Map every file and discovered node to
+  the tested head, merge revision, event, route, target, owner, reviewer,
+  expected outcome and receipt. Reconcile the 312-file baseline with
+  additions, removals and renames. Track browser, native-core and companion
+  suites separately. Require all 99 PR control sets on ordinary pushes and
+  PRs, 18 integration sets on affected PRs and every candidate, and 15
+  operational sets on the exact release. These 132 are unconditional.
+  For the 27 conditional files require a pass when the feature ships or
+  V3 fallback depends on it. Otherwise require signed proof of exclusion.
+  For the nine historical files require an approved equivalent or explicit
+  retirement. Preserve safety checks in mixed files. No unassigned IDs,
+  silently removed cases or unapproved exclusions.
+- [ ] **GAP-01.8 · A1–A5 failures.** Triage all 31 failures in 19 files
+  by failure ID. Reproduce each with reviewed dependencies, distinguish
+  environment, obsolete assertion and product behavior, and preserve the
+  failing evidence. Record the decision, task, acceptance case and independent
+  rerun. Require the original case or approved equivalent to pass. A changed
+  fixture must still detect the original unsafe outcome. Apply GAP-01.7 to
+  retirement. No relaxed assertions, unexplained retries or unresolved
+  applicable failures.
+- [ ] **GAP-01.9 · A1–A5 incomplete runs.** Reconcile the 119 local skip
+  records in 13 partial and nine skip-only files. Expand collection skips in
+  files 082 and 151 into expected cases. Prove isolated Manager startup and
+  current SDK smoke coverage. Supply disposable database, certificate,
+  filesystem and endpoint fixtures. Include the five migration files and
+  three foundation-only files in applicable ordinary CI. Require passing
+  counterparts for every mandatory skip. Never use production credentials,
+  endpoints or customer data.
+- [ ] **GAP-01.10 · A2 prerequisite diagnosis.** First retain an authorized
+  isolated diagnostic run with the original prerequisites. Record Docker CLI
+  and daemon checks, intended and selected image references, inspection
+  exit status, actual digests, driver, schema and role checks immediately
+  before each group. Retain per-node reasons and distinguish missing CLI,
+  daemon failure, image lookup failure and missing Manager. Preserve
+  uncertainty where historical reasons are unavailable. Apply GAP-01.5
+  before acceptance. Use one verified revision-bound PostgreSQL image for
+  both Python phases and the UI checks. Demonstrate that absent daemon,
+  missing tag, incorrect image and missing driver each fail the required job.
+- [ ] **GAP-01.11 · A2–A3 database execution.** Require passing evidence on
+  isolated PostgreSQL for all 200 accounting and 23 safety cases or reviewed
+  equivalents. Repeat the marked 27 journal, five calendar and one coordinator
+  cases in Phase 2. Retain 256 phase-specific outcomes per qualifying event
+  for this baseline. Count each distinct case once for coverage. Require zero
+  unexpected skips, collection errors and failures. Exercise concurrency,
+  financial replay, reset atomicity, attribution, epoch isolation, restart
+  and role denial against disposable services. Require no duplicate economic
+  effect, unauthorized write or unexplained balance. A simulated dependency
+  error, matching progress pattern or UI pass cannot qualify a database case.
+- [ ] **GAP-01.12 · A5 release and A6 cutover.** Independently reconcile
+  all three registers against the signed per-target index, redacted logs,
+  node lists, JUnit reports, environment versions, decisions, exceptions
+  and expiry. Demonstrate that one missing file or case, unmatched repeat,
+  wrong revision, unapproved retirement or stale receipt blocks promotion.
+  Revalidate affected inputs and fallback evidence at G-CUTOVER. Keep CO1.4
+  authorization separate. No checklist entry authorizes implementation.
+
 ###### A1 governance and source checks
 
 - [ ] **R13 · independent pin test.** Compare
@@ -2140,7 +2206,7 @@ Identity, security and monitoring owners · security phases 3–4 · recheck at 
 
 Release engineering and recovery owners · security phase 5 · G-RELEASE
 
-Apply [GAP-01.6](#gap-01-ci-findings-and-mandatory-acceptance) to the
+Apply [GAP-01.6](#gap-01-ci-findings-and-mandatory-acceptance) and [GAP-01.7–12](#gap-01-follow-up-acceptance) to the
 release candidate alongside the following scan gate. Both must pass.
 
 - [ ] **GAP-01 scan evidence · release engineering.** For each final
@@ -7302,3 +7368,588 @@ tests. Each hosted fixture job passed separate 1247 and 803 test
 selections. The four fixed Spot profiles compare native reports to an
 independent script. This does not establish venue authentication,
 installed strategy identity, G-CORE, release or deployment.
+
+## GAP-01 evidence register
+
+[Mandatory disposition and acceptance](#gap-01-follow-up-acceptance) govern this frozen audit snapshot.
+All entries remain open for qualification. File IDs refer to the audited revision.
+Use the path and case together for identity. Preserve mappings across renames.
+The following excerpts record the original audit environment and findings.
+
+The push ran at `2d0725c63cd4ec8061fd1da66ba37a95bbb4261e`. The PR accounting checkout used merge `04d16578d5dbd0b5ea4e67d5f53da6246d5004f7`. I checked [push job 164044410080](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52982280574/job/164044410080), [PR job 164044615525](https://github.com/neelmusic11/Nautilus_Trader_V3/actions/runs/52982285999/job/164044615525) and their accounting evidence archives 18340157529 and 18340220005. The Python groups used quiet output. Both archives retain totals without per-node skip messages.
+
+I recomputed ordinary-route selection from .github/workflows/ci.yml:759–917,1348–1374 and the Phase 1 commands in scripts/test-accounting-release.sh:20–46,2145–2153. Of 312 tracked platform Python test files, 144 have direct targets and 168 do not. The latter are 161 top-level, five migration and two V4 files. All 168 matched the earlier inventory. Tests, workflow and accounting lane script were unchanged since 1b00ada. This method counts directory targets. It does not establish absence of indirect coverage or include every native-core, browser or companion test.
+
+I parsed all 168 source files (37,441 lines and 1,485 static test definitions) and attempted each separately with Python 3.12 and pytest 9.0.2 in disposable Linux namespaces. The project, pinned strategy checkout bb498649f9ecee152c397d2d7f8a731496609905 and legacy companion 6459d02e87c91940a77d3e11556e36595e1b28d8 were isolated from production. No network, live accounts, operator credentials or Docker socket were available. I supplied the pinned strategy import paths, temporary caches and isolated Python dependencies, including Alembic 1.20.1 and SQLAlchemy 2.1.10. The CLI deployment test used disposable writable overlay/log destinations and an empty synthetic home file. All 16 CLI cases passed on that rerun. Earlier setup failures are excluded from final totals. These are local file-level diagnostics. They do not prove production container compatibility, full-suite order independence, UI behavior or database correctness.
+
+| Required primary gate | Files | Fully passing | Failed files | Partial | Only skips | Local pass / fail / skip records |
+|---|---:|---:|---:|---:|---:|---|
+| Required PR | 99 | 88 | 11 | 0 | 0 | 930 / 17 / 0 |
+| Required isolated integration | 18 | 2 | 2 | 8 | 6 | 85 / 6 / 93 |
+| Required release | 15 | 10 | 2 | 1 | 2 | 107 / 2 / 7 |
+| Conditional on signed feature or product scope | 27 | 21 | 3 | 3 | 0 | 334 / 5 / 15 |
+| Historical or replacement | 9 | 6 | 1 | 1 | 1 | 61 / 1 / 4 |
+| **Total** | **168** | **127** | **19** | **13** | **9** | **1,517 / 31 / 119** |
+
+Source SHA-256 values for the audit exports follow. The tables below carry the requirements directly.
+
+- `168-files.csv` · `929e1043ef24a234d2e405d874b06ea60bdea5db39d35e569ac5185a00892a4f`
+- `223-database-cases.csv` · `ab7f9c1c23cf870820f91a1f017b461750b6afb7c259ec063d0142550bb638c2`
+- `NT-V4-CI-audit.md` · `7e6e0faeae33f46ed51e3338d83c1147aac749a07922ed30b2d6d7e7add7d1f1`
+- `file-results.csv` · `09038bcd2ca97d5ef8146c5894d67a5ac7411ff9015fa0cfb5b5a641fc60f0e3`
+
+### GAP-01 file register
+
+P/F/S counts isolated pass, failure and skip records. Lines locate non-passing definitions or module skips.
+The phase names the responsible acceptance checkpoint. The gate sets execution frequency.
+
+| ID | File | Phase · gate | P/F/S | Lines | Observation | Mandatory disposition |
+|---|---|---|---|---|---|---|
+| 001 | `tests/migration/test_catalog_matches_generator.py` | A3 · Required PR | 1/0/0 | — | Passed | Regenerate the synthetic catalog and compare every committed input digest. |
+| 002 | `tests/migration/test_demo_strategy_parity.py` | A3 · Required release | 1/0/0 | — | Passed | Run deterministic self-parity before accepting each strategy-specific replay. |
+| 003 | `tests/migration/test_parity_artifact.py` | A3 · Required PR | 5/0/0 | — | Passed | Verify the parity artifact captures discrepancies and binds both versions. |
+| 004 | `tests/migration/test_parity_harness_failure_modes.py` | A3 · Required PR | 19/0/0 | — | Passed | Reject incomplete, divergent or failing replays before accepting parity. |
+| 005 | `tests/migration/test_template_placeholders.py` | A3 · Conditional | 2/0/0 | — | Passed | Run when publishing a strategy test template. Require a usable generated test. |
+| 006 | `tests/test_a3_t1_7_chunks_2_5_router_carves.py` | A4 · Historical | 10/1/0 | 166 | The Manager line count exceeded the legacy 800-line ceiling. This measures layout, not behavior. | Retire the legacy file length ceiling only after route ownership and behavior are checked independently. |
+| 007 | `tests/test_a3_t1_7_reports_router_carve.py` | A4 · Historical | 9/0/0 | — | Passed | Replace router placement assertions with complete report route and authorization coverage. |
+| 008 | `tests/test_a3_t2_3_operator_marker_lock.py` | A2 · Required PR | 5/0/0 | — | Passed | Preserve the single writer policy including operator cleanup. Update the writer inventory deliberately. |
+| 009 | `tests/test_a4_t1_v2_dashboard_removed.py` | A4 · Historical | 9/0/0 | — | Passed | Keep V2 removal evidence in migration history. Verify no retired entry point ships. |
+| 010 | `tests/test_a4_t2_instrument_provider_sidecar.py` | A3 · Conditional | 10/0/0 | — | Passed | Require sidecar client and service contracts if that provider is selected. |
+| 011 | `tests/test_a4_t4_overlay_helper.py` | A5 · Conditional | 9/0/0 | — | Passed | Validate deterministic overlay arguments where the release still consumes overlays. |
+| 012 | `tests/test_a4_t6_health_monitor_internal_restart_alert.py` | A4 · Required release | 14/0/0 | — | Passed | Prove internal restarts generate an independent operator alert. |
+| 013 | `tests/test_a4_t7_ops_runbook_v2.py` | A5 · Historical | 6/0/0 | — | Passed | Replace V2 runbook string checks with executable V4 recovery instructions. |
+| 014 | `tests/test_a6_audit_remediation.py` | A4 · Required PR | 16/0/0 | — | Passed | Retain trust, fallback and secret isolation assertions for enabled services. Split retired structure checks. |
+| 015 | `tests/test_a6_sidecar_mtls.py` | A4 · Conditional | 9/0/4 | 65, 80, 89, 102 | Synthetic sidecar certificates were not provisioned. | For an enabled sidecar, generate disposable certificates and require mutual authentication plus negative cases. |
+| 016 | `tests/test_admin_runtime_probe_columns.py` | A2 · Required PR | 2/0/0 | — | Passed | Verify administrative metrics query current schema columns. |
+| 017 | `tests/test_alembic_baseline_exists.py` | A2 · Required PR | 3/0/0 | — | Passed | Preserve baseline migration identity and immutable lineage. |
+| 018 | `tests/test_assert_alembic_head_messages.py` | A2 · Required PR | 0/3/0 | 85, 118, 154 | An unresolved test DSN stopped the current SQLAlchemy probe before the three expected diagnostics. The fixtures patch psycopg2. | Supply a disposable test DSN and isolate the current SQLAlchemy connection boundary. Verify all three head diagnostics. |
+| 019 | `tests/test_auto_remediation_killed_guard.py` | A3 · Required PR | 3/0/0 | — | Passed | A terminal kill must survive attempted automatic recovery. |
+| 020 | `tests/test_auto_remediation_restart_baselines.py` | A3 · Required PR | 11/0/0 | — | Passed | Restart automation must preserve the trusted drawdown baseline. |
+| 021 | `tests/test_b002_settings_load_bearing.py` | A4 · Required PR | 4/0/0 | — | Passed | Verify runtime settings actually govern the intended code path. |
+| 022 | `tests/test_b003_gate_truth.py` | A3 · Required PR | 17/0/0 | — | Passed | Reject active configuration controls with no effective reader. |
+| 023 | `tests/test_b0_safety_first_boot.py` | A3 · Required release | 20/0/0 | — | The earlier missing-module skips resolved with the pinned companion at the expected path. | Require fail-closed initial boot and check the installed strategy boot implementation. |
+| 024 | `tests/test_b1_telegram_relay.py` | A4 · Conditional | 19/0/0 | — | Passed with a separate bytecode cache outside the source checkout. | If the relay ships, prove command authority, event integrity and kill behavior with synthetic messages. |
+| 025 | `tests/test_backup_scheduler_cron_runtime.py` | A5 · Required release | 6/0/0 | — | Passed | Test that the scheduled backup runs and produces a restorable artifact. |
+| 026 | `tests/test_binance_fetcher_settle_buffer.py` | A3 · Required PR | 5/0/0 | — | Passed | Exclude candles still inside the settlement buffer. |
+| 027 | `tests/test_build_provenance.py` | A5 · Required PR | 7/0/0 | — | Passed | Require build identifiers and provenance on every supported image. |
+| 028 | `tests/test_command_lifecycle_proof_tool.py` | A3 · Required PR | 2/0/0 | — | Passed | Exercise the command lifecycle proof against complete and incomplete evidence. |
+| 029 | `tests/test_command_norm_vendor_sync.py` | A4 · Conditional | 3/0/0 | — | Passed | Require identical normalization semantics when a vendored relay copy ships. |
+| 030 | `tests/test_command_projection_pg.py` | A2 · Required integration | 0/0/24 | 152, 171, 192, 209, 223, 236, 253, 266, 274, 313, 328, 363, 373, 407, 424, 444, 452, 461, 474, 486, 530, 546, 556, 567 | No Docker daemon for the command projection database. | Verify legal command projection transitions against a migrated disposable database. |
+| 031 | `tests/test_command_projection_vocab_sync.py` | A2 · Required PR | 4/0/0 | — | Passed | Check command vocabulary compatibility across platform and strategy revisions. |
+| 032 | `tests/test_core_log_query.py` | A4 · Required PR | 8/0/0 | — | Passed | Verify authorized log selection and bounded access to approved paths. |
+| 033 | `tests/test_data_updater_funding_schedule.py` | A3 · Required PR | 2/0/0 | — | Passed | Match the funding schedule to the approved product configuration. |
+| 034 | `tests/test_data_updater_startup_catchup.py` | A3 · Required PR | 11/0/0 | — | Passed | Recover missed updates without silently accepting stale observations. |
+| 035 | `tests/test_dsn_provisioning.py` | A2 · Required PR | 10/0/0 | — | Passed | Check service-specific database configuration and identity separation. |
+| 036 | `tests/test_dsn_resolver_drift.py` | A2 · Required PR | 6/0/0 | — | Passed | Detect resolver drift across deployed copies or use one verified implementation. |
+| 037 | `tests/test_enqueue_command_behavioral.py` | A2 · Required integration | 0/0/3 | 114, 132, 141 | No Docker daemon for durable command tests. | Verify durable enqueue, validation and exactly one downstream intent. |
+| 038 | `tests/test_enqueue_durable_command_nui_commands.py` | A2 · Required PR | 6/0/0 | — | Passed | Preserve the durable command write contract at Manager ingress. |
+| 039 | `tests/test_enqueue_ensure_reducible_strip.py` | A3 · Required PR | 0/3/0 | 22, 31, 39 | The enqueue double rejects require_terminal_latch_reset. All three tests stop before the intended payload assertion. | Align the test double to the reviewed latch interface and verify external payloads cannot set internal reduction authority. |
+| 040 | `tests/test_f001_portfolio_stats_upsert.py` | A2 · Required integration | 3/0/1 | 108 | No isolated PostgreSQL container reachable. | Prove idempotent portfolio snapshot updates under replay. |
+| 041 | `tests/test_f003_atomic_command_claim.py` | A2 · Required integration | 3/0/2 | 121, 137 | No isolated PostgreSQL container reachable. | Race two consumers and require one successful claim. |
+| 042 | `tests/test_f004b_positions_report_entry_ts.py` | A2 · Required integration | 3/0/1 | 79 | No isolated PostgreSQL container reachable. | Check positions reporting against current entry timestamps. |
+| 043 | `tests/test_f005_query_indexes.py` | A2 · Required integration | 7/0/4 | 170, 197, 221, 238 | No isolated PostgreSQL container reachable. | Verify deployed read-path indexes on the candidate schema. |
+| 044 | `tests/test_f006_operational_retention.py` | A2 · Required integration | 7/0/1 | 169 | No isolated PostgreSQL container reachable. | Verify retention boundaries preserve required financial and audit records. |
+| 045 | `tests/test_fetch_data_catchup_grace.py` | A3 · Required PR | 7/0/0 | — | Passed | Exercise stale candle boundaries and startup catch-up. |
+| 046 | `tests/test_fleet_restart_reboot_recovery.py` | A3 · Required release | 1/0/0 | — | Passed | Restart the isolated fleet and require explicit intent before activity. |
+| 047 | `tests/test_fleet_restart_target_selection.py` | A3 · Required PR | 11/0/0 | — | Passed | Ensure restart targets cannot include unrelated strategies or accounts. |
+| 048 | `tests/test_forbid_unknown_fields_coverage.py` | A4 · Required PR | 11/0/0 | — | Passed | Reject unsupported configuration fields on every active schema. |
+| 049 | `tests/test_force_exit_command_routing.py` | A3 · Required PR | 8/0/0 | — | Passed | Require one active recipient for each authorized exit request. |
+| 050 | `tests/test_force_exit_endpoint_nt_position_id.py` | A3 · Required PR | 6/0/0 | — | Passed | Require the correct native position identity on every exit. |
+| 051 | `tests/test_front_page_table_sorting.py` | A4 · Conditional | 3/0/0 | — | Passed | Keep sorting checks for supported dashboard tables. |
+| 052 | `tests/test_frontend_build.py` | A5 · Required release | 25/0/1 | 102 | Font directory absent. | Build the distributable UI and verify its asset inventory. Decide whether fonts are required. |
+| 053 | `tests/test_http_errors.py` | A4 · Required PR | 6/0/0 | — | Passed | Require sanitized HTTP errors for operational failures. |
+| 054 | `tests/test_i4_h1_order_events_tags.py` | A3 · Required PR | 18/0/0 | — | Passed | Preserve protective-order identity through order event projection. |
+| 055 | `tests/test_identity_repair_manager_ui.py` | A4 · Required PR | 3/0/0 | — | Passed | Restrict identity repair to the authorized API and scoped records. |
+| 056 | `tests/test_identity_repair_operator_runbook.py` | A6 · Required release | 7/0/0 | — | Passed | Require an independently usable recovery procedure with isolated evidence. |
+| 057 | `tests/test_individual_strategy_pause_contract.py` | A3 · Required PR | 8/0/0 | — | Passed | Preserve per-strategy pause scope and pending order policy. |
+| 058 | `tests/test_init_file_count.py` | A2 · Required PR | 1/0/0 | — | Passed | Replace counts alone with a versioned init inventory and approved changes. |
+| 059 | `tests/test_initdb_bootstrap_invariants.py` | A2 · Required PR | 2/0/0 | — | Passed | Verify bootstrap prerequisites and migration order. |
+| 060 | `tests/test_initdb_replay.py` | A2 · Required integration | 0/0/8 | 185, 239, 334, 394, 413, 434, 461, 488 | No Docker daemon for fresh database replay. | Rebuild each supported database path and compare constraints, roles and data. |
+| 061 | `tests/test_int001_int002_mock_files_removed.py` | A4 · Historical | 5/0/0 | — | Passed | Replace old mock-file deletion checks with release asset provenance. |
+| 062 | `tests/test_int005_v3tweakspanel_removed.py` | A4 · Historical | 5/0/0 | — | Passed | Preserve the retired panel record and verify obsolete controls remain unavailable. |
+| 063 | `tests/test_int006_no_mock_logs.py` | A4 · Required PR | 3/0/0 | — | Passed | Require real log provenance and clear unavailable states. |
+| 064 | `tests/test_int007_btc_regime_card_live.py` | A4 · Conditional | 2/1/0 | 31 | Regime display source no longer matches the literal store expression. | Verify accurate live regime display where supported. Avoid hard-coded component structure. |
+| 065 | `tests/test_int008_heartbeat_chip_live.py` | A4 · Conditional | 3/0/0 | — | Passed | Test heartbeat and stale-state display for enabled dashboards. |
+| 066 | `tests/test_int009_metadata_schema_wired.py` | A4 · Required PR | 4/0/0 | — | Passed | Show only settings actually editable in the active runtime. |
+| 067 | `tests/test_int010_how_it_trades_live.py` | A4 · Conditional | 4/0/0 | — | Passed | Require correct strategy metadata if the explanation panel ships. |
+| 068 | `tests/test_int012_error_boundary.py` | A4 · Required PR | 9/0/0 | — | Passed | Fail safely and visibly on component rendering errors. |
+| 069 | `tests/test_int013_self_healing.py` | A2 · Required integration | 15/0/0 | — | Passed | Prove only authorized recovery preserves authoritative database facts. |
+| 070 | `tests/test_int014_int016_self_heal_completion.py` | A4 · Required release | 12/1/0 | 63 | Expected watchdog thread name was absent. Thread liveness is unverified. | Verify freshness watchdog behavior and alerting independently of the thread name. |
+| 071 | `tests/test_int015_promise_allsettled.py` | A4 · Required PR | 9/0/0 | — | Passed | Partial data failure must not produce a false healthy dashboard. |
+| 072 | `tests/test_int016a_session_ttls.py` | A4 · Required PR | 9/0/0 | — | Passed | Validate bounded session lifetimes and revocation independently of configuration. |
+| 073 | `tests/test_j_public_endpoints_smoke.py` | A4 · Required release | 0/0/5 | 48, 58, 65, 72, 86 | No isolated Manager or dev endpoint running. | Run public endpoint smoke checks only against an isolated candidate. |
+| 074 | `tests/test_k_cutover_decommission.py` | A6 · Historical | 16/0/0 | — | Passed | Keep V2 retirement history separate. Require a dedicated V3 to V4 ownership rehearsal. |
+| 075 | `tests/test_kill_switch_daemon_force_exit_payload.py` | A3 · Required PR | 52/0/0 | — | Passed | Verify kill daemon payload and target identity for every protective command. |
+| 076 | `tests/test_kill_switch_flatten_mode.py` | A3 · Required PR | 7/0/0 | — | Passed | Preserve approved flatten semantics without implicit exposure changes. |
+| 077 | `tests/test_kill_switch_pnl_units.py` | A3 · Required PR | 22/0/0 | — | Passed | Validate kill thresholds against correctly scaled PnL units. |
+| 078 | `tests/test_kill_switch_recon_cleanup_exclusion.py` | A3 · Required integration | 6/0/1 | 221 | No isolated PostgreSQL container reachable. | Ensure cleanup trades do not distort the kill calculation. |
+| 079 | `tests/test_kill_switch_restart_baselines.py` | A3 · Required PR | 11/0/0 | — | Passed | Protect lifetime loss limits across restarts. |
+| 080 | `tests/test_kill_switch_terminal_state.py` | A3 · Required PR | 3/0/0 | — | Passed | Require safe handling of terminal and uncertain kill states. |
+| 081 | `tests/test_log_dirs_match_strategies.py` | A5 · Required release | 2/1/0 | 77 | The fresh snapshot lacks the ns4dca-ctl log directory. Provisioning was not run. | Test fresh-host provisioning of writable log directories for the signed fleet. |
+| 082 | `tests/test_manager_boot.py` | A4 · Required release | 0/0/1 | 47 | Module skipped during collection. No Manager endpoint running. | Replace whole-module unreachable skips with required isolated Manager boot and endpoint checks. |
+| 083 | `tests/test_manager_image_structure.py` | A5 · Required PR | 8/0/0 | — | Passed | Verify the Manager image includes all required runtime packages. |
+| 084 | `tests/test_manager_operator_commands.py` | A3 · Required PR | 4/0/0 | — | Passed | Bind reductions to the exact current position and authorized owner. |
+| 085 | `tests/test_manager_paused_positions_managed.py` | A3 · Required PR | 2/0/0 | — | Passed | Preserve reconciliation and protection while entries are paused. |
+| 086 | `tests/test_mixin_mro_canonical.py` | A3 · Conditional | 9/0/0 | — | Passed | Verify mixin order for strategies using that composition model. |
+| 087 | `tests/test_nautilus_core_log_rotation.py` | A5 · Required release | 1/0/0 | — | Passed | Verify log rotation limits under sustained writes. |
+| 088 | `tests/test_no_orphan_imports.py` | A5 · Required PR | 3/0/0 | — | Passed | Reject orphaned production imports at build time. |
+| 089 | `tests/test_no_silent_import_error.py` | A5 · Required PR | 1/1/0 | 56 | The source scanner reported 13 untagged import fallbacks. Review each for required versus optional semantics. | Review each fallback and require required runtime imports to fail visibly. |
+| 090 | `tests/test_no_stub_downgrades.py` | A2 · Required PR | 18/0/0 | — | Passed | Require supported rollback or explicit forward-only recovery evidence. |
+| 091 | `tests/test_notifications_silence.py` | A4 · Required PR | 12/0/0 | — | Passed | Verify notification silencing cannot suppress required safety escalation. |
+| 092 | `tests/test_ns4dca_marketdata_overlay.py` | A3 · Conditional | 2/0/0 | — | Passed | Require correct market-data mounts and authority for the selected S11 deployment. |
+| 093 | `tests/test_nt_core_portfolio_projection_schema.py` | A2 · Required PR | 3/0/0 | — | Passed | Check portfolio projection keys and schema identity. |
+| 094 | `tests/test_ntv3_cli.py` | A4 · Conditional | 22/0/0 | — | Passed | Verify current CLI target resolution where V3 management remains supported. |
+| 095 | `tests/test_ntv3_cli_deploy.py` | A5 · Conditional | 16/0/0 | — | Passed with disposable overlay and log destinations and an empty synthetic home file. Earlier read-only attempt lacked these fixture prerequisites. | Exercise deployment validation and rollback using isolated temporary overlays and reviewed companion fixtures. |
+| 096 | `tests/test_ntv3_cli_gen_template.py` | A5 · Conditional | 10/0/0 | — | Passed | Require valid generated templates when the generator is shipped. |
+| 097 | `tests/test_ntv3_cli_lifecycle.py` | A4 · Conditional | 29/0/0 | — | Passed | Require authorized lifecycle operations and denial behavior for an enabled CLI. |
+| 098 | `tests/test_ntv3_cli_list.py` | A4 · Conditional | 9/0/0 | — | Passed | Validate scoped fleet enumeration for enabled CLI access. |
+| 099 | `tests/test_ntv3_cli_logs.py` | A4 · Conditional | 18/0/0 | — | Passed | Verify log redaction and scope for enabled CLI access. |
+| 100 | `tests/test_ntv3_cli_status.py` | A4 · Conditional | 17/0/0 | — | Passed | Validate CLI health and freshness against authoritative evidence. |
+| 101 | `tests/test_ntv3_cli_validate.py` | A3 · Conditional | 7/0/0 | — | Passed | Reject invalid strategy configurations through every supported CLI. |
+| 102 | `tests/test_ntv3_dev.py` | A5 · Conditional | 29/0/0 | — | Passed | Require development mode isolation when development tooling is distributed. |
+| 103 | `tests/test_nui_bridge_race_guard.py` | A3 · Required integration | 18/2/0 | 253, 451 | Source checks for conflict handling and mass status readiness disagree. Actual concurrent behavior remains unproved. | Race the bridge and trade writer and test native readiness. Prove one open record with no lost facts. |
+| 104 | `tests/test_nui_capital_trade_journal.py` | A4 · Required PR | 9/0/0 | — | Passed | Tie dashboard capital and trade history to journal truth. |
+| 105 | `tests/test_nui_core_log_display.py` | A4 · Conditional | 3/0/0 | — | Passed | Check asset-specific log presentation if the core log view ships. |
+| 106 | `tests/test_nui_recovery_ops.py` | A3 · Required PR | 17/0/0 | — | Passed | Enforce allowlisted recovery and durable command decisions. |
+| 107 | `tests/test_nui_recovery_ui_static.py` | A4 · Required PR | 5/0/0 | — | Passed | Verify UI recovery actions only target approved recovery endpoints. |
+| 108 | `tests/test_nui_unknown_pnl_display.py` | A4 · Required PR | 2/1/0 | 33 | Expected unknown-PnL coverage literal was absent. Verify unknown versus zero using projections. | Unknown PnL must stay visibly unknown in all supported projections. |
+| 109 | `tests/test_operator_drawdown_surfaces.py` | A3 · Required PR | 5/0/0 | — | Passed | Distinguish operator and lifetime drawdown in every risk surface. |
+| 110 | `tests/test_operator_restart_baselines.py` | A3 · Required PR | 6/0/0 | — | Passed | Require independently established restart baselines for operator actions. |
+| 111 | `tests/test_ops_hot_tier_trim_failloud.py` | A5 · Required release | 8/0/0 | — | Passed | Alert on failed hot-data trimming and preserve recoverability. |
+| 112 | `tests/test_ops_operational_log_trim_failloud.py` | A5 · Required release | 4/0/0 | — | Passed | Verify operator alerts and retention when log trimming fails. |
+| 113 | `tests/test_order_reconciler_classification.py` | A3 · Required PR | 14/0/0 | — | Passed | Classify protective, missing and foreign orders before taking action. |
+| 114 | `tests/test_p1_05_role_separation_grants.py` | A2 · Required integration | 12/0/0 | — | Passed | Exercise permissions using each real candidate role on disposable data. |
+| 115 | `tests/test_p1_jti_revoke_failclosed.py` | A4 · Required PR | 10/0/0 | — | Passed | Deny unauthorized decisions when revocation evidence is stale or unavailable. |
+| 116 | `tests/test_p1_least_privilege.py` | A4 · Required PR | 9/1/0 | 79 | Legacy base Compose secret policy flagged Manager. Validate effective mounted roles separately. No credential inspection or exposure established. | Reconcile Manager secret references with signed role policy and verify effective permissions without reading secrets. |
+| 117 | `tests/test_p1_safety_event_reject.py` | A4 · Required PR | 12/0/0 | — | Passed | Reject malformed safety events and preserve the prior stop state. |
+| 118 | `tests/test_p1_trust_boundaries.py` | A4 · Required PR | 12/0/0 | — | Passed | Validate resolved network, storage and execution trust boundaries. |
+| 119 | `tests/test_p1_wave_2_3.py` | A2 · Required PR | 18/1/0 | 70 | The expected Venue margin label changed. Split this check from the database and identity checks. | Separate seed idempotency and accounting semantics from legacy presentation assertions. |
+| 120 | `tests/test_p2_02a_funding_adjustments_idempotent.py` | A2 · Required integration | 2/0/1 | 106 | No isolated PostgreSQL container reachable. | Replay funding adjustments and verify one economic effect. |
+| 121 | `tests/test_p2_03_live_trades_numeric.py` | A2 · Required PR | 8/0/0 | — | Passed | Verify exact monetary values and numeric migration parity for trades. |
+| 122 | `tests/test_p2_04_operational_numeric.py` | A2 · Required PR | 6/0/0 | — | Passed | Preserve numeric precision in operational tables and conversions. |
+| 123 | `tests/test_p2_data_domain_conformance.py` | A2 · Required PR | 7/0/0 | — | Passed | Validate each active domain against the authoritative schema register. |
+| 124 | `tests/test_p2_p3_polish_batch.py` | A4 · Historical | 1/0/3 | 87, 105, 127 | Legacy signing module was removed. Retire or replace its three stale assertions. | Replace deleted signing-module assertions with maintained signer conformance and approved error semantics. |
+| 125 | `tests/test_pg_healer_portfolio_drift.py` | A2 · Required PR | 2/0/0 | — | Passed | Reject portfolio drift during cache rebuild and reconciliation. |
+| 126 | `tests/test_pg_indexes_present.py` | A2 · Required integration | 0/0/21 | 116 | No isolated PostgreSQL DSN supplied. | Resolve the disposable database explicitly and check every required index. |
+| 127 | `tests/test_pg_trade_writer.py` | A2 · Required PR | 27/0/0 | — | Passed | Preserve ownership, quantities and accounting integrity in trade persistence. |
+| 128 | `tests/test_phase_i2_caseinsensitive_claim.py` | A3 · Required PR | 2/0/0 | — | Passed | Require exactly one command owner across daemon and actor delivery. |
+| 129 | `tests/test_phase_i3_force_exit_404_guard.py` | A3 · Required PR | 3/0/0 | — | Passed | An unavailable target must never be treated as a successful exit. |
+| 130 | `tests/test_phase_i_safety_tag_contract.py` | A3 · Required PR | 2/0/0 | — | Passed | Preserve safety order classification across execution and UI. |
+| 131 | `tests/test_pnl_graph_truth_contract.py` | A4 · Required PR | 12/0/0 | — | Passed | Ensure graph values have authoritative scope, provenance and freshness. |
+| 132 | `tests/test_portfolio_realized_pnl_graph.py` | A4 · Required PR | 6/0/0 | — | Passed | Reconcile realized PnL series to the financial journal. |
+| 133 | `tests/test_pytest_baseline_health.py` | A1 · Required PR | 7/0/0 | — | Passed | Enforce collection health, dependency readiness and transparent skip handling. |
+| 134 | `tests/test_rc001_instrument_provider_healthcheck.py` | A3 · Conditional | 10/0/0 | — | Passed | Require genuine data provider health if the sidecar is enabled. |
+| 135 | `tests/test_reconciliation_report_health.py` | A3 · Required PR | 1/0/0 | — | Passed | Report incomplete open-order reconciliation as unready. |
+| 136 | `tests/test_redis_aof_recovery.py` | A2 · Required integration | 1/4/0 | 98, 119, 131 | Docker was inaccessible in isolation. Four Redis recovery cases could not exercise the service. | Exercise Redis recovery in disposable storage and verify bounded repair or safe hold. |
+| 137 | `tests/test_restart_drawdown_baseline_integration.py` | A3 · Required integration | 0/0/24 | 179, 224, 276, 323, 363, 410, 449, 477, 501, 526, 559, 582, 626, 707, 741, 886, 936 | No Docker daemon for restart drawdown tests. | Reconstruct drawdown across database restart without weakening lifetime controls. |
+| 138 | `tests/test_restart_drawdown_baseline_provenance_integration.py` | A3 · Required integration | 0/0/1 | 226 | No Docker daemon for restart provenance. | Require provenance for every restored drawdown baseline. |
+| 139 | `tests/test_restart_drawdown_baseline_schema.py` | A2 · Required PR | 9/0/0 | — | Passed | Validate migration constraints on restart risk state. |
+| 140 | `tests/test_risk_engine_source_contract.py` | A3 · Required PR | 13/0/0 | — | Passed | Require native risk admission, identity and safety behavior on every path. |
+| 141 | `tests/test_s3_event_log.py` | A3 · Conditional | 13/0/1 | 199 | No PostgreSQL DSN for event persistence. | Test real event persistence on an isolated database for an approved S3 deployment. |
+| 142 | `tests/test_schema_migrations_drift.py` | A2 · Required PR | 58/0/0 | — | Passed | Reconcile the migration ledger against a reviewed version inventory. |
+| 143 | `tests/test_sdk_command_lifecycle_helpers.py` | A3 · Required PR | 26/0/0 | — | Passed | Verify each command has an authorized lifecycle and terminal disposition. |
+| 144 | `tests/test_sdk_ensure_reducible_for_force_exit.py` | A3 · Required PR | 5/0/0 | — | Passed | Recheck reduction constraints for emergency exits. |
+| 145 | `tests/test_sdk_equity_drawdown_reporting.py` | A3 · Required PR | 7/0/0 | — | Passed | Preserve trusted equity and drawdown telemetry across sessions. |
+| 146 | `tests/test_sdk_force_exit_cache_authoritative.py` | A3 · Required PR | 13/0/0 | — | Passed | Reconcile authoritative positions before issuing forced exits. |
+| 147 | `tests/test_sdk_operator_retry.py` | A3 · Required PR | 13/0/0 | — | Passed | Authorize each retry and guard against repeated economic effects. |
+| 148 | `tests/test_sdk_pause_persistence.py` | A3 · Required PR | 17/0/0 | — | Passed | Preserve pause state across reconnect and restart. |
+| 149 | `tests/test_sdk_pnl_carryover.py` | A2 · Required PR | 5/0/0 | — | Passed | Verify exact PnL carryover from canonical numeric fields. |
+| 150 | `tests/test_sdk_pre_session_pnl_source.py` | A2 · Required PR | 1/0/0 | — | Passed | Bind pre-session PnL to the shared trusted source. |
+| 151 | `tests/test_sdk_smoke.py` | A4 · Historical | 0/0/1 | 34 | Module skipped at collection because the SDK client API was retired. | Supersede obsolete NTClient smoke expectations with a required current SDK client smoke test. |
+| 152 | `tests/test_sdk_structured_command_logging.py` | A4 · Required PR | 2/0/0 | — | Passed | Retain structured, redacted command receipts with stable identity. |
+| 153 | `tests/test_sec005_no_response_leakage.py` | A4 · Required PR | 2/1/0 | 55 | The response hygiene scanner flagged source matches. Confirm external response behavior on synthetic fixtures before classifying impact. | Verify generic response contracts on synthetic errors and review reported source matches. |
+| 154 | `tests/test_sec007_audit_hash_chain.py` | A2 · Required integration | 8/0/1 | 148 | No Docker daemon for the audit chain integration. | Verify hash chain continuity, immutable history and independently retained checkpoints. |
+| 155 | `tests/test_setup_host_dirs.py` | A5 · Required release | 6/0/0 | — | Passed | Prove host directories, ownership and permissions on both clean targets. |
+| 156 | `tests/test_single_writer_live_trades.py` | A2 · Required PR | 2/0/0 | — | Passed | Preserve one authorized writer for economic records. |
+| 157 | `tests/test_subaccount_baseline_v2_governance.py` | A1 · Required PR | 19/1/0 | 2121 | Current fleet pin bb49864 conflicts with historical expectation dabda68. Compare frozen and current workflows independently. | Restore full-history governance on both routes and separate historical from approved runtime pins. |
+| 158 | `tests/test_sync_schema_migrations_stability.py` | A2 · Required PR | 3/0/0 | — | Passed | Require deterministic migration synchronization without modifying history. |
+| 159 | `tests/test_telegram_strategy_config_nonsparse.py` | A4 · Conditional | 1/0/10 | 121 | No test PostgreSQL DSN for Telegram configuration. | With Telegram enabled, validate complete strategy configuration against isolated PostgreSQL. |
+| 160 | `tests/test_trade_exit_schema_fix.py` | A2 · Required PR | 77/0/0 | — | Passed | Validate exit attribution, fees and realized values across supported schemas. |
+| 161 | `tests/test_trade_utils_live_truth.py` | A2 · Required PR | 2/0/0 | — | Passed | Reject stale or synthetic trade facts from authoritative financial views. |
+| 162 | `tests/test_w_gate_registry_uniformity.py` | A3 · Required PR | 9/3/0 | 71, 94 | Tests reference absent S2 and S7 strategy configurations. Resolve against signed release membership. | Derive gate coverage from the approved fleet and preserve negative cases for absent configurations. |
+| 163 | `tests/test_w_strategy_id_agreement.py` | A3 · Required PR | 1/1/0 | 62 | The test expects ten active overlays and found one. Overlay count is not fleet authority. | Match strategy identity across all release inputs without assuming ten active overlays. |
+| 164 | `tests/test_wave4_cleanup.py` | A4 · Conditional | 10/2/0 | 57, 82 | Two legacy source substrings could not be located. Verify telemetry behavior in the current implementation. | Test current telemetry and safe null handling for shipped views. Retire obsolete function-name assumptions. |
+| 165 | `tests/test_yaml_from_dataclass.py` | A3 · Conditional | 65/2/0 | 948 | Two generation cases expect S2 and S7 modules absent at the selected strategy revision. | Validate generated YAML against each approved strategy class if generation remains supported. |
+| 166 | `tests/test_yaml_matches_dataclass.py` | A3 · Required PR | 8/1/0 | 73 | Discovered seven strategy tags instead of the expected roster. Use signed fleet membership and per-version schema checks. | Require complete configuration-to-class parity on the signed roster and reject undeclared entries. |
+| 167 | `tests/v4/test_compose_safety.py` | A5 · Required PR | 10/0/0 | — | Passed | Run Compose isolation and production-safety assertions on every relevant change. |
+| 168 | `tests/v4/test_nautilus_patch_audit.py` | A5 · Required PR | 18/0/0 | — | Passed | Bind the native patch register to the exact pristine baseline and verified build. |
+
+### GAP-01 failure register
+
+Apply the family requirements together with each file's disposition. Register IDs in the first table are file IDs.
+
+| Register IDs | What was observed | Required next evidence |
+|---|---|---|
+| 157 | The historical governance test still expects dabda68 at line 2304 and fails at 2312. V4 checks and the actual lock use bb49864. | Preserve historical authority in a frozen fixture. Test current pins, checkout and tree against independent policy. Run both suites with full history on both routes, including the assertions following the first failure. |
+| 39, 103 | The enqueue double rejects a newer latch argument. Bridge source assertions for conflict handling and native readiness disagree. | Restore a faithful test interface. Exercise concurrent writer delivery and incomplete native evidence in isolation. Require one durable effect, no unauthorized reset and no approval on unknown state. A source string mismatch does not demonstrate a duplicate order. |
+| 89, 116, 153 | Source checks flagged unclassified import fallbacks, Manager in a legacy Compose secret policy, and potential error serialization. | Independently check required import failure behavior, resolved service grants and sanitized responses with synthetic data. No credential exposure or exploit was established. |
+| 18, 81, 136 | Three Alembic tests stopped at the missing DSN before the intended diagnostics. A fresh snapshot lacked a log directory. Four Redis cases could not reach Docker. | Test the current connection boundary with disposable fixtures. Provision clean-host directories and run Redis recovery with throwaway storage. Do not weaken readiness on failure. |
+| 162, 163, 165, 166 | S2/S7 expectations, a ten-overlay assertion and the roster differ from the selected companion and active overlay set. | Use an independently approved versioned fleet, rendered deployment and per-strategy hashes. Test missing/extra identities and mismatched configs. Never accept the discovered roster solely because tests would then pass. |
+| 6, 64, 70, 108, 119, 164 | Legacy line count, label, thread name and source-fragment checks failed. | Separate implementation trivia from the real contract. Verify endpoint behavior, unknown versus zero PnL, independent watchdog alerting, telemetry and financial projections. Preserve safety assertions while replacing obsolete literals. |
+
+Of 119 skip records, two are entire modules, IDs 82 and 151. The former needs an isolated running Manager. The latter targets a retired SDK surface and needs a current client smoke test. Missing disposable databases, certificates and endpoints explain additional skips. Provision synthetic fixtures instead of live credentials. IDs 167–168 and 27 passed locally but remain foundation-route-only in the reviewed CI. All five migration files passed locally. Add their applicable contracts to ordinary CI.
+
+| Failure | File ID | Line | Case |
+|---|---|---|---|
+| F01 | 006 | 166 | `test_manager_loc_below_canonical_target` |
+| F02 | 018 | 85 | `test_case_a_db_head_none_says_run_stamp` |
+| F03 | 018 | 118 | `test_case_b_db_head_unknown_says_rolled_back` |
+| F04 | 018 | 154 | `test_case_c_db_head_mismatch_says_upgrade` |
+| F05 | 039 | 22 | `test_external_payload_flag_is_stripped` |
+| F06 | 039 | 31 | `test_kwarg_sets_the_flag` |
+| F07 | 039 | 39 | `test_external_flag_stripped_even_when_kwarg_false` |
+| F08 | 064 | 31 | `test_aggkpi_reads_live_regime` |
+| F09 | 070 | 63 | `test_014_manager_starts_watchdog_thread` |
+| F10 | 081 | 77 | `test_overlay_set_matches_logs_dirs` |
+| F11 | 089 | 56 | `test_no_silent_import_error_grep_gate` |
+| F12 | 103 | 253 | `test_phase_2_5_pg_trade_writer_log_trade_open_uses_on_conflict` |
+| F13 | 103 | 451 | `test_cold_start_guard_time_escape_uses_mass_status_signal` |
+| F14 | 108 | 33 | `test_capital_and_portfolio_pnl_ui_labels_usdt_limit_and_coverage` |
+| F15 | 116 | 79 | `test_no_binance_secret_on_any_base_compose_service` |
+| F16 | 119 | 70 | `test_019_aggkpi_renamed_labels` |
+| F17 | 136 | 98 | `test_guard_repairs_only_small_invalid_tail_after_preserving_copy[truncated-resp]` |
+| F18 | 136 | 98 | `test_guard_repairs_only_small_invalid_tail_after_preserving_copy[format-error]` |
+| F19 | 136 | 119 | `test_guard_refuses_oversized_tail_without_mutating_aof` |
+| F20 | 136 | 131 | `test_guard_holds_unhealthy_process_instead_of_crash_looping` |
+| F21 | 153 | 55 | `test_no_raw_exception_in_manager_responses` |
+| F22 | 157 | 2121 | `test_baseline_pr_route_is_static_and_candidate_main_push_is_blocked` |
+| F23 | 162 | 71 | `test_strategy_yaml_declares_all_canonical_gate_toggles[S2_ZvwapStrategy_Binance]` |
+| F24 | 162 | 71 | `test_strategy_yaml_declares_all_canonical_gate_toggles[S7_VisionDonchianChand_Binance]` |
+| F25 | 162 | 94 | `test_all_ten_production_yamls_discovered` |
+| F26 | 163 | 62 | `test_all_ten_overlays_discovered` |
+| F27 | 164 | 57 | `test_030_per_container_stats_concurrent_with_timeout` |
+| F28 | 164 | 82 | `test_030_list_containers_includes_cpu_and_ram` |
+| F29 | 165 | 948 | `test_real_strategy_config_extracts_per_strategy_field_floor[S2-path3-ZvwapStrategyConfig-30]` |
+| F30 | 165 | 948 | `test_real_strategy_config_extracts_per_strategy_field_floor[S7-path8-VisionDonchianV1_2_Chand_NTConfig-30]` |
+| F31 | 166 | 73 | `test_fleet_discovery_matches_expected_roster` |
+
+### GAP-01 database register
+
+**Confirmed mechanism.** [tests/test_initdb_replay.py:49–75](https://github.com/neelmusic11/Nautilus_Trader_V3/blob/2d0725c/tests/test_initdb_replay.py#L49-L75) selects NT_V3_PG_IMAGE or defaults to nt-v3-postgres:16-pgbr. The shared prerequisite helper skips if the Docker CLI is absent (line 67), daemon version check fails (69), or PostgreSQL image inspection returns nonzero (71). A separate Manager image check can skip at lines 108–112. For example, tests/accounting/test_012_accounting_journal.py:537–540 checks prerequisites before reaching the journal fixture. A skipped fixture gives no verdict on its underlying assertions.
+
+**Strongest runner explanation.** The accounting runner built Manager before Python. [scripts/test-accounting-release.sh:2145–2153](https://github.com/neelmusic11/Nautilus_Trader_V3/blob/2d0725c/scripts/test-accounting-release.sh#L2145-L2153) runs the Phase 1 Python groups before the PostgreSQL build at lines 2263–2274. The script uses nt-v3-accounting-postgres-test with the short revision tag. NT_V3_PG_IMAGE is scoped to the UI subprocess. Phase 2 Python runs at 2109–2128 before its own build at 2129–2139. Even when a Phase 1 image remains on the runner, the default Python lookup uses another tag. No build or selection of the default tag appears in either accounting log. The runner's other Docker builds succeeded. A missing or unselected PostgreSQL image is therefore the most likely common cause. The archived output cannot conclusively distinguish it from another prerequisite failure at the time of the tests.
+
+| Group | CI passed | CI skipped | Push log lines | PR log lines |
+|---|---:|---:|---|---|
+| Phase 1 Manager, SDK and schema | 974 | 200 | 2361–2384 | 2372–2395 |
+| Phase 1 safety | 287 | 23 | 2393–2398 | 2404–2409 |
+| Phase 2 journal | 10 | 27 | 3506–3507 | 3514–3515 |
+| Phase 2 calendar | 16 | 5 | 3521–3522 | 3529–3530 |
+| Phase 2 coordinator | 85 | 1 | 3526–3528 | 3534–3536 |
+
+The push log shows Manager at 2292, the PostgreSQL build command at 3295 and the scoped UI override at 3376. The PR lines are 2303, 3303 and 3384. Phase 2 overrides occur at 3568 and 3576 respectively. The seven deliberate Phase 1 deselections were excluded from the comparison.
+
+**Controlled verification.** I ran the same Phase 1 selection and three repeated Phase 2 groups twice. Without a Docker daemon all 223 distinct nodes reported the line 69 guard. In a second diagnostic run a temporary Docker command double acknowledged only the version probe and rejected inspection of the default PostgreSQL tag. All 223 reported the line 71 image guard. This simulation reached no database. The same 33 repeated Phase 2 cases matched in both comparisons. I compared the position of every pass and skip marker with the two raw logs. All 1,628 result positions per event agreed in order. Both conditions yielded an identical pattern, which is why the specific historical runner message cannot be recovered from that pattern alone.
+
+The earlier inventory's 223 IDs matched exactly. The two events each contain **256 database skip occurrences** spanning 223 distinct reproduced cases. The other 20 of the previously reported 276 occurrences concern native dependencies and secret fixtures. The 119 skip records from the separate 168-file exercise must not be added to those CI figures.
+
+### Database scope that must pass
+
+Require all 223 cases or independently approved equivalent replacements on isolated PostgreSQL. The inventory covers 16 files. The largest groups are 80 reservation and concurrency cases, 27 journal cases, 23 identity-repair cases, 20 PnL attribution cases, 18 strategy accounting cases, 13 fixed-capital cases and 12 reset-allocation cases. The remaining 30 cover observation, transfer schema and atomicity, epoch ingestion and progress, fill and funding attribution, calendar and coordinator behavior. Run the 33 repetitions in their assigned phase and retain distinct receipts. No live account, production database or exchange permission is necessary.
+
+Use the file heading followed by `::` and the exact case below to reconstruct the pytest node.
+All rows require isolated integration evidence. The phase column refers to accounting script phases.
+
+
+**`tests/accounting/test_011_accounting_observation.py` · Initial observation and legacy adoption**
+
+| ID | Line | Case | Phases |
+|---|---|---|---|
+| DB001 | 466 | `test_live_approved_epoch_bootstrap_is_only_coordinator_epoch_write` | 1 |
+| DB002 | 532 | `test_live_catalog_constraints_privileges_and_safe_downgrade` | 1 |
+| DB003 | 421 | `test_live_marketdata_reader_has_no_accounting_privileges` | 1 |
+| DB004 | 444 | `test_live_pool_identity_is_immutable_but_health_is_mutable` | 1 |
+| DB005 | 338 | `test_live_rejects_cross_pool_epoch_and_baseline_links` | 1 |
+| DB006 | 432 | `test_live_retains_repeated_unchanged_observations` | 1 |
+| DB007 | 179 | `test_live_upgrade_refuses_hostile_preexisting_accounting_role` | 1 |
+| DB008 | 369 | `test_live_validates_exact_baseline_snapshot_evidence` | 1 |
+
+**`tests/accounting/test_012_accounting_journal.py` · Financial journal, startup, ownership and upgrade**
+
+| ID | Line | Case | Phases |
+|---|---|---|---|
+| DB009 | 422 | `test_live_012_upgrade_binds_legacy_epoch_from_confirmed_environment[Asia/Dubai]` | 1 + 2 |
+| DB010 | 422 | `test_live_012_upgrade_binds_legacy_epoch_from_confirmed_environment[UTC]` | 1 + 2 |
+| DB011 | 504 | `test_live_012_upgrade_preserves_protected_metadata_over_environment_mismatch` | 1 + 2 |
+| DB012 | 473 | `test_live_012_upgrade_refuses_missing_or_invalid_environment_atomically` | 1 + 2 |
+| DB013 | 2091 | `test_live_all_accounting_money_rejects_nonfinite_and_preserves_zero` | 1 + 2 |
+| DB014 | 1192 | `test_live_compensation_is_unique_and_exact_posting_inverse` | 1 + 2 |
+| DB015 | 1794 | `test_live_concurrent_source_replay_is_idempotent_and_event_time_immutable` | 1 + 2 |
+| DB016 | 1017 | `test_live_downgrade_refuses_environment_bound_rebind_and_is_atomic` | 1 + 2 |
+| DB017 | 953 | `test_live_downgrade_refuses_fresh_environment_bound_pool_and_is_atomic` | 1 + 2 |
+| DB018 | 1955 | `test_live_entry_authorization_locks_epoch_against_block_or_close_race` | 1 + 2 |
+| DB019 | 1834 | `test_live_entry_authorization_requires_healthy_exact_active_epoch` | 1 + 2 |
+| DB020 | 1093 | `test_live_hostile_default_acls_are_scrubbed_and_membership_fails_closed` | 1 + 2 |
+| DB021 | 2292 | `test_live_journal_invariants_catalog_grants_and_safe_downgrade` | 1 + 2 |
+| DB022 | 1573 | `test_live_manager_reads_only_durable_complete_spot_universe_coverage` | 1 + 2 |
+| DB023 | 2265 | `test_live_postings_have_journal_event_lookup_index` | 1 + 2 |
+| DB024 | 1866 | `test_live_reconciliation_binds_fresh_exact_signed_snapshot_evidence` | 1 + 2 |
+| DB025 | 1374 | `test_live_reset_activation_is_one_transaction_and_starts_blocked` | 1 + 2 |
+| DB026 | 2198 | `test_live_reset_preview_expiry_is_finite_future_and_bounded` | 1 + 2 |
+| DB027 | 1305 | `test_live_reset_preview_state_machine_binds_single_use_cas` | 1 + 2 |
+| DB028 | 1238 | `test_live_spot_bootstrap_accepts_cash_and_creates_only_null_reconstruction` | 1 + 2 |
+| DB029 | 2015 | `test_live_spot_non_usdt_snapshot_reconciliation_preserves_asset_domain` | 1 + 2 |
+| DB030 | 1613 | `test_live_spot_reset_loads_immediately_with_exact_quantities_and_unknown_basis` | 1 + 2 |
+| DB031 | 1715 | `test_live_spot_reset_rejects_nonconserving_signed_balance_before_epoch_change` | 1 + 2 |
+| DB032 | 2044 | `test_live_stale_snapshot_is_evidence_but_never_healthy_or_authorizing` | 1 + 2 |
+| DB033 | 708 | `test_live_uid_rebind_is_limited_to_empty_reconstructing_legacy_pool` | 1 + 2 |
+| DB034 | 888 | `test_live_v1_uid_rebind_rejects_active_baseline_authority` | 1 + 2 |
+| DB035 | 787 | `test_live_v1_uid_rebind_retires_raw_reconstruction_without_mixing` | 1 + 2 |
+
+**`tests/accounting/test_013_accounting_transfer_event_type.py` · Transfer event schema**
+
+| ID | Line | Case | Phases |
+|---|---|---|---|
+| DB036 | 67 | `test_live_downgrade_restores_literal_cash_type_guard` | 1 |
+| DB037 | 31 | `test_live_transfer_source_authorizes_only_pool_transfer` | 1 |
+
+**`tests/accounting/test_014_strategy_accounting.py` · Strategy accounting and attribution**
+
+| ID | Line | Case | Phases |
+|---|---|---|---|
+| DB038 | 874 | `test_live_accounting_manager_can_execute_both_projection_modes` | 1 |
+| DB039 | 1371 | `test_live_active_allocation_requires_display_prerequisites` | 1 |
+| DB040 | 1293 | `test_live_active_allocation_uses_epoch_baseline_and_rounding_residual` | 1 |
+| DB041 | 993 | `test_live_allocations_claim_conflicts_and_populated_downgrade_refusal` | 1 |
+| DB042 | 575 | `test_live_attribution_compensation_requires_commit_time_state_parity` | 1 |
+| DB043 | 893 | `test_live_capital_transfer_correction_does_not_rank_as_strategy_loss` | 1 |
+| DB044 | 1435 | `test_live_claim_conflicts_normalize_pool_and_instrument_case` | 1 |
+| DB045 | 1571 | `test_live_empty_downgrade_restores_legacy_contract_and_reupgrade` | 1 |
+| DB046 | 406 | `test_live_fill_evidence_and_attribution_are_exact_idempotent_and_least_privilege` | 1 |
+| DB047 | 344 | `test_live_funding_adjustment_merges_after_exact_and_fails_on_conflict` | 1 |
+| DB048 | 305 | `test_live_funding_evidence_enriches_legacy_row_without_losing_pnl` | 1 |
+| DB049 | 254 | `test_live_funding_fee_leg_append_is_exact_protected_and_idempotent` | 1 |
+| DB050 | 944 | `test_live_legacy_order_insert_survives_but_financial_columns_are_guarded` | 1 |
+| DB051 | 1462 | `test_live_replay_identity_is_pool_and_instrument_scoped` | 1 |
+| DB052 | 690 | `test_live_strategy_role_records_idempotent_decimal_intent_and_reads_shadow_snapshot` | 1 |
+| DB053 | 1689 | `test_live_upgrade_backfills_pre014_spot_sibling_source_evidence` | 1 |
+| DB054 | 1647 | `test_live_upgrade_maps_legacy_claim_to_both_wildcard_without_losing_audit_fields` | 1 |
+| DB055 | 1728 | `test_live_upgrade_rejects_pre014_spot_sibling_without_exact_source` | 1 |
+
+**`tests/accounting/test_015_nui_pnl_misattribution.py` · PnL attribution and projection bounds**
+
+| ID | Line | Case | Phases |
+|---|---|---|---|
+| DB056 | 772 | `test_live_core_sources_are_classified_but_never_strategy_authority` | 1 |
+| DB057 | 620 | `test_live_date_override_uses_all_time_ownership_for_conflict_only` | 1 |
+| DB058 | 574 | `test_live_exact_core_mismatch_is_diagnostic_only_and_keeps_owned_value` | 1 |
+| DB059 | 756 | `test_live_latest_core_tie_is_broken_by_snapshot_id` | 1 |
+| DB060 | 816 | `test_live_legacy_projection_ignores_signed_account_tables` | 1 |
+| DB061 | 694 | `test_live_mixed_open_rows_never_expose_partial_arithmetic_subtotals[mixed-missing-cost-False-expected_mark_notional1-missing entry/stake cost basis]` | 1 |
+| DB062 | 694 | `test_live_mixed_open_rows_never_expose_partial_arithmetic_subtotals[mixed-missing-quantity-True-None-missing quantity]` | 1 |
+| DB063 | 418 | `test_live_nonzero_core_open_values_with_zero_open_evidence_names_open_trades` | 1 |
+| DB064 | 396 | `test_live_nonzero_core_realized_with_zero_closed_evidence_names_closed_trades` | 1 |
+| DB065 | 441 | `test_live_nonzero_core_values_with_zero_evidence_names_open_and_closed_trades` | 1 |
+| DB066 | 739 | `test_live_null_exit_timestamp_makes_rolling_window_membership_unknown` | 1 |
+| DB067 | 648 | `test_live_open_missing_arithmetic_inputs_never_become_known_zero[missing-cost-2-None-missing entry/stake cost basis]` | 1 |
+| DB068 | 648 | `test_live_open_missing_arithmetic_inputs_never_become_known_zero[missing-quantity-None-10-missing quantity]` | 1 |
+| DB069 | 597 | `test_live_rolling_window_unknown_count_matches_the_pnl_7d_predicate` | 1 |
+| DB070 | 469 | `test_live_shared_core_amount_is_never_counted_for_two_strategies` | 1 |
+| DB071 | 497 | `test_live_unknown_closed_preserves_verified_subtotal_but_nulls_totals` | 1 |
+| DB072 | 520 | `test_live_unpriced_open_nulls_mark_dependent_economics` | 1 |
+| DB073 | 537 | `test_live_zero_current_price_is_unpriced_and_never_a_known_zero_mark` | 1 |
+| DB074 | 273 | `test_trade_journal_unknowns_survive_real_postgres_json_and_csv` | 1 |
+| DB075 | 849 | `test_z_live_downgrade_restores_revision_014_shape_behavior_and_grants` | 1 |
+
+**`tests/accounting/test_016_fixed_capital_reservations.py` · Capital reservations and grants**
+
+| ID | Line | Case | Phases |
+|---|---|---|---|
+| DB076 | 519 | `test_empty_downgrade_restores_exact_015_unknown_semantics_then_reupgrades` | 1 |
+| DB077 | 1322 | `test_live_database_rejects_noncanonical_target_types_before_cast` | 1 |
+| DB078 | 1342 | `test_live_empty_downgrade_restores_mutable_015_contract_and_reupgrades` | 1 |
+| DB079 | 1314 | `test_live_lifecycle_identity_index_supports_trigger_predicate` | 1 |
+| DB080 | 1289 | `test_live_revision_016_catalog_and_direct_dml_are_fail_closed` | 1 |
+| DB081 | 306 | `test_present_reservation_health_blocks_when_max_deployable_is_unavailable` | 1 |
+| DB082 | 358 | `test_reservation_health_requires_the_same_fixed_capital_authority[entry_authorization_disabled-fresh entry-authorizing reconciliation is missing]` | 1 |
+| DB083 | 358 | `test_reservation_health_requires_the_same_fixed_capital_authority[inactive_epoch-accounting epoch is not ACTIVE]` | 1 |
+| DB084 | 358 | `test_reservation_health_requires_the_same_fixed_capital_authority[ineligible_pool-accounting pool is not ELIGIBLE]` | 1 |
+| DB085 | 358 | `test_reservation_health_requires_the_same_fixed_capital_authority[insufficient_house-HOUSE reserve is below required floor]` | 1 |
+| DB086 | 358 | `test_reservation_health_requires_the_same_fixed_capital_authority[invalid_policy-capital risk policy evidence is missing or invalid]` | 1 |
+| DB087 | 358 | `test_reservation_health_requires_the_same_fixed_capital_authority[shadow_allocation-active fixed allocation authority is missing]` | 1 |
+| DB088 | 94 | `test_revision_016_normalizes_only_legacy_binance_pool_keys_in_place` | 1 |
+
+**`tests/accounting/test_017_epoch_scoped_accounting_ingestion.py` · Epoch isolation of ingestion**
+
+| ID | Line | Case | Phases |
+|---|---|---|---|
+| DB089 | 43 | `test_live_same_venue_identity_is_allowed_only_across_epochs` | 1 |
+
+**`tests/accounting/test_018_epoch_owned_accounting_progress.py` · Epoch ownership of progress**
+
+| ID | Line | Case | Phases |
+|---|---|---|---|
+| DB090 | 51 | `test_live_same_journal_key_and_watermark_are_isolated_by_epoch` | 1 |
+
+**`tests/accounting/test_capital_transfers_atomic.py` · Atomic capital transfers**
+
+| ID | Line | Case | Phases |
+|---|---|---|---|
+| DB091 | 239 | `test_live_capital_transfer_is_one_zero_sum_batch_and_replays_exactly` | 1 |
+| DB092 | 124 | `test_live_fixed_allocation_binds_its_exact_opening_event` | 1 |
+| DB093 | 163 | `test_live_house_floor_requires_deposit_excess_before_allocation` | 1 |
+
+**`tests/accounting/test_fill_attribution.py` · Fill ownership and attribution**
+
+| ID | Line | Case | Phases |
+|---|---|---|---|
+| DB094 | 325 | `test_live_exit_fill_resolves_owner_through_exact_open_position_identity` | 1 |
+| DB095 | 694 | `test_live_spot_lot_buy_sell_is_exact_idempotent_and_same_owner_only` | 1 |
+| DB096 | 1178 | `test_live_spot_multi_lot_sale_assigns_18dp_residual_within_capacity[lot_quantities0-lot_costs0-0.1-1]` | 1 |
+| DB097 | 1178 | `test_live_spot_multi_lot_sale_assigns_18dp_residual_within_capacity[lot_quantities1-lot_costs1-0.000000000000000017-0.000000000000000122]` | 1 |
+| DB098 | 1178 | `test_live_spot_multi_lot_sale_assigns_18dp_residual_within_capacity[lot_quantities2-lot_costs2-0.000000000000000010-0.000000000000000002]` | 1 |
+| DB099 | 1178 | `test_live_spot_multi_lot_sale_assigns_18dp_residual_within_capacity[lot_quantities3-lot_costs3-0.000000000000000001-0]` | 1 |
+| DB100 | 1272 | `test_live_spot_siblings_realized_and_fee_reclassify_from_one_source` | 1 |
+| DB101 | 1030 | `test_repository_atomically_compensates_attributed_root_pair` | 1 |
+
+**`tests/accounting/test_funding_attribution.py` · Funding attribution**
+
+| ID | Line | Case | Phases |
+|---|---|---|---|
+| DB102 | 325 | `test_live_repository_correlates_funding_leg_to_exact_opening_owner` | 1 |
+
+**`tests/accounting/test_observation_coordinator.py` · Coordinator persistence and recovery**
+
+| ID | Line | Case | Phases |
+|---|---|---|---|
+| DB103 | 162 | `test_live_postgres_single_writer_restart_transaction_and_notification` | 1 + 2 |
+
+**`tests/accounting/test_reservation_concurrency_pg.py` · Concurrency, identity and capital invariants**
+
+| ID | Line | Case | Phases |
+|---|---|---|---|
+| DB104 | 2423 | `test_live_acquire_whitespace_alias_contends_on_canonical_decision_key` | 1 |
+| DB105 | 7601 | `test_live_bridge_route_attempt_blocks_cleanup_and_invalidates_late_replay` | 1 |
+| DB106 | 1331 | `test_live_claim_recovery_is_closed_over_every_linked_reservation[recovery_order0]` | 1 |
+| DB107 | 1331 | `test_live_claim_recovery_is_closed_over_every_linked_reservation[recovery_order1]` | 1 |
+| DB108 | 2282 | `test_live_claim_release_rechecks_linked_reservations_and_pending_orders` | 1 |
+| DB109 | 3849 | `test_live_concurrent_reservations_materialize_only_one_claim_decision` | 1 |
+| DB110 | 6207 | `test_live_concurrent_spot_sell_reservations_cannot_cumulatively_oversell` | 1 |
+| DB111 | 4728 | `test_live_conflicting_zero_and_nonzero_position_rows_never_finalize_reservation` | 1 |
+| DB112 | 4832 | `test_live_conflicting_zero_and_nonzero_position_rows_never_release_lease` | 1 |
+| DB113 | 4580 | `test_live_coordinator_finalizes_only_terminal_flat_reservations` | 1 |
+| DB114 | 8904 | `test_live_coordinator_sweeps_held_and_mutating_expiry_before_durable_recovery` | 1 |
+| DB115 | 7395 | `test_live_denial_cleanup_first_blocks_late_route_phantom_insert` | 1 |
+| DB116 | 304 | `test_live_direct_economic_insert_serializes_on_pool_epoch_lock` | 1 |
+| DB117 | 7058 | `test_live_direct_strategy_lifecycle_insert_requires_protected_writer` | 1 |
+| DB118 | 929 | `test_live_entry_claim_authority_creates_reuses_and_denies_stale_or_other_owner` | 1 |
+| DB119 | 714 | `test_live_entry_intent_rechecks_active_epoch_after_waiting_on_rollover_lock` | 1 |
+| DB120 | 663 | `test_live_entry_intent_rejects_colliding_prior_epoch_authority_without_residue` | 1 |
+| DB121 | 819 | `test_live_evaluate_and_reserve_deny_claim_conflicts_but_allow_opposite_side` | 1 |
+| DB122 | 3918 | `test_live_evaluate_and_reserve_share_headroom_and_lease_denials` | 1 |
+| DB123 | 413 | `test_live_evaluate_and_reserve_share_identity_decision_and_explicit_units` | 1 |
+| DB124 | 5744 | `test_live_exact_spot_reduction_releases_linked_buy_commitment_once` | 1 |
+| DB125 | 3439 | `test_live_expired_reservation_blocks_existing_lease_before_and_after_sweep` | 1 |
+| DB126 | 3549 | `test_live_expiry_sweep_serializes_against_pre_route_authorization[acquire]` | 1 |
+| DB127 | 3549 | `test_live_expiry_sweep_serializes_against_pre_route_authorization[activate]` | 1 |
+| DB128 | 3549 | `test_live_expiry_sweep_serializes_against_pre_route_authorization[validate]` | 1 |
+| DB129 | 7722 | `test_live_fill_consumption_accepts_exact_bridge_native_strategy_identity` | 1 |
+| DB130 | 7825 | `test_live_fill_consumption_is_cumulative_exact_and_replay_identity_precedes_replay` | 1 |
+| DB131 | 7963 | `test_live_fill_consumption_rejects_nonpositive_overfill_and_unrepresentable_deltas[overfill-1-10-10-1.000000000000000001]` | 1 |
+| DB132 | 7963 | `test_live_fill_consumption_rejects_nonpositive_overfill_and_unrepresentable_deltas[tiny-rounds-zero-3-0.000000000000000001-1-1]` | 1 |
+| DB133 | 7963 | `test_live_fill_consumption_rejects_nonpositive_overfill_and_unrepresentable_deltas[unrepresentable-2-10-10-1.0000000000000000001]` | 1 |
+| DB134 | 4253 | `test_live_frozen_nonzero_buffer_increases_hold_and_protects_free_capital` | 1 |
+| DB135 | 3069 | `test_live_future_signed_exposure_denies_initial_acquire_and_held_replay` | 1 |
+| DB136 | 5049 | `test_live_futures_fill_between_order_and_account_reads_cannot_release_early` | 1 |
+| DB137 | 3202 | `test_live_lease_after_reservation_race_denies_opposite_side_request` | 1 |
+| DB138 | 7264 | `test_live_lifecycle_route_writer_first_serializes_before_denial_cleanup` | 1 |
+| DB139 | 6933 | `test_live_lifecycle_writer_rejects_noncanonical_denial_identity_and_provenance` | 1 |
+| DB140 | 7205 | `test_live_local_denial_cleanup_rejects_mismatched_intent_client` | 1 |
+| DB141 | 8482 | `test_live_null_generation_rejects_every_lease_state_without_mutation` | 1 |
+| DB142 | 3145 | `test_live_null_order_class_evaluate_reserve_parity_has_no_residue` | 1 |
+| DB143 | 5430 | `test_live_partial_spot_buy_terminal_releases_only_obsolete_held_remainder` | 1 |
+| DB144 | 6736 | `test_live_proven_unsubmitted_local_denial_releases_only_exact_no_route` | 1 |
+| DB145 | 7528 | `test_live_proven_unsubmitted_release_accepts_exact_bridge_denial_identity` | 1 |
+| DB146 | 7116 | `test_live_released_reservation_rejects_late_direct_route_evidence` | 1 |
+| DB147 | 8548 | `test_live_repository_cross_alias_release_recovery_and_replay` | 1 |
+| DB148 | 2783 | `test_live_repository_signed_exposure_scientific_notation_is_target_scoped` | 1 |
+| DB149 | 352 | `test_live_reservation_derives_risk_from_intent_and_rejects_unknown_leverage` | 1 |
+| DB150 | 6700 | `test_live_reservation_expiry_must_be_finite_future_and_bounded['infinity'::timestamptz]` | 1 |
+| DB151 | 6700 | `test_live_reservation_expiry_must_be_finite_future_and_bounded[clock_timestamp()+interval '1 day']` | 1 |
+| DB152 | 6700 | `test_live_reservation_expiry_must_be_finite_future_and_bounded[clock_timestamp()-interval '1 second']` | 1 |
+| DB153 | 3715 | `test_live_reservation_first_race_denies_waiting_lease_without_materializing[False]` | 1 |
+| DB154 | 3715 | `test_live_reservation_first_race_denies_waiting_lease_without_materializing[True]` | 1 |
+| DB155 | 6270 | `test_live_reservation_oversubscription_and_lease_fencing_fail_closed` | 1 |
+| DB156 | 4378 | `test_live_reservation_rejects_two_day_old_authoritative_snapshot` | 1 |
+| DB157 | 563 | `test_live_reserve_denies_same_epoch_authority_change_without_residue` | 1 |
+| DB158 | 8706 | `test_live_reused_active_claim_accepts_case_varied_pool_alias_through_mutation` | 1 |
+| DB159 | 1087 | `test_live_reused_reservation_persists_claim_and_recovers_only_reused_hold` | 1 |
+| DB160 | 4438 | `test_live_runner_cannot_spoof_reflection_and_signed_evidence_is_required` | 1 |
+| DB161 | 2861 | `test_live_signed_exposure_validation_is_strict_only_for_requested_symbol` | 1 |
+| DB162 | 4918 | `test_live_signed_futures_observation_drives_reflection_finalization_and_replay` | 1 |
+| DB163 | 8785 | `test_live_signed_reconciliation_releases_lease_through_repository_after_restart` | 1 |
+| DB164 | 5260 | `test_live_signed_spot_buy_fill_retains_commitment_but_no_fill_cancel_releases` | 1 |
+| DB165 | 5145 | `test_live_signed_spot_observation_drives_reflection_and_terminal_release` | 1 |
+| DB166 | 5937 | `test_live_split_spot_reductions_exhaust_exact_linked_commitment_without_residue` | 1 |
+| DB167 | 5554 | `test_live_spot_buy_reflection_requires_account_wide_asset_conservation` | 1 |
+| DB168 | 6099 | `test_live_spot_reduction_over_release_conflict_is_atomic` | 1 |
+| DB169 | 4545 | `test_live_spot_sell_rejects_native_oversell_without_owned_lot` | 1 |
+| DB170 | 8328 | `test_live_strategy_foreground_completion_releases_exact_owned_lease_before_activation` | 1 |
+| DB171 | 2502 | `test_live_symbol_lease_acquire_denies_distinct_claim_order_and_exposure` | 1 |
+| DB172 | 8028 | `test_live_symbol_lease_release_requires_durable_post_mutation_readback` | 1 |
+| DB173 | 2602 | `test_live_symbol_lease_requires_current_exact_signed_exposure_and_replay` | 1 |
+| DB174 | 3998 | `test_live_symbol_mutation_validator_binds_plan_order_identity_and_values` | 1 |
+| DB175 | 3378 | `test_live_wall_clock_expiry_fences_activation_before_evidence[new]` | 1 |
+| DB176 | 3378 | `test_live_wall_clock_expiry_fences_activation_before_evidence[replay]` | 1 |
+| DB177 | 3310 | `test_live_wall_clock_expiry_fences_lease_authorization[expired]` | 1 |
+| DB178 | 3310 | `test_live_wall_clock_expiry_fences_lease_authorization[lease_bound]` | 1 |
+| DB179 | 3310 | `test_live_wall_clock_expiry_fences_lease_authorization[partial_hold]` | 1 |
+| DB180 | 1640 | `test_orphan_recovery_requires_exact_fresh_signed_flat_proof` | 1 |
+| DB181 | 2170 | `test_orphan_recovery_serializes_authority_writers_in_both_orders[epoch]` | 1 |
+| DB182 | 2170 | `test_orphan_recovery_serializes_authority_writers_in_both_orders[pool]` | 1 |
+| DB183 | 2170 | `test_orphan_recovery_serializes_authority_writers_in_both_orders[reconciliation]` | 1 |
+
+**`tests/accounting/test_reset_allocations_atomic.py` · Atomic reset, allocation and permissions**
+
+| ID | Line | Case | Phases |
+|---|---|---|---|
+| DB184 | 259 | `test_live_allocation_reset_rolls_back_each_insert_boundary_then_retries_once` | 1 |
+| DB185 | 460 | `test_live_fixed_reset_binds_execution_reason_to_preview[blank]` | 1 |
+| DB186 | 460 | `test_live_fixed_reset_binds_execution_reason_to_preview[different]` | 1 |
+| DB187 | 460 | `test_live_fixed_reset_binds_execution_reason_to_preview[empty]` | 1 |
+| DB188 | 460 | `test_live_fixed_reset_binds_execution_reason_to_preview[null]` | 1 |
+| DB189 | 172 | `test_live_reset_rejects_noncanonical_sql_allocation_aliases[boolean-id-allocations4-hash_allocations4]` | 1 |
+| DB190 | 172 | `test_live_reset_rejects_noncanonical_sql_allocation_aliases[decimal-alias-allocations0-None]` | 1 |
+| DB191 | 172 | `test_live_reset_rejects_noncanonical_sql_allocation_aliases[numeric-id-allocations3-hash_allocations3]` | 1 |
+| DB192 | 172 | `test_live_reset_rejects_noncanonical_sql_allocation_aliases[numeric-pct-allocations2-hash_allocations2]` | 1 |
+| DB193 | 172 | `test_live_reset_rejects_noncanonical_sql_allocation_aliases[unicode-id-allocations1-None]` | 1 |
+| DB194 | 665 | `test_live_reset_role_can_only_execute_allocation_bound_overload` | 1 |
+| DB195 | 565 | `test_live_spot_allocation_reset_keeps_non_usdt_inventory_in_house` | 1 |
+
+**`tests/accounting/test_risk_calendar.py` · Calendar and risk-day persistence**
+
+| ID | Line | Case | Phases |
+|---|---|---|---|
+| DB196 | 371 | `test_live_fresh_coordinator_startup_persists_timezone_before_pool_and_epoch[Asia/Dubai]` | 1 + 2 |
+| DB197 | 371 | `test_live_fresh_coordinator_startup_persists_timezone_before_pool_and_epoch[UTC]` | 1 + 2 |
+| DB198 | 404 | `test_live_missing_metadata_refuses_direct_epoch_bootstrap` | 1 + 2 |
+| DB199 | 427 | `test_live_startup_mismatch_warns_without_mutation_and_dual_race_is_idempotent` | 1 + 2 |
+| DB200 | 283 | `test_live_typed_timezone_capability_trigger_and_role_boundaries` | 1 + 2 |
+
+**`tests/test_reconciliation_identity_repair_pg.py` · Reconciliation identity and repair**
+
+| ID | Line | Case | Phases |
+|---|---|---|---|
+| DB201 | 887 | `test_apply_is_db_owned_exactly_once_and_replayable` | 1 |
+| DB202 | 1016 | `test_apply_rechecks_receipt_and_lease_after_scope_lock_wait` | 1 |
+| DB203 | 985 | `test_apply_rejects_expired_command_lease_without_mutation` | 1 |
+| DB204 | 830 | `test_apply_rejects_noncanonical_receipt_shape_before_mutation` | 1 |
+| DB205 | 1121 | `test_committed_result_replays_after_database_reconnect` | 1 |
+| DB206 | 1075 | `test_concurrent_apply_converges_on_one_commit_and_one_replay` | 1 |
+| DB207 | 1658 | `test_concurrent_command_creation_blocks_owner_disposition` | 1 |
+| DB208 | 853 | `test_expired_claim_is_reclaimed_and_old_lease_cannot_apply` | 1 |
+| DB209 | 1206 | `test_expired_verification_lease_is_reclaimed_and_old_finalizer_is_rejected` | 1 |
+| DB210 | 1298 | `test_identity_repair_manager_login_is_limited_to_read_model_and_versioned_intent` | 1 |
+| DB211 | 728 | `test_manager_intent_and_bridge_execution_are_separate_capabilities` | 1 |
+| DB212 | 1621 | `test_manager_intent_cannot_disposition_an_active_repair_command` | 1 |
+| DB213 | 388 | `test_non_authoritative_mode_source_is_quarantine_only` | 1 |
+| DB214 | 352 | `test_observation_api_rejects_malformed_numeric_shape_before_any_cast_or_write` | 1 |
+| DB215 | 280 | `test_observation_api_upserts_recurrence_and_material_change_without_enqueuing` | 1 |
+| DB216 | 1433 | `test_recurrence_material_version_and_rollback_replay` | 1 |
+| DB217 | 1376 | `test_rollback_accepts_fully_verified_operator_repair_audit_chain` | 1 |
+| DB218 | 1398 | `test_rollback_refuses_legacy_open_scope_collision_then_succeeds` | 1 |
+| DB219 | 1353 | `test_rollback_refuses_repaired_candidate_without_verified_terminal_audit` | 1 |
+| DB220 | 815 | `test_scope_complete_cannot_hide_a_null_journal_revision` | 1 |
+| DB221 | 417 | `test_sdk_mutators_require_one_complete_opening_identity` | 1 |
+| DB222 | 1511 | `test_terminal_transition_serializes_null_predecessor_successor_insert` | 1 |
+| DB223 | 1134 | `test_verified_repair_finalizes_once_and_replays_exactly_after_reconnect` | 1 |

@@ -1,5 +1,11 @@
 # SESSION_MEMORY
 
+## 2027-01-01 — NT V4 GAP-01 evidence and acceptance
+
+Extended [GAP-01](docs/NT_V4_V3_MODERNISATION_PLAN.md#gap-01-follow-up-acceptance)
+with mandatory disposition of 168 files, 31 isolated failures and 223 distinct
+database cases. Qualification remains open. No runtime, test or CI behavior changed.
+
 ## 2026-12-31 — NT V4 CI coverage review
 
 Expanded [GAP-01](docs/NT_V4_V3_MODERNISATION_PLAN.md#gap-01-ci-findings-and-mandatory-acceptance)
